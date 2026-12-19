@@ -55,6 +55,18 @@ impl std::fmt::Display for NodeId {
     }
 }
 
+impl std::str::FromStr for NodeId {
+    type Err = ();
+    /// Parses the `counter@peer` form that `Display` writes.
+    fn from_str(s: &str) -> std::result::Result<Self, ()> {
+        let (c, p) = s.split_once('@').ok_or(())?;
+        Ok(NodeId {
+            counter: c.parse().map_err(|_| ())?,
+            peer: p.parse().map_err(|_| ())?,
+        })
+    }
+}
+
 impl From<TreeID> for NodeId {
     fn from(t: TreeID) -> Self {
         NodeId {
@@ -91,7 +103,7 @@ impl NodeKind {
     pub fn holds_clips(self) -> bool {
         matches!(self, NodeKind::AudioTrack | NodeKind::InstrumentTrack)
     }
-    fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             NodeKind::SummingStack => "summing_stack",
             NodeKind::FolderStack => "folder_stack",
@@ -101,7 +113,7 @@ impl NodeKind {
             NodeKind::VcaTrack => "vca_track",
         }
     }
-    fn parse(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         Some(match s {
             "summing_stack" => NodeKind::SummingStack,
             "folder_stack" => NodeKind::FolderStack,
@@ -426,6 +438,18 @@ impl Project {
         self.doc
             .get_map("song")
             .insert("title", limits::name(title).as_str())?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    /// Song tempo in BPM, clamped to the model's limits.
+    pub fn set_tempo(&mut self, bpm: f64) -> Result<()> {
+        if !bpm.is_finite() {
+            return Err(ModelError::Invalid(format!("tempo {bpm} is not a number")));
+        }
+        self.doc
+            .get_map("song")
+            .insert("tempo_bpm", limits::tempo(bpm))?;
         self.doc.commit();
         Ok(())
     }

@@ -1,0 +1,129 @@
+//! Splitting a command line into words, and quoting words back.
+//!
+//! Words are separated by spaces. Double quotes group words with spaces
+//! (`"Lead Vox"`); inside quotes, `\"` and `\\` are a literal quote and
+//! backslash. A `#` at the start of a line makes it a comment.
+
+use crate::{CommandError, Result, MAX_LINE, MAX_WORDS};
+
+pub fn tokenize(line: &str) -> Result<Vec<String>> {
+    if line.len() > MAX_LINE {
+        return Err(CommandError::Syntax(format!(
+            "that line is too long ({} bytes; the most is {MAX_LINE})",
+            line.len()
+        )));
+    }
+    if line.trim_start().starts_with('#') {
+        return Ok(Vec::new());
+    }
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut quoted = false;
+    let mut chars = line.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                in_word = true;
+            }
+            '\\' if quoted => match chars.next() {
+                Some(next) => word.push(next),
+                None => break, // reported below as an open quote
+            },
+            c if c.is_whitespace() && !quoted => {
+                if in_word {
+                    words.push(std::mem::take(&mut word));
+                    in_word = false;
+                }
+            }
+            c if c.is_control() => {
+                return Err(CommandError::Syntax(
+                    "that line has a control character in it".into(),
+                ))
+            }
+            c => {
+                word.push(c);
+                in_word = true;
+            }
+        }
+        if words.len() > MAX_WORDS {
+            break;
+        }
+    }
+    if quoted {
+        return Err(CommandError::Syntax(
+            "a quote (\") is opened but not closed".into(),
+        ));
+    }
+    if in_word {
+        words.push(word);
+    }
+    if words.len() > MAX_WORDS {
+        return Err(CommandError::Syntax(format!(
+            "that line has too many words (the most is {MAX_WORDS})"
+        )));
+    }
+    Ok(words)
+}
+
+/// Quote a word so [`tokenize`] gives it back unchanged.
+pub fn quote(word: &str) -> String {
+    let plain = !word.is_empty()
+        && !word.starts_with('#')
+        && word
+            .chars()
+            .all(|c| !c.is_whitespace() && c != '"' && c != '\\');
+    if plain {
+        return word.to_string();
+    }
+    let mut out = String::with_capacity(word.len() + 2);
+    out.push('"');
+    for c in word.chars() {
+        if c == '"' || c == '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_quotes_and_comments() {
+        assert_eq!(
+            tokenize(r#"fader.set "Lead Vox" -3.5"#).unwrap(),
+            vec!["fader.set", "Lead Vox", "-3.5"]
+        );
+        assert_eq!(
+            tokenize(r#"song.title "say \"hi\" \\ bye""#).unwrap(),
+            vec!["song.title", r#"say "hi" \ bye"#]
+        );
+        assert_eq!(tokenize(r#"a "" b"#).unwrap(), vec!["a", "", "b"]);
+        assert!(tokenize("   # a comment").unwrap().is_empty());
+        assert!(tokenize("").unwrap().is_empty());
+        assert!(tokenize(r#"song.title "open"#).is_err());
+        assert!(tokenize("x\u{7}y").is_err());
+        assert!(tokenize(&"w ".repeat(MAX_WORDS + 1)).is_err());
+        assert!(tokenize(&"x".repeat(MAX_LINE + 1)).is_err());
+    }
+
+    #[test]
+    fn quoting_round_trips() {
+        for w in [
+            "plain",
+            "two words",
+            "",
+            "#hash",
+            r#"q"uote"#,
+            r"back\slash",
+            "🎸 é",
+        ] {
+            assert_eq!(tokenize(&quote(w)).unwrap(), vec![w.to_string()], "{w:?}");
+        }
+    }
+}

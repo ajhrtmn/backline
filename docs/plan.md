@@ -268,6 +268,21 @@ The desktop app is the full studio. Three more ways in, sharing the same song
 Backline Web matters most for teaching: a student's band song is the same
 project in class (desktop) and at home (browser).
 
+## 2g. Sound library: Logic's loops and your own folders
+
+AJ wants the browser to use Logic's sound library where it's installed, plus any folders he picks, with preview that follows the song like Logic's does.
+
+- **Sources.** Backline indexes in place and never copies or moves anything:
+  - Logic's (and GarageBand's) loops and sound library, found automatically on a Mac where installed (the standard Apple Loops folders, plus a library moved to another drive, located through Logic's settings);
+  - any folders the user adds (sample packs, a Splice folder, old projects' `Audio Files`).
+
+  The index (SQLite, M5) holds path, format, length, and the key, tempo, time signature, beats and tags. These come from the file's own metadata where it has it: Apple Loops carry key, tempo, beat markers and tags, and ACIDized WAVs carry tempo and root note. Otherwise they come from analysis (aubio). The index notices added, moved and deleted files.
+- **Preview that follows the song.** Matching loops play in the song's key and tempo, and start on the next bar in time with the transport. Tempo is matched by time-stretching. Key is matched by transposing to the nearest matching key: never more than ±6 semitones, and minor loops follow the relative minor. One-shots and drums aren't transposed (Logic's convention: loops marked as un-pitched stay put). A filter shows only loops that fit, and each result shows how far it was stretched or shifted. Toggles turn key matching and tempo matching off.
+- **Dropping it in.** A loop dragged to the arrange view lands as a clip with the same stretch and transpose as the preview. The original file is imported into `Audio Files/` (or referenced, with a "collect all files" option), so the project stays self-contained.
+- **Needs:** a song key (`song.key C minor`, also in the top bar, with key changes later on the chord track); the time-stretch engine (M6, Tracktion's stretchers; preview can use a lighter one sooner); and the Apple Loops reader (CAF/AIFF metadata chunks).
+- **Licensing.** Apple's loops come with Apple's software, and their license allows using them in your own music. Backline must never ship, bundle or upload them (no sync server copies, no web companion). It only reads files already on the user's Mac. Check the current license text before M5 ships. In collaboration, a clip made from an Apple Loop travels as the rendered audio in the project, as with any audio clip.
+- **Not on Windows/Linux:** there, users point Backline at their own folders. A small library of free loops bundled with Backline (CC0 or our own recordings) is a possible later addition.
+
 ## 3. Repo layout (`C:\Sites\Backline-DAW`, git repo `backline`)
 
 ```
@@ -306,7 +321,7 @@ backline/
 | **M2** | Edit window: smart tool, clip gain spline, fades/crossfades, edit modes, grid, nudge, sample zoom, single-key mode, 3 keymap presets | The spec's editing tests: zone hit-tests, crossfade flat within 0.1 dB, zoom < 4 ms per frame |
 | **M3** | Mixer, inserts with micro strips, Stripline strip slot + default strip, sends, busses, summing/folder stacks, nested scopes, sidechain, PDC, low-latency mode, freeze, render-ahead ADR | Phase-aligned null across mixed-latency paths; summing stack nulls against bus routing |
 | **M4** | Instrument tracks, piano roll, musical typing, scale lock, chord pads, step input, capture recording, quantize/humanize, MIDI FX, hosted synths | Key-to-sound < 10 ms; no stuck notes in a 1-hour fuzz |
-| **M5** | Browser: library index (SQLite), aubio analysis, in-key/in-tempo preview, drag-and-drop, patches, channel-strip presets | Preview follows project key and tempo; 20k-file library searches in < 200 ms |
+| **M5** | Browser: library index (SQLite) over Logic's loops where installed plus any folders (§2g), aubio analysis, in-key/in-tempo preview (follows song key, tempo and bar; `song.key`), drag-and-drop, patches, channel-strip presets | Preview follows project key and tempo; 20k-file library searches in < 200 ms |
 | **= Alpha** | | |
 | **M6** | Takes/playlists and comping, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
 | **M7** | Chord track, Changes, Counterpart, drummer + bass players, The Riser, step sequencer, Lyrics pad | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI |

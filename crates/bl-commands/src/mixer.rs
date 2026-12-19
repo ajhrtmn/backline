@@ -1,0 +1,150 @@
+//! Levels, pan, mute and solo.
+
+use crate::args::parse_number;
+use crate::lookup::{node, path_of};
+use crate::registry::CommandSpec;
+use crate::{Args, Outcome, Result};
+use bl_model::limits;
+
+/// "on", "off", or nothing to flip it.
+fn switch(a: &Args, i: usize, current: bool) -> Result<bool> {
+    match a.get(i).map(str::to_ascii_lowercase).as_deref() {
+        None => Ok(!current),
+        Some("on" | "yes" | "true" | "1") => Ok(true),
+        Some("off" | "no" | "false" | "0") => Ok(false),
+        Some(other) => Err(a.wrong(format!("say on or off, not \"{other}\""))),
+    }
+}
+
+/// Pan as people write it: -1..1, or L30 / R30 / C (percent).
+fn pan(s: &str) -> Option<f64> {
+    let u = s.trim().to_ascii_uppercase();
+    let v = if u == "C" || u == "CENTER" || u == "CENTRE" {
+        0.0
+    } else if let Some(p) = u.strip_prefix('L') {
+        -parse_number(p)? / 100.0
+    } else if let Some(p) = u.strip_prefix('R') {
+        parse_number(p)? / 100.0
+    } else {
+        parse_number(&u)?
+    };
+    (-1.0..=1.0).contains(&v).then_some(v)
+}
+
+fn describe_pan(v: f64) -> String {
+    match (v * 100.0).round() as i64 {
+        0 => "centre".into(),
+        p if p < 0 => format!("L{}", -p),
+        p => format!("R{p}"),
+    }
+}
+
+pub(crate) const SPECS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "fader.set",
+        aliases: &["fader", "level"],
+        usage: "fader.set <track> <dB>",
+        summary: "Set a fader in dB (-144 to +12; \"-inf\" for silence).",
+        positional: (2, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let db = if a.at(1).eq_ignore_ascii_case("-inf") {
+                limits::FADER_MIN_DB
+            } else {
+                a.number(1, "the level")?
+            };
+            ws.project_mut().set_fader_db(n.id, db)?;
+            let got = limits::fader_db(db);
+            let note = if got != db {
+                " (as far as it goes)"
+            } else {
+                ""
+            };
+            Ok(Outcome::changed(format!(
+                "\"{}\" fader {got:+.1} dB{note}",
+                path_of(&s, n.id)
+            )))
+        },
+    },
+    CommandSpec {
+        name: "pan.set",
+        aliases: &["pan"],
+        usage: "pan.set <track> <-1..1 | L50 | R50 | C>",
+        summary: "Pan a track: -1 is hard left, 1 hard right; L30 and R30 are percent.",
+        positional: (2, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let v = pan(a.at(1)).ok_or_else(|| {
+                a.wrong(format!(
+                    "pan should be -1 to 1, or L/R with a percent, not \"{}\"",
+                    a.at(1)
+                ))
+            })?;
+            ws.project_mut().set_pan(n.id, v)?;
+            Ok(Outcome::changed(format!(
+                "\"{}\" panned {}",
+                path_of(&s, n.id),
+                describe_pan(v)
+            )))
+        },
+    },
+    CommandSpec {
+        name: "mute",
+        aliases: &["track.mute"],
+        usage: "mute <track> [on|off]",
+        summary: "Mute or unmute a track; with no on/off it flips.",
+        positional: (1, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let on = switch(a, 1, n.mute)?;
+            ws.project_mut().set_mute(n.id, on)?;
+            let state = if on { "muted" } else { "unmuted" };
+            Ok(Outcome::changed(format!(
+                "\"{}\" {state}",
+                path_of(&s, n.id)
+            )))
+        },
+    },
+    CommandSpec {
+        name: "solo",
+        aliases: &["track.solo"],
+        usage: "solo <track> [on|off]",
+        summary: "Solo or unsolo a track; with no on/off it flips.",
+        positional: (1, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let on = switch(a, 1, n.solo)?;
+            ws.project_mut().set_solo(n.id, on)?;
+            let state = if on { "soloed" } else { "unsoloed" };
+            Ok(Outcome::changed(format!(
+                "\"{}\" {state}",
+                path_of(&s, n.id)
+            )))
+        },
+    },
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pan_words() {
+        assert_eq!(pan("C"), Some(0.0));
+        assert_eq!(pan("L30"), Some(-0.3));
+        assert_eq!(pan("r100"), Some(1.0));
+        assert_eq!(pan("-0.5"), Some(-0.5));
+        for bad in ["L101", "2", "nan", "X", "", "R"] {
+            assert_eq!(pan(bad), None, "{bad}");
+        }
+        assert_eq!(describe_pan(-0.3), "L30");
+    }
+}

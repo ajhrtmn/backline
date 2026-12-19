@@ -30,6 +30,7 @@ bl-model = { path = "crates/bl-model" }
 bl-assets = { path = "crates/bl-assets" }
 bl-metrics = { path = "crates/bl-metrics" }
 bl-project = { path = "crates/bl-project" }
+bl-commands = { path = "crates/bl-commands" }
 
 [profile.release]
 debug = "line-tables-only"

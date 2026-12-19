@@ -1,0 +1,155 @@
+//! Every user-visible action in Backline as a named command (ADR-0004).
+//!
+//! The GUI, the `backline` CLI, scripts, macros and tests all change a song
+//! the same way: by running a command line such as
+//!
+//! ```text
+//! track.add audio "Lead Vox" --in Vocals
+//! fader.set "Lead Vox" -3.5
+//! version.save "rough mix for the band"
+//! ```
+//!
+//! A command parses its arguments, checks them, makes its change (one undo
+//! step) and returns a short message, or an error a musician could act on.
+//! Commands never panic, whatever text they're given; the fuzz tests in
+//! `tests/sequences.rs` hold them to that.
+//!
+//! Layout: [`syntax`] splits a line into words, [`args`] checks them against
+//! a command's [`CommandSpec`], [`lookup`] finds tracks by name, path or id,
+//! and the command families live in `song`, `tracks`, `mixer`, `versions` and
+//! `media`. [`CommandLog`] records what ran so it can be replayed.
+
+mod args;
+mod log;
+mod lookup;
+mod media;
+mod mixer;
+mod registry;
+mod song;
+mod syntax;
+mod time;
+mod tracks;
+mod versions;
+
+pub use args::Args;
+pub use log::{CommandLog, ReplayError};
+pub use registry::{all_commands, find_command, help_text, CommandSpec};
+pub use syntax::{quote, tokenize};
+
+use bl_model::{ModelError, Project};
+use bl_project::{ProjectBundle, ProjectError};
+
+/// Longest command line accepted, in bytes.
+pub const MAX_LINE: usize = 8 * 1024;
+/// Most words in one command line.
+pub const MAX_WORDS: usize = 64;
+
+/// What commands work on: a song in memory, or one in a project folder.
+/// Commands that need files (importing audio, saving) say so when there's
+/// no folder.
+pub trait Workspace {
+    fn project(&self) -> &Project;
+    fn project_mut(&mut self) -> &mut Project;
+    fn bundle(&self) -> Option<&ProjectBundle> {
+        None
+    }
+    fn bundle_mut(&mut self) -> Option<&mut ProjectBundle> {
+        None
+    }
+}
+
+impl Workspace for Project {
+    fn project(&self) -> &Project {
+        self
+    }
+    fn project_mut(&mut self) -> &mut Project {
+        self
+    }
+}
+
+impl Workspace for ProjectBundle {
+    fn project(&self) -> &Project {
+        ProjectBundle::project(self)
+    }
+    fn project_mut(&mut self) -> &mut Project {
+        ProjectBundle::project_mut(self)
+    }
+    fn bundle(&self) -> Option<&ProjectBundle> {
+        Some(self)
+    }
+    fn bundle_mut(&mut self) -> Option<&mut ProjectBundle> {
+        Some(self)
+    }
+}
+
+/// What a command may know about the world. Passed in, never read from the
+/// system, so the same command log always gives the same song.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Context {
+    /// Wall-clock time in ms since 1970, for Version timestamps.
+    pub now_ms: i64,
+}
+
+/// What a command did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    /// One line or a short listing, for a person to read.
+    pub message: String,
+    /// Whether the song changed (and so whether the command is logged).
+    pub changed: bool,
+}
+
+impl Outcome {
+    pub(crate) fn changed(message: impl Into<String>) -> Self {
+        Outcome {
+            message: message.into(),
+            changed: true,
+        }
+    }
+    pub(crate) fn said(message: impl Into<String>) -> Self {
+        Outcome {
+            message: message.into(),
+            changed: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum CommandError {
+    /// The line couldn't be split into words (an open quote, too long).
+    #[error("{0}")]
+    Syntax(String),
+    #[error("there's no command called \"{0}\" (type `help` to see them all)")]
+    Unknown(String),
+    /// Wrong arguments; carries the command's usage line.
+    #[error("{message}\n  usage: {usage}")]
+    Usage { message: String, usage: String },
+    /// The command was understood but couldn't be done.
+    #[error("{0}")]
+    Failed(String),
+}
+
+impl From<ModelError> for CommandError {
+    fn from(e: ModelError) -> Self {
+        CommandError::Failed(e.to_string())
+    }
+}
+
+impl From<ProjectError> for CommandError {
+    fn from(e: ProjectError) -> Self {
+        CommandError::Failed(e.to_string())
+    }
+}
+
+pub type Result<T> = std::result::Result<T, CommandError>;
+
+/// Run one command line. Blank lines and lines starting with `#` do nothing.
+pub fn run(ws: &mut dyn Workspace, line: &str, ctx: &Context) -> Result<Outcome> {
+    let words = tokenize(line)?;
+    let Some((name, rest)) = words.split_first() else {
+        return Ok(Outcome::said(""));
+    };
+    let spec = find_command(name).ok_or_else(|| CommandError::Unknown(name.clone()))?;
+    let args = Args::parse(spec, rest)?;
+    (spec.run)(ws, &args, ctx)
+}

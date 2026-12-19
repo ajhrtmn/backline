@@ -1,0 +1,209 @@
+//! Commands end to end, as a person would type them.
+
+use bl_commands::{run, CommandError, CommandLog, Context, Workspace};
+use bl_model::Project;
+
+const CTX: Context = Context {
+    now_ms: 1_766_000_000_000,
+};
+
+fn ok(ws: &mut dyn Workspace, line: &str) -> String {
+    match run(ws, line, &CTX) {
+        Ok(o) => o.message,
+        Err(e) => panic!("`{line}` failed: {e}"),
+    }
+}
+
+fn err(ws: &mut dyn Workspace, line: &str) -> CommandError {
+    run(ws, line, &CTX).expect_err(line)
+}
+
+#[test]
+fn building_a_small_mix_by_typing() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "song.title \"Night Drive\"");
+    ok(&mut p, "song.tempo 92");
+    ok(&mut p, "track.add stack Drums");
+    ok(&mut p, "track.add audio Kick --in Drums");
+    ok(&mut p, "track.add audio Snare --in Drums");
+    ok(&mut p, "track.add audio \"Lead Vox\"");
+    ok(&mut p, "fader.set \"Lead Vox\" -3.5");
+    ok(&mut p, "pan.set Snare L20");
+    ok(&mut p, "mute Kick");
+    ok(&mut p, "solo \"Lead Vox\" on");
+    let s = p.snapshot();
+    assert_eq!((s.title.as_str(), s.tempo_bpm), ("Night Drive", 92.0));
+    let drums = &s.roots[0];
+    assert_eq!(drums.children.len(), 2);
+    assert!(drums.children[0].mute);
+    assert_eq!(drums.children[1].pan, -0.2);
+    assert_eq!((s.roots[1].fader_db, s.roots[1].solo), (-3.5, true));
+
+    let listing = ok(&mut p, "tracks");
+    assert!(
+        listing.contains("  Kick (audio_track)") && listing.contains("[M]"),
+        "{listing}"
+    );
+    assert!(ok(&mut p, "info").contains("\"Night Drive\""));
+
+    ok(&mut p, "undo");
+    assert!(!p.snapshot().roots[1].solo, "undo takes back one command");
+    ok(&mut p, "redo");
+    assert!(p.snapshot().roots[1].solo);
+}
+
+#[test]
+fn moving_renaming_deleting_and_paths() {
+    let mut p = Project::new(Some(1)).unwrap();
+    for l in [
+        "track.add folder Gtrs",
+        "track.add audio DI --in Gtrs",
+        "track.add stack Drums",
+        "track.add audio DI --in Drums",
+    ] {
+        ok(&mut p, l);
+    }
+    let e = err(&mut p, "mute DI").to_string();
+    assert!(e.contains("Gtrs/DI") && e.contains("Drums/DI"), "{e}");
+    ok(&mut p, "track.rename Drums/DI Room");
+    ok(&mut p, "track.move Room --top --at 0");
+    assert_eq!(p.snapshot().roots[0].name, "Room");
+    ok(&mut p, "track.move Room --in Gtrs --at 99");
+    assert_eq!(p.snapshot().roots[0].children[1].name, "Room");
+    assert!(ok(&mut p, "track.delete Gtrs").contains("the 2 tracks inside it"));
+    assert_eq!(p.snapshot().roots.len(), 1);
+    assert!(err(&mut p, "track.move Drums --in Drums")
+        .to_string()
+        .contains("itself"));
+}
+
+#[test]
+fn versions_by_name() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add audio Bass");
+    ok(&mut p, "version.save \"first idea\"");
+    ok(&mut p, "fader.set Bass -12");
+    let m = ok(&mut p, "version.restore \"first idea\"");
+    assert!(m.contains("Before restoring"), "{m}");
+    assert_eq!(p.snapshot().roots[0].fader_db, 0.0);
+    assert!(ok(&mut p, "version.list").contains("first idea"));
+    assert!(err(&mut p, "version.restore nope")
+        .to_string()
+        .contains("no Version"));
+    assert!(matches!(
+        err(&mut p, "version.save \"  \""),
+        CommandError::Usage { .. }
+    ));
+}
+
+#[test]
+fn mistakes_get_helpful_errors() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add audio Vox");
+    assert!(matches!(
+        err(&mut p, "fadr.set Vox 0"),
+        CommandError::Unknown(_)
+    ));
+    assert!(matches!(
+        err(&mut p, "fader.set Vox"),
+        CommandError::Usage { .. }
+    ));
+    assert!(err(&mut p, "fader.set Vox loud")
+        .to_string()
+        .contains("should be a number"));
+    assert!(err(&mut p, "fader.set Vox nan")
+        .to_string()
+        .contains("should be a number"));
+    assert!(err(&mut p, "track.add kazoo X")
+        .to_string()
+        .contains("isn't a kind"));
+    assert!(err(&mut p, "track.add audio Two Words")
+        .to_string()
+        .contains("quotes"));
+    assert!(err(&mut p, "track.add audio X --in Vox")
+        .to_string()
+        .contains("only stacks"));
+    assert!(err(&mut p, "track.add audio X --nope")
+        .to_string()
+        .contains("no --nope"));
+    assert!(err(&mut p, "pan.set Vox L200")
+        .to_string()
+        .contains("pan should be"));
+    assert!(err(&mut p, "mute Vox maybe")
+        .to_string()
+        .contains("on or off"));
+    assert!(err(&mut p, "audio.import Vox x.wav")
+        .to_string()
+        .contains("project folder"));
+    assert!(err(&mut p, "save").to_string().contains("project folder"));
+    assert_eq!(
+        ok(&mut p, "fader.set Vox 40"),
+        "\"Vox\" fader +12.0 dB (as far as it goes)"
+    );
+    assert_eq!(ok(&mut p, "   "), "");
+    assert_eq!(ok(&mut p, "# just a comment"), "");
+    assert!(ok(&mut p, "help").contains("fader.set <track> <dB>"));
+    assert!(ok(&mut p, "help pan").contains("L30"));
+}
+
+#[test]
+fn a_log_replays_to_the_same_song() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let mut log = CommandLog::default();
+    for l in [
+        "track.add stack Band",
+        "track.add audio Bass --in Band",
+        "tracks",
+        "fader.set Bass -6",
+        "version.save v1",
+        "pan.set Bass R10",
+        "version.restore v1",
+        "undo",
+        "help",
+    ] {
+        log.run(&mut p, l, &CTX).unwrap();
+    }
+    assert_eq!(log.lines().len(), 7, "only changes are logged");
+    let mut q = Project::new(Some(1)).unwrap();
+    let changed = CommandLog::replay(&mut q, &log.to_text(), &CTX).unwrap();
+    assert_eq!(changed, 7);
+    assert_eq!(q.snapshot(), p.snapshot());
+    let e = CommandLog::replay(&mut q, "info\nmute Nobody\n", &CTX).unwrap_err();
+    assert_eq!(e.line, 2);
+}
+
+#[test]
+fn files_through_a_project_folder() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("loop.wav");
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(&src, spec).unwrap();
+    for i in 0..48_000 {
+        w.write_sample(((i % 100) * 100) as i16).unwrap();
+    }
+    w.finalize().unwrap();
+    let mut b =
+        bl_project::ProjectBundle::create(d.path().join("F.backline"), "F", Some(1)).unwrap();
+    ok(&mut b, "track.add audio Loop");
+    let line = format!(
+        "audio.import Loop {} --at 2s",
+        bl_commands::quote(src.to_str().unwrap())
+    );
+    assert_eq!(
+        ok(&mut b, &line),
+        "placed 0:01.000 of audio on \"Loop\" at 0:02.000"
+    );
+    assert!(ok(&mut b, "assets.check").contains("all 1 files"));
+    assert!(err(&mut b, "audio.import Loop missing.wav")
+        .to_string()
+        .contains("missing.wav"));
+    assert!(err(&mut b, "audio.import Loop x.wav --at -3s")
+        .to_string()
+        .contains("--at should"));
+    ok(&mut b, "save");
+}
