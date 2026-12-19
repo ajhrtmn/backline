@@ -213,6 +213,44 @@ service, see code-signing note), the running app sees the new build and offers
 "Restart into new build" with warm restart. About 10–20 minutes per round.
 On a Mac, local builds run directly and the loop is under a minute.
 
+### Session builds: batching around the creative flow
+
+With signed CI builds a round takes 10–20 minutes, so builds come in batches
+at natural breaks, never as a stream of interruptions.
+
+1. **Capture, don't fix, while making music.** During a session, the "Note for
+   dev" key (a quick note, a Version mark at the playhead, the last 30 s of
+   logs, a screenshot) files the thought without leaving the song. No build
+   happens mid-session unless something is blocking you.
+2. **Fix in batches between sessions.** The notes become a work list. Claude
+   works through them while you're away from the desk; each fix lands with its
+   tests.
+3. **Cut a session build when it's ready, not on every push.** Three triggers:
+   - **Nightly**, so a fresh build is waiting each morning;
+   - **"Build for my next session"**, a button in the app (and a
+     `workflow_dispatch` in GitHub), for when you'll sit down in 20 minutes;
+   - **Urgent fix**, when something blocks you: one build of just that fix.
+   A session build is Windows-only (the other platforms keep running in
+   normal CI), uses compiler caches, runs every test and the smoke test, and
+   is signed only if all of them pass. A broken build never reaches you.
+4. **The app downloads it quietly and asks at a break.** Backline never
+   offers a restart while recording, while the transport is running, or in
+   the first minutes after an edit. It waits for a stop plus a save, or for
+   the next launch, then shows "New build ready: 4 fixes from your notes"
+   with the list, and "Restart into it" keeps your place (warm restart).
+5. **Roll back in one click.** The previous build stays installed; "Go back
+   to the last build" is always there if the new one misbehaves. Project files
+   carry a format version, so a newer build never writes something the older
+   one can't open without asking first.
+6. **Things that don't need a build reload instantly.** Anything that is data
+   (design tokens, keymaps, presets, pattern libraries, lesson scripts) lives
+   in a dev data folder the signed app watches, so tweaking those is immediate
+   even on this PC. Moving more of the app into data is part of the plan for
+   that reason.
+
+Target: a session build in under 12 minutes from "go" to "ready", using
+sccache and a cached JUCE/Tracktion build.
+
 ## 2f. Backline everywhere: browser, tablet, phone
 
 The desktop app is the full studio. Three more ways in, sharing the same song
