@@ -51,7 +51,9 @@ Kept current with each milestone. Decisions are recorded in `docs/decisions/`. T
 ```
 My Song.backline/
   Audio Files/  MIDI Files/  Samples/  Bounces/  Lyrics & Notes/
-  Project/      song.loro (CRDT snapshot, from M1) · assets.json (manifest)
+  Project/      song.loro (CRDT snapshot) · assets.json (manifest)
+                Autosave/song-<ms>.loro (20 kept) · .session.lock (unclean-shutdown detection)
+                Cache/ (converted copies, ADR-0003; never synced)
 ```
 
 ## Parameter and id scheme

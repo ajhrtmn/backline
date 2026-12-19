@@ -6,6 +6,8 @@
 //! - files can be renamed on disk without breaking clips (clips hold the id),
 //! - sync uploads each blob once, keyed by hash.
 
+pub mod bwf;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -218,9 +220,7 @@ impl ProjectFolder {
     /// Write the manifest atomically (temp file, then rename).
     pub fn save(&self) -> Result<()> {
         let p = self.root.join(PROJECT_DIR).join(MANIFEST_FILE);
-        let tmp = p.with_extension("json.tmp");
-        fs::write(&tmp, serde_json::to_vec_pretty(&self.manifest)?)?;
-        fs::rename(tmp, p)?;
+        write_atomic(&p, &serde_json::to_vec_pretty(&self.manifest)?)?;
         Ok(())
     }
 }
@@ -272,6 +272,23 @@ pub fn safe_file_name(name: &str) -> String {
         s.push('_');
     }
     s
+}
+
+/// Write a file so that a crash or power cut leaves either the old contents or
+/// the new, never a torn file: write a sibling temp file, flush it to disk,
+/// then rename it over the target.
+pub fn write_atomic(path: impl AsRef<Path>, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let path = path.as_ref();
+    let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
+    tmp_name.push(".tmp");
+    let tmp = path.with_file_name(tmp_name);
+    {
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        f.sync_all()?;
+    }
+    fs::rename(&tmp, path)
 }
 
 #[cfg(test)]

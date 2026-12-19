@@ -23,9 +23,11 @@ rtrb = "0.4"
 cxx = "1.0.206"
 cxx-build = "1.0.206"
 tempfile = "3"
+proptest = "1.12"
 bl-model = { path = "crates/bl-model" }
 bl-assets = { path = "crates/bl-assets" }
 bl-metrics = { path = "crates/bl-metrics" }
+bl-project = { path = "crates/bl-project" }
 
 [profile.release]
 debug = "line-tables-only"
