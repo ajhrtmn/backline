@@ -46,3 +46,4 @@
 - Fix: Versions window didn't compile (rust::Vec has no reverse iterators).
 - CI saves screenshots of the real app on every platform (demo song, after an audio import, the Versions window, after a restore) and uploads them as `screenshots-<platform>` artifacts. The smoke test now runs whenever the build succeeds, even if a C++ test failed.
 - Recording groundwork (Rust): a finished take is named "<track> take NN", stamped with its timeline position in the BWF `bext` chunk (at the file's own rate, so other DAWs place it correctly), moved into `Audio Files`, and placed as a clip in one undo step (`add_recorded_take`, also on the bridge).
+- ADR-0004: every action becomes a named command (`bl-commands`), shared by the GUI, a `backline` CLI (`run`, `script`, `doctor`, `info`), scripts and tests; command log and replay. Added to M1 and the test plan.

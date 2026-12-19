@@ -133,6 +133,8 @@ Both start in M0 and grow with every milestone; a milestone isn't done until its
 | UI smoke | Launch the app headless, open the demo project, check every main view builds and the diagnostics panel reports no dropouts; quit cleanly | `--smoke-test` flag, run in CI |
 | Performance | Bench scenarios (64-track mix at 256 samples from M3) with a 10% regression gate; numbers go in each `docs/milestones/Mx.md` | `benches/` |
 | Exchange | From M8: exported stems, MIDI and DAWproject re-imported and checked for alignment to the sample | `tests/exchange/` |
+| Hostile input + edge cases | Every feature, every time (CLAUDE.md hardening checklist): damaged or crafted project files, manifests, WAV/BWF headers and names; empty/huge/odd values; failures mid-write; project open twice | next to each feature, plus `cargo xtask fuzz` |
+| Command sequences | From M1 (ADR-0004): random sequences of commands from the command layer, checking invariants after each (snapshot sane, save/load round-trips, undo restores exactly) | `crates/bl-commands/tests`, nightly CI |
 
 **Debug tools in the app**
 
@@ -142,6 +144,7 @@ Both start in M0 and grow with every milestone; a milestone isn't done until its
 - **Crash reporter**: writes a crash report (stack trace, recent log, system info) on a crash and offers to save or attach it on the next launch. Nothing is sent anywhere without the user's say-so.
 - **Project inspector** (debug builds): shows the CRDT document as a tree with its Versions and peers, for tracking down sync bugs.
 - **Repro bundles** (from M1): one click packs the project, logs and diagnostics into a zip for a bug report.
+- **`backline` CLI** (from M1, ADR-0004): `backline doctor <project>` checks and repairs a project without opening the app; `backline run`/`script` drive any command headlessly; a session's command log replays a bug or a lesson step by step.
 
 ## 2d. Inspiration map: what each DAW does well, and where it lands
 
@@ -299,7 +302,7 @@ backline/
 | # | Build | Done when |
 |---|---|---|
 | **M0** | Repo, CMake + Cargo, Corrosion + `cxx` bridge, 4-target CI, tracing off the audio thread, crash reporter, metrics ring, test harness, ADR template, THIRD_PARTY.md, design tokens → C++. **Loro vs Automerge spike (ADR), judged also on fork, checkout and history size for Versions**, `bl-model` with nested scopes, `bl-assets`, one-way CRDT → Tracktion Edit binding | App launches on all 4 targets and shows a window in the Stripline style; a CRDT doc with nested scopes builds an identical Tracktion Edit (golden test); bridge round-trip test passes |
-| **M1** | Tracktion integrated, device settings (ASIO on Windows), transport, record/play, metronome, count-in, out-of-process plugin scan (VST3/AU/CLAP), save/load (CRDT + readable folder, BWF-stamped audio), per-user undo, autosave + crash recovery, **Versions** (save with a name, history list, restore) | A stereo WAV plays at 64 samples for 1 hour with no dropouts; a recorded take drops into another DAW at the right position; a forced crash loses < 2 min |
+| **M1** | Tracktion integrated, device settings (ASIO on Windows), transport, record/play, metronome, count-in, out-of-process plugin scan (VST3/AU/CLAP), save/load (CRDT + readable folder, BWF-stamped audio), per-user undo, autosave + crash recovery, **Versions** (save with a name, history list, restore), **command layer + `backline` CLI** (ADR-0004: every action a named command; `run`, `script`, `doctor`, `info`; command log + replay) | A stereo WAV plays at 64 samples for 1 hour with no dropouts; a recorded take drops into another DAW at the right position; a forced crash loses < 2 min |
 | **M2** | Edit window: smart tool, clip gain spline, fades/crossfades, edit modes, grid, nudge, sample zoom, single-key mode, 3 keymap presets | The spec's editing tests: zone hit-tests, crossfade flat within 0.1 dB, zoom < 4 ms per frame |
 | **M3** | Mixer, inserts with micro strips, Stripline strip slot + default strip, sends, busses, summing/folder stacks, nested scopes, sidechain, PDC, low-latency mode, freeze, render-ahead ADR | Phase-aligned null across mixed-latency paths; summing stack nulls against bus routing |
 | **M4** | Instrument tracks, piano roll, musical typing, scale lock, chord pads, step input, capture recording, quantize/humanize, MIDI FX, hosted synths | Key-to-sound < 10 ms; no stuck notes in a 1-hour fuzz |
