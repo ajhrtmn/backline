@@ -40,6 +40,8 @@ pub enum ProjectError {
     AlreadyExists(PathBuf),
     #[error("no song file in {0}")]
     NoSong(PathBuf),
+    #[error("{0} is already open in another copy of Backline")]
+    AlreadyOpen(PathBuf),
     #[error("{0}")]
     Media(String),
 }
@@ -57,9 +59,59 @@ pub struct OpenReport {
     pub newer_autosave: Option<PathBuf>,
 }
 
+/// An exclusive OS file lock on `Project/.session.lock`, held for as long as
+/// the project is open. The OS releases it if Backline exits or crashes, so:
+/// lock taken + file already there = the last session didn't close cleanly;
+/// lock refused = the project is open in another copy of Backline right now.
+struct SessionLock {
+    file: Option<fs::File>,
+    path: PathBuf,
+}
+
+impl SessionLock {
+    /// Returns the lock and whether a previous session left its file behind.
+    fn acquire(project_dir: &Path) -> Result<(Self, bool)> {
+        let path = project_dir.join(LOCK_FILE);
+        let existed = path.exists();
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(ProjectError::AlreadyOpen(
+                    project_dir.parent().unwrap_or(project_dir).to_path_buf(),
+                ))
+            }
+            Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+        use std::io::Write;
+        let mut f = &file;
+        file.set_len(0)?;
+        let _ = writeln!(f, "pid {}", std::process::id());
+        Ok((
+            SessionLock {
+                file: Some(file),
+                path,
+            },
+            existed,
+        ))
+    }
+
+    /// Unlock and remove the file: the session ended cleanly.
+    fn release(mut self) {
+        drop(self.file.take());
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
 pub struct ProjectBundle {
     folder: ProjectFolder,
     project: Project,
+    lock: SessionLock,
 }
 
 impl ProjectBundle {
@@ -70,11 +122,15 @@ impl ProjectBundle {
             return Err(ProjectError::AlreadyExists(root.to_path_buf()));
         }
         let folder = ProjectFolder::create(root)?;
+        let (lock, _) = SessionLock::acquire(&root.join(PROJECT_DIR))?;
         let mut project = Project::new(peer)?;
         project.set_title(title)?;
-        let b = ProjectBundle { folder, project };
+        let b = ProjectBundle {
+            folder,
+            project,
+            lock,
+        };
         b.save()?;
-        b.take_lock()?;
         Ok(b)
     }
 
@@ -86,9 +142,13 @@ impl ProjectBundle {
             return Err(ProjectError::AlreadyExists(root.to_path_buf()));
         }
         let folder = ProjectFolder::create(root)?;
-        let b = ProjectBundle { folder, project };
+        let (lock, _) = SessionLock::acquire(&root.join(PROJECT_DIR))?;
+        let b = ProjectBundle {
+            folder,
+            project,
+            lock,
+        };
         b.save()?;
-        b.take_lock()?;
         Ok(b)
     }
 
@@ -96,13 +156,27 @@ impl ProjectBundle {
     pub fn open(root: impl AsRef<Path>, peer: Option<u64>) -> Result<(Self, OpenReport)> {
         let root = root.as_ref();
         let folder = ProjectFolder::open(root)?;
+        // Lock first, so a second copy of Backline is refused before reading anything.
+        let (lock, unclean) = SessionLock::acquire(&root.join(PROJECT_DIR))?;
         let song = root.join(PROJECT_DIR).join(SONG_FILE);
-        if !song.exists() {
-            return Err(ProjectError::NoSong(root.to_path_buf()));
-        }
-        let project = Project::load(&fs::read(&song)?, peer)?;
+        let loaded = if song.exists() {
+            fs::read(&song)
+                .map_err(ProjectError::from)
+                .and_then(|bytes| Ok(Project::load(&bytes, peer)?))
+        } else {
+            Err(ProjectError::NoSong(root.to_path_buf()))
+        };
+        let project = match loaded {
+            Ok(p) => p,
+            Err(e) => {
+                // Don't leave a lock behind that would look like a crash next time.
+                if !unclean {
+                    lock.release();
+                }
+                return Err(e);
+            }
+        };
 
-        let lock = root.join(PROJECT_DIR).join(LOCK_FILE);
         let saved_at = fs::metadata(&song)?.modified()?;
         let newer_autosave = autosaves(root)?.into_iter().next_back().filter(|a| {
             fs::metadata(a)
@@ -110,12 +184,15 @@ impl ProjectBundle {
                 .is_ok_and(|t| t > saved_at)
         });
         let report = OpenReport {
-            previous_session_unclean: lock.exists(),
+            previous_session_unclean: unclean,
             newer_autosave,
         };
 
-        let b = ProjectBundle { folder, project };
-        b.take_lock()?;
+        let b = ProjectBundle {
+            folder,
+            project,
+            lock,
+        };
         Ok((b, report))
     }
 
@@ -137,14 +214,6 @@ impl ProjectBundle {
 
     fn project_dir(&self) -> PathBuf {
         self.root().join(PROJECT_DIR)
-    }
-
-    fn take_lock(&self) -> Result<()> {
-        write_atomic(
-            self.project_dir().join(LOCK_FILE),
-            format!("pid {}\n", std::process::id()).as_bytes(),
-        )?;
-        Ok(())
     }
 
     /// Save the document and manifest. Crash-safe: each file is written to a
@@ -183,8 +252,9 @@ impl ProjectBundle {
     /// which the next `open` reports as an unclean session.
     pub fn close(self) -> Result<Project> {
         self.save()?;
-        let _ = fs::remove_file(self.project_dir().join(LOCK_FILE));
-        Ok(self.project)
+        let ProjectBundle { project, lock, .. } = self;
+        lock.release();
+        Ok(project)
     }
 }
 
@@ -239,6 +309,39 @@ mod tests {
             ProjectBundle::create(&root, "again", None),
             Err(ProjectError::AlreadyExists(_))
         ));
+    }
+
+    #[test]
+    fn a_project_cannot_be_open_twice() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("Twice.backline");
+        let first = ProjectBundle::create(&root, "Twice", None).unwrap();
+        assert!(matches!(
+            ProjectBundle::open(&root, None),
+            Err(ProjectError::AlreadyOpen(_))
+        ));
+        // Closing releases it; the next open is clean.
+        first.close().unwrap();
+        let (again, report) = ProjectBundle::open(&root, None).unwrap();
+        assert!(!report.previous_session_unclean);
+        // A crash (drop without close) releases the OS lock but leaves the
+        // file, so the next open succeeds and reports it.
+        drop(again);
+        let (_third, report) = ProjectBundle::open(&root, None).unwrap();
+        assert!(report.previous_session_unclean);
+    }
+
+    #[test]
+    fn a_failed_open_leaves_no_lock_behind() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("Broken.backline");
+        ProjectBundle::create(&root, "Broken", None)
+            .unwrap()
+            .close()
+            .unwrap();
+        fs::write(root.join(PROJECT_DIR).join(SONG_FILE), b"not a song").unwrap();
+        assert!(ProjectBundle::open(&root, None).is_err());
+        assert!(!root.join(PROJECT_DIR).join(LOCK_FILE).exists());
     }
 
     #[test]

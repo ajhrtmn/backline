@@ -23,6 +23,16 @@ Backline is a free, open-source DAW: Logic's flow, Pro Tools' edit window, Ablet
 - Stop and report at the end of each milestone.
 - Windows dev note: Smart App Control on AJ's PC blocks unsigned build outputs (JUCE's `juceaide`, our app), so the C++ side is built and run in CI. Rust builds and tests run locally.
 
+## Hardening checklist (every feature, every time)
+A feature isn't done until it passes all of these. AJ asked for this on every piece of work, not as a one-off pass.
+- **Untrusted input.** Anything read from a project folder, an imported file, the network or a collaborator is hostile until checked: paths stay inside the project (no `..`, no absolute paths, no symlinks out), sizes and counts are bounded before allocating, numbers are finite and clamped (`bl_model::limits`), recursion is bounded or iterative.
+- **Fuzz it.** Add a property test that throws random and mutated input at the new parser or loader and asserts it never panics, never hangs, and either works or returns an error. Nightly CI runs these with far more cases.
+- **Edge cases.** Empty, one, many and huge; zero-length audio; odd sample rates and channel counts; Unicode, reserved and very long names; the same file twice; undo straight after.
+- **Failure injection.** Missing or read-only files, a folder moved or deleted mid-session, a crash at the worst moment (between write and rename), the project open twice. Data is never silently lost: we fail loudly and keep the last good state.
+- **No panics across the bridge.** A Rust panic in a bridge call aborts the app. Return `Result`; no `unwrap`/`expect`/indexing on data that came from outside.
+- **Performance budget.** State one (e.g. "snapshot of 1,000 tracks < 5 ms") and test it in release mode. Nothing on the audio thread allocates, locks or blocks.
+- **Say what was covered** in the milestone report, including what couldn't be tested and why.
+
 ## Build
 - Rust: `cargo test --workspace`
 - App: `cmake -S . -B build` then `cmake --build build --config Debug` (Windows: `--config RelWithDebInfo`, since JUCE's Debug CRT does not match the Rust library's; the real-time guard is on in both)

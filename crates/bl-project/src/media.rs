@@ -15,6 +15,16 @@ use std::path::{Path, PathBuf};
 
 pub const CACHE_DIR: &str = "Cache";
 
+// What an audio file may claim in its header. Anything outside is refused
+// before reading, so a damaged or hostile file can't send the converter into
+// a giant FFT or an out-of-range shift.
+pub const MAX_CHANNELS: u16 = 64;
+pub const MIN_FILE_RATE: u32 = 1_000;
+pub const MAX_FILE_RATE: u32 = 768_000;
+/// Conversion holds the whole file in memory for now (streaming comes with
+/// the M2 decoder work): refuse files over 2 GiB of f32 rather than run out.
+pub const MAX_CONVERT_SAMPLES: u64 = 512 * 1024 * 1024;
+
 /// What a WAV file holds, from its header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AudioInfo {
@@ -46,9 +56,21 @@ pub fn probe(path: impl AsRef<Path>) -> Result<AudioInfo> {
     let path = path.as_ref();
     let r = hound::WavReader::open(path).map_err(|e| wav_err(path, e))?;
     let s = r.spec();
-    if s.channels == 0 || s.sample_rate == 0 {
+    let float = s.sample_format == hound::SampleFormat::Float;
+    let why = if !(1..=MAX_CHANNELS).contains(&s.channels) {
+        Some(format!("{} channels", s.channels))
+    } else if !(MIN_FILE_RATE..=MAX_FILE_RATE).contains(&s.sample_rate) {
+        Some(format!("a sample rate of {} Hz", s.sample_rate))
+    } else if (float && s.bits_per_sample != 32)
+        || (!float && !(8..=32).contains(&s.bits_per_sample))
+    {
+        Some(format!("{}-bit samples", s.bits_per_sample))
+    } else {
+        None
+    };
+    if let Some(why) = why {
         return Err(ProjectError::Media(format!(
-            "{}: empty format",
+            "{}: Backline can't use audio with {why}",
             path.display()
         )));
     }
@@ -57,7 +79,7 @@ pub fn probe(path: impl AsRef<Path>) -> Result<AudioInfo> {
         channels: s.channels,
         frames: r.duration() as u64,
         bits: s.bits_per_sample,
-        float: s.sample_format == hound::SampleFormat::Float,
+        float,
     })
 }
 
@@ -102,6 +124,16 @@ fn even_fft_size(from: u32, rate: u32) -> usize {
 /// with the source sample for sample (no added delay) and has exactly
 /// `AudioInfo::frames_at(rate)` frames.
 pub fn resample_file(src: &Path, dst: &Path, rate: u32) -> Result<AudioInfo> {
+    let head = probe(src)?;
+    if head.frames.saturating_mul(head.channels as u64) > MAX_CONVERT_SAMPLES {
+        return Err(ProjectError::Media(format!(
+            "{} is too long to convert to {rate} Hz yet; convert it to the project's rate first",
+            src.display()
+        )));
+    }
+    if !(MIN_FILE_RATE..=MAX_FILE_RATE).contains(&rate) {
+        return Err(ProjectError::Media(format!("can't convert to {rate} Hz")));
+    }
     let (info, input) = read_f32(src)?;
     let ch = info.channels as usize;
     let frames_in = info.frames as usize;
@@ -226,7 +258,7 @@ impl ProjectBundle {
             .folder()
             .get(asset_id)
             .ok_or_else(|| ProjectError::Media(format!("no asset {asset_id}")))?;
-        let original = self.folder().abs_path(asset);
+        let original = self.folder().resolve(asset)?;
         let rate = self.project().snapshot().sample_rate;
         let info = probe(&original)?;
         if info.sample_rate == rate {

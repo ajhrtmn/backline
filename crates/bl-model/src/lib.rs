@@ -34,6 +34,65 @@ pub enum ModelError {
     NotATrack(NodeId, NodeKind),
     #[error("no such version {0}")]
     NoSuchVersion(String),
+    #[error("{0}")]
+    Invalid(String),
+}
+
+/// Limits that keep every project, including a damaged or hostile one, safe
+/// to open: values outside them are refused when set and clamped when read.
+pub mod limits {
+    /// Deepest nesting of stacks (top level is depth 0).
+    pub const MAX_DEPTH: usize = 32;
+    pub const FADER_MIN_DB: f64 = -144.0;
+    pub const FADER_MAX_DB: f64 = 12.0;
+    pub const CLIP_GAIN_MAX_DB: f64 = 48.0;
+    pub const SAMPLE_RATE_MIN: u32 = 8_000;
+    pub const SAMPLE_RATE_MAX: u32 = 768_000;
+    pub const TEMPO_MIN: f64 = 20.0;
+    pub const TEMPO_MAX: f64 = 999.0;
+    pub const NAME_MAX_CHARS: usize = 256;
+
+    pub fn fader_db(v: f64) -> f64 {
+        if v.is_finite() {
+            v.clamp(FADER_MIN_DB, FADER_MAX_DB)
+        } else {
+            0.0
+        }
+    }
+    pub fn pan(v: f64) -> f64 {
+        if v.is_finite() {
+            v.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        }
+    }
+    pub fn clip_gain_db(v: f64) -> f64 {
+        if v.is_finite() {
+            v.clamp(-CLIP_GAIN_MAX_DB, CLIP_GAIN_MAX_DB)
+        } else {
+            0.0
+        }
+    }
+    pub fn sample_rate(v: f64) -> u32 {
+        if v.is_finite() && v >= SAMPLE_RATE_MIN as f64 && v <= SAMPLE_RATE_MAX as f64 {
+            v as u32
+        } else {
+            48_000
+        }
+    }
+    pub fn tempo(v: f64) -> f64 {
+        if v.is_finite() {
+            v.clamp(TEMPO_MIN, TEMPO_MAX)
+        } else {
+            120.0
+        }
+    }
+    pub fn name(s: &str) -> String {
+        s.chars()
+            .filter(|c| !c.is_control())
+            .take(NAME_MAX_CHARS)
+            .collect()
+    }
 }
 
 pub type Result<T> = std::result::Result<T, ModelError>;
@@ -243,6 +302,37 @@ impl Project {
             .ok_or(ModelError::NoSuchNode(id))
     }
 
+    /// How deep a node sits (top level = 0). Iterative, so a damaged tree
+    /// can't overflow the stack; stops counting past MAX_DEPTH.
+    fn depth_of(&self, id: NodeId) -> usize {
+        let tree = self.tree();
+        let mut depth = 0;
+        let mut at: TreeID = id.into();
+        while let Some(TreeParentId::Node(p)) = tree.parent(at) {
+            depth += 1;
+            if depth > limits::MAX_DEPTH {
+                break;
+            }
+            at = p;
+        }
+        depth
+    }
+
+    /// Levels in a node's subtree (a leaf = 1). Iterative and capped.
+    fn height_of(&self, id: NodeId) -> usize {
+        let tree = self.tree();
+        let mut level: Vec<TreeID> = vec![id.into()];
+        let mut height = 0;
+        while !level.is_empty() && height <= limits::MAX_DEPTH {
+            height += 1;
+            level = level
+                .iter()
+                .flat_map(|n| tree.children(TreeParentId::Node(*n)).unwrap_or_default())
+                .collect();
+        }
+        height
+    }
+
     fn parent_ref(&self, parent: Option<NodeId>) -> Result<TreeParentId> {
         match parent {
             None => Ok(TreeParentId::Root),
@@ -263,12 +353,20 @@ impl Project {
         kind: NodeKind,
         name: &str,
     ) -> Result<NodeId> {
+        if let Some(parent) = parent {
+            if self.depth_of(parent) + 1 >= limits::MAX_DEPTH {
+                return Err(ModelError::Invalid(format!(
+                    "stacks can be nested at most {} deep",
+                    limits::MAX_DEPTH
+                )));
+            }
+        }
         let p = self.parent_ref(parent)?;
         let tree = self.tree();
         let id = tree.create(p)?;
         let m = tree.get_meta(id)?;
         m.insert("kind", kind.as_str())?;
-        m.insert("name", name)?;
+        m.insert("name", limits::name(name).as_str())?;
         m.insert("fader_db", 0.0)?;
         m.insert("pan", 0.0)?;
         m.insert("mute", false)?;
@@ -289,6 +387,13 @@ impl Project {
         index: Option<usize>,
     ) -> Result<()> {
         self.meta(id)?;
+        let below = parent.map_or(0, |p| self.depth_of(p) + 1);
+        if below + self.height_of(id) > limits::MAX_DEPTH {
+            return Err(ModelError::Invalid(format!(
+                "that would nest stacks more than {} deep",
+                limits::MAX_DEPTH
+            )));
+        }
         let p = self.parent_ref(parent)?;
         let tree = self.tree();
         match index {
@@ -307,19 +412,27 @@ impl Project {
     }
 
     pub fn rename(&mut self, id: NodeId, name: &str) -> Result<()> {
-        self.meta(id)?.insert("name", name)?;
+        self.meta(id)?.insert("name", limits::name(name).as_str())?;
         self.doc.commit();
         Ok(())
     }
 
     pub fn set_fader_db(&mut self, id: NodeId, db: f64) -> Result<()> {
-        self.meta(id)?.insert("fader_db", db)?;
+        if !db.is_finite() {
+            return Err(ModelError::Invalid(format!(
+                "fader level {db} is not a number"
+            )));
+        }
+        self.meta(id)?.insert("fader_db", limits::fader_db(db))?;
         self.doc.commit();
         Ok(())
     }
 
     pub fn set_pan(&mut self, id: NodeId, pan: f64) -> Result<()> {
-        self.meta(id)?.insert("pan", pan.clamp(-1.0, 1.0))?;
+        if !pan.is_finite() {
+            return Err(ModelError::Invalid(format!("pan {pan} is not a number")));
+        }
+        self.meta(id)?.insert("pan", limits::pan(pan))?;
         self.doc.commit();
         Ok(())
     }
@@ -341,6 +454,14 @@ impl Project {
         if !k.holds_clips() {
             return Err(ModelError::NotATrack(track, k));
         }
+        if clip.length <= 0
+            || clip.start < 0
+            || clip.offset < 0
+            || clip.asset.is_empty()
+            || !clip.gain_db.is_finite()
+        {
+            return Err(ModelError::Invalid(format!("not a valid clip: {clip:?}")));
+        }
         let m = self.meta(track)?;
         let clips = match m.get("clips") {
             Some(ValueOrContainer::Container(loro::Container::List(l))) => l,
@@ -351,13 +472,15 @@ impl Project {
         c.insert("start", clip.start)?;
         c.insert("length", clip.length)?;
         c.insert("offset", clip.offset)?;
-        c.insert("gain_db", clip.gain_db)?;
+        c.insert("gain_db", limits::clip_gain_db(clip.gain_db))?;
         self.doc.commit();
         Ok(())
     }
 
     pub fn set_title(&mut self, title: &str) -> Result<()> {
-        self.doc.get_map("song").insert("title", title)?;
+        self.doc
+            .get_map("song")
+            .insert("title", limits::name(title).as_str())?;
         self.doc.commit();
         Ok(())
     }
@@ -388,17 +511,23 @@ fn snapshot_of(doc: &LoroDoc) -> ProjectSnapshot {
         .children(TreeParentId::Root)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|id| node_snapshot(&tree, id))
+        .filter_map(|id| node_snapshot(&tree, id, 0))
         .collect();
     ProjectSnapshot {
-        title: get_str(&song, "title").unwrap_or_default(),
-        sample_rate: get_f64(&song, "sample_rate").unwrap_or(48_000.0) as u32,
-        tempo_bpm: get_f64(&song, "tempo_bpm").unwrap_or(120.0),
+        title: limits::name(&get_str(&song, "title").unwrap_or_default()),
+        sample_rate: limits::sample_rate(get_f64(&song, "sample_rate").unwrap_or(48_000.0)),
+        tempo_bpm: limits::tempo(get_f64(&song, "tempo_bpm").unwrap_or(120.0)),
         roots,
     }
 }
 
-fn node_snapshot(tree: &LoroTree, id: TreeID) -> Option<NodeSnapshot> {
+// Values are clamped and nesting is capped as they're read, so whatever is in
+// the file (a damaged or hostile project) the app only ever sees sane data and
+// the recursion here and in every consumer stays bounded.
+fn node_snapshot(tree: &LoroTree, id: TreeID, depth: usize) -> Option<NodeSnapshot> {
+    if depth >= limits::MAX_DEPTH {
+        return None;
+    }
     let m = tree.get_meta(id).ok()?;
     let kind = get_str(&m, "kind").and_then(|s| NodeKind::parse(&s))?;
     let clips = match m.get("clips") {
@@ -412,14 +541,14 @@ fn node_snapshot(tree: &LoroTree, id: TreeID) -> Option<NodeSnapshot> {
         .children(TreeParentId::Node(id))
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|c| node_snapshot(tree, c))
+        .filter_map(|c| node_snapshot(tree, c, depth + 1))
         .collect();
     Some(NodeSnapshot {
         id: id.into(),
         kind,
-        name: get_str(&m, "name").unwrap_or_default(),
-        fader_db: get_f64(&m, "fader_db").unwrap_or(0.0),
-        pan: get_f64(&m, "pan").unwrap_or(0.0),
+        name: limits::name(&get_str(&m, "name").unwrap_or_default()),
+        fader_db: limits::fader_db(get_f64(&m, "fader_db").unwrap_or(0.0)),
+        pan: limits::pan(get_f64(&m, "pan").unwrap_or(0.0)),
         mute: get_bool(&m, "mute").unwrap_or(false),
         solo: get_bool(&m, "solo").unwrap_or(false),
         clips,
@@ -434,20 +563,22 @@ fn clip_from_value(v: &LoroValue) -> Option<Clip> {
         Some(LoroValue::Double(x)) => Some(*x as i64),
         _ => None,
     };
-    Some(Clip {
+    let c = Clip {
         asset: match m.get("asset") {
-            Some(LoroValue::String(s)) => s.to_string(),
+            Some(LoroValue::String(s)) if !s.is_empty() => s.to_string(),
             _ => return None,
         },
         start: i("start")?,
         length: i("length")?,
         offset: i("offset").unwrap_or(0),
-        gain_db: match m.get("gain_db") {
+        gain_db: limits::clip_gain_db(match m.get("gain_db") {
             Some(LoroValue::Double(x)) => *x,
             Some(LoroValue::I64(x)) => *x as f64,
             _ => 0.0,
-        },
-    })
+        }),
+    };
+    // Drop clips that can't be placed rather than letting them reach the engine.
+    (c.length > 0 && c.start >= 0 && c.offset >= 0).then_some(c)
 }
 
 fn value(m: &LoroMap, k: &str) -> Option<LoroValue> {

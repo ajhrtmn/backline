@@ -32,6 +32,8 @@ pub enum AssetError {
     NoSuchAsset(String),
     #[error("not a project folder: {0}")]
     NotAProject(PathBuf),
+    #[error("the project's asset list is damaged or unsafe: {0}")]
+    BadManifest(String),
 }
 
 pub type Result<T> = std::result::Result<T, AssetError>;
@@ -73,6 +75,34 @@ pub struct Manifest {
     pub assets: BTreeMap<String, Asset>,
 }
 
+/// A manifest bigger than this isn't a real project's.
+const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Refuse manifest entries that could reach outside the project folder: a
+/// path must be relative, inside its kind's folder, and made only of plain
+/// names (no `..`, drive letters, roots or backslashes).
+fn check_entry(key: &str, a: &Asset) -> Result<()> {
+    let bad = |why: &str| Err(AssetError::BadManifest(format!("{}: {why}", a.path)));
+    if key != a.id || a.id.is_empty() || a.id.len() > 128 {
+        return bad("id doesn't match its entry");
+    }
+    if a.hash.len() != 64 || !a.hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return bad("not a valid hash");
+    }
+    if a.path.contains(['\\', ':', '\0']) || a.path.len() > 1024 {
+        return bad("not a plain relative path");
+    }
+    let mut parts = a.path.split('/');
+    if parts.next() != Some(a.kind.dir()) {
+        return bad("not inside its folder");
+    }
+    let rest: Vec<&str> = parts.collect();
+    if rest.is_empty() || rest.iter().any(|p| p.is_empty() || *p == "." || *p == "..") {
+        return bad("not a plain relative path");
+    }
+    Ok(())
+}
+
 /// A `My Song.backline/` folder on disk.
 pub struct ProjectFolder {
     root: PathBuf,
@@ -103,7 +133,14 @@ impl ProjectFolder {
         }
         let mpath = root.join(PROJECT_DIR).join(MANIFEST_FILE);
         let manifest = if mpath.exists() {
-            serde_json::from_slice(&fs::read(&mpath)?)?
+            if fs::metadata(&mpath)?.len() > MAX_MANIFEST_BYTES {
+                return Err(AssetError::BadManifest("asset list is too large".into()));
+            }
+            let m: Manifest = serde_json::from_slice(&fs::read(&mpath)?)?;
+            for (key, a) in &m.assets {
+                check_entry(key, a)?;
+            }
+            m
         } else {
             Manifest {
                 version: 1,
@@ -132,6 +169,16 @@ impl ProjectFolder {
     pub fn abs_path(&self, a: &Asset) -> PathBuf {
         self.root
             .join(a.path.replace('/', std::path::MAIN_SEPARATOR_STR))
+    }
+
+    /// [`Self::abs_path`], refusing a link: a file inside the project that
+    /// points somewhere else must never be read, hashed or moved.
+    pub fn resolve(&self, a: &Asset) -> Result<PathBuf> {
+        let p = self.abs_path(a);
+        if fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(AssetError::BadManifest(format!("{} is a link", a.path)));
+        }
+        Ok(p)
     }
 
     /// Copy a file into the project. If the same content is already there, the
@@ -173,7 +220,7 @@ impl ProjectFolder {
             .unwrap_or("")
             .to_string();
         let rel = self.unique_rel_path(a.kind, new_name, &ext);
-        fs::rename(self.abs_path(&a), self.root.join(&rel))?;
+        fs::rename(self.resolve(&a)?, self.root.join(&rel))?;
         let entry = self.manifest.assets.get_mut(id).expect("checked above");
         entry.path = rel.to_string_lossy().replace('\\', "/");
         let out = entry.clone();
@@ -185,7 +232,10 @@ impl ProjectFolder {
     pub fn verify(&self) -> Vec<(String, AssetProblem)> {
         let mut bad = Vec::new();
         for a in self.manifest.assets.values() {
-            let p = self.abs_path(a);
+            let Ok(p) = self.resolve(a) else {
+                bad.push((a.id.clone(), AssetProblem::Missing));
+                continue;
+            };
             match hash_file(&p) {
                 Err(_) => bad.push((a.id.clone(), AssetProblem::Missing)),
                 Ok(h) if h != a.hash => bad.push((a.id.clone(), AssetProblem::Changed)),
@@ -385,5 +435,91 @@ mod tests {
         assert_eq!(safe_file_name("  Vox   Lead.. "), "Vox Lead");
         assert_eq!(safe_file_name(""), "Untitled");
         assert_eq!(safe_file_name("con"), "con_");
+    }
+
+    fn hostile(path: &str, hash: &str, key: &str) -> Result<ProjectFolder> {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("H.backline");
+        ProjectFolder::create(&root).unwrap();
+        let m = format!(
+            r#"{{"version":1,"assets":{{"{key}":{{"id":"a1","hash":"{hash}","path":{},"kind":"audio","bytes":1}}}}}}"#,
+            serde_json::to_string(path).unwrap()
+        );
+        fs::write(root.join(PROJECT_DIR).join(MANIFEST_FILE), m).unwrap();
+        ProjectFolder::open(&root)
+    }
+
+    #[test]
+    fn manifests_that_reach_outside_the_project_are_refused() {
+        let h = "0".repeat(64);
+        assert!(hostile("Audio Files/ok.wav", &h, "a1").is_ok());
+        for p in [
+            "../../etc/passwd",
+            "Audio Files/../../secret.wav",
+            "Audio Files/./x.wav",
+            "/etc/passwd",
+            "C:/Windows/win.ini",
+            "Audio Files\\..\\..\\x.wav",
+            "Audio Files//x.wav",
+            "Audio Files/",
+            "MIDI Files/x.mid",
+            "Audio Files/x\0.wav",
+            "",
+        ] {
+            assert!(
+                matches!(hostile(p, &h, "a1"), Err(AssetError::BadManifest(_))),
+                "accepted {p:?}"
+            );
+        }
+        assert!(hostile("Audio Files/x.wav", "zz", "a1").is_err());
+        assert!(hostile("Audio Files/x.wav", &h, "other").is_err());
+    }
+
+    #[test]
+    fn garbage_manifests_are_errors_not_crashes() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("G.backline");
+        ProjectFolder::create(&root).unwrap();
+        let mpath = root.join(PROJECT_DIR).join(MANIFEST_FILE);
+        for junk in [
+            &b""[..],
+            b"{",
+            b"null",
+            b"[]",
+            b"{\"version\":1}",
+            b"{\"version\":-1,\"assets\":{}}",
+            &[0xff, 0xfe, 0x00, 0x01],
+        ] {
+            fs::write(&mpath, junk).unwrap();
+            let _ = ProjectFolder::open(&root); // must not panic
+        }
+        // Deeply nested JSON must not overflow the stack.
+        fs::write(&mpath, "[".repeat(100_000)).unwrap();
+        assert!(ProjectFolder::open(&root).is_err());
+    }
+
+    #[test]
+    fn a_link_inside_the_project_is_never_followed() {
+        let d = tempfile::tempdir().unwrap();
+        let outside = d.path().join("outside.wav");
+        fs::write(&outside, b"private").unwrap();
+        let mut f = ProjectFolder::create(d.path().join("L.backline")).unwrap();
+        let src = d.path().join("in.wav");
+        fs::write(&src, b"audio").unwrap();
+        let a = f.import(&src, AssetKind::Audio, "in").unwrap();
+        let p = f.abs_path(&a);
+        fs::remove_file(&p).unwrap();
+        #[cfg(unix)]
+        let made = std::os::unix::fs::symlink(&outside, &p).is_ok();
+        #[cfg(windows)]
+        let made = std::os::windows::fs::symlink_file(&outside, &p).is_ok();
+        if !made {
+            eprintln!("skipped: this machine doesn't allow creating links");
+            return;
+        }
+        assert!(f.resolve(&a).is_err());
+        assert_eq!(f.verify(), vec![(a.id.clone(), AssetProblem::Missing)]);
+        assert!(f.rename(&a.id, "moved").is_err());
+        assert!(outside.exists());
     }
 }

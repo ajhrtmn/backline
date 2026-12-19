@@ -164,3 +164,87 @@ fn restore_version_keeps_every_version_and_undoes_in_one_step() {
     assert_eq!(q.snapshot(), p.snapshot());
     assert!(q.restore_version("v0-nope", 5_000).is_err());
 }
+
+#[test]
+fn nesting_is_limited_when_editing() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let mut parent = p.add_node(None, NodeKind::FolderStack, "0").unwrap();
+    let mut made = 1;
+    while let Ok(n) = p.add_node(Some(parent), NodeKind::FolderStack, &made.to_string()) {
+        parent = n;
+        made += 1;
+        assert!(made <= limits::MAX_DEPTH, "nesting never stopped");
+    }
+    assert_eq!(made, limits::MAX_DEPTH);
+    // Moving a two-level stack under the deepest one is refused too.
+    let a = p.add_node(None, NodeKind::FolderStack, "a").unwrap();
+    p.add_node(Some(a), NodeKind::AudioTrack, "b").unwrap();
+    assert!(p.move_node(a, Some(parent), None).is_err());
+}
+
+#[test]
+fn a_hostile_document_is_safe_to_read() {
+    let p = Project::new(Some(1)).unwrap();
+    let tree = p.tree();
+    // 20,000 levels deep, written straight into the CRDT (bypassing the
+    // editing limits, as a hand-crafted file would). Unbounded recursion
+    // would overflow the stack here.
+    let mut parent = TreeParentId::Root;
+    for _ in 0..20_000 {
+        let id = tree.create(parent).unwrap();
+        let m = tree.get_meta(id).unwrap();
+        m.insert("kind", "folder_stack").unwrap();
+        m.insert("fader_db", f64::NAN).unwrap();
+        m.insert("pan", f64::INFINITY).unwrap();
+        m.insert("name", "x\u{0}\u{7}y").unwrap();
+        parent = TreeParentId::Node(id);
+    }
+    let song = p.doc().get_map("song");
+    song.insert("sample_rate", 1.0).unwrap();
+    song.insert("tempo_bpm", f64::NAN).unwrap();
+    p.doc().commit();
+
+    let s = p.snapshot();
+    let all = s.walk();
+    assert_eq!(
+        all.iter().map(|(d, _)| *d).max(),
+        Some(limits::MAX_DEPTH - 1)
+    );
+    assert!(all.iter().all(|(_, n)| n.fader_db == 0.0 && n.pan == 0.0));
+    assert_eq!(all[0].1.name, "xy");
+    assert_eq!(s.sample_rate, 48_000);
+    assert_eq!(s.tempo_bpm, 120.0);
+    // And it survives a save/load round trip without growing new problems.
+    let q = Project::load(&p.save().unwrap(), Some(2)).unwrap();
+    assert_eq!(q.snapshot(), s);
+}
+
+#[test]
+fn bad_values_are_refused_or_clamped() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let t = p.add_node(None, NodeKind::AudioTrack, "T").unwrap();
+    assert!(p.set_fader_db(t, f64::NAN).is_err());
+    assert!(p.set_pan(t, f64::NEG_INFINITY).is_err());
+    p.set_fader_db(t, 500.0).unwrap();
+    assert_eq!(p.snapshot().roots[0].fader_db, limits::FADER_MAX_DB);
+    let clip = |start, length, gain_db| Clip {
+        asset: "a".into(),
+        start,
+        length,
+        offset: 0,
+        gain_db,
+    };
+    assert!(p.add_clip(t, &clip(-1, 10, 0.0)).is_err());
+    assert!(p.add_clip(t, &clip(0, 0, 0.0)).is_err());
+    assert!(p.add_clip(t, &clip(0, 10, f64::NAN)).is_err());
+    p.add_clip(t, &clip(0, 10, 1e9)).unwrap();
+    assert_eq!(
+        p.snapshot().roots[0].clips[0].gain_db,
+        limits::CLIP_GAIN_MAX_DB
+    );
+    p.rename(t, &"n".repeat(10_000)).unwrap();
+    assert_eq!(
+        p.snapshot().roots[0].name.chars().count(),
+        limits::NAME_MAX_CHARS
+    );
+}
