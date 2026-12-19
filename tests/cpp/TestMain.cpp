@@ -7,6 +7,7 @@
 #include "CrashReporter.h"
 #include "EditBinder.h"
 #include "RealtimeGuard.h"
+#include "SessionState.h"
 
 #include <functional>
 #include <iostream>
@@ -169,6 +170,35 @@ int main (int argc, char** argv)
         auto first = bl::EditBinder::describe (*edit);
         binder.rebuild (*p);
         CHECK (bl::EditBinder::describe (*edit) == first);
+    });
+
+    run ("session state survives a restart, tolerates bad files", []
+    {
+        bl::SessionState s;
+        s.projectPath = "C:/Songs/My Song.backline";
+        s.playheadSeconds = 83.25;
+        s.pixelsPerSecond = 120.0;
+        s.scroll = { 400, 88 };
+        s.collapsedNodes = { "1@42", "3@7" };
+        s.diagnosticsVisible = true;
+        s.windowState = "10 20 1280 800";
+        s.writtenByVersion = "0.1.0";
+
+        juce::TemporaryFile tmp (".json");
+        CHECK (s.save (tmp.getFile()));
+        CHECK (bl::SessionState::load (tmp.getFile()) == s);
+
+        bl::SessionState out;
+        CHECK (! bl::SessionState::fromJson ("not json", out));
+        CHECK (out == bl::SessionState {});
+        CHECK (bl::SessionState::load (juce::File()) == bl::SessionState {});
+
+        // Bad values are clamped; unknown keys and wrong types are ignored.
+        CHECK (bl::SessionState::fromJson (R"({"px_per_s": -5, "scroll_x": -9, "playhead_s": "x", "future_key": 1, "collapsed": [1, "a"]})", out));
+        CHECK (out.pixelsPerSecond == 1.0);
+        CHECK (out.scroll.x == 0);
+        CHECK (out.playheadSeconds == 0.0);
+        CHECK (out.collapsedNodes == juce::StringArray { "a" });
     });
 
     run ("realtime guard catches allocations on the audio thread", []

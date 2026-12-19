@@ -14,6 +14,11 @@ MainComponent::MainComponent (tracktion::Engine& engine, Project& p, EditBinder&
     arrangeViewport.setScrollBarsShown (true, true);
     addAndMakeVisible (arrangeViewport);
     addChildComponent (diagnostics);
+    notice.setColour (juce::Label::backgroundColourId, Theme::colour (color::panel));
+    notice.setColour (juce::Label::textColourId, Theme::colour (color::text));
+    notice.setFont (Theme::ui (Theme::size (2), false));
+    addChildComponent (notice);
+    addChildComponent (noticeButton);
     setWantsKeyboardFocus (true);
 }
 
@@ -47,6 +52,12 @@ void MainComponent::resized()
 {
     auto r = getLocalBounds();
     r.removeFromTop (topBarHeight);
+    if (notice.isVisible())
+    {
+        auto bar = r.removeFromTop (noticeHeight);
+        noticeButton.setBounds (bar.removeFromRight (220).reduced (4));
+        notice.setBounds (bar);
+    }
     if (diagnostics.isVisible())
         diagnostics.setBounds (r.removeFromBottom (260));
     arrangeViewport.setBounds (r);
@@ -60,6 +71,23 @@ void MainComponent::setProject (Project& p)
     arrange.setProject (p);
     resized();
     repaint();
+}
+
+void MainComponent::showNotice (const juce::String& text, const juce::String& buttonText, std::function<void()> onClick)
+{
+    notice.setText (text, juce::dontSendNotification);
+    noticeButton.setButtonText (buttonText);
+    noticeButton.onClick = std::move (onClick);
+    notice.setVisible (true);
+    noticeButton.setVisible (true);
+    resized();
+}
+
+void MainComponent::hideNotice()
+{
+    notice.setVisible (false);
+    noticeButton.setVisible (false);
+    resized();
 }
 
 void MainComponent::setDiagnosticsVisible (bool v)
@@ -99,6 +127,8 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (k == juce::KeyPress ('z', cmd, 0)) return fire (onUndo);
     if (k == juce::KeyPress ('z', cmd | juce::ModifierKeys::shiftModifier, 0)
         || k == juce::KeyPress ('y', cmd, 0)) return fire (onRedo);
+
+    if (k == juce::KeyPress ('r', cmd | juce::ModifierKeys::altModifier, 0)) return fire (onRestart);
 
     if (k == juce::KeyPress ('d', juce::ModifierKeys::commandModifier | juce::ModifierKeys::altModifier, 0))
     {

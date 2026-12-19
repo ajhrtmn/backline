@@ -19,6 +19,7 @@ public:
 
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
 
     /** Rows currently visible (collapsed stacks hide their children). */
     int getNumVisibleRows() const;
@@ -32,6 +33,11 @@ public:
     juce::String nodeId (int index) const;
     bool nodeHoldsClips (int index) const;
 
+    juce::StringArray getCollapsedNodeIds() const;
+    void setCollapsedNodeIds (const juce::StringArray&);
+    double getPixelsPerSecond() const noexcept { return pixelsPerSecond; }
+    void setPixelsPerSecond (double);
+
     static constexpr int headerWidth = 260;
     static constexpr int rowHeight = 44;
     static constexpr int rulerHeight = 28;
@@ -40,6 +46,7 @@ private:
     std::vector<BridgeNode> nodes;
     std::vector<BridgeClip> clips;
     std::vector<bool> collapsed;
+    juce::StringArray pendingCollapsed;
     double sampleRate = 48000.0, tempo = 120.0;
     double pixelsPerSecond = 40.0;
 

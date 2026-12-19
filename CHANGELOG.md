@@ -31,3 +31,6 @@
 - Undo and redo in the app (Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z or Ctrl+Y, Edit menu).
 - Smoke test: imports a 44.1 kHz file into a 48 kHz project, checks the cache and the engine clip, then undoes and redoes it.
 - Plan: inspiration map (§2d); ADR-0003 follow-on for a capture rate.
+- Warm restart (plan §2e, layer 1): Backline remembers the open project, playhead, zoom, scroll, collapsed stacks, diagnostics panel and window position in `session.json` (app data), saved within 2 s of any change, and puts them back at launch (`--fresh` skips this). View ▸ Restart Backline (Ctrl/Cmd+Alt+R) saves the song, marks a Version "Before restart (hh:mm)", releases the folder and relaunches into the current build. When the app's own executable is rebuilt underneath it, a bar offers "Restart into new build".
+- Collapsed stacks now survive undo, import and recovery.
+- Ctrl/Cmd + mouse wheel zooms the arrange view.

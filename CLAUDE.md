@@ -28,3 +28,4 @@ Backline is a free, open-source DAW: Logic's flow, Pro Tools' edit window, Ablet
 - App: `cmake -S . -B build` then `cmake --build build --config Debug` (Windows: `--config RelWithDebInfo`, since JUCE's Debug CRT does not match the Rust library's; the real-time guard is on in both)
 - Tests: `build/tests/cpp/[Debug/]BacklineTests`; to refresh goldens, add `--update-golden`
 - Smoke: run the app with `--smoke-test`
+- Dev loop: leave Backline running while you rebuild; when the build finishes a bar offers "Restart into new build" and you come back to the same song, playhead and view (Ctrl/Cmd+Alt+R does it any time). On AJ's Windows PC local builds are blocked, so this works on the Mac until CI-signed builds exist.

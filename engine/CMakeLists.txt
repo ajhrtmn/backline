@@ -9,7 +9,9 @@ add_library(backline_engine STATIC
     src/RealtimeGuard.h
     src/RealtimeGuard.cpp
     src/CrashReporter.h
-    src/CrashReporter.cpp)
+    src/CrashReporter.cpp
+    src/SessionState.h
+    src/SessionState.cpp)
 
 target_include_directories(backline_engine PUBLIC src "${BL_CXX_HEADER_DIR}")
 

@@ -3,6 +3,7 @@
 //
 // Usage:
 //   Backline [path/to/Song.backline]   open a project folder at launch
+//   Backline --fresh                   start without reopening the last session
 //   Backline --smoke-test              open the demo, check every main view,
 //                                      round-trip a project through disk, check
 //                                      the diagnostics, then quit (0 = pass). CI.
@@ -12,6 +13,7 @@
 #include "EditBinder.h"
 #include "MainComponent.h"
 #include "RealtimeGuard.h"
+#include "SessionState.h"
 
 namespace te = tracktion;
 
@@ -105,6 +107,7 @@ public:
         mainComponent->onSave = [this] { saveProject(); };
         mainComponent->onUndo = [this] { undo(); };
         mainComponent->onRedo = [this] { redo(); };
+        mainComponent->onRestart = [this] { restartKeepingPlace(); };
         mainComponent->onFilesDropped = [this] (const juce::StringArray& files, int node, int64_t start) { importAudio (files, node, start); };
         mainWindow = std::make_unique<MainWindow> (mainComponent, this);
         updateWindowTitle();
@@ -120,16 +123,28 @@ public:
 
         offerPendingCrashReports();
 
-        // A project folder passed on the command line (or by the OS) opens at launch.
+        // Warm restart: put back the last project and view, unless a project
+        // folder was passed on the command line (or by the OS) or --fresh.
+        auto session = SessionState::load (sessionFile());
         auto arg = commandLine.unquoted().trim();
         if (arg.isNotEmpty() && ! arg.startsWith ("-") && juce::File::isAbsolutePath (arg))
             openProjectAt (juce::File (arg));
+        else if (! commandLine.contains ("--fresh"))
+            restoreSession (session);
+
+        lastSavedSession = captureSession();
+        sessionTimer.startTimer (2000);
+        startWatchingForNewBuild();
     }
 
     void shutdown() override
     {
         log_info ("shutting down");
         autosaveTimer.stopTimer();
+        sessionTimer.stopTimer();
+        buildWatcher.stopTimer();
+        if (! smokeTest && ! restarting)
+            saveSessionIfChanged();
         closeCurrentSession();
         mainWindow = nullptr;
         binder = nullptr;
@@ -174,6 +189,8 @@ public:
         {
             m.addItem (menuDiagnostics, "Diagnostics\t" + mod + "+Alt+D", true, mainComponent->isDiagnosticsVisible());
             m.addItem (menuLogs, "Reveal Logs");
+            m.addSeparator();
+            m.addItem (menuRestart, "Restart Backline (keep my place)\t" + mod + "+Alt+R");
         }
         return m;
     }
@@ -191,12 +208,13 @@ public:
             case menuRedo:        redo(); break;
             case menuDiagnostics: mainComponent->setDiagnosticsVisible (! mainComponent->isDiagnosticsVisible()); break;
             case menuLogs:        getLogDirectory().revealToUser(); break;
+            case menuRestart:     restartKeepingPlace(); break;
             default: break;
         }
     }
 
 private:
-    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs };
+    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart };
 
     BacklineLookAndFeel lookAndFeel;
     std::unique_ptr<te::Engine> engine;
@@ -207,6 +225,12 @@ private:
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::TimedCallback autosaveTimer { [this] { autosaveNow(); } };
+    juce::TimedCallback sessionTimer { [this] { saveSessionIfChanged(); } };
+    juce::TimedCallback buildWatcher { [this] { checkForNewBuild(); } };
+    SessionState lastSavedSession;
+    juce::Time launchedBuildTime;
+    bool newBuildOffered = false;
+    bool restarting = false; // session already saved; the folder is closed
     bool smokeTest = false;
 
     //==============================================================================
@@ -246,6 +270,134 @@ private:
             return;
         try { project->close_session(); }
         catch (const std::exception& e) { showError ("Couldn't save the project before closing", e); }
+    }
+
+    //==============================================================================
+    // Warm restart (docs/plan.md §2e): the song lives in the project folder; the
+    // session file remembers which project was open and how the window looked.
+
+    static juce::File sessionFile()  { return getAppDataDirectory().getChildFile ("session.json"); }
+
+    SessionState captureSession() const
+    {
+        SessionState s;
+        s.writtenByVersion = BL_VERSION;
+        if (project->is_on_disk())
+            s.projectPath = toJuce (project->root_path());
+        if (edit != nullptr)
+            s.playheadSeconds = edit->getTransport().getPosition().inSeconds();
+        if (mainComponent != nullptr)
+        {
+            auto& arrange = mainComponent->getArrangeView();
+            s.pixelsPerSecond = arrange.getPixelsPerSecond();
+            s.scroll = mainComponent->getScroll();
+            s.collapsedNodes = arrange.getCollapsedNodeIds();
+            s.diagnosticsVisible = mainComponent->isDiagnosticsVisible();
+        }
+        if (mainWindow != nullptr)
+            s.windowState = mainWindow->getWindowStateAsString();
+        return s;
+    }
+
+    /** Apply the view parts of a session to whatever project is open. */
+    void applyView (const SessionState& s)
+    {
+        if (mainWindow != nullptr && s.windowState.isNotEmpty())
+            mainWindow->restoreWindowStateFromString (s.windowState);
+        auto& arrange = mainComponent->getArrangeView();
+        arrange.setPixelsPerSecond (s.pixelsPerSecond);
+        arrange.setCollapsedNodeIds (s.collapsedNodes);
+        mainComponent->setDiagnosticsVisible (s.diagnosticsVisible);
+        mainComponent->resized();
+        mainComponent->setScroll (s.scroll);
+        edit->getTransport().setPosition (te::TimePosition::fromSeconds (s.playheadSeconds));
+    }
+
+    void restoreSession (const SessionState& s)
+    {
+        if (s.projectPath.isNotEmpty())
+        {
+            juce::File folder (s.projectPath);
+            if (! folder.isDirectory())
+            {
+                log_warn (toRust ("last project is gone: " + s.projectPath));
+                return;
+            }
+            openProjectAt (folder);
+            if (! project->is_on_disk())
+                return; // couldn't open; the error was shown
+        }
+        applyView (s);
+        log_info (toRust ("restored session" + (s.projectPath.isEmpty() ? juce::String() : " for " + s.projectPath)));
+    }
+
+    void saveSessionIfChanged()
+    {
+        if (smokeTest || mainComponent == nullptr)
+            return;
+        auto s = captureSession();
+        if (s == lastSavedSession)
+            return;
+        if (s.save (sessionFile()))
+            lastSavedSession = s;
+        else
+            log_warn ("couldn't write session.json");
+    }
+
+    /** Save everything, mark a Version, and relaunch into the current build of
+        the app, coming back to the same project and view. */
+    void restartKeepingPlace()
+    {
+        log_info ("restarting to pick up a new build");
+        if (project->is_on_disk())
+        {
+            try
+            {
+                project->save_version (toRust ("Before restart (" + juce::Time::getCurrentTime().formatted ("%H:%M") + ")"),
+                                       juce::Time::currentTimeMillis());
+                project->save_to_disk();
+            }
+            catch (const std::exception& e) { showError ("Couldn't save before restarting", e); return; }
+        }
+        auto s = captureSession();
+        if (! s.save (sessionFile()))
+            return tell ("Couldn't restart", "The session file couldn't be written, so Backline stayed open.");
+        lastSavedSession = s;
+        restarting = true;
+        closeCurrentSession(); // release the folder's lock before the new copy opens it
+
+        auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+        juce::ChildProcess relaunch;
+        if (! relaunch.start (juce::StringArray { exe.getFullPathName() }, 0))
+        {
+            restarting = false;
+            tell ("Couldn't restart", "Backline couldn't start " + exe.getFullPathName() + ". Your work is saved; open it again by hand.");
+            return;
+        }
+        quit();
+    }
+
+    /** In development the app's own executable is rebuilt underneath it. When
+        it changes, offer a restart that keeps your place. */
+    void startWatchingForNewBuild()
+    {
+        if (smokeTest)
+            return;
+        launchedBuildTime = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getLastModificationTime();
+        buildWatcher.startTimer (3000);
+    }
+
+    void checkForNewBuild()
+    {
+        auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile);
+        auto t = exe.getLastModificationTime();
+        // Wait until the linker has been done for a few seconds.
+        if (newBuildOffered || t <= launchedBuildTime || juce::Time::getCurrentTime() - t < juce::RelativeTime::seconds (3))
+            return;
+        newBuildOffered = true;
+        log_info ("new build detected");
+        mainComponent->showNotice ("  A new build of Backline is ready. Your song is saved; restarting keeps your place.",
+                                   "Restart into new build", [this] { restartKeepingPlace(); });
     }
 
     /** Mirror the project into the engine (tracks and clips) and the UI. */
@@ -512,6 +664,24 @@ private:
             expect (project->clips().empty() && binder->getNumBoundClips() == 0, "undo didn't remove the clip");
             redo();
             expect (binder->getNumBoundClips() == 1, "redo didn't restore the clip");
+
+            // Warm restart: remember the view, close, restore, compare.
+            auto drumsId = arrange.nodeId (0);
+            arrange.setCollapsedNodeIds ({ drumsId });
+            arrange.setPixelsPerSecond (123.0);
+            edit->getTransport().setPosition (te::TimePosition::fromSeconds (4.5));
+            juce::TemporaryFile sessionTmp (".json");
+            expect (captureSession().save (sessionTmp.getFile()), "couldn't write the session file");
+            closeCurrentSession();
+            arrange.setCollapsedNodeIds ({});
+            arrange.setPixelsPerSecond (40.0);
+            edit->getTransport().setPosition (te::TimePosition());
+            restoreSession (SessionState::load (sessionTmp.getFile()));
+            expect (project->is_on_disk() && juce::File (toJuce (project->root_path())) == folder, "warm restart didn't reopen the project");
+            expect (arrange.getCollapsedNodeIds() == juce::StringArray { drumsId }, "warm restart lost collapsed stacks");
+            expect (arrange.getPixelsPerSecond() == 123.0, "warm restart lost the zoom");
+            expect (std::abs (edit->getTransport().getPosition().inSeconds() - 4.5) < 1e-6, "warm restart lost the playhead");
+            expect (! project->previous_session_unclean(), "warm restart reported an unclean session");
             autosaveNow();
             closeCurrentSession();
         }

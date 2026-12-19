@@ -13,11 +13,18 @@ ArrangeView::ArrangeView()
 
 void ArrangeView::setProject (const Project& p)
 {
+    auto previous = getCollapsedNodeIds();
     nodes.clear();
     for (auto& n : p.nodes()) nodes.push_back (n);
     clips.clear();
     for (auto& c : p.clips()) clips.push_back (c);
+    // Keep stacks collapsed across rebinds (undo, import, recovery) by id.
+    auto wasCollapsed = previous;
+    wasCollapsed.addArray (pendingCollapsed);
+    pendingCollapsed.clear();
     collapsed.assign (nodes.size(), false);
+    for (size_t i = 0; i < nodes.size(); ++i)
+        collapsed[i] = wasCollapsed.contains (toJuce (nodes[i].id));
     sampleRate = p.sample_rate();
     tempo = p.tempo_bpm();
     repaint();
@@ -164,6 +171,29 @@ void ArrangeView::paintLane (juce::Graphics& g, juce::Rectangle<int> r, size_t i
     }
 }
 
+juce::StringArray ArrangeView::getCollapsedNodeIds() const
+{
+    juce::StringArray ids;
+    for (size_t i = 0; i < nodes.size() && i < collapsed.size(); ++i)
+        if (collapsed[i]) ids.add (toJuce (nodes[i].id));
+    return ids;
+}
+
+void ArrangeView::setCollapsedNodeIds (const juce::StringArray& ids)
+{
+    // Applied now if the nodes are here, else on the next setProject.
+    if (nodes.empty()) pendingCollapsed = ids; else pendingCollapsed.clear();
+    for (size_t i = 0; i < nodes.size(); ++i)
+        collapsed[i] = ids.contains (toJuce (nodes[i].id));
+    repaint();
+}
+
+void ArrangeView::setPixelsPerSecond (double pps)
+{
+    pixelsPerSecond = juce::jlimit (1.0, 20000.0, pps);
+    repaint();
+}
+
 int ArrangeView::nodeIndexAt (juce::Point<int> p) const
 {
     if (p.y < rulerHeight)
@@ -189,6 +219,16 @@ bool ArrangeView::nodeHoldsClips (int index) const
         return false;
     auto k = std::string (nodes[(size_t) index].kind);
     return k == "audio_track" || k == "instrument_track";
+}
+
+void ArrangeView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
+{
+    if (! e.mods.isCommandDown())
+    {
+        Component::mouseWheelMove (e, w); // let the viewport scroll
+        return;
+    }
+    setPixelsPerSecond (pixelsPerSecond * std::pow (2.0, (double) w.deltaY * 2.0));
 }
 
 void ArrangeView::mouseDown (const juce::MouseEvent& e)

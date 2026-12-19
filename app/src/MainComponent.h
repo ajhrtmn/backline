@@ -26,9 +26,15 @@ public:
 
     ArrangeView& getArrangeView() { return arrange; }
     DiagnosticsPanel& getDiagnostics() { return diagnostics; }
+    juce::Point<int> getScroll() const { return arrangeViewport.getViewPosition(); }
+    void setScroll (juce::Point<int> p) { arrangeViewport.setViewPosition (p); }
+
+    /** A thin bar under the top bar for notices like "New build ready". */
+    void showNotice (const juce::String& text, const juce::String& buttonText, std::function<void()> onClick);
+    void hideNotice();
 
     /** File commands, wired up by the application. */
-    std::function<void()> onNew, onOpen, onSave, onUndo, onRedo;
+    std::function<void()> onNew, onOpen, onSave, onUndo, onRedo, onRestart;
 
     /** Audio files dropped on a lane: node index (-1 = not a track lane) and
         the project sample under the drop point. */
@@ -45,6 +51,9 @@ private:
     ArrangeView arrange;
     DiagnosticsPanel diagnostics;
     juce::Viewport arrangeViewport;
+    juce::Label notice;
+    juce::TextButton noticeButton;
+    static constexpr int noticeHeight = 30;
 };
 
 } // namespace bl
