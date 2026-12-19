@@ -48,7 +48,7 @@ impl Session {
     }
 
     pub fn save(&self) -> Result<Vec<u8>, String> {
-        self.project.export_updates().map_err(|e| e.to_string())
+        self.project.save().map_err(|e| e.to_string())
     }
 
     /// Run one command line; the answer, or a readable error.

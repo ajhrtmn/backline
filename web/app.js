@@ -231,6 +231,8 @@ function answer(r) {
 const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? "Cmd" : "Ctrl";
 
 function wire() {
+  $("menu-cmd").textContent = `Commands  ${mod === "Cmd" ? "⌘K" : "Ctrl+K"}`;
+  $("menu-stream").title = `${mod}+Alt+S`;
   document.querySelectorAll("[data-tab]").forEach((b) => (b.onclick = () => setView(b.dataset.tab)));
   $("menu-cmd").onclick = openBar;
   $("menu-stream").onclick = () => setStreamSafe(!prefs.streamSafe);

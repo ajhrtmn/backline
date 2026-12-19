@@ -32,7 +32,6 @@ bl-metrics = { path = "crates/bl-metrics" }
 bl-project = { path = "crates/bl-project" }
 bl-commands = { path = "crates/bl-commands" }
 bl-privacy = { path = "crates/bl-privacy" }
-bl-web = { path = "crates/bl-web" }
 
 [profile.release]
 debug = "line-tables-only"
