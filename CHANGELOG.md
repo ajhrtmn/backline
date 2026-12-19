@@ -37,3 +37,7 @@
 - Repository is public (GPLv3). Release workflow builds Windows release binaries and signs them through SignPath once the project is approved; code signing policy added.
 - Golden file for the demo project's Tracktion edit committed (reviewed from CI on all four targets).
 - Plan §2f: Backline Web (browser), tablet and phone companion; M8b now includes Backline Web foundations.
+- Transport: Space plays and stops, Enter or Home returns to the start, click the ruler to move the playhead; a playhead line and a time readout follow playback.
+- Audio Settings dialog (File menu): choose the audio device, sample rate, buffer size, inputs and outputs, MIDI devices.
+- Versions window (File ▸ Versions…, Ctrl/Cmd+Shift+V): save a named Version, see them all newest first, restore one. Restoring saves "Before restoring …" first, keeps every later Version, syncs like any edit, and one Undo takes it back.
+- Fix: the golden description printed "-0.0 dB" on Apple silicon (float round trip); values are now rounded with no negative zero.

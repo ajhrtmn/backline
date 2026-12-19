@@ -35,6 +35,13 @@ public:
 
     juce::StringArray getCollapsedNodeIds() const;
     void setCollapsedNodeIds (const juce::StringArray&);
+    /** Clicked on the ruler: move the playhead here (seconds). */
+    std::function<void (double)> onSeek;
+
+    void setPlayheadSeconds (double);
+    double getPlayheadSeconds() const noexcept { return playheadSeconds; }
+    int xForSeconds (double) const;
+
     double getPixelsPerSecond() const noexcept { return pixelsPerSecond; }
     void setPixelsPerSecond (double);
 
@@ -49,6 +56,7 @@ private:
     juce::StringArray pendingCollapsed;
     double sampleRate = 48000.0, tempo = 120.0;
     double pixelsPerSecond = 40.0;
+    double playheadSeconds = 0.0;
 
     bool isHidden (size_t index) const;
     std::vector<size_t> visibleRows() const;

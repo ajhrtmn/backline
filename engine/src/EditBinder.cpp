@@ -114,6 +114,15 @@ te::Track* EditBinder::trackForNode (size_t index) const
     return index < tracks.size() ? tracks[index].get() : nullptr;
 }
 
+// Fixed decimals with no "-0.0": float round trips differ slightly by platform.
+static juce::String fixed (double v, int decimals)
+{
+    const double scale = std::pow (10.0, decimals);
+    double r = std::round (v * scale) / scale;
+    if (r == 0.0) r = 0.0; // turns -0.0 into 0.0
+    return juce::String (r, decimals);
+}
+
 static void describeTrack (te::Track& t, int depth, juce::String& out)
 {
     juce::String kind;
@@ -139,7 +148,7 @@ static void describeTrack (te::Track& t, int depth, juce::String& out)
     out << juce::String::repeatedString ("  ", depth) << kind << " \"" << t.getName() << "\"";
 
     if (auto vp = volumePluginFor (t))
-        out << " vol=" << juce::String (vp->getVolumeDb(), 1) << "dB pan=" << juce::String (vp->getPan(), 2);
+        out << " vol=" << fixed (vp->getVolumeDb(), 1) << "dB pan=" << fixed (vp->getPan(), 2);
 
     if (muted) out << " M";
     if (solo)  out << " S";
@@ -148,8 +157,8 @@ static void describeTrack (te::Track& t, int depth, juce::String& out)
     if (auto at = dynamic_cast<te::AudioTrack*> (&t))
         for (auto c : at->getClips())
             out << juce::String::repeatedString ("  ", depth + 1) << "clip \"" << c->getName() << "\" at="
-                << juce::String (c->getPosition().getStart().inSeconds(), 3) << "s len="
-                << juce::String (c->getPosition().getLength().inSeconds(), 3) << "s\n";
+                << fixed (c->getPosition().getStart().inSeconds(), 3) << "s len="
+                << fixed (c->getPosition().getLength().inSeconds(), 3) << "s\n";
 
     for (auto child : t.getAllSubTracks (false))
         describeTrack (*child, depth + 1, out);

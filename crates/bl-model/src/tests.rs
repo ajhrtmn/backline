@@ -125,3 +125,42 @@ fn versions_and_alternates() {
     assert_eq!(s.roots[3].name, "Vox Double");
     assert!(p.snapshot_at(&v2.id).is_ok());
 }
+
+#[test]
+fn restore_version_keeps_every_version_and_undoes_in_one_step() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let kick = p.add_node(None, NodeKind::AudioTrack, "Kick").unwrap();
+    p.set_fader_db(kick, -6.0).unwrap();
+    let rough = p.save_version("rough mix", 1_000).unwrap();
+
+    p.set_fader_db(kick, 2.0).unwrap();
+    p.add_node(None, NodeKind::AudioTrack, "Shaker").unwrap();
+    let later = p.save_version("louder kick", 2_000).unwrap();
+    let before = p.snapshot();
+
+    let safety = p.restore_version(&rough.id, 3_000).unwrap();
+    let s = p.snapshot();
+    assert_eq!(s.roots.len(), 1, "Shaker came after the rough mix");
+    assert_eq!(s.roots[0].fader_db, -6.0);
+
+    // Every Version survives, including the later one and the safety Version.
+    let ids: Vec<_> = p.versions().into_iter().map(|v| v.id).collect();
+    assert!(ids.contains(&rough.id) && ids.contains(&later.id) && ids.contains(&safety.id));
+    assert!(safety.name.contains("rough mix"));
+    assert_eq!(p.snapshot_at(&safety.id).unwrap().roots, before.roots);
+
+    // Restoring forward works too, and one undo reverses a restore.
+    p.restore_version(&later.id, 4_000).unwrap();
+    assert_eq!(p.snapshot().roots, before.roots);
+    assert!(p.undo().unwrap());
+    assert_eq!(
+        p.snapshot().roots.len(),
+        1,
+        "undo went back to the restored rough mix"
+    );
+
+    // The restore syncs to a collaborator like any other edit.
+    let mut q = Project::load(&p.save().unwrap(), Some(2)).unwrap();
+    assert_eq!(q.snapshot(), p.snapshot());
+    assert!(q.restore_version("v0-nope", 5_000).is_err());
+}

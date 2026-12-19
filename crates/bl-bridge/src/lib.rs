@@ -32,6 +32,15 @@ mod ffi {
         gain_db: f64,
     }
 
+    /// A named point in the song's history.
+    #[derive(Debug, Clone)]
+    struct BridgeVersion {
+        id: String,
+        name: String,
+        created_ms: i64,
+        author_peer: u64,
+    }
+
     #[derive(Debug, Clone, Copy)]
     struct MetricsSnapshot {
         xruns: u64,
@@ -59,6 +68,11 @@ mod ffi {
         fn redo(self: &mut Project) -> Result<bool>;
         fn save_version(self: &mut Project, name: &str, now_ms: i64) -> Result<String>;
         fn version_names(self: &Project) -> Vec<String>;
+        /// All Versions, oldest first.
+        fn versions(self: &Project) -> Vec<BridgeVersion>;
+        /// Bring the song back to a Version (saves "Before restoring …" first;
+        /// one Undo reverses it). Returns the safety Version's id.
+        fn restore_version(self: &mut Project, version_id: &str, now_ms: i64) -> Result<String>;
         /// Add a track or stack. `parent_id` empty = top level. Returns the new id.
         fn add_node(self: &mut Project, parent_id: &str, kind: &str, name: &str) -> Result<String>;
 
@@ -124,7 +138,7 @@ mod ffi {
     }
 }
 
-use ffi::{BridgeClip, BridgeNode, MetricsSnapshot};
+use ffi::{BridgeClip, BridgeNode, BridgeVersion, MetricsSnapshot};
 
 /// Errors crossing the bridge become C++ exceptions (`rust::Error`) carrying this text.
 type BridgeResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -327,6 +341,27 @@ impl Project {
             .into_iter()
             .map(|v| v.name)
             .collect()
+    }
+
+    fn versions(&self) -> Vec<BridgeVersion> {
+        self.model()
+            .versions()
+            .into_iter()
+            .map(|v| BridgeVersion {
+                id: v.id,
+                name: v.name,
+                created_ms: v.created_ms,
+                author_peer: v.author_peer,
+            })
+            .collect()
+    }
+
+    fn restore_version(
+        &mut self,
+        version_id: &str,
+        now_ms: i64,
+    ) -> Result<String, bl_model::ModelError> {
+        Ok(self.model_mut().restore_version(version_id, now_ms)?.id)
     }
 
     fn add_node(&mut self, parent_id: &str, kind: &str, name: &str) -> BridgeResult<String> {
@@ -651,6 +686,25 @@ mod tests {
             m.import_audio(&id, wav.to_str().unwrap(), 0).is_err(),
             "memory projects can't import"
         );
+    }
+
+    #[test]
+    fn versions_list_and_restore() {
+        let mut p = project_demo().unwrap();
+        let id = p.nodes()[0].id.clone();
+        let v = p.save_version("start", 10).unwrap();
+        p.set_fader_db(&id, -12.0).unwrap();
+        let vs = p.versions();
+        assert_eq!(vs.len(), 1);
+        assert_eq!(
+            (vs[0].id.as_str(), vs[0].name.as_str(), vs[0].created_ms),
+            (v.as_str(), "start", 10)
+        );
+        let safety = p.restore_version(&v, 20).unwrap();
+        assert_eq!(p.nodes()[0].fader_db, 0.0);
+        assert_eq!(p.versions().len(), 2);
+        assert!(p.versions().iter().any(|x| x.id == safety));
+        assert!(p.restore_version("nope", 30).is_err());
     }
 
     #[test]

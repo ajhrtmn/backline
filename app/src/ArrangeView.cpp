@@ -95,6 +95,31 @@ void ArrangeView::paint (juce::Graphics& g)
     // Header/timeline divider
     g.setColour (Theme::colour (color::line));
     g.fillRect (headerWidth - 1, 0, 1, getHeight());
+
+    // Playhead
+    auto x = xForSeconds (playheadSeconds);
+    if (x >= headerWidth)
+    {
+        g.setColour (Theme::colour (color::brass));
+        g.fillRect (juce::Rectangle<float> ((float) x - 0.5f, 0.0f, 1.5f, (float) getHeight()));
+        juce::Path cap;
+        cap.addTriangle ((float) x - 5.0f, 0.0f, (float) x + 5.0f, 0.0f, (float) x, 7.0f);
+        g.fillPath (cap);
+    }
+}
+
+int ArrangeView::xForSeconds (double s) const
+{
+    return headerWidth + (int) std::lround (s * pixelsPerSecond);
+}
+
+void ArrangeView::setPlayheadSeconds (double s)
+{
+    if (s == playheadSeconds)
+        return;
+    auto oldX = xForSeconds (playheadSeconds), newX = xForSeconds (s);
+    playheadSeconds = s;
+    repaint (juce::jmin (oldX, newX) - 6, 0, std::abs (newX - oldX) + 13, getHeight());
 }
 
 void ArrangeView::paintRuler (juce::Graphics& g, juce::Rectangle<int> r)
@@ -233,6 +258,11 @@ void ArrangeView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWh
 
 void ArrangeView::mouseDown (const juce::MouseEvent& e)
 {
+    if (e.y < rulerHeight && e.x >= headerWidth)
+    {
+        if (onSeek) onSeek (juce::jmax (0.0, (e.x - headerWidth) / pixelsPerSecond));
+        return;
+    }
     if (e.x >= headerWidth || e.y < rulerHeight)
         return;
 

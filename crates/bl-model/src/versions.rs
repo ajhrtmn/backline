@@ -84,6 +84,49 @@ impl Project {
         Ok(snapshot_of(&past))
     }
 
+    /// Bring the whole song back to how it was at a Version. Nothing is lost:
+    /// a Version named "Before restoring …" is saved first, the restore is new
+    /// history (collaborators receive it like any edit), one Undo takes it
+    /// back, and every Version stays in the list, including later ones.
+    /// Returns the safety Version.
+    pub fn restore_version(&mut self, version_id: &str, now_ms: i64) -> Result<Version> {
+        let target = self.version_frontiers(version_id)?;
+        let name = self
+            .versions()
+            .into_iter()
+            .find(|v| v.id == version_id)
+            .map(|v| v.name)
+            .unwrap_or_default();
+        let safety =
+            self.save_version(&format!("Before restoring \u{201c}{name}\u{201d}"), now_ms)?;
+
+        // Remember every Version (reverting would drop the ones made later).
+        let LoroValue::Map(saved) = self.doc().get_map("versions").get_deep_value() else {
+            return Err(ModelError::NoSuchVersion(version_id.to_string()));
+        };
+
+        self.undo.group_start()?;
+        let result = (|| -> Result<()> {
+            self.doc().revert_to(&target)?;
+            let versions = self.doc().get_map("versions");
+            for (id, v) in saved.iter() {
+                if versions.get(id).is_some() {
+                    continue;
+                }
+                let LoroValue::Map(fields) = v else { continue };
+                let m = versions.insert_container(id, LoroMap::new())?;
+                for (k, x) in fields.iter() {
+                    m.insert(k, x.clone())?;
+                }
+            }
+            self.doc().commit();
+            Ok(())
+        })();
+        self.undo.group_end();
+        result?;
+        Ok(safety)
+    }
+
     /// Start an Alternate (git "branch") from a Version. The new project shares
     /// all history up to that Version; merge it back with `import`.
     pub fn fork_alternate(&self, version_id: &str, peer: Option<u64>) -> Result<Project> {

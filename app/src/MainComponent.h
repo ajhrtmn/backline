@@ -35,6 +35,10 @@ public:
 
     /** File commands, wired up by the application. */
     std::function<void()> onNew, onOpen, onSave, onUndo, onRedo, onRestart;
+    std::function<void()> onPlayPause, onReturnToStart, onVersions;
+
+    /** Show where the transport is (called about 30 times a second). */
+    void setTransportInfo (double seconds, bool playing);
 
     /** Audio files dropped on a lane: node index (-1 = not a track lane) and
         the project sample under the drop point. */
@@ -51,6 +55,9 @@ private:
     ArrangeView arrange;
     DiagnosticsPanel diagnostics;
     juce::Viewport arrangeViewport;
+    double transportSeconds = -1.0;
+    bool transportPlaying = false;
+    juce::Rectangle<int> transportArea() const;
     juce::Label notice;
     juce::TextButton noticeButton;
     static constexpr int noticeHeight = 30;

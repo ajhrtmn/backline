@@ -41,11 +41,38 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (Theme::colour (color::text));
     g.drawText (toJuce (project->title()), bar.removeFromLeft (300), juce::Justification::centredLeft);
 
+    // Transport readout: state and time (m:ss.mmm)
+    {
+        auto t = juce::jmax (0.0, transportSeconds);
+        auto mins = (int) (t / 60.0);
+        auto secs = t - mins * 60.0;
+        auto text = juce::String (transportPlaying ? juce::CharPointer_UTF8 ("\xe2\x96\xb6  ") : juce::CharPointer_UTF8 ("\xe2\x96\xa0  "))
+                  + juce::String (mins) + ":" + juce::String (secs, 3).paddedLeft ('0', 6);
+        g.setFont (Theme::value (Theme::size (4)));
+        g.setColour (Theme::colour (transportPlaying ? color::signal : color::text));
+        g.drawText (text, transportArea(), juce::Justification::centredLeft);
+    }
+
     g.setFont (Theme::value (Theme::size (1)));
     g.setColour (Theme::colour (color::muted));
     auto info = juce::String (project->tempo_bpm(), 0) + " BPM  ·  " + juce::String ((int) project->sample_rate()) + " Hz  ·  "
               + juce::String ((int) binder.getNumBoundTracks()) + " tracks  ·  Ctrl+Alt+D diagnostics";
     g.drawText (info, bar, juce::Justification::centredRight);
+}
+
+juce::Rectangle<int> MainComponent::transportArea() const
+{
+    return { 160 + 300 + Theme::space (3), 0, 200, topBarHeight };
+}
+
+void MainComponent::setTransportInfo (double seconds, bool playing)
+{
+    if (seconds == transportSeconds && playing == transportPlaying)
+        return;
+    transportSeconds = seconds;
+    transportPlaying = playing;
+    repaint (transportArea());
+    arrange.setPlayheadSeconds (seconds);
 }
 
 void MainComponent::resized()
@@ -129,6 +156,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         || k == juce::KeyPress ('y', cmd, 0)) return fire (onRedo);
 
     if (k == juce::KeyPress ('r', cmd | juce::ModifierKeys::altModifier, 0)) return fire (onRestart);
+    if (k == juce::KeyPress ('v', cmd | juce::ModifierKeys::shiftModifier, 0)) return fire (onVersions);
+    if (k == juce::KeyPress (juce::KeyPress::spaceKey)) return fire (onPlayPause);
+    if (k == juce::KeyPress (juce::KeyPress::returnKey) || k == juce::KeyPress (juce::KeyPress::homeKey)) return fire (onReturnToStart);
 
     if (k == juce::KeyPress ('d', juce::ModifierKeys::commandModifier | juce::ModifierKeys::altModifier, 0))
     {

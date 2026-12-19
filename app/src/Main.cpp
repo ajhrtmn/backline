@@ -14,6 +14,7 @@
 #include "MainComponent.h"
 #include "RealtimeGuard.h"
 #include "SessionState.h"
+#include "VersionsPanel.h"
 
 namespace te = tracktion;
 
@@ -108,6 +109,11 @@ public:
         mainComponent->onUndo = [this] { undo(); };
         mainComponent->onRedo = [this] { redo(); };
         mainComponent->onRestart = [this] { restartKeepingPlace(); };
+        mainComponent->onPlayPause = [this] { playPause(); };
+        mainComponent->onVersions = [this] { showVersions(); };
+        mainComponent->onReturnToStart = [this] { edit->getTransport().setPosition (te::TimePosition()); };
+        mainComponent->getArrangeView().onSeek = [this] (double s) { edit->getTransport().setPosition (te::TimePosition::fromSeconds (s)); };
+        transportTimer.startTimerHz (30);
         mainComponent->onFilesDropped = [this] (const juce::StringArray& files, int node, int64_t start) { importAudio (files, node, start); };
         mainWindow = std::make_unique<MainWindow> (mainComponent, this);
         updateWindowTitle();
@@ -142,9 +148,12 @@ public:
         log_info ("shutting down");
         autosaveTimer.stopTimer();
         sessionTimer.stopTimer();
+        transportTimer.stopTimer();
         buildWatcher.stopTimer();
         if (! smokeTest && ! restarting)
             saveSessionIfChanged();
+        versionsPanel = nullptr;
+        versionsWindow = nullptr;
         closeCurrentSession();
         mainWindow = nullptr;
         binder = nullptr;
@@ -175,6 +184,9 @@ public:
             m.addSeparator();
             m.addItem (menuSave, "Save" + juce::String ("\t") + mod + "+S");
             m.addItem (menuReveal, "Reveal Project Folder", project->is_on_disk());
+            m.addSeparator();
+            m.addItem (menuVersions, "Versions...\t" + mod + "+Shift+V");
+            m.addItem (menuAudioSettings, "Audio Settings...");
            #if ! JUCE_MAC
             m.addSeparator();
             m.addItem (menuQuit, "Quit");
@@ -209,12 +221,14 @@ public:
             case menuDiagnostics: mainComponent->setDiagnosticsVisible (! mainComponent->isDiagnosticsVisible()); break;
             case menuLogs:        getLogDirectory().revealToUser(); break;
             case menuRestart:     restartKeepingPlace(); break;
+            case menuVersions:      showVersions(); break;
+            case menuAudioSettings: showAudioSettings(); break;
             default: break;
         }
     }
 
 private:
-    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart };
+    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart, menuVersions, menuAudioSettings };
 
     BacklineLookAndFeel lookAndFeel;
     std::unique_ptr<te::Engine> engine;
@@ -227,6 +241,9 @@ private:
     juce::TimedCallback autosaveTimer { [this] { autosaveNow(); } };
     juce::TimedCallback sessionTimer { [this] { saveSessionIfChanged(); } };
     juce::TimedCallback buildWatcher { [this] { checkForNewBuild(); } };
+    juce::TimedCallback transportTimer { [this] { mainComponent->setTransportInfo (edit->getTransport().getPosition().inSeconds(), edit->getTransport().isPlaying()); } };
+    std::unique_ptr<juce::DialogWindow> versionsWindow;
+    VersionsPanel* versionsPanel = nullptr; // owned by versionsWindow
     SessionState lastSavedSession;
     juce::Time launchedBuildTime;
     bool newBuildOffered = false;
@@ -398,6 +415,88 @@ private:
         log_info ("new build detected");
         mainComponent->showNotice ("  A new build of Backline is ready. Your song is saved; restarting keeps your place.",
                                    "Restart into new build", [this] { restartKeepingPlace(); });
+    }
+
+    //==============================================================================
+    // Transport, audio settings, Versions
+
+    void playPause()
+    {
+        auto& t = edit->getTransport();
+        if (t.isPlaying())
+            t.stop (false, false);
+        else
+            t.play (false);
+    }
+
+    void showAudioSettings()
+    {
+        auto* selector = new juce::AudioDeviceSelectorComponent (engine->getDeviceManager().deviceManager,
+                                                                 0, 256, 0, 256, true, true, true, false);
+        selector->setSize (560, 520);
+        juce::DialogWindow::LaunchOptions o;
+        o.content.setOwned (selector);
+        o.dialogTitle = "Audio Settings";
+        o.dialogBackgroundColour = Theme::colour (tokens::color::panel);
+        o.resizable = true;
+        o.useNativeTitleBar = true;
+        o.launchAsync();
+    }
+
+    void refreshVersions()
+    {
+        if (versionsPanel != nullptr)
+            versionsPanel->setVersions (project->versions());
+    }
+
+    void saveVersion (const juce::String& name)
+    {
+        try
+        {
+            project->save_version (toRust (name), juce::Time::currentTimeMillis());
+            if (project->is_on_disk())
+                project->save_to_disk();
+            log_info (toRust ("saved Version \"" + name + "\""));
+        }
+        catch (const std::exception& e) { showError ("Couldn't save the Version", e); }
+        refreshVersions();
+    }
+
+    void restoreVersion (const juce::String& id, const juce::String& name)
+    {
+        try
+        {
+            project->restore_version (toRust (id), juce::Time::currentTimeMillis());
+            rebind();
+            log_info (toRust ("restored Version \"" + name + "\""));
+            mainComponent->showNotice ("  Restored \"" + name + "\". Your previous state was saved as a Version; Undo also takes it back.",
+                                       "OK", [this] { mainComponent->hideNotice(); });
+        }
+        catch (const std::exception& e) { showError ("Couldn't restore the Version", e); }
+        refreshVersions();
+    }
+
+    void showVersions()
+    {
+        if (versionsWindow == nullptr)
+        {
+            auto* panel = new VersionsPanel();
+            panel->onSave = [this] (const juce::String& name) { saveVersion (name); };
+            panel->onRestore = [this] (const juce::String& id, const juce::String& name) { restoreVersion (id, name); };
+            versionsPanel = panel;
+
+            juce::DialogWindow::LaunchOptions o;
+            o.content.setOwned (panel);
+            o.dialogTitle = "Versions";
+            o.dialogBackgroundColour = Theme::colour (tokens::color::panel);
+            o.resizable = true;
+            o.useNativeTitleBar = true;
+            o.escapeKeyTriggersCloseButton = true;
+            versionsWindow.reset (o.create());
+        }
+        refreshVersions();
+        versionsWindow->setVisible (true);
+        versionsWindow->toFront (true);
     }
 
     /** Mirror the project into the engine (tracks and clips) and the UI. */
@@ -682,6 +781,26 @@ private:
             expect (arrange.getPixelsPerSecond() == 123.0, "warm restart lost the zoom");
             expect (std::abs (edit->getTransport().getPosition().inSeconds() - 4.5) < 1e-6, "warm restart lost the playhead");
             expect (! project->previous_session_unclean(), "warm restart reported an unclean session");
+
+            // Versions: save, change, restore through the panel's handlers.
+            showVersions();
+            saveVersion ("smoke start");
+            expect (versionsPanel != nullptr && versionsPanel->getNumVersions() == 1, "Versions panel didn't list the new Version");
+            auto kickId = arrange.nodeId (1);
+            project->set_fader_db (toRust (kickId), -20.0);
+            rebind();
+            auto vs = project->versions();
+            restoreVersion (toJuce (vs[0].id), "smoke start");
+            expect (project->nodes()[1].fader_db == 0.0, "restore didn't bring the fader back");
+            expect (versionsPanel->getNumVersions() == 2, "restore didn't keep a safety Version");
+            versionsWindow = nullptr;
+            versionsPanel = nullptr;
+
+            // Transport: seek from the ruler and return to start.
+            arrange.onSeek (2.0);
+            expect (std::abs (edit->getTransport().getPosition().inSeconds() - 2.0) < 1e-6, "ruler seek didn't move the transport");
+            mainComponent->onReturnToStart();
+            expect (edit->getTransport().getPosition().inSeconds() == 0.0, "return to start didn't");
             autosaveNow();
             closeCurrentSession();
         }

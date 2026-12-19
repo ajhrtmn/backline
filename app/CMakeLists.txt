@@ -17,7 +17,9 @@ target_sources(Backline PRIVATE
     src/ArrangeView.h
     src/ArrangeView.cpp
     src/DiagnosticsPanel.h
-    src/DiagnosticsPanel.cpp)
+    src/DiagnosticsPanel.cpp
+    src/VersionsPanel.h
+    src/VersionsPanel.cpp)
 
 target_link_libraries(Backline PRIVATE backline_engine BacklineFonts)
 
