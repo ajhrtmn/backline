@@ -53,7 +53,7 @@ void compareGolden (const juce::String& name, const juce::String& actual)
     {
         const bool missing = ! f.existsAsFile();
         f.replaceWithText (actual);
-        std::cout << "  wrote golden " << f.getFullPathName() << "\n";
+        std::cout << "  wrote golden " << f.getFullPathName() << "\n----- golden begin -----\n" << actual << "----- golden end -----\n";
 
         // On CI a missing golden is a failure: review the uploaded file and commit it.
         if (missing && ! updateGolden && juce::SystemStats::getEnvironmentVariable ("CI", {}).isNotEmpty())
