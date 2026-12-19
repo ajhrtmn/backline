@@ -18,7 +18,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let clips: usize = all.iter().map(|(_, n)| n.clips.len()).sum();
             let versions = ws.project().versions().len();
             let place = match ws.bundle() {
-                Some(b) => format!("\nfolder: {}", b.root().display()),
+                Some(b) => format!("\nfolder: {}", bl_privacy::display_path(b.root())),
                 None => "\nnot saved to a folder yet".into(),
             };
             Ok(Outcome::said(format!(
@@ -140,7 +140,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 CommandError::Failed("this song isn't in a project folder yet".into())
             })?;
             b.save()?;
-            Ok(Outcome::said(format!("saved to {}", b.root().display())))
+            Ok(Outcome::said(format!(
+                "saved to {}",
+                bl_privacy::display_path(b.root())
+            )))
         },
     },
 ];

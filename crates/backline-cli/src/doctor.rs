@@ -23,7 +23,10 @@ pub(crate) fn check(root: &Path, clear_cache: bool, out: &mut dyn Write) -> i32 
     if !root.join(PROJECT_DIR).is_dir() {
         say(
             false,
-            format!("{} isn't a Backline project folder", root.display()),
+            format!(
+                "{} isn't a Backline project folder",
+                bl_privacy::display_path(root)
+            ),
         );
         return crate::FAILED;
     }

@@ -119,6 +119,7 @@ dependencies = [
  "bl-assets",
  "bl-commands",
  "bl-model",
+ "bl-privacy",
  "bl-project",
  "hound",
  "tempfile",
@@ -183,6 +184,7 @@ version = "0.0.1"
 dependencies = [
  "bl-assets",
  "bl-model",
+ "bl-privacy",
  "bl-project",
  "hound",
  "proptest",
@@ -209,6 +211,13 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "bl-privacy"
+version = "0.0.1"
+dependencies = [
+ "proptest",
 ]
 
 [[package]]

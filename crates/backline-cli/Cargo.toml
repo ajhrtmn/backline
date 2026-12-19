@@ -15,6 +15,7 @@ bl-commands.workspace = true
 bl-project.workspace = true
 bl-model.workspace = true
 bl-assets.workspace = true
+bl-privacy.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

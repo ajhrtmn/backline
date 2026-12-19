@@ -36,12 +36,27 @@ backline: work on a Backline song from the command line
   backline help [command]                     the song commands, or one of them
   backline --version
 
+Add --stream-safe (or set BACKLINE_STREAM_SAFE=1) to hide paths, names
+and emails in everything printed, for live streams.
+
 Song commands are the same ones the app uses (see `backline help`).
 `run` and `script` refuse a song that's open in Backline, or that has
 unrecovered work from a crash, unless you add --force.
 A script stops at its first error and then saves nothing.";
 
-/// Run the CLI with `args` (not including the program name). Returns the exit code.
+/// The CLI's own options. Anything after `run <project> <command>` belongs to
+/// the song command instead (so `--in Drums` reaches `track.add`).
+const OPTIONS: &[&str] = &[
+    "--version",
+    "--force",
+    "--clear-cache",
+    "--stream-safe",
+    "--title",
+];
+
+/// Run the CLI with `args` (not including the program name). Returns the
+/// exit code. With `--stream-safe` (or `BACKLINE_STREAM_SAFE=1`), everything
+/// printed has paths, names and emails hidden (plan §2i).
 pub fn main_with(
     args: &[String],
     stdin: &mut dyn Read,
@@ -49,19 +64,79 @@ pub fn main_with(
     err: &mut dyn Write,
     now_ms: i64,
 ) -> i32 {
+    if args.iter().any(|a| a == "--stream-safe") {
+        bl_privacy::set_stream_safe(true);
+    }
+    if !bl_privacy::stream_safe() {
+        return main_unfiltered(args, stdin, out, err, now_ms);
+    }
+    let (mut o, mut e) = (Vec::new(), Vec::new());
+    let code = main_unfiltered(args, stdin, &mut o, &mut e, now_ms);
+    let _ = out.write_all(bl_privacy::redact(&String::from_utf8_lossy(&o)).as_bytes());
+    let _ = err.write_all(bl_privacy::redact(&String::from_utf8_lossy(&e)).as_bytes());
+    code
+}
+
+struct Parsed<'a> {
+    words: Vec<&'a str>,
+    flags: Vec<&'a String>,
+    title: Option<String>,
+}
+
+fn parse(args: &[String]) -> Result<Parsed<'_>, String> {
+    let mut p = Parsed {
+        words: Vec::new(),
+        flags: Vec::new(),
+        title: None,
+    };
+    let mut it = args.iter();
+    let mut passthrough = false;
+    while let Some(a) = it.next() {
+        if passthrough {
+            p.words.push(a);
+        } else if a == "--title" {
+            p.title = Some(it.next().ok_or("--title needs a title")?.clone());
+        } else if a.starts_with("--") && a.len() > 2 {
+            if !OPTIONS.contains(&a.as_str()) {
+                return Err(format!("backline has no {a} option"));
+            }
+            p.flags.push(a);
+        } else {
+            p.words.push(a);
+            // `run <project> <command ...>`: the rest is the command's.
+            passthrough = p.words.len() >= 3 && p.words[0] == "run";
+        }
+    }
+    Ok(p)
+}
+
+fn main_unfiltered(
+    args: &[String],
+    stdin: &mut dyn Read,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+    now_ms: i64,
+) -> i32 {
     let ctx = Context { now_ms };
-    let (flags, words): (Vec<&String>, Vec<&String>) = args
-        .iter()
-        .partition(|a| a.starts_with("--") && a.len() > 2);
+    let Parsed {
+        words,
+        flags,
+        title,
+    } = match parse(args) {
+        Ok(p) => p,
+        Err(e) => {
+            let _ = writeln!(err, "error: {e}\n\n{USAGE_TEXT}");
+            return USAGE;
+        }
+    };
     let has = |f: &str| flags.iter().any(|a| a.as_str() == f);
-    let words: Vec<&str> = words.iter().map(|s| s.as_str()).collect();
 
     let result: Result<i32, String> = match words.as_slice() {
         [] if has("--version") => {
             let _ = writeln!(out, "backline {}", env!("CARGO_PKG_VERSION"));
             Ok(OK)
         }
-        [] | ["help"] if !has("--title") => {
+        [] | ["help"] => {
             let _ = writeln!(
                 out,
                 "{USAGE_TEXT}\n\n{}",
@@ -76,7 +151,7 @@ pub fn main_with(
             }
             None => Err(format!("there's no command called \"{name}\"")),
         },
-        ["new", folder] => new_project(folder, title_flag(args), out),
+        ["new", folder] => new_project(folder, title, out),
         ["info", project] => with_project(project, false, &flags, out, |b, out| {
             run_line(b, "info", &ctx, out).map(|_| false)
         }),
@@ -120,11 +195,6 @@ pub fn main_with(
     }
 }
 
-fn title_flag(args: &[String]) -> Option<String> {
-    let i = args.iter().position(|a| a == "--title")?;
-    args.get(i + 1).cloned()
-}
-
 fn new_project(folder: &str, title: Option<String>, out: &mut dyn Write) -> Result<i32, String> {
     let path = Path::new(folder);
     let title = title.unwrap_or_else(|| {
@@ -135,7 +205,11 @@ fn new_project(folder: &str, title: Option<String>, out: &mut dyn Write) -> Resu
     });
     let b = ProjectBundle::create(path, &title, None).map_err(|e| e.to_string())?;
     b.close().map_err(|e| e.to_string())?;
-    let _ = writeln!(out, "made \"{title}\" in {}", path.display());
+    let _ = writeln!(
+        out,
+        "made \"{title}\" in {}",
+        bl_privacy::display_path(path)
+    );
     Ok(OK)
 }
 
@@ -162,7 +236,7 @@ fn with_project(
             return Err(format!(
                 "{project} has work from a session that didn't close cleanly ({}). \
                  Open it in Backline to recover it, or add --force to go ahead without it.",
-                a.display()
+                bl_privacy::display_path(a)
             ));
         }
     }

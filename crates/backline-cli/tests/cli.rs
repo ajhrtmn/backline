@@ -164,3 +164,34 @@ fn doctor_finds_missing_files_and_unsafe_projects() {
         .out
         .contains("isn't a Backline project"));
 }
+
+#[test]
+fn song_command_flags_pass_through_and_cli_options_are_checked() {
+    let d = tempfile::tempdir().unwrap();
+    let song = d.path().join("F.backline");
+    let r = cli(&["new", p(&song), "--title", "Night Drive"], "");
+    assert_eq!(r.code, OK, "{}", r.err);
+    assert!(r.out.contains("\"Night Drive\""), "{}", r.out);
+    cli(&["run", p(&song), "track.add", "stack", "Drums"], "");
+    // --in belongs to track.add, not to the CLI.
+    let r = cli(
+        &[
+            "run",
+            p(&song),
+            "track.add",
+            "audio",
+            "Kick",
+            "--in",
+            "Drums",
+        ],
+        "",
+    );
+    assert_eq!(r.code, OK, "{}", r.err);
+    assert!(r.out.contains("Drums/Kick"), "{}", r.out);
+    // CLI options go before the command.
+    assert_eq!(cli(&["run", "--force", p(&song), "tracks"], "").code, OK);
+    let r = cli(&["info", p(&song), "--frobnicate"], "");
+    assert_eq!(r.code, USAGE);
+    assert!(r.err.contains("no --frobnicate option"), "{}", r.err);
+    assert_eq!(cli(&["new", "x", "--title"], "").code, USAGE);
+}
