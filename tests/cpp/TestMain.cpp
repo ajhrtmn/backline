@@ -102,7 +102,7 @@ int main (int argc, char** argv)
     run ("binder: demo project builds the expected Tracktion edit (golden)", []
     {
         te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
-        auto edit = bl::createEmptyEdit (engine);
+        auto edit = bl::createBindableEdit (engine);
         bl::EditBinder binder (*edit);
 
         auto p = bl::project_demo();

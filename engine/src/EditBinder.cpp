@@ -6,7 +6,7 @@ namespace te = tracktion;
 namespace bl
 {
 
-std::unique_ptr<te::Edit> createEmptyEdit (te::Engine& engine)
+std::unique_ptr<te::Edit> createBindableEdit (te::Engine& engine)
 {
     te::Edit::Options options { engine, te::createEmptyEdit (engine), te::ProjectItemID::createNewID (0) };
     options.numAudioTracks = 0;

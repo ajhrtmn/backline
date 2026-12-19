@@ -15,7 +15,7 @@ You need:
 ```
 git submodule update --init --recursive   # Tracktion Engine + JUCE, Corrosion
 cmake -S . -B build
-cmake --build build --config Debug
+cmake --build build --config Debug          # Windows: --config RelWithDebInfo
 ```
 
 Tracktion's JUCE submodule uses an SSH URL. If you don't use SSH with GitHub, run this before the submodule update:

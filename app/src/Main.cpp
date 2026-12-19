@@ -70,7 +70,7 @@ public:
                            : std::make_unique<te::Engine> ("Backline");
 
         project = project_demo();
-        edit = createEmptyEdit (*engine);
+        edit = createBindableEdit (*engine);
         binder = std::make_unique<EditBinder> (*edit);
         binder->rebuild (*project);
         log_info (toRust ("demo project bound: " + juce::String ((int) binder->getNumBoundTracks()) + " tracks"));

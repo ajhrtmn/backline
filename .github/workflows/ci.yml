@@ -17,7 +17,7 @@ jobs:
     name: Rust (fmt, clippy, tests, licenses)
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -37,28 +37,32 @@ jobs:
       matrix:
         include:
           - name: macOS arm64
-            os: macos-14
+            os: macos-15
             generator: Ninja
+            config: Debug
             app: build/app/Backline_artefacts/Debug/Backline.app/Contents/MacOS/Backline
             tests: build/tests/cpp/BacklineTests
           - name: macOS x86_64
-            os: macos-13
+            os: macos-15-intel
             generator: Ninja
+            config: Debug
             app: build/app/Backline_artefacts/Debug/Backline.app/Contents/MacOS/Backline
             tests: build/tests/cpp/BacklineTests
           - name: Windows x64
             os: windows-2022
             generator: Visual Studio 17 2022
-            app: build/app/Backline_artefacts/Debug/Backline.exe
-            tests: build/tests/cpp/Debug/BacklineTests.exe
+            config: RelWithDebInfo
+            app: build/app/Backline_artefacts/RelWithDebInfo/Backline.exe
+            tests: build/tests/cpp/RelWithDebInfo/BacklineTests.exe
           - name: Linux x64
             os: ubuntu-24.04
             generator: Ninja
+            config: Debug
             app: build/app/Backline_artefacts/Debug/Backline
             tests: build/tests/cpp/BacklineTests
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       # Tracktion's JUCE submodule uses an SSH URL; fetch it over HTTPS instead.
       - name: Submodules
         shell: bash
@@ -86,7 +90,7 @@ jobs:
             cmake -S . -B build -G "${{ matrix.generator }}" -A x64
           fi
       - name: Build
-        run: cmake --build build --config Debug --parallel
+        run: cmake --build build --config ${{ matrix.config }} --parallel
       - name: C++ tests
         shell: bash
         run: ${{ matrix.tests }}
@@ -100,7 +104,7 @@ jobs:
           fi
       - name: Upload logs on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: logs-${{ matrix.os }}
           path: |

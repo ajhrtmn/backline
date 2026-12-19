@@ -25,6 +25,6 @@ Backline is a free, open-source DAW: Logic's flow, Pro Tools' edit window, Ablet
 
 ## Build
 - Rust: `cargo test --workspace`
-- App: `cmake -S . -B build` then `cmake --build build --config Debug`
+- App: `cmake -S . -B build` then `cmake --build build --config Debug` (Windows: `--config RelWithDebInfo`, since JUCE's Debug CRT does not match the Rust library's; the real-time guard is on in both)
 - Tests: `build/tests/cpp/[Debug/]BacklineTests`; to refresh goldens, add `--update-golden`
 - Smoke: run the app with `--smoke-test`

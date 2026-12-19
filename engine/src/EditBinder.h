@@ -40,6 +40,6 @@ private:
 };
 
 /** An empty Edit with no tracks, for binding into. */
-std::unique_ptr<tracktion::Edit> createEmptyEdit (tracktion::Engine&);
+std::unique_ptr<tracktion::Edit> createBindableEdit (tracktion::Engine&);
 
 } // namespace bl

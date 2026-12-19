@@ -17,7 +17,6 @@ target_compile_definitions(backline_engine PUBLIC
     JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
     JUCE_PLUGINHOST_VST3=1
     $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
-    $<$<PLATFORM_ID:Linux>:JUCE_PLUGINHOST_LADSPA=1>
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0
     JUCE_STRICT_REFCOUNTEDPOINTER=1
@@ -26,7 +25,7 @@ target_compile_definitions(backline_engine PUBLIC
     JUCE_REPORT_APP_USAGE=0
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
     TRACKTION_LOG_DEVICES=0
-    $<$<CONFIG:Debug>:BL_RT_GUARD=1>
+    $<$<CONFIG:Debug,RelWithDebInfo>:BL_RT_GUARD=1>
     BL_VERSION="${PROJECT_VERSION}")
 
 target_link_libraries(backline_engine
@@ -65,3 +64,8 @@ endif()
 
 # The generated bridge header must exist before any C++ compiles.
 add_dependencies(backline_engine cargo-build_bl_bridge)
+
+# Rust's getrandom (used by Loro) needs BCrypt on Windows.
+if(WIN32)
+    target_link_libraries(backline_engine PUBLIC bcrypt)
+endif()
