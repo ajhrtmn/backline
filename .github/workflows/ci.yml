@@ -53,6 +53,142 @@ jobs:
           # Mac VMs much more so (saves measured ~10x slower than arm64).
           BL_PERF_SLACK: ${{ matrix.os == 'macos-15-intel' && '4' || '2' }}
 
+  web:
+    name: Web (WebAssembly core + page)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: wasm-bindgen at the Cargo.lock version
+        run: echo "WB=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@${{ env.WB }}
+      - run: scripts/build-web.sh
+      - name: The page loads the core and runs commands
+        run: node web/test/smoke.mjs dist/web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backline-web
+          path: dist/web
+
+  app:
+    name: App ${{ matrix.name }}
+    needs: rust
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            os: macos-15
+            generator: Ninja
+            config: Debug
+            app: build/app/Backline_artefacts/Debug/Backline.app/Contents/MacOS/Backline
+            tests: build/tests/cpp/BacklineTests
+          - name: macOS x86_64
+            os: macos-15-intel
+            generator: Ninja
+            config: Debug
+            app: build/app/Backline_artefacts/Debug/Backline.app/Contents/MacOS/Backline
+            tests: build/tests/cpp/BacklineTests
+          - name: Windows x64
+            os: windows-2022
+            generator: Visual Studio 17 2022
+            config: RelWithDebInfo
+            app: build/app/Backline_artefacts/RelWithDebInfo/Backline.exe
+            tests: build/tests/cpp/RelWithDebInfo/BacklineTests.exe
+          - name: Linux x64
+            os: ubuntu-24.04
+            generator: Ninja
+            config: Debug
+            app: build/app/Backline_artefacts/Debug/Backline
+            tests: build/tests/cpp/BacklineTests
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      # Tracktion's JUCE submodule uses an SSH URL; fetch it over HTTPS instead.
+      - name: Submodules
+        shell: bash
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --recursive --depth 1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libjack-jackd2-dev libfreetype-dev \
+            libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev \
+            libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev libcurl4-openssl-dev xvfb
+      - name: macOS packages
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - name: Configure
+        shell: bash
+        run: |
+          if [ "${{ matrix.generator }}" = "Ninja" ]; then
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          else
+            cmake -S . -B build -G "${{ matrix.generator }}" -A x64
+          fi
+      - name: Build
+        id: build
+        run: cmake --build build --config ${{ matrix.config }} --parallel
+      - name: C++ tests
+        shell: bash
+        run: ${{ matrix.tests }}
+      - name: UI smoke test
+        if: always() && steps.build.outcome == 'success'
+        shell: bash
+        env:
+          BL_SCREENSHOT_DIR: ${{ github.workspace }}/screenshots
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            xvfb-run -a -s "-screen 0 1600x1000x24" ${{ matrix.app }} --smoke-test
+          else
+            ${{ matrix.app }} --smoke-test
+          fi
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: screenshots-${{ matrix.name }}
+          path: screenshots
+          if-no-files-found: ignore
+      # upload-artifact needs one common root, and on Windows the user profile
+      # is on a different drive from the checkout: copy the logs in first.
+      - name: Gather logs on failure
+        if: failure()
+        shell: bash
+        run: |
+          mkdir -p ci-logs
+          for d in ~/Library/Backline/Logs ~/.config/Backline/Logs "$APPDATA/Backline/Logs"; do
+            [ -d "$d" ] && cp -R "$d/." ci-logs/ || true
+          done
+          cp -R tests/golden ci-logs/golden 2>/dev/null || true
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v5
+        with:
+          name: logs-${{ matrix.os }}
+          path: ci-logs
+          if-no-files-found: ignore
+ Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')" >> "$GITHUB_ENV"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@${{ env.WB }}
+      - run: scripts/build-web.sh
+      - name: The page loads the core and runs commands
+        run: node web/test/smoke.mjs dist/web
+      - uses: actions/upload-artifact@v4
+        with:
+          name: backline-web
+          path: dist/web
+
   app:
     name: App ${{ matrix.name }}
     needs: rust

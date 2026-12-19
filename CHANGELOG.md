@@ -58,3 +58,4 @@
 - View ▸ Show Actions on Screen: each command and shortcut appears in a fading corner strip, for streams and lessons.
 - Recorded takes are moved into the project instead of copied (one fewer full read and write).
 - Fixed: CLI flags meant for a song command (`--in`) were taken as CLI options; `--title` was ignored; unknown options are now errors.
+- Web first (plan §2j): `bl-web` compiles the song and command layer to WebAssembly; `web/` is a page with a Use view (tracks, mute/solo, faders, Versions, undo, command bar, log, stream-safe, action overlay; every control runs a command) and a Dev view that sketches the desktop layout, built and planned. CI builds it, runs a Node test through the compiled core, and uploads `backline-web`.

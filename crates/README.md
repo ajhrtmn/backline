@@ -21,6 +21,8 @@ the project folder, the asset list, file formats and metrics. The C++ app
 | [`bl-assets`](bl-assets) | The readable project folder, content-hashed asset list, safe file names, BWF `bext` | `src/lib.rs` (`ProjectFolder`), `src/bwf.rs` |
 | [`bl-project`](bl-project) | A song on disk: save/open, session lock, autosave and recovery, audio import, rate conversion cache, recorded takes | `src/lib.rs` (`ProjectBundle`), `src/media.rs` |
 | [`bl-commands`](bl-commands) | Every user action as a named command (ADR-0004): parser, lookup by name, help, log and replay | `src/lib.rs`, then a family like `src/mixer.rs` |
+| [`bl-privacy`](bl-privacy) | Stream-safe display: home as ~, and in stream-safe mode short paths and no names or emails | `src/lib.rs` |
+| [`bl-web`](bl-web) | The core for the browser (WebAssembly) used by `web/` | `src/lib.rs` |
 | [`backline-cli`](backline-cli) | The `backline` command: `run`, `script`, `info`, `doctor` | `src/lib.rs` |
 | [`bl-metrics`](bl-metrics) | Counters and an event ring the audio thread may touch; log files | `src/lib.rs` |
 | [`bl-bridge`](bl-bridge) | The `cxx` bridge: every function C++ may call | `src/lib.rs` |

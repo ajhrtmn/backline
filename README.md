@@ -78,6 +78,13 @@ backline doctor "Night Drive.backline"
 backline help
 ```
 
+## Try it in a browser
+
+The [web version](web) runs the same core and commands with no install: a
+Use view to try things and a Dev view that sketches the whole desktop layout.
+CI builds it on every push (download `backline-web` from a run), or build it
+yourself with `scripts/build-web.sh`.
+
 ## Test
 
 ```

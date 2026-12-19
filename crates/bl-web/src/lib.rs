@@ -1,0 +1,117 @@
+//! Backline's core in the browser (plan §2j, web first).
+//!
+//! The same song model and commands the desktop app and the `backline` CLI
+//! use, compiled to `wasm32-unknown-unknown`. The page (`web/`) talks to it
+//! through a few plain exports (see [`ffi`]) and needs no generated glue:
+//! strings go in and out as UTF-8 bytes in wasm memory.
+//!
+//! [`Session`] holds the logic and is tested natively; `ffi` only moves bytes.
+
+mod ffi;
+mod view;
+
+pub use view::{NodeView, SongView, VersionView};
+
+use bl_commands::{CommandLog, Context};
+use bl_model::Project;
+
+/// One song open in the page.
+pub struct Session {
+    project: Project,
+    log: CommandLog,
+}
+
+impl Session {
+    /// The demo song (a small band), so there's something to look at.
+    pub fn demo() -> Result<Self, String> {
+        Ok(Self::with(
+            bl_model::demo_project(None).map_err(|e| e.to_string())?,
+        ))
+    }
+
+    pub fn empty() -> Result<Self, String> {
+        Ok(Self::with(Project::new(None).map_err(|e| e.to_string())?))
+    }
+
+    /// A song saved by [`Session::save`] (the page keeps it in browser storage).
+    pub fn load(bytes: &[u8]) -> Result<Self, String> {
+        Ok(Self::with(
+            Project::load(bytes, None).map_err(|e| e.to_string())?,
+        ))
+    }
+
+    fn with(project: Project) -> Self {
+        Session {
+            project,
+            log: CommandLog::default(),
+        }
+    }
+
+    pub fn save(&self) -> Result<Vec<u8>, String> {
+        self.project.export_updates().map_err(|e| e.to_string())
+    }
+
+    /// Run one command line; the answer, or a readable error.
+    pub fn run(&mut self, line: &str, now_ms: i64) -> Result<String, String> {
+        self.log
+            .run(&mut self.project, line, &Context { now_ms })
+            .map(|o| o.message)
+            .map_err(|e| e.to_string())
+    }
+
+    /// Everything the page draws, as JSON.
+    pub fn view_json(&self) -> String {
+        serde_json::to_string(&SongView::of(&self.project)).unwrap_or_else(|_| "{}".into())
+    }
+
+    pub fn log_text(&self) -> String {
+        self.log.to_text()
+    }
+}
+
+/// `help` text for one command, or the list for an empty name.
+pub fn help(name: &str) -> String {
+    let name = name.trim();
+    bl_commands::help_text((!name.is_empty()).then_some(name))
+        .unwrap_or_else(|| format!("there's no command called \"{name}\""))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_page_can_run_commands_and_keep_the_song() {
+        let mut s = Session::empty().unwrap();
+        s.run("track.add stack Drums", 0).unwrap();
+        s.run("track.add audio Kick --in Drums", 0).unwrap();
+        s.run("fader.set Kick -6", 0).unwrap();
+        let e = s.run("fader.set Nobody 0", 0).unwrap_err();
+        assert!(e.contains("Nobody"), "{e}");
+
+        let v: serde_json::Value = serde_json::from_str(&s.view_json()).unwrap();
+        let nodes = v["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 2);
+        assert_eq!(nodes[1]["path"], "Drums/Kick");
+        assert_eq!(nodes[1]["depth"], 1);
+        assert_eq!(nodes[1]["fader_db"], -6.0);
+        assert!(
+            nodes[1]["id"].is_string(),
+            "ids are strings: peers don't fit in JS numbers"
+        );
+
+        let again = Session::load(&s.save().unwrap()).unwrap();
+        assert_eq!(again.view_json(), s.view_json());
+        assert_eq!(s.log_text().lines().count(), 4, "header + 3 changes");
+    }
+
+    #[test]
+    fn the_demo_opens_and_garbage_is_refused() {
+        assert!(!Session::demo()
+            .unwrap()
+            .view_json()
+            .contains("\"nodes\":[]"));
+        assert!(Session::load(b"not a song").is_err());
+        assert!(help("").contains("fader.set"));
+    }
+}

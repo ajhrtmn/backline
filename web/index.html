@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backline (web)</title>
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="app.js"></script>
+</head>
+<body data-view="use">
+<header class="topbar">
+  <span class="wordmark">BACKLINE</span>
+  <span id="title" class="title"></span>
+  <span id="info" class="info"></span>
+  <span id="badge" class="badge" hidden>STREAM SAFE</span>
+  <nav class="tabs" aria-label="View">
+    <button data-tab="use" aria-pressed="true">Use</button>
+    <button data-tab="dev" aria-pressed="false">Dev view</button>
+  </nav>
+  <button id="menu-stream" class="ghost" title="Ctrl+Alt+S">Stream-safe</button>
+  <button id="menu-actions" class="ghost">Show actions</button>
+  <button id="menu-cmd" class="ghost" title="Ctrl+K">Commands ⌘K</button>
+</header>
+
+<div id="cmdbar" class="cmdbar" hidden>
+  <input id="cmd" autocomplete="off" spellcheck="false"
+         placeholder='Type a command, e.g. track.add audio "Lead Vox"  ·  help  ·  Esc to close'>
+  <div id="cmd-answer" class="answer"></div>
+</div>
+
+<main class="workspace">
+  <section class="tracks" aria-label="Tracks">
+    <div class="tracks-head">
+      <button id="add-audio">+ Audio track</button>
+      <button id="add-stack">+ Stack</button>
+      <span class="spacer"></span>
+      <button id="undo" title="Ctrl+Z">Undo</button>
+      <button id="redo" title="Ctrl+Shift+Z">Redo</button>
+    </div>
+    <ol id="rows" class="rows"></ol>
+  </section>
+
+  <aside class="side">
+    <section class="panel">
+      <h2>Versions</h2>
+      <form id="version-form"><input id="version-name" placeholder="Name this moment"><button>Save</button></form>
+      <ol id="versions" class="versions"></ol>
+    </section>
+    <section class="panel log-panel">
+      <h2>Command log</h2>
+      <pre id="log" class="log"></pre>
+    </section>
+  </aside>
+
+</main>
+
+<!-- Dev view: the desktop app's layout in concept, drawn from the same song,
+     with what's built and what's planned (docs/plan.md). -->
+<section id="dev" class="dev" hidden></section>
+
+<div id="overlay" class="overlay" aria-live="polite"></div>
+<div id="fatal" class="fatal" hidden></div>
+</body>
+</html>

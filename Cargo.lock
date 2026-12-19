@@ -236,6 +236,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "bl-web"
+version = "0.0.1"
+dependencies = [
+ "bl-commands",
+ "bl-model",
+ "bl-privacy",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "blake3"
 version = "1.8.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

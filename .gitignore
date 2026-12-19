@@ -4,3 +4,4 @@ spikes/*/target/
 *.part
 .DS_Store
 screenshots/
+dist/

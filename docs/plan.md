@@ -307,6 +307,36 @@ AJ streams himself making music and building Backline. Both should look good on 
 - **Streaming the build.** The dev tools are stream-safe too: logs, the Diagnostics panel, crash reports and the `backline` CLI never print tokens, full home paths or email addresses, and CI output in this public repo carries no secrets. The live dev loop (§2e) restarts into a new build without a jarring flash on screen.
 - **When.** Stream-safe mode and the overlay come early (M2–M3), since they're mostly UI over the command log; the stream bus arrives with the mixer (M3); presenter view and chat hooks are polish (M9 or after v1).
 
+## 2j. Web first, for reviewing and testing
+
+GUI ideas are reviewed in a browser first, so AJ can see and try them on any
+machine without building or running anything native (and without Smart App
+Control in the way). The desktop app (JUCE + Tracktion) stays the real
+instrument; the web version is how we look at things early.
+
+- **One core.** `crates/bl-web` compiles the song model and the command layer
+  (ADR-0004) to WebAssembly. The page changes the song only by running
+  commands, the same ones the app and the `backline` CLI run, so a bug found
+  on the web is a bug in the shared core, and a fix lands everywhere.
+- **Use view.** Tracks and stacks, mute/solo, faders, Versions, undo/redo, the
+  command bar (Ctrl/Cmd+K), the command log, stream-safe mode and the action
+  overlay (§2i). The song is kept in the browser's storage. No audio yet:
+  sound in the browser comes with the browser version (§2f).
+- **Dev view.** The desktop app's whole layout in concept, drawn from the
+  same song: what's built (solid) and what's planned (dashed, with its
+  milestone). Each new screen appears here first as a sketch, then becomes
+  real in Use, then in the desktop app.
+- **Order for new GUI work:** sketch in Dev view → build in Use view (web) →
+  review → build in the desktop app, matching it. Each step goes through the
+  same commands, so the CLI and tests get it for free.
+- **Where it runs:** CI builds it on every push (`scripts/build-web.sh`, then a
+  Node test that runs real commands through the compiled core) and keeps it
+  as a download; published to GitHub Pages once that's turned on. Locally: in
+  WSL (`scripts/build-web.sh`, then `python3 -m http.server -d dist/web`).
+- **Not on the web (yet):** project folders on disk, audio import and
+  playback, plugins. Those need the browser version's audio and storage work
+  (§2f).
+
 ## 3. Repo layout (`C:\Sites\Backline-DAW`, git repo `backline`)
 
 ```
