@@ -122,8 +122,10 @@ dependencies = [
  "bl-assets",
  "bl-metrics",
  "bl-model",
+ "bl-project",
  "cxx",
  "cxx-build",
+ "tempfile",
  "tracing",
 ]
 

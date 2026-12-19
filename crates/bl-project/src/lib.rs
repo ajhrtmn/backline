@@ -74,6 +74,20 @@ impl ProjectBundle {
         Ok(b)
     }
 
+    /// Create a project folder at `root` holding an existing in-memory project
+    /// (Save As for an untitled song). History, Versions and undo come along.
+    pub fn create_with(root: impl AsRef<Path>, project: Project) -> Result<Self> {
+        let root = root.as_ref();
+        if root.join(PROJECT_DIR).join(SONG_FILE).exists() {
+            return Err(ProjectError::AlreadyExists(root.to_path_buf()));
+        }
+        let folder = ProjectFolder::create(root)?;
+        let b = ProjectBundle { folder, project };
+        b.save()?;
+        b.take_lock()?;
+        Ok(b)
+    }
+
     /// Open an existing project folder.
     pub fn open(root: impl AsRef<Path>, peer: Option<u64>) -> Result<(Self, OpenReport)> {
         let root = root.as_ref();
@@ -160,12 +174,13 @@ impl ProjectBundle {
         self.save()
     }
 
-    /// Save and release the lock. Dropping a bundle without closing it leaves
-    /// the lock behind, which the next `open` reports as an unclean session.
-    pub fn close(self) -> Result<()> {
+    /// Save and release the lock, handing back the document (still usable in
+    /// memory). Dropping a bundle without closing it leaves the lock behind,
+    /// which the next `open` reports as an unclean session.
+    pub fn close(self) -> Result<Project> {
         self.save()?;
         let _ = fs::remove_file(self.project_dir().join(LOCK_FILE));
-        Ok(())
+        Ok(self.project)
     }
 }
 

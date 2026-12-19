@@ -7,9 +7,9 @@ namespace bl
 using namespace tokens;
 
 MainComponent::MainComponent (tracktion::Engine& engine, Project& p, EditBinder& b)
-    : project (p), binder (b), diagnostics (engine)
+    : project (&p), binder (b), diagnostics (engine)
 {
-    arrange.setProject (project);
+    arrange.setProject (*project);
     arrangeViewport.setViewedComponent (&arrange, false);
     arrangeViewport.setScrollBarsShown (true, true);
     addAndMakeVisible (arrangeViewport);
@@ -34,11 +34,11 @@ void MainComponent::paint (juce::Graphics& g)
 
     g.setFont (Theme::ui (Theme::size (3), true));
     g.setColour (Theme::colour (color::text));
-    g.drawText (toJuce (project.title()), bar.removeFromLeft (300), juce::Justification::centredLeft);
+    g.drawText (toJuce (project->title()), bar.removeFromLeft (300), juce::Justification::centredLeft);
 
     g.setFont (Theme::value (Theme::size (1)));
     g.setColour (Theme::colour (color::muted));
-    auto info = juce::String (project.tempo_bpm(), 0) + " BPM  ·  " + juce::String ((int) project.sample_rate()) + " Hz  ·  "
+    auto info = juce::String (project->tempo_bpm(), 0) + " BPM  ·  " + juce::String ((int) project->sample_rate()) + " Hz  ·  "
               + juce::String ((int) binder.getNumBoundTracks()) + " tracks  ·  Ctrl+Alt+D diagnostics";
     g.drawText (info, bar, juce::Justification::centredRight);
 }
@@ -54,6 +54,14 @@ void MainComponent::resized()
                      juce::jmax (r.getHeight(), ArrangeView::rulerHeight + arrange.getNumRows() * ArrangeView::rowHeight));
 }
 
+void MainComponent::setProject (Project& p)
+{
+    project = &p;
+    arrange.setProject (p);
+    resized();
+    repaint();
+}
+
 void MainComponent::setDiagnosticsVisible (bool v)
 {
     diagnostics.setVisible (v);
@@ -63,6 +71,12 @@ void MainComponent::setDiagnosticsVisible (bool v)
 
 bool MainComponent::keyPressed (const juce::KeyPress& k)
 {
+    const auto cmd = juce::ModifierKeys::commandModifier;
+    auto fire = [] (const std::function<void()>& f) { if (f) f(); return true; };
+    if (k == juce::KeyPress ('n', cmd, 0)) return fire (onNew);
+    if (k == juce::KeyPress ('o', cmd, 0)) return fire (onOpen);
+    if (k == juce::KeyPress ('s', cmd, 0)) return fire (onSave);
+
     if (k == juce::KeyPress ('d', juce::ModifierKeys::commandModifier | juce::ModifierKeys::altModifier, 0))
     {
         setDiagnosticsVisible (! diagnostics.isVisible());

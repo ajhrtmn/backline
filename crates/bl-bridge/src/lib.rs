@@ -59,6 +59,33 @@ mod ffi {
         fn redo(self: &mut Project) -> Result<bool>;
         fn save_version(self: &mut Project, name: &str, now_ms: i64) -> Result<String>;
         fn version_names(self: &Project) -> Vec<String>;
+        /// Add a track or stack. `parent_id` empty = top level. Returns the new id.
+        fn add_node(self: &mut Project, parent_id: &str, kind: &str, name: &str) -> Result<String>;
+
+        // Projects on disk (a `My Song.backline` folder). Message thread only.
+        /// Create a new project folder at `path` (must not already hold a song).
+        fn project_create_at(path: &str, title: &str) -> Result<Box<Project>>;
+        /// Open a project folder. Check `previous_session_unclean` and
+        /// `newer_autosave` afterwards to offer recovery.
+        fn project_open_at(path: &str) -> Result<Box<Project>>;
+        fn is_on_disk(self: &Project) -> bool;
+        /// The project folder, or empty for an in-memory project.
+        fn root_path(self: &Project) -> String;
+        /// Save the document and manifest (crash-safe).
+        fn save_to_disk(self: &Project) -> Result<()>;
+        /// Write a rolling autosave; returns its path.
+        fn autosave(self: &Project, now_ms: i64) -> Result<String>;
+        /// The last session on this folder didn't close cleanly.
+        fn previous_session_unclean(self: &Project) -> bool;
+        /// An autosave newer than the saved song, or empty.
+        fn newer_autosave(self: &Project) -> String;
+        /// Merge an autosave into the project (lossless) and save.
+        fn recover_autosave(self: &mut Project, path: &str) -> Result<()>;
+        /// Save, release the folder's lock and keep the project in memory.
+        fn close_session(self: &mut Project) -> Result<()>;
+        /// Save an in-memory project into a new folder at `path`, keeping its
+        /// contents and history. From then on it is a project on disk.
+        fn save_as(self: &mut Project, path: &str) -> Result<()>;
 
         fn core_version() -> String;
 
@@ -84,18 +111,96 @@ mod ffi {
 
 use ffi::{BridgeClip, BridgeNode, MetricsSnapshot};
 
-pub struct Project(bl_model::Project);
+/// Errors crossing the bridge become C++ exceptions (`rust::Error`) carrying this text.
+type BridgeResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+/// A project as the app sees it: in memory (the demo, a new untitled song)
+/// or backed by a project folder on disk.
+pub struct Project {
+    session: Session,
+    report: bl_project::OpenReport,
+}
+
+enum Session {
+    Memory(bl_model::Project),
+    Disk(bl_project::ProjectBundle),
+}
+
+impl Project {
+    fn memory(p: bl_model::Project) -> Box<Project> {
+        Box::new(Project {
+            session: Session::Memory(p),
+            report: Default::default(),
+        })
+    }
+
+    fn model(&self) -> &bl_model::Project {
+        match &self.session {
+            Session::Memory(p) => p,
+            Session::Disk(b) => b.project(),
+        }
+    }
+
+    fn model_mut(&mut self) -> &mut bl_model::Project {
+        match &mut self.session {
+            Session::Memory(p) => p,
+            Session::Disk(b) => b.project_mut(),
+        }
+    }
+
+    fn bundle(&self) -> BridgeResult<&bl_project::ProjectBundle> {
+        match &self.session {
+            Session::Disk(b) => Ok(b),
+            Session::Memory(_) => Err("this project isn't saved to a folder yet".into()),
+        }
+    }
+}
 
 fn project_new() -> Result<Box<Project>, bl_model::ModelError> {
-    Ok(Box::new(Project(bl_model::Project::new(None)?)))
+    Ok(Project::memory(bl_model::Project::new(None)?))
 }
 
 fn project_demo() -> Result<Box<Project>, bl_model::ModelError> {
-    Ok(Box::new(Project(bl_model::demo_project(None)?)))
+    Ok(Project::memory(bl_model::demo_project(None)?))
 }
 
 fn project_load(bytes: &[u8]) -> Result<Box<Project>, bl_model::ModelError> {
-    Ok(Box::new(Project(bl_model::Project::load(bytes, None)?)))
+    Ok(Project::memory(bl_model::Project::load(bytes, None)?))
+}
+
+fn project_create_at(path: &str, title: &str) -> BridgeResult<Box<Project>> {
+    let b = bl_project::ProjectBundle::create(path, title, None)?;
+    tracing::info!("created project at {path}");
+    Ok(Box::new(Project {
+        session: Session::Disk(b),
+        report: Default::default(),
+    }))
+}
+
+fn project_open_at(path: &str) -> BridgeResult<Box<Project>> {
+    let (b, report) = bl_project::ProjectBundle::open(path, None)?;
+    tracing::info!(
+        "opened project at {path} (unclean: {}, newer autosave: {})",
+        report.previous_session_unclean,
+        report.newer_autosave.is_some()
+    );
+    Ok(Box::new(Project {
+        session: Session::Disk(b),
+        report,
+    }))
+}
+
+fn parse_kind(kind: &str) -> Option<bl_model::NodeKind> {
+    use bl_model::NodeKind::*;
+    Some(match kind {
+        "summing_stack" => SummingStack,
+        "folder_stack" => FolderStack,
+        "audio_track" => AudioTrack,
+        "instrument_track" => InstrumentTrack,
+        "aux_track" => AuxTrack,
+        "vca_track" => VcaTrack,
+        _ => return None,
+    })
 }
 
 fn kind_str(k: bl_model::NodeKind) -> &'static str {
@@ -112,16 +217,16 @@ fn kind_str(k: bl_model::NodeKind) -> &'static str {
 
 impl Project {
     fn save(&self) -> Result<Vec<u8>, bl_model::ModelError> {
-        self.0.save()
+        self.model().save()
     }
     fn title(&self) -> String {
-        self.0.snapshot().title
+        self.model().snapshot().title
     }
     fn sample_rate(&self) -> u32 {
-        self.0.snapshot().sample_rate
+        self.model().snapshot().sample_rate
     }
     fn tempo_bpm(&self) -> f64 {
-        self.0.snapshot().tempo_bpm
+        self.model().snapshot().tempo_bpm
     }
 
     fn flatten(&self) -> (Vec<BridgeNode>, Vec<BridgeClip>) {
@@ -158,7 +263,7 @@ impl Project {
                 go(ch, depth + 1, me as i32, nodes, clips);
             }
         }
-        let s = self.0.snapshot();
+        let s = self.model().snapshot();
         let (mut nodes, mut clips) = (Vec::new(), Vec::new());
         for r in &s.roots {
             go(r, 0, -1, &mut nodes, &mut clips);
@@ -173,11 +278,11 @@ impl Project {
         self.flatten().1
     }
     fn snapshot_json(&self) -> String {
-        serde_json_string(&self.0.snapshot())
+        serde_json_string(&self.model().snapshot())
     }
 
     fn find(&self, node_id: &str) -> Result<bl_model::NodeId, bl_model::ModelError> {
-        self.0
+        self.model()
             .snapshot()
             .walk()
             .into_iter()
@@ -190,19 +295,123 @@ impl Project {
 
     fn set_fader_db(&mut self, node_id: &str, db: f64) -> Result<(), bl_model::ModelError> {
         let id = self.find(node_id)?;
-        self.0.set_fader_db(id, db)
+        self.model_mut().set_fader_db(id, db)
     }
     fn undo(&mut self) -> Result<bool, bl_model::ModelError> {
-        self.0.undo()
+        self.model_mut().undo()
     }
     fn redo(&mut self) -> Result<bool, bl_model::ModelError> {
-        self.0.redo()
+        self.model_mut().redo()
     }
     fn save_version(&mut self, name: &str, now_ms: i64) -> Result<String, bl_model::ModelError> {
-        Ok(self.0.save_version(name, now_ms)?.id)
+        Ok(self.model_mut().save_version(name, now_ms)?.id)
     }
     fn version_names(&self) -> Vec<String> {
-        self.0.versions().into_iter().map(|v| v.name).collect()
+        self.model()
+            .versions()
+            .into_iter()
+            .map(|v| v.name)
+            .collect()
+    }
+
+    fn add_node(&mut self, parent_id: &str, kind: &str, name: &str) -> BridgeResult<String> {
+        let kind = parse_kind(kind).ok_or_else(|| format!("unknown track kind {kind:?}"))?;
+        let parent = if parent_id.is_empty() {
+            None
+        } else {
+            Some(self.find(parent_id)?)
+        };
+        Ok(self.model_mut().add_node(parent, kind, name)?.to_string())
+    }
+
+    fn is_on_disk(&self) -> bool {
+        matches!(self.session, Session::Disk(_))
+    }
+
+    fn root_path(&self) -> String {
+        match &self.session {
+            Session::Disk(b) => b.root().to_string_lossy().into_owned(),
+            Session::Memory(_) => String::new(),
+        }
+    }
+
+    fn save_to_disk(&self) -> BridgeResult<()> {
+        Ok(self.bundle()?.save()?)
+    }
+
+    fn autosave(&self, now_ms: i64) -> BridgeResult<String> {
+        Ok(self
+            .bundle()?
+            .autosave(now_ms)?
+            .to_string_lossy()
+            .into_owned())
+    }
+
+    fn previous_session_unclean(&self) -> bool {
+        self.report.previous_session_unclean
+    }
+
+    fn newer_autosave(&self) -> String {
+        self.report
+            .newer_autosave
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    fn recover_autosave(&mut self, path: &str) -> BridgeResult<()> {
+        match &mut self.session {
+            Session::Disk(b) => b.recover(path)?,
+            Session::Memory(_) => return Err("this project isn't saved to a folder".into()),
+        }
+        self.report = Default::default();
+        tracing::info!("recovered autosave {path}");
+        Ok(())
+    }
+
+    fn close_session(&mut self) -> BridgeResult<()> {
+        let placeholder = Session::Memory(bl_model::Project::new(None)?);
+        match std::mem::replace(&mut self.session, placeholder) {
+            Session::Disk(b) => {
+                let root = b.root().to_path_buf();
+                let model = b.close()?;
+                self.session = Session::Memory(model);
+                tracing::info!("closed project at {}", root.display());
+            }
+            mem @ Session::Memory(_) => self.session = mem,
+        }
+        Ok(())
+    }
+
+    fn save_as(&mut self, path: &str) -> BridgeResult<()> {
+        if self.is_on_disk() {
+            return Err("Save As for a project already in a folder isn't supported yet".into());
+        }
+        // Check the target before taking the project out, so a failure leaves it untouched.
+        if std::path::Path::new(path)
+            .join(bl_assets::PROJECT_DIR)
+            .join(bl_project::SONG_FILE)
+            .exists()
+        {
+            return Err(format!("{path} already holds a Backline project").into());
+        }
+        let placeholder = Session::Memory(bl_model::Project::new(None)?);
+        let Session::Memory(model) = std::mem::replace(&mut self.session, placeholder) else {
+            unreachable!("checked above")
+        };
+        // Round-trip through bytes so a failed create can hand the project back.
+        let bytes = model.save()?;
+        match bl_project::ProjectBundle::create_with(path, model) {
+            Ok(b) => {
+                self.session = Session::Disk(b);
+                tracing::info!("saved project to {path}");
+                Ok(())
+            }
+            Err(e) => {
+                self.session = Session::Memory(bl_model::Project::load(&bytes, None)?);
+                Err(e.into())
+            }
+        }
     }
 }
 
@@ -303,5 +512,71 @@ mod tests {
         let q = project_load(&p.save().unwrap()).unwrap();
         assert_eq!(q.nodes()[1].fader_db, -4.5);
         assert_eq!(q.version_names(), vec!["mix 1".to_string()]);
+    }
+
+    #[test]
+    fn disk_session_create_save_crash_recover() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("Song.backline");
+        let root = root.to_str().unwrap();
+
+        let mut p = project_create_at(root, "Song").unwrap();
+        assert!(p.is_on_disk());
+        let stack = p.add_node("", "summing_stack", "Drums").unwrap();
+        p.add_node(&stack, "audio_track", "Kick").unwrap();
+        assert!(p.add_node("", "kazoo", "x").is_err());
+        p.save_to_disk().unwrap();
+
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        p.add_node("", "audio_track", "Late idea").unwrap();
+        p.autosave(1).unwrap();
+        drop(p); // crash: no close
+
+        let mut q = project_open_at(root).unwrap();
+        assert!(q.previous_session_unclean());
+        let auto = q.newer_autosave();
+        assert!(!auto.is_empty());
+        assert_eq!(q.nodes().len(), 2);
+        q.recover_autosave(&auto).unwrap();
+        assert_eq!(q.nodes().len(), 3);
+        assert!(q.newer_autosave().is_empty());
+        q.close_session().unwrap();
+        assert!(!q.is_on_disk());
+        assert_eq!(q.nodes().len(), 3, "still usable in memory after close");
+
+        let r = project_open_at(root).unwrap();
+        assert!(!r.previous_session_unclean());
+        assert_eq!(r.title(), "Song");
+        assert_eq!(r.nodes()[1].depth, 1);
+    }
+
+    #[test]
+    fn save_as_keeps_contents_and_moves_to_disk() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("Demo.backline");
+        let root = root.to_str().unwrap();
+        let mut p = project_demo().unwrap();
+        p.save_version("before save", 5).unwrap();
+        p.save_as(root).unwrap();
+        assert!(p.is_on_disk());
+        assert!(p.save_as(root).is_err());
+        p.close_session().unwrap();
+        let q = project_open_at(root).unwrap();
+        assert_eq!(q.nodes().len(), 11);
+        assert_eq!(q.version_names(), vec!["before save".to_string()]);
+
+        // A second untitled project can't overwrite it, and stays intact.
+        let mut other = project_demo().unwrap();
+        assert!(other.save_as(root).is_err());
+        assert_eq!(other.nodes().len(), 11);
+        assert!(!other.is_on_disk());
+    }
+
+    #[test]
+    fn memory_projects_refuse_disk_calls() {
+        let p = project_new().unwrap();
+        assert!(!p.is_on_disk());
+        assert!(p.save_to_disk().is_err());
+        assert_eq!(p.root_path(), "");
     }
 }

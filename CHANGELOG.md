@@ -22,3 +22,6 @@
 - `bl-assets::write_atomic`: crash-safe file writes (temp file, flush, rename), now used by the manifest.
 - `bl-project`: the project bundle (CRDT document + readable folder) with create, open, save, rolling autosave (20 kept), a session lock that detects unclean shutdowns, and crash recovery that merges the autosave losslessly.
 - ADR-0003: one sample rate per project; files keep their native rate, with converted copies cached in the background.
+- Projects on disk in the app: File ▸ New Project, Open Project, Save (Cmd/Ctrl+N, O, S), Reveal Project Folder; untitled projects Save As into a new folder keeping their history; autosave every 2 minutes; on open, a crash-recovery prompt that merges the newer autosave; the project is saved and unlocked on quit; a project folder passed on the command line opens at launch.
+- Bridge: `project_create_at`, `project_open_at`, `save_to_disk`, `save_as`, `autosave`, `recover_autosave`, `close_session`, `add_node`; Rust errors reach C++ as exceptions.
+- Tests: bridge disk-session tests in Rust and C++; the smoke test now round-trips a project through a folder and into the UI.

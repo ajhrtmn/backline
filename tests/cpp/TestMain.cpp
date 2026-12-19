@@ -99,6 +99,54 @@ int main (int argc, char** argv)
         CHECK (q->undo() == false); // a freshly loaded project has no undo history for this user
     });
 
+    run ("bridge: project folder save, crash, recover, save as", []
+    {
+        juce::TemporaryFile tmp (".backline");
+        auto folder = tmp.getFile();
+        auto path = folder.getFullPathName();
+
+        auto p = bl::project_create_at (bl::toRust (path), "Song");
+        CHECK (p->is_on_disk());
+        CHECK (folder.getChildFile ("Audio Files").isDirectory());
+        auto stack = p->add_node ("", "summing_stack", "Drums");
+        p->add_node (rust::Str (stack.data(), stack.size()), "audio_track", "Kick");
+        p->save_to_disk();
+
+        bool threw = false;
+        try { p->add_node ("", "kazoo", "x"); } catch (const std::exception&) { threw = true; }
+        CHECK (threw); // Rust errors arrive as C++ exceptions
+
+        juce::Thread::sleep (20);
+        p->add_node ("", "audio_track", "Late idea");
+        p->autosave (juce::Time::currentTimeMillis());
+        p.into_raw(); // simulate a crash: never closed (leaks on purpose)
+
+        auto q = bl::project_open_at (bl::toRust (path));
+        CHECK (q->previous_session_unclean());
+        auto autosave = q->newer_autosave();
+        CHECK (! autosave.empty());
+        CHECK (q->nodes().size() == 2);
+        q->recover_autosave (rust::Str (autosave.data(), autosave.size()));
+        CHECK (q->nodes().size() == 3);
+        q->close_session();
+
+        auto r = bl::project_open_at (bl::toRust (path));
+        CHECK (! r->previous_session_unclean());
+        CHECK (r->nodes().size() == 3);
+        r->close_session();
+
+        // Save As on an untitled project keeps its contents.
+        juce::TemporaryFile tmp2 (".backline");
+        auto demo = bl::project_demo();
+        demo->save_as (bl::toRust (tmp2.getFile().getFullPathName()));
+        CHECK (demo->is_on_disk());
+        demo->close_session();
+        CHECK (bl::project_open_at (bl::toRust (tmp2.getFile().getFullPathName()))->nodes().size() == 11);
+
+        folder.deleteRecursively();
+        tmp2.getFile().deleteRecursively();
+    });
+
     run ("binder: demo project builds the expected Tracktion edit (golden)", []
     {
         te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };

@@ -14,7 +14,11 @@ cxx.workspace = true
 bl-model.workspace = true
 bl-assets.workspace = true
 bl-metrics.workspace = true
+bl-project.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
 
 [build-dependencies]
 cxx-build.workspace = true
