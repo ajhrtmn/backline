@@ -261,6 +261,23 @@ impl ProjectBundle {
         self.save()
     }
 
+    /// Release the lock and hand back the document, without saving. Call
+    /// after a successful [`Self::save`].
+    pub fn release(self) -> Project {
+        let ProjectBundle { project, lock, .. } = self;
+        lock.release();
+        project
+    }
+
+    /// Let go of the project the way a crash would: the OS lock is dropped but
+    /// the lock file stays, so the next open reports an unclean session. For
+    /// crash tests, and nothing is saved.
+    pub fn abandon(self) -> Project {
+        let ProjectBundle { project, lock, .. } = self;
+        drop(lock);
+        project
+    }
+
     /// Save and release the lock, handing back the document (still usable in
     /// memory). Dropping a bundle without closing it leaves the lock behind,
     /// which the next `open` reports as an unclean session.

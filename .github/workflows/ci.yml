@@ -27,6 +27,8 @@ jobs:
       - run: cargo test --workspace
       - name: Performance budgets (release)
         run: cargo test --release -p bl-project --test perf -- --ignored --nocapture
+        env:
+          BL_PERF_SLACK: "2"
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check licenses bans sources
@@ -46,6 +48,10 @@ jobs:
       - run: cargo test --workspace
       - name: Performance budgets (release)
         run: cargo test --release -p bl-project --test perf -- --ignored --nocapture
+        env:
+          # Shared runners are slower than the reference machines; the Intel
+          # Mac VMs much more so (saves measured ~10x slower than arm64).
+          BL_PERF_SLACK: ${{ matrix.os == 'macos-15-intel' && '4' || '2' }}
 
   app:
     name: App ${{ matrix.name }}
@@ -131,14 +137,21 @@ jobs:
           name: screenshots-${{ matrix.name }}
           path: screenshots
           if-no-files-found: ignore
+      # upload-artifact needs one common root, and on Windows the user profile
+      # is on a different drive from the checkout: copy the logs in first.
+      - name: Gather logs on failure
+        if: failure()
+        shell: bash
+        run: |
+          mkdir -p ci-logs
+          for d in ~/Library/Backline/Logs ~/.config/Backline/Logs "$APPDATA/Backline/Logs"; do
+            [ -d "$d" ] && cp -R "$d/." ci-logs/ || true
+          done
+          cp -R tests/golden ci-logs/golden 2>/dev/null || true
       - name: Upload logs on failure
         if: failure()
         uses: actions/upload-artifact@v5
         with:
           name: logs-${{ matrix.os }}
-          path: |
-            ~/Library/Backline/Logs
-            ~/.config/Backline/Logs
-            ~/AppData/Roaming/Backline/Logs
-            tests/golden
+          path: ci-logs
           if-no-files-found: ignore

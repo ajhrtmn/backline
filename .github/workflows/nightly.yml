@@ -37,6 +37,8 @@ jobs:
         run: cargo test --release --workspace
       - name: Performance budgets
         run: cargo test --release -p bl-project --test perf -- --ignored --nocapture
+        env:
+          BL_PERF_SLACK: "2"
       # proptest saves the smallest failing input; keep it so the case can be
       # added as a regular test.
       - name: Keep failing cases

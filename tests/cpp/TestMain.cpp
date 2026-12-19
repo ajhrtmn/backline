@@ -121,7 +121,13 @@ int main (int argc, char** argv)
         juce::Thread::sleep (20);
         p->add_node ("", "audio_track", "Late idea");
         p->autosave (juce::Time::currentTimeMillis());
-        p.into_raw(); // simulate a crash: never closed (leaks on purpose)
+
+        // While it's open, a second copy of Backline is refused.
+        bool refused = false;
+        try { bl::project_open_at (bl::toRust (path)); } catch (const std::exception&) { refused = true; }
+        CHECK (refused);
+
+        p->abandon_session(); // simulate a crash: the OS drops the lock, the lock file stays
 
         auto q = bl::project_open_at (bl::toRust (path));
         CHECK (q->previous_session_unclean());

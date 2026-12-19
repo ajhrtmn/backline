@@ -97,6 +97,9 @@ mod ffi {
         fn recover_autosave(self: &mut Project, path: &str) -> Result<()>;
         /// Save, release the folder's lock and keep the project in memory.
         fn close_session(self: &mut Project) -> Result<()>;
+        /// Let go of the folder the way a crash would (lock file left behind),
+        /// without saving; the project stays in memory. For crash tests.
+        fn abandon_session(self: &mut Project) -> Result<()>;
         /// Save an in-memory project into a new folder at `path`, keeping its
         /// contents and history. From then on it is a project on disk.
         fn save_as(self: &mut Project, path: &str) -> Result<()>;
@@ -431,13 +434,29 @@ impl Project {
     }
 
     fn close_session(&mut self) -> BridgeResult<()> {
+        // Save while the bundle is still in place: if it fails (disk full,
+        // folder gone) the session is untouched and nothing is lost.
+        if let Session::Disk(b) = &self.session {
+            b.save()?;
+        }
+        self.end_session(bl_project::ProjectBundle::release, "closed")
+    }
+
+    fn abandon_session(&mut self) -> BridgeResult<()> {
+        self.end_session(bl_project::ProjectBundle::abandon, "abandoned")
+    }
+
+    fn end_session(
+        &mut self,
+        end: fn(bl_project::ProjectBundle) -> bl_model::Project,
+        what: &str,
+    ) -> BridgeResult<()> {
         let placeholder = Session::Memory(bl_model::Project::new(None)?);
         match std::mem::replace(&mut self.session, placeholder) {
             Session::Disk(b) => {
                 let root = b.root().to_path_buf();
-                let model = b.close()?;
-                self.session = Session::Memory(model);
-                tracing::info!("closed project at {}", root.display());
+                self.session = Session::Memory(end(b));
+                tracing::info!("{what} project at {}", root.display());
             }
             mem @ Session::Memory(_) => self.session = mem,
         }
@@ -689,6 +708,24 @@ mod tests {
         assert!(other.save_as(root).is_err());
         assert_eq!(other.nodes().len(), 11);
         assert!(!other.is_on_disk());
+    }
+
+    #[test]
+    fn abandoning_a_session_looks_like_a_crash_and_close_keeps_the_song() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("A.backline");
+        let path = root.to_str().unwrap();
+        let mut p = project_create_at(path, "A").unwrap();
+        p.add_node("", "audio_track", "Vox").unwrap();
+        assert!(project_open_at(path).is_err(), "a second copy is refused");
+        p.abandon_session().unwrap();
+        assert!(!p.is_on_disk());
+        assert_eq!(p.nodes().len(), 1, "the song stays in memory");
+        let mut q = project_open_at(path).unwrap();
+        assert!(q.previous_session_unclean());
+        q.close_session().unwrap();
+        assert!(!q.is_on_disk());
+        assert!(!project_open_at(path).unwrap().previous_session_unclean());
     }
 
     #[test]

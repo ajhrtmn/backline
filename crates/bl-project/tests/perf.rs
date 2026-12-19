@@ -14,7 +14,18 @@ use bl_project::ProjectBundle;
 use std::fs;
 use std::time::{Duration, Instant};
 
+/// Shared CI machines are slower and noisier than the reference machines, so CI
+/// sets `BL_PERF_SLACK` (e.g. 2, or 4 on the Intel Mac VMs). Locally it's 1.
+fn slack() -> f64 {
+    std::env::var("BL_PERF_SLACK")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s >= 1.0)
+        .unwrap_or(1.0)
+}
+
 fn timed<T>(what: &str, budget_ms: u64, f: impl FnOnce() -> T) -> T {
+    let budget_ms = (budget_ms as f64 * slack()).round() as u64;
     let t = Instant::now();
     let out = f();
     let took = t.elapsed();
