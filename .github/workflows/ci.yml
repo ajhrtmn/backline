@@ -90,18 +90,29 @@ jobs:
             cmake -S . -B build -G "${{ matrix.generator }}" -A x64
           fi
       - name: Build
+        id: build
         run: cmake --build build --config ${{ matrix.config }} --parallel
       - name: C++ tests
         shell: bash
         run: ${{ matrix.tests }}
       - name: UI smoke test
+        if: always() && steps.build.outcome == 'success'
         shell: bash
+        env:
+          BL_SCREENSHOT_DIR: ${{ github.workspace }}/screenshots
         run: |
           if [ "${{ runner.os }}" = "Linux" ]; then
-            xvfb-run -a ${{ matrix.app }} --smoke-test
+            xvfb-run -a -s "-screen 0 1600x1000x24" ${{ matrix.app }} --smoke-test
           else
             ${{ matrix.app }} --smoke-test
           fi
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: screenshots-${{ matrix.name }}
+          path: screenshots
+          if-no-files-found: ignore
       - name: Upload logs on failure
         if: failure()
         uses: actions/upload-artifact@v5

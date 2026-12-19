@@ -765,6 +765,23 @@ private:
     }
 
     //==============================================================================
+    /** Smoke test only: save a picture of a component when BL_SCREENSHOT_DIR is set (CI uploads them). */
+    static void screenshot (const juce::String& name, juce::Component& c)
+    {
+        auto dir = juce::SystemStats::getEnvironmentVariable ("BL_SCREENSHOT_DIR", {});
+        if (dir.isEmpty() || c.getWidth() <= 0 || c.getHeight() <= 0)
+            return;
+        juce::File folder (dir);
+        folder.createDirectory();
+        auto img = c.createComponentSnapshot (c.getLocalBounds(), true, 1.0f);
+        juce::FileOutputStream out (folder.getChildFile (name + ".png"));
+        out.setPosition (0);
+        out.truncate();
+        juce::PNGImageFormat png;
+        if (! (out.openedOk() && png.writeImageToStream (img, out)))
+            log_warn (toRust ("screenshot failed: " + name));
+    }
+
     static void writeTestTone (const juce::File& f, double rate, int frames)
     {
         juce::AudioBuffer<float> buf (1, frames);
@@ -791,6 +808,8 @@ private:
         expect (arrange.getNumRows() == (int) project->nodes().size(), "arrange rows != project nodes");
         expect (mainComponent->isDiagnosticsVisible(), "diagnostics panel not visible");
 
+        screenshot ("1-demo-arrange", *mainWindow);
+
         // 2. A project round-trips through a folder on disk and into the UI.
         juce::TemporaryFile tmp (".backline");
         auto folder = tmp.getFile();
@@ -816,6 +835,7 @@ private:
             wav.deleteFile();
             expect (project->clips().size() == 1, "import didn't add a clip");
             expect (binder->getNumBoundClips() == 1, "imported clip not placed in the engine");
+            screenshot ("2-imported-audio", *mainWindow);
             if (project->clips().size() == 1)
                 expect (project->clips()[0].length == 48000, "clip length not in project samples");
             expect (folder.getChildFile ("Project/Cache").getNumberOfChildFiles (juce::File::findFiles, "*.wav") == 1,
@@ -854,6 +874,8 @@ private:
             restoreVersion (toJuce (vs[0].id), "smoke start");
             expect (project->nodes()[1].fader_db == 0.0, "restore didn't bring the fader back");
             expect (versionsPanel->getNumVersions() == 2, "restore didn't keep a safety Version");
+            screenshot ("3-versions-window", *versionsWindow);
+            screenshot ("4-after-restore", *mainWindow);
             versionsWindow = nullptr;
             versionsPanel = nullptr;
 

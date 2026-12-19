@@ -44,3 +44,4 @@
 - Note for Dev (View menu, Ctrl/Cmd+Alt+N): type what you noticed and keep working. Saved to `Lyrics & Notes/Dev notes/<time> <words>/` (or app data for an unsaved song) with note.md (build, project, playhead), the recent log and a screenshot, and marked as a Version.
 - Session build workflow: nightly (only when main has changed) or on demand, Windows Release with Ninja and sccache, all tests and the smoke test, signed via SignPath when set up, published as a `session-…` pre-release listing the changes since the previous one.
 - Fix: Versions window didn't compile (rust::Vec has no reverse iterators).
+- CI saves screenshots of the real app on every platform (demo song, after an audio import, the Versions window, after a restore) and uploads them as `screenshots-<platform>` artifacts. The smoke test now runs whenever the build succeeds, even if a C++ test failed.
