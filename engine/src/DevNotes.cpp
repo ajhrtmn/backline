@@ -13,10 +13,10 @@ juce::String devNoteSlug (const juce::String& text)
     {
         if (juce::CharacterFunctions::isLetterOrDigit (c))
         {
-            if (! inWord && out.isNotEmpty())
-                out << '-';
             if (! inWord && ++words > 6)
                 break;
+            if (! inWord && out.isNotEmpty())
+                out << '-';
             out << c;
             inWord = true;
         }
