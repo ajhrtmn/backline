@@ -1,0 +1,11 @@
+submix "Drums" vol=0.0dB pan=0.00
+  audio "Kick In" vol=0.0dB pan=0.00
+  audio "Snare Top" vol=0.0dB pan=0.00
+  submix "Cymbals" vol=0.0dB pan=0.00
+    audio "Hi-Hat" vol=0.0dB pan=0.00
+    audio "Overheads" vol=0.0dB pan=0.00
+folder "Guitars"
+  audio "Gtr L" vol=0.0dB pan=0.00
+  audio "Gtr R" vol=0.0dB pan=0.00
+audio "Bass Synth" vol=0.0dB pan=0.00
+audio "Vox Lead" vol=-3.5dB pan=0.00

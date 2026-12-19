@@ -2,7 +2,7 @@
 
 A free, open-source DAW for making whole songs: Logic's flow, Pro Tools' edit window, Ableton's performance, with collaboration and in-app version control. It works local-first: every project is an ordinary folder you can open without Backline.
 
-**Status:** M0 (foundation). Not usable for music yet. See `docs/plan.md` for the roadmap and `docs/milestones/` for progress.
+**Status:** M1 in progress (projects on disk, audio import, warm restart). Not usable for music yet. See `docs/plan.md` for the roadmap and `docs/milestones/` for progress.
 
 ## Build
 
@@ -23,6 +23,10 @@ Tracktion's JUCE submodule uses an SSH URL. If you don't use SSH with GitHub, ru
 ```
 git config --global url."https://github.com/".insteadOf "git@github.com:"
 ```
+
+## Code signing
+
+Windows release builds are signed. Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/). See `CODE_SIGNING_POLICY.md`.
 
 ## License
 

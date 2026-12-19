@@ -1,0 +1,65 @@
+# Release builds. Runs on a version tag (v*) or by hand.
+# Windows builds are signed through SignPath once the project is approved:
+# set repository variables SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG,
+# SIGNPATH_POLICY_SLUG and the secret SIGNPATH_API_TOKEN. Until then the
+# workflow still builds and uploads unsigned artifacts.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows x64 (signed)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v5
+      - name: Submodules
+        shell: bash
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Configure
+        run: cmake -S . -B build
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test before shipping
+        run: |
+          build/tests/cpp/Release/BacklineTests.exe
+          build/app/Backline_artefacts/Release/Backline.exe --smoke-test
+      - name: Stage
+        shell: bash
+        run: |
+          mkdir -p dist/Backline
+          cp build/app/Backline_artefacts/Release/Backline.exe dist/Backline/
+          cp LICENSE THIRD_PARTY.md CODE_SIGNING_POLICY.md dist/Backline/
+      - name: Upload unsigned
+        id: unsigned
+        uses: actions/upload-artifact@v5
+        with:
+          name: Backline-windows-unsigned
+          path: dist/Backline
+      - name: Sign with SignPath
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed
+      - name: Upload signed
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: actions/upload-artifact@v5
+        with:
+          name: Backline-windows
+          path: dist/signed

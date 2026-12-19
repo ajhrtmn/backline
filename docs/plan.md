@@ -1,4 +1,4 @@
-# Backline — merged plan (brief + existing DAW spec)
+ (**Backline Web foundations**: core in WASM, browser playback and mixer, §2f)# Backline — merged plan (brief + existing DAW spec)
 
 Dec 19, 2026 · draft for AJ's approval
 
@@ -213,6 +213,20 @@ service, see code-signing note), the running app sees the new build and offers
 "Restart into new build" with warm restart. About 10–20 minutes per round.
 On a Mac, local builds run directly and the loop is under a minute.
 
+## 2f. Backline everywhere: browser, tablet, phone
+
+The desktop app is the full studio. Three more ways in, sharing the same song
+(the Rust core and its CRDT), so a project moves between them without export:
+
+| Version | What it does | How | When |
+|---|---|---|---|
+| **Backline Web** (browser) | Open any project; play, mix (faders, pan, mute, solo, sends, built-in effects), sketch and make beats (step sequencer, piano roll, built-in drum kits and instruments), record from the mic, comment, browse and compare Versions. Runs on Chromebooks and school lab machines with nothing to install, and offline once loaded | Rust core compiled to WASM (bl-model, Versions, sync); audio in Web Audio with an AudioWorklet running Rust DSP compiled to WASM; UI in the browser using the same design tokens. Third-party plugins and Stripline stay desktop-only; tracks using them play a frozen proxy | Foundations in M8b (with the web companion); playback + mixer first, then sketching and beats; full Backline Web is a v1.x deliverable |
+| **Tablet** (iPad, Android) | Most of the desktop app with touch editing; AUv3 plugins on iPad | JUCE and Tracktion support iOS and Android; Stripline needs an AUv3 build | after v1 |
+| **Phone companion** | Capture ideas and voice memos into a project, Lyrics pad, transport and mixer remote, comments, record a take into the song | Shares the web stack (installable web app first, native later if needed) | after v1, starting from Backline Web |
+
+Backline Web matters most for teaching: a student's band song is the same
+project in class (desktop) and at home (browser).
+
 ## 3. Repo layout (`C:\Sites\Backline-DAW`, git repo `backline`)
 
 ```
@@ -260,7 +274,7 @@ backline/
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |
 
-After v1: Contour native pitch editor, Circuits synths, AAF/OMF.
+After v1: Contour native pitch editor, Circuits synths, AAF/OMF, full Backline Web (sketching, beats, recording), tablet apps, phone companion.
 
 ## 5. Things AJ should know
 
