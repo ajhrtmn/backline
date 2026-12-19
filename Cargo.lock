@@ -142,6 +142,7 @@ name = "bl-assets"
 version = "0.0.1"
 dependencies = [
  "blake3",
+ "proptest",
  "serde",
  "serde_json",
  "tempfile",
@@ -191,6 +192,7 @@ dependencies = [
  "bl-assets",
  "bl-model",
  "hound",
+ "proptest",
  "rubato",
  "tempfile",
  "thiserror 2.0.21",

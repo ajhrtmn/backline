@@ -299,18 +299,26 @@ pub fn hash_file(p: impl AsRef<Path>) -> Result<String> {
 /// A file name that works on macOS, Windows and Linux and in other DAWs:
 /// no path separators, reserved characters, control characters, trailing dots
 /// or spaces, or Windows reserved names; never empty.
+/// Zero-width and text-direction characters: invisible, and the direction
+/// overrides can make "evil\u{202E}vaw.exe" display as "evilexe.wav".
+fn is_invisible_format(c: char) -> bool {
+    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{FEFF}')
+}
+
 pub fn safe_file_name(name: &str) -> String {
     let mut s: String = name
         .chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
-            c if c.is_control() => ' ',
+            c if c.is_control() || is_invisible_format(c) => ' ',
             c => c,
         })
         .collect();
     s = s.split_whitespace().collect::<Vec<_>>().join(" ");
-    let trimmed = s.trim_end_matches(['.', ' ']).trim_start();
-    let mut s = trimmed.chars().take(120).collect::<String>();
+    // Cut first, then trim, so the cut can't leave a trailing dot or space
+    // (Windows silently drops those, so the name on disk wouldn't match).
+    let cut = s.trim_start().chars().take(120).collect::<String>();
+    let mut s = cut.trim_end_matches(['.', ' ']).to_string();
     const RESERVED: [&str; 22] = [
         "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
         "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
@@ -318,8 +326,10 @@ pub fn safe_file_name(name: &str) -> String {
     if s.is_empty() {
         s = "Untitled".into();
     }
-    if RESERVED.iter().any(|r| r.eq_ignore_ascii_case(&s)) {
-        s.push('_');
+    // Windows reserves these names with any extension too ("CON.wav").
+    let stem = s.split('.').next().unwrap_or("").trim_end().to_string();
+    if RESERVED.iter().any(|r| r.eq_ignore_ascii_case(&stem)) {
+        s.insert(stem.len(), '_');
     }
     s
 }
