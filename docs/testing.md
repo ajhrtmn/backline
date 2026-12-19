@@ -1,0 +1,64 @@
+# Testing Backline
+
+Every feature passes the hardening checklist in [CLAUDE.md](../CLAUDE.md)
+before it's done. This page says how to run each layer and what it covers.
+
+## Run it
+
+| What | Command | When CI runs it |
+|---|---|---|
+| Everything in Rust (unit, property, hostile input) | `cargo test --workspace` | every push, Linux, Windows, both Macs |
+| Performance budgets | `cargo test --release -p bl-project --test perf -- --ignored --nocapture` | every push, every OS |
+| Deep fuzz | `PROPTEST_CASES=20000 cargo test --release --workspace` | nightly, three OSes |
+| Lint and format | `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` | every push |
+| Licenses, bans, sources | `cargo deny check licenses bans sources` | every push |
+| Security advisories | `cargo deny check advisories` | nightly |
+| C++ tests (engine, bridge, binding golden, RT guard) | `ctest` in the build folder | every push, four platforms |
+| App smoke test + screenshots | `Backline --smoke-test` with `BL_SCREENSHOT_DIR` set | every push, four platforms |
+
+On Windows with Smart App Control on, locally built executables may be
+blocked. Run the Rust tests together (`-p bl-model -p bl-assets -p
+bl-project`) so cargo reuses builds already allowed, and leave the C++ app
+to CI.
+
+## What each layer covers
+
+- **Property tests** (`crates/bl-model/tests/properties.rs`): random edits by
+  three collaborators in any order converge; undo/redo; random and damaged
+  song bytes and garbage collaborator updates never crash and always read
+  back within `bl_model::limits`.
+- **Hostile input** (`crates/bl-assets/tests/hostile.rs`,
+  `crates/bl-project/tests/hostile.rs`): random and mutated WAV/BWF files,
+  asset lists that try to reach outside the project, file names (Windows
+  reserved names, invisible direction characters, very long names), absurd
+  WAV headers, odd-but-legal formats (8 kHz 8-bit to 192 kHz, 6 channels).
+- **Failure injection** (same files): audio deleted mid-session, project
+  folder deleted while open, files left by a crash mid-write, read-only
+  project, the project open twice, a clock running backwards.
+- **Performance budgets** (`crates/bl-project/tests/perf.rs`): a 1,024-track,
+  10,240-clip session built, snapshotted, saved and loaded; edits and undo on
+  it; importing and converting a 2-minute take; stamping a 5-minute recording;
+  opening a big project with stray files in it.
+- **Golden files** (`tests/golden/`): the demo song builds the same Tracktion
+  edit on every platform.
+
+## When a fuzz test fails
+
+proptest prints the smallest failing input and saves it under
+`crates/<crate>/proptest-regressions/`. Commit that file: the case then runs
+on every push. Better still, add it as a named regular test next to the fix.
+The nightly job uploads those files as an artifact and opens an issue.
+
+## Known gaps
+
+- Snapshots of very large sessions (1,000+ tracks) take 15–40 ms, more than a
+  60 Hz frame, and the GUI rebuilds one after each edit. Incremental snapshots
+  are planned before M3's mixer work.
+- Converting a file to the project's rate holds it in memory; files over
+  2 GiB of samples are refused until streaming conversion lands with M2's
+  decoders.
+- RF64 (WAV over 4 GiB) isn't supported yet.
+- Links inside a project are tested on macOS and Linux CI only (Windows needs
+  Developer Mode to create them).
+- The command layer (ADR-0004) will make GUI actions fuzzable as random
+  command sequences; until then the GUI is covered by the smoke test.

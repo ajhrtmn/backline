@@ -1,0 +1,71 @@
+name: Nightly deep tests
+
+# Every night, and on demand: the fuzz/property tests with far more cases on
+# every OS, the performance budgets, and a security-advisory check of every
+# dependency. Free on GitHub's standard runners for public repos.
+on:
+  schedule:
+    - cron: "17 7 * * *" # 07:17 UTC, after the US evening
+  workflow_dispatch:
+    inputs:
+      cases:
+        description: Property-test cases per test
+        default: "20000"
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  CARGO_TERM_COLOR: always
+  PROPTEST_CASES: ${{ github.event.inputs.cases || '20000' }}
+
+jobs:
+  fuzz:
+    name: Deep fuzz ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Property and hostile-input tests
+        run: cargo test --release --workspace
+      - name: Performance budgets
+        run: cargo test --release -p bl-project --test perf -- --ignored --nocapture
+      # proptest saves the smallest failing input; keep it so the case can be
+      # added as a regular test.
+      - name: Keep failing cases
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: proptest-regressions-${{ matrix.os }}
+          path: crates/*/proptest-regressions
+          if-no-files-found: ignore
+
+  advisories:
+    name: Dependency advisories
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories
+
+  report:
+    name: Open an issue on failure
+    needs: [fuzz, advisories]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue create -R "$GITHUB_REPOSITORY" \
+            --title "Nightly deep tests failed ($(date -u +%Y-%m-%d))" \
+            --body "The nightly fuzz, performance or advisory run failed: $RUN_URL"

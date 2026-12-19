@@ -1,0 +1,171 @@
+//! Performance budgets. Each test states a budget and fails if it's missed.
+//!
+//! They're `#[ignore]`d so the debug `cargo test` stays fast; run them in
+//! release mode (CI does, on every push):
+//!
+//!     cargo test --release -p bl-project --test perf -- --ignored --nocapture
+//!
+//! Budgets are set for the slowest reference machine with headroom for shared
+//! CI runners (about 4-5x what a modest Windows PC measures). If one fails,
+//! look at what got slower before raising it.
+
+use bl_model::{Clip, NodeKind, Project};
+use bl_project::ProjectBundle;
+use std::fs;
+use std::time::{Duration, Instant};
+
+fn timed<T>(what: &str, budget_ms: u64, f: impl FnOnce() -> T) -> T {
+    let t = Instant::now();
+    let out = f();
+    let took = t.elapsed();
+    println!(
+        "{what}: {:.1} ms (budget {budget_ms} ms)",
+        took.as_secs_f64() * 1e3
+    );
+    assert!(
+        took <= Duration::from_millis(budget_ms),
+        "{what} took {took:?}, over its {budget_ms} ms budget"
+    );
+    out
+}
+
+/// A big session: 32 stacks × 32 tracks, 10 clips each = 1,024 tracks, 10,240 clips.
+fn big_project() -> Project {
+    let mut p = Project::new(Some(1)).unwrap();
+    for s in 0..32 {
+        let stack = p
+            .add_node(None, NodeKind::SummingStack, &format!("Stack {s}"))
+            .unwrap();
+        for t in 0..32 {
+            let tr = p
+                .add_node(Some(stack), NodeKind::AudioTrack, &format!("Track {s}.{t}"))
+                .unwrap();
+            for c in 0..10 {
+                p.add_clip(
+                    tr,
+                    &Clip {
+                        asset: format!("a{c}"),
+                        start: c * 96_000,
+                        length: 48_000,
+                        offset: 0,
+                        gain_db: 0.0,
+                    },
+                )
+                .unwrap();
+            }
+        }
+    }
+    p
+}
+
+#[test]
+#[ignore = "performance budget: run in release"]
+fn a_thousand_track_session_builds_reads_saves_and_loads_in_budget() {
+    let p = timed("build 1,024 tracks + 10,240 clips", 1_500, big_project);
+    // The GUI rebuilds a snapshot after every edit. At this size it's over one
+    // 60 Hz frame; incremental snapshots are planned (see docs/testing.md).
+    let s = timed("snapshot (every GUI refresh)", 60, || p.snapshot());
+    assert_eq!(s.walk().len(), 32 + 1_024);
+    let bytes = timed("save to bytes", 250, || p.save().unwrap());
+    println!("  song size: {} KiB", bytes.len() / 1024);
+    let q = timed("load from bytes", 100, || {
+        Project::load(&bytes, Some(2)).unwrap()
+    });
+    assert_eq!(timed("snapshot after load", 60, || q.snapshot()), s);
+}
+
+#[test]
+#[ignore = "performance budget: run in release"]
+fn one_edit_on_a_big_session_is_instant() {
+    let mut p = big_project();
+    let id = p.snapshot().roots[5].children[7].id;
+    timed("100 fader moves (each one undo step)", 20, || {
+        for i in 0..100 {
+            p.set_fader_db(id, -(i as f64) / 10.0).unwrap();
+        }
+    });
+    timed("undo one move", 5, || assert!(p.undo().unwrap()));
+}
+
+fn write_wav(path: &std::path::Path, rate: u32, seconds: u32) {
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: rate,
+        bits_per_sample: 24,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(path, spec).unwrap();
+    for i in 0..(rate * seconds) {
+        let v = (((i as f32) * 0.03).sin() * 4_000_000.0) as i32;
+        w.write_sample(v).unwrap();
+        w.write_sample(-v).unwrap();
+    }
+    w.finalize().unwrap();
+}
+
+#[test]
+#[ignore = "performance budget: run in release"]
+fn importing_and_converting_a_long_take_is_in_budget() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("take.wav");
+    write_wav(&src, 44_100, 120); // 2 minutes, stereo 24-bit (~30 MB)
+    let mut b = ProjectBundle::create(d.path().join("P.backline"), "P", Some(1)).unwrap();
+    let t = b
+        .project_mut()
+        .add_node(None, NodeKind::AudioTrack, "T")
+        .unwrap();
+    let c = timed("import 2 min stereo (copy + hash)", 300, || {
+        b.import_audio(&src, t, 0).unwrap().clip
+    });
+    timed("convert 2 min 44.1 → 48 kHz", 1_500, || {
+        b.playable_path(&c.asset).unwrap()
+    });
+    timed("second request hits the cache", 10, || {
+        b.playable_path(&c.asset).unwrap()
+    });
+}
+
+#[test]
+#[ignore = "performance budget: run in release"]
+fn stamping_a_recorded_take_streams() {
+    let d = tempfile::tempdir().unwrap();
+    let rec = d.path().join("rec.wav");
+    write_wav(&rec, 48_000, 300); // 5 minutes (~86 MB)
+    let mut b = ProjectBundle::create(d.path().join("P.backline"), "P", Some(1)).unwrap();
+    let t = b
+        .project_mut()
+        .add_node(None, NodeKind::AudioTrack, "Gtr")
+        .unwrap();
+    timed("stamp + move + place a 5 min take", 1_000, || {
+        b.add_recorded_take(&rec, t, 48_000, "2026-12-19", "21:00:00")
+            .unwrap()
+    });
+    assert!(!rec.exists());
+}
+
+#[test]
+#[ignore = "performance budget: run in release"]
+fn opening_a_project_with_many_autosaves_is_quick() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("A.backline");
+    let mut b = ProjectBundle::create(&root, "A", Some(1)).unwrap();
+    *b.project_mut() = big_project();
+    b.save().unwrap();
+    for i in 0..30 {
+        b.autosave(i).unwrap();
+    }
+    b.close().unwrap();
+    // Stray files the app didn't write shouldn't slow it down either.
+    for i in 0..2_000 {
+        fs::write(
+            root.join("Project")
+                .join("Autosave")
+                .join(format!("junk-{i}.txt")),
+            b"x",
+        )
+        .unwrap();
+    }
+    timed("open a 1,024-track project", 100, || {
+        ProjectBundle::open(&root, Some(2)).unwrap()
+    });
+}

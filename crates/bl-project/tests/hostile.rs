@@ -219,9 +219,10 @@ fn a_read_only_project_opens_and_refuses_to_save_cleanly() {
         .close()
         .unwrap();
     let song = root.join("Project").join("song.loro");
-    let mut perm = fs::metadata(&song).unwrap().permissions();
+    let original = fs::metadata(&song).unwrap().permissions();
+    let mut perm = original.clone();
     perm.set_readonly(true);
-    fs::set_permissions(&song, perm.clone()).unwrap();
+    fs::set_permissions(&song, perm).unwrap();
     if let Ok((mut b, _)) = ProjectBundle::open(&root, Some(2)) {
         track(&mut b);
         // Atomic rename over a read-only file fails on Windows and works on
@@ -232,8 +233,7 @@ fn a_read_only_project_opens_and_refuses_to_save_cleanly() {
             assert_eq!(fs::read(&song).unwrap(), before);
         }
     }
-    perm.set_readonly(false);
-    let _ = fs::set_permissions(&song, perm);
+    let _ = fs::set_permissions(&song, original);
 }
 
 #[test]
