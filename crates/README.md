@@ -5,12 +5,14 @@ the project folder, the asset list, file formats and metrics. The C++ app
 (`../app`, `../engine`) reaches it only through `bl-bridge`.
 
 ```text
-            bl-bridge  ── the only door to C++ (cxx)
-            /   |    \
-   bl-project   |   bl-metrics   (real-time-safe counters + logs)
-    /     \     |
-bl-model  bl-assets
-(the song) (files, hashes, BWF)
+   backline-cli        bl-bridge ── the only door to C++ (cxx)
+          \          /    \
+          bl-commands     bl-metrics  (real-time-safe counters + logs)
+               |
+           bl-project
+            /      \
+      bl-model    bl-assets
+     (the song)  (files, hashes, BWF)
 ```
 
 | Crate | What it owns | Start with |
@@ -18,6 +20,8 @@ bl-model  bl-assets
 | [`bl-model`](bl-model) | The song as a Loro CRDT: tracks and stacks, clips, undo, Versions, limits | `src/lib.rs` (`Project`, `ProjectSnapshot`), `src/versions.rs` |
 | [`bl-assets`](bl-assets) | The readable project folder, content-hashed asset list, safe file names, BWF `bext` | `src/lib.rs` (`ProjectFolder`), `src/bwf.rs` |
 | [`bl-project`](bl-project) | A song on disk: save/open, session lock, autosave and recovery, audio import, rate conversion cache, recorded takes | `src/lib.rs` (`ProjectBundle`), `src/media.rs` |
+| [`bl-commands`](bl-commands) | Every user action as a named command (ADR-0004): parser, lookup by name, help, log and replay | `src/lib.rs`, then a family like `src/mixer.rs` |
+| [`backline-cli`](backline-cli) | The `backline` command: `run`, `script`, `info`, `doctor` | `src/lib.rs` |
 | [`bl-metrics`](bl-metrics) | Counters and an event ring the audio thread may touch; log files | `src/lib.rs` |
 | [`bl-bridge`](bl-bridge) | The `cxx` bridge: every function C++ may call | `src/lib.rs` |
 

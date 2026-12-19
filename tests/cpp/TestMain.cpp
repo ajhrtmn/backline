@@ -208,6 +208,23 @@ int main (int argc, char** argv)
         CHECK (out.collapsedNodes == juce::StringArray { "a" });
     });
 
+    run ("bridge: commands run from C++ and mistakes arrive as exceptions", []
+    {
+        auto p = bl::project_new();
+        auto said = p->run_command ("track.add audio \"Lead Vox\"", 0);
+        CHECK (std::string (said).find ("Lead Vox") != std::string::npos);
+        p->run_command ("fader.set \"Lead Vox\" -4.5", 0);
+        CHECK (p->nodes()[0].fader_db == -4.5);
+
+        bool threw = false;
+        try { p->run_command ("fader.set Nobody 0", 0); }
+        catch (const std::exception& e) { threw = std::string (e.what()).find ("Nobody") != std::string::npos; }
+        CHECK (threw);
+
+        CHECK (std::string (bl::command_help ("")).find ("fader.set") != std::string::npos);
+        CHECK (std::string (p->command_log()).find ("fader.set") != std::string::npos);
+    });
+
     run ("dev notes write a readable bundle", []
     {
         CHECK (bl::devNoteSlug ("The fader jumps when I undo!! twice") == "the-fader-jumps-when-i-undo");

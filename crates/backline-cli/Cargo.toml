@@ -1,0 +1,21 @@
+[package]
+name = "backline-cli"
+description = "The backline command line: run commands on a song, check a project"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "backline"
+path = "src/main.rs"
+
+[dependencies]
+bl-commands.workspace = true
+bl-project.workspace = true
+bl-model.workspace = true
+bl-assets.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+hound.workspace = true

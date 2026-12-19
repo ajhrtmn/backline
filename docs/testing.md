@@ -39,6 +39,13 @@ to CI.
   10,240-clip session built, snapshotted, saved and loaded; edits and undo on
   it; importing and converting a 2-minute take; stamping a 5-minute recording;
   opening a big project with stray files in it.
+- **Command sequences** (`crates/bl-commands/tests/sequences.rs`): random
+  sequences of real and garbled commands on a small band; after every run the
+  song is within limits, saves and loads back exactly, and replaying its
+  command log rebuilds the same song. Typed sessions in `tests/commands.rs`.
+- **CLI** (`crates/backline-cli/tests/cli.rs`): new, run, script (a failing
+  script saves nothing), doctor (healthy, missing files, unsafe asset list,
+  crash leftovers left untouched), and refusing a song open in the app.
 - **Golden files** (`tests/golden/`): the demo song builds the same Tracktion
   edit on every platform.
 
@@ -60,5 +67,6 @@ The nightly job uploads those files as an artifact and opens an issue.
 - RF64 (WAV over 4 GiB) isn't supported yet.
 - Links inside a project are tested on macOS and Linux CI only (Windows needs
   Developer Mode to create them).
-- The command layer (ADR-0004) will make GUI actions fuzzable as random
-  command sequences; until then the GUI is covered by the smoke test.
+- The app's buttons and keys don't go through commands yet (the bridge has
+  `run_command`; the GUI moves over as each view is touched), so the GUI
+  itself is still covered by the smoke test.

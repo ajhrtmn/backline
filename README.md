@@ -33,7 +33,7 @@ restart, recording groundwork). Not usable for music yet. See the
 ```text
 app/          the JUCE desktop app: windows, views, menus      → app/README.md
 engine/       Tracktion Engine integration, RT guard, crashes  → engine/README.md
-crates/       the Rust core: song, files, formats, metrics     → crates/README.md
+crates/       the Rust core, commands and the `backline` CLI   → crates/README.md
 tests/        C++ tests and golden files                       → tests/README.md
 docs/         plan, architecture, decisions, testing           → docs/README.md
 design/       tokens, fonts and screens from the design system
@@ -61,6 +61,21 @@ this first:
 
 ```
 git config --global url."https://github.com/".insteadOf "git@github.com:"
+```
+
+## Use it from a terminal
+
+Everything the app does to a song is a named command, and the `backline`
+command line runs them on a project folder (see
+[crates/backline-cli](crates/backline-cli)):
+
+```
+cargo build --release -p backline-cli
+backline new "Night Drive.backline"
+backline run "Night Drive.backline" track.add audio "Lead Vox"
+backline run "Night Drive.backline" fader.set "Lead Vox" -3.5
+backline doctor "Night Drive.backline"
+backline help
 ```
 
 ## Test

@@ -130,6 +130,15 @@ mod ffi {
             time: &str,
         ) -> Result<BridgeClip>;
 
+        /// Run a command line (ADR-0004), e.g. `fader.set "Lead Vox" -3`.
+        /// Returns its message; a mistake throws with a readable message.
+        /// `now_ms` is wall-clock time, for Version timestamps.
+        fn run_command(self: &mut Project, line: &str, now_ms: i64) -> Result<String>;
+        /// This session's commands that changed the song, as replayable text.
+        fn command_log(self: &Project) -> String;
+        /// `help` for one command, or the list when `name` is empty.
+        fn command_help(name: &str) -> String;
+
         fn core_version() -> String;
 
         // Logging and metrics (any thread except audio).
@@ -162,6 +171,8 @@ type BridgeResult<T> = Result<T, Box<dyn std::error::Error>>;
 pub struct Project {
     session: Session,
     report: bl_project::OpenReport,
+    /// Every command that changed the song this session (ADR-0004).
+    log: bl_commands::CommandLog,
 }
 
 enum Session {
@@ -174,6 +185,7 @@ impl Project {
         Box::new(Project {
             session: Session::Memory(p),
             report: Default::default(),
+            log: Default::default(),
         })
     }
 
@@ -217,6 +229,7 @@ fn project_create_at(path: &str, title: &str) -> BridgeResult<Box<Project>> {
     Ok(Box::new(Project {
         session: Session::Disk(b),
         report: Default::default(),
+        log: Default::default(),
     }))
 }
 
@@ -230,6 +243,7 @@ fn project_open_at(path: &str) -> BridgeResult<Box<Project>> {
     Ok(Box::new(Project {
         session: Session::Disk(b),
         report,
+        log: Default::default(),
     }))
 }
 
@@ -559,6 +573,58 @@ fn serde_json_string<T: std::fmt::Debug>(v: &T) -> String {
     format!("{v:#?}")
 }
 
+// ------------------------------------------------------------------ commands
+
+impl bl_commands::Workspace for Session {
+    fn project(&self) -> &bl_model::Project {
+        match self {
+            Session::Memory(p) => p,
+            Session::Disk(b) => b.project(),
+        }
+    }
+    fn project_mut(&mut self) -> &mut bl_model::Project {
+        match self {
+            Session::Memory(p) => p,
+            Session::Disk(b) => b.project_mut(),
+        }
+    }
+    fn bundle(&self) -> Option<&bl_project::ProjectBundle> {
+        match self {
+            Session::Disk(b) => Some(b),
+            Session::Memory(_) => None,
+        }
+    }
+    fn bundle_mut(&mut self) -> Option<&mut bl_project::ProjectBundle> {
+        match self {
+            Session::Disk(b) => Some(b),
+            Session::Memory(_) => None,
+        }
+    }
+}
+
+impl Project {
+    fn run_command(&mut self, line: &str, now_ms: i64) -> BridgeResult<String> {
+        let ctx = bl_commands::Context { now_ms };
+        match self.log.run(&mut self.session, line, &ctx) {
+            Ok(o) => Ok(o.message),
+            Err(e) => {
+                tracing::info!("command refused: {line}: {e}");
+                Err(e.to_string().into())
+            }
+        }
+    }
+
+    fn command_log(&self) -> String {
+        self.log.to_text()
+    }
+}
+
+fn command_help(name: &str) -> String {
+    let name = name.trim();
+    bl_commands::help_text((!name.is_empty()).then_some(name))
+        .unwrap_or_else(|| format!("there's no command called \"{name}\""))
+}
+
 fn core_version() -> String {
     format!("backline-core {}", env!("CARGO_PKG_VERSION"))
 }
@@ -726,6 +792,25 @@ mod tests {
         q.close_session().unwrap();
         assert!(!q.is_on_disk());
         assert!(!project_open_at(path).unwrap().previous_session_unclean());
+    }
+
+    #[test]
+    fn commands_through_the_bridge() {
+        let mut p = project_new().unwrap();
+        let m = p.run_command("track.add audio \"Lead Vox\"", 0).unwrap();
+        assert!(m.contains("Lead Vox"), "{m}");
+        p.run_command("fader.set \"Lead Vox\" -4.5", 0).unwrap();
+        assert_eq!(p.nodes()[0].fader_db, -4.5);
+        p.run_command("tracks", 0).unwrap();
+        let e = p
+            .run_command("fader.set Nobody 0", 0)
+            .unwrap_err()
+            .to_string();
+        assert!(e.contains("Nobody"), "{e}");
+        assert!(p.run_command("audio.import \"Lead Vox\" x.wav", 0).is_err());
+        assert_eq!(p.command_log().lines().count(), 3, "header + 2 changes");
+        assert!(command_help("").contains("fader.set"));
+        assert!(command_help("nope").contains("no command"));
     }
 
     #[test]

@@ -283,6 +283,30 @@ AJ wants the browser to use Logic's sound library where it's installed, plus any
 - **Licensing.** Apple's loops come with Apple's software, and their license allows using them in your own music. Backline must never ship, bundle or upload them (no sync server copies, no web companion). It only reads files already on the user's Mac. Check the current license text before M5 ships. In collaboration, a clip made from an Apple Loop travels as the rendered audio in the project, as with any audio clip.
 - **Not on Windows/Linux:** there, users point Backline at their own folders. A small library of free loops bundled with Backline (CC0 or our own recordings) is a possible later addition.
 
+## 2h. Video: audio-first picture editing (after v1)
+
+AJ: video editing in the spirit of DaVinci Resolve's open approach, with the hands-on feel of classic Final Cut Pro (the versions before X: track-based timeline, not the magnetic one), but audio-first. Video tracks sit in the same track space as audio, as strips of film you cut, fade, splice, superimpose graphics on and render. All of it is driven by the same commands and the CLI.
+
+- **Same timeline.** Video tracks are just another track kind in the scope tree (`track.add video "Cam A"`), above or among the audio, in stacks like anything else. A video clip is a strip of thumbnails; its own audio arrives linked on audio tracks below it, can be unlinked, and is edited with all of Backline's audio tools. The tempo grid and markers apply to picture too, so cutting to the beat is natural.
+- **Editing like a film editor.** Source and record viewers side by side, three-point editing (in, out, place), insert and overwrite, ripple and roll trims, slip and slide, razor, J and L cuts, and keyboard-first operation (JKL shuttle, I/O marks). Clips get dissolves, dips to colour and wipes; opacity and position are automated like any parameter. The layout is our own, original design, taking its cue from that workflow; it doesn't copy Final Cut's look.
+- **Compositing and graphics.** Higher video tracks sit over lower ones (superimpose): titles and lower thirds, still images, simple shapes, picture-in-picture, keying later. Graphics are generated clips with editable text and style, rendered from the design tokens.
+- **Commands and CLI.** `video.import`, `clip.cut "Cam A" 1:02.5`, `clip.fade`, `title.add "Night Drive" --at 0:05 --for 4s`, `render --to film.mp4 --preset 1080p`. The fuzzer and replayable logs cover picture edits like everything else, and `backline render` makes a film headlessly.
+- **Engine.** Tracktion has no video, so this is new: decoding through FFmpeg (LGPL build, dynamically linked), with frames cached and scaled to proxies. Playback is driven by the audio clock (audio is the master; picture drops frames before sound ever glitches). Compositing runs on the GPU (wgpu, which also runs in the browser). Rendering goes through FFmpeg's encoders. Sync is checked by tests that render a flash-and-beep clip and measure the offset to the sample.
+- **Project folder.** `Video Files/` and `Graphics/` join the readable folder; proxies go in `Project/Cache/`. Exchange: FCP XML / OTIO import and export so a cut can move to Resolve or Premiere for colour.
+- **When.** After v1, once the audio engine, mixer and command layer are solid. A spike before then: decode a clip, show its strip on the timeline, play it against audio in sync.
+
+## 2i. Live-stream friendly
+
+AJ streams himself making music and building Backline. Both should look good on stream and be safe to show.
+
+- **Stream-safe mode** (a toggle in the top bar, also `stream.safe on`): hides full file paths (shows `…/Audio Files/kick.wav`), user and machine names, collaborator emails, and anything from the OS that could leak (file dialogs open at a neutral folder; recent-files lists are hidden). Notifications, crash prompts and "new build" bars wait until it's off, or show as a small, neutral toast. Licence keys, plugin account names and the sync invite links are never drawn while it's on.
+- **Action overlay.** An optional strip that shows each command as it happens ("fader.set "Lead Vox" -3.5", "version.save "chorus idea""), from the command log (ADR-0004), with keyboard shortcuts pressed. Viewers learn the moves; it doubles as the teaching mode's step display (§2b). It can also show as its own window or as a browser source for OBS (a local page that updates live), so it can be placed anywhere in the scene.
+- **Stream mix.** A dedicated stream bus: the main mix plus anything you choose (talkback mic, a click you hear but they don't, or no click at all), sent to a separate device output or a virtual device for OBS. Metering shows loudness for streaming targets (e.g. −14 LUFS), with a safety limiter on that bus only.
+- **Camera layout.** A "presenter" view: larger text and controls, high-contrast meters, and the main window arranged so a facecam fits in a corner without covering anything important. A screen-size preset matches common canvas sizes (1920×1080, vertical 1080×1920 for shorts).
+- **Chat hooks (later):** an optional local endpoint that lets a bot read safe things (tempo, key, song title, what's being edited) and, if AJ allows it, run a short list of harmless commands from chat (`!tempo`, `!solo drums` for a few seconds), never anything that deletes or saves over work.
+- **Streaming the build.** The dev tools are stream-safe too: logs, the Diagnostics panel, crash reports and the `backline` CLI never print tokens, full home paths or email addresses, and CI output in this public repo carries no secrets. The live dev loop (§2e) restarts into a new build without a jarring flash on screen.
+- **When.** Stream-safe mode and the overlay come early (M2–M3), since they're mostly UI over the command log; the stream bus arrives with the mixer (M3); presenter view and chat hooks are polish (M9 or after v1).
+
 ## 3. Repo layout (`C:\Sites\Backline-DAW`, git repo `backline`)
 
 ```
@@ -330,7 +354,7 @@ backline/
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |
 
-After v1: Contour native pitch editor, Circuits synths, AAF/OMF, full Backline Web (sketching, beats, recording), tablet apps, phone companion.
+After v1: **Video (§2h)**: picture tracks in the same timeline, film-style editing, titles and compositing, render, all as commands; Contour native pitch editor, Circuits synths, AAF/OMF, full Backline Web (sketching, beats, recording), tablet apps, phone companion.
 
 ## 5. Things AJ should know
 

@@ -15,6 +15,7 @@ bl-model.workspace = true
 bl-assets.workspace = true
 bl-metrics.workspace = true
 bl-project.workspace = true
+bl-commands.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]

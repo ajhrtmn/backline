@@ -8,6 +8,6 @@
   `rt_*` function.
 - Keep types flat (`BridgeClip`, `BridgeVersion`, `NodeRow`): plain fields,
   no lifetimes, no Rust enums across the boundary.
-- When ADR-0004's command layer lands, new actions go there; the bridge
-  exposes `run_command` rather than one function per action.
+- New actions are `bl-commands` commands, reached through `run_command`; the bridge
+  doesn't grow one function per action any more.
 - Every new function gets a Rust test here and a call in `tests/cpp`.
