@@ -229,7 +229,21 @@ impl ProjectBundle {
     pub fn autosave(&self, now_ms: i64) -> Result<PathBuf> {
         let dir = self.project_dir().join(AUTOSAVE_DIR);
         fs::create_dir_all(&dir)?;
-        let path = dir.join(format!("song-{now_ms:015}.loro"));
+        // Names sort in time order and the oldest are pruned, so a clock that
+        // jumps backwards (or a negative time) must never make the newest
+        // autosave look oldest: always name it after the last one.
+        let last = autosaves(self.root())?
+            .last()
+            .and_then(|p| {
+                p.file_stem()?
+                    .to_str()?
+                    .strip_prefix("song-")?
+                    .parse::<i64>()
+                    .ok()
+            })
+            .unwrap_or(-1);
+        let stamp = now_ms.max(last + 1).clamp(0, 999_999_999_999_999);
+        let path = dir.join(format!("song-{stamp:015}.loro"));
         write_atomic(&path, &self.project.save()?)?;
         let all = autosaves(self.root())?;
         if all.len() > KEEP_AUTOSAVES {

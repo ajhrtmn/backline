@@ -184,3 +184,53 @@ proptest! {
         let _ = Project::load(&bytes, Some(2));
     }
 }
+
+/// Every value the app can see from a snapshot is within the model's limits,
+/// whatever the document holds.
+fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
+    use bl_model::limits::*;
+    prop_assert!((SAMPLE_RATE_MIN..=SAMPLE_RATE_MAX).contains(&s.sample_rate));
+    prop_assert!((TEMPO_MIN..=TEMPO_MAX).contains(&s.tempo_bpm));
+    for (depth, n) in s.walk() {
+        prop_assert!(depth < MAX_DEPTH);
+        prop_assert!((FADER_MIN_DB..=FADER_MAX_DB).contains(&n.fader_db));
+        prop_assert!((-1.0..=1.0).contains(&n.pan));
+        prop_assert!(n.name.chars().count() <= NAME_MAX_CHARS);
+        for c in &n.clips {
+            prop_assert!(c.length > 0 && c.start >= 0 && c.offset >= 0);
+            prop_assert!(c.gain_db.abs() <= CLIP_GAIN_MAX_DB);
+        }
+    }
+    Ok(())
+}
+
+proptest! {
+    /// A real saved song with bytes damaged at random either fails to load or
+    /// loads into something sane that saves again.
+    #[test]
+    fn damaged_songs_load_sanely_or_not_at_all(
+        flips in proptest::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 1..8),
+        cut in proptest::option::of(any::<prop::sample::Index>()),
+    ) {
+        let mut bytes = bl_model::demo_project(Some(1)).unwrap().save().unwrap();
+        for (i, b) in &flips {
+            let i = i.index(bytes.len());
+            bytes[i] ^= b | 1;
+        }
+        if let Some(c) = cut {
+            bytes.truncate(c.index(bytes.len()));
+        }
+        if let Ok(p) = Project::load(&bytes, Some(9)) {
+            assert_sane(&p.snapshot())?;
+            let _ = p.save();
+        }
+    }
+
+    /// Updates from a "collaborator" that are garbage never crash the merge.
+    #[test]
+    fn garbage_updates_never_crash_import(bytes in proptest::collection::vec(any::<u8>(), 0..4096)) {
+        let mut p = bl_model::demo_project(Some(1)).unwrap();
+        let _ = p.import(&bytes);
+        assert_sane(&p.snapshot())?;
+    }
+}

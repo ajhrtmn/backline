@@ -1,0 +1,258 @@
+//! Fuzz-style tests for audio files and project folders: damaged or crafted
+//! input must never panic and must either work or return an error.
+
+use bl_project::media::probe;
+use bl_project::ProjectBundle;
+use proptest::prelude::*;
+use std::fs;
+
+fn wav(channels: u16, rate: u32, bits: u16, float: bool, frames: usize) -> Vec<u8> {
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("w.wav");
+    let spec = hound::WavSpec {
+        channels,
+        sample_rate: rate,
+        bits_per_sample: bits,
+        sample_format: if float {
+            hound::SampleFormat::Float
+        } else {
+            hound::SampleFormat::Int
+        },
+    };
+    let mut w = hound::WavWriter::create(&p, spec).unwrap();
+    for i in 0..frames * channels as usize {
+        if float {
+            w.write_sample((i as f32 * 0.01).sin()).unwrap();
+        } else {
+            w.write_sample(((i * 37) % 200) as i32 - 100).unwrap();
+        }
+    }
+    w.finalize().unwrap();
+    fs::read(&p).unwrap()
+}
+
+proptest! {
+    #[test]
+    fn damaged_wavs_never_crash_import(
+        frames in 0usize..300,
+        stereo in any::<bool>(),
+        flips in proptest::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..6),
+        cut in proptest::option::of(any::<prop::sample::Index>()),
+    ) {
+        let mut bytes = wav(if stereo { 2 } else { 1 }, 44_100, 16, false, frames);
+        for (i, b) in &flips {
+            let i = i.index(bytes.len());
+            bytes[i] = *b;
+        }
+        if let Some(c) = cut {
+            bytes.truncate(c.index(bytes.len()));
+        }
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("in.wav");
+        fs::write(&src, &bytes).unwrap();
+        let _ = probe(&src);
+        let mut b = ProjectBundle::create(d.path().join("P.backline"), "P", Some(1)).unwrap();
+        let t = b.project_mut().add_node(None, bl_model::NodeKind::AudioTrack, "T").unwrap();
+        if let Ok(imported) = b.import_audio(&src, t, 0) {
+            // Accepted files must convert (the project runs at 48 kHz) or fail cleanly.
+            let _ = b.playable_path(&imported.clip.asset);
+        }
+    }
+
+    #[test]
+    fn random_files_in_a_project_folder_never_crash_open(
+        song in proptest::collection::vec(any::<u8>(), 0..512),
+        lock in proptest::collection::vec(any::<u8>(), 0..64),
+    ) {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("R.backline");
+        ProjectBundle::create(&root, "R", Some(1)).unwrap().close().unwrap();
+        fs::write(root.join("Project").join("song.loro"), &song).unwrap();
+        fs::write(root.join("Project").join(".session.lock"), &lock).unwrap();
+        let _ = ProjectBundle::open(&root, Some(2));
+    }
+}
+
+#[test]
+fn odd_but_legal_formats_import_and_convert() {
+    for (ch, rate, bits, float) in [
+        (1, 8_000, 8, false),
+        (2, 11_025, 24, false),
+        (6, 96_000, 32, true),
+        (1, 192_000, 16, false),
+        (2, 22_050, 32, false),
+    ] {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("in.wav");
+        fs::write(&src, wav(ch, rate, bits, float, 500)).unwrap();
+        let mut b = ProjectBundle::create(d.path().join("P.backline"), "P", Some(1)).unwrap();
+        let t = b
+            .project_mut()
+            .add_node(None, bl_model::NodeKind::AudioTrack, "T")
+            .unwrap();
+        let c = b.import_audio(&src, t, 0).unwrap().clip;
+        let out = b.playable_path(&c.asset).unwrap();
+        let info = probe(&out).unwrap();
+        assert_eq!(
+            (info.channels, info.sample_rate),
+            (ch, 48_000),
+            "{ch}ch {rate} Hz {bits}-bit"
+        );
+        assert_eq!(info.frames as i64, c.length);
+    }
+}
+
+#[test]
+fn absurd_headers_are_refused_not_crashed_on() {
+    let d = tempfile::tempdir().unwrap();
+    let base = wav(1, 48_000, 16, false, 10);
+    // Patch the fmt chunk: channels at 22, rate at 24, bits at 34.
+    for (at, val) in [
+        (22usize, &0u16.to_le_bytes()[..]),
+        (22, &500u16.to_le_bytes()),
+        (24, &1u32.to_le_bytes()),
+        (24, &u32::MAX.to_le_bytes()),
+        (34, &0u16.to_le_bytes()),
+        (34, &64u16.to_le_bytes()),
+    ] {
+        let mut b = base.clone();
+        b[at..at + val.len()].copy_from_slice(val);
+        let p = d.path().join("bad.wav");
+        fs::write(&p, &b).unwrap();
+        assert!(probe(&p).is_err(), "accepted a header patched at byte {at}");
+    }
+}
+
+// ------------------------------------------------------- failure injection
+
+fn track(b: &mut ProjectBundle) -> bl_model::NodeId {
+    b.project_mut()
+        .add_node(None, bl_model::NodeKind::AudioTrack, "T")
+        .unwrap()
+}
+
+#[test]
+fn a_clock_running_backwards_never_prunes_the_newest_autosave() {
+    let d = tempfile::tempdir().unwrap();
+    let b = ProjectBundle::create(d.path().join("C.backline"), "C", Some(1)).unwrap();
+    let mut made = Vec::new();
+    for now in [
+        5_000, 4_000, -7, 3_000, 0, 2_000, 1_000, 6_000, 10, 20, 30, 40,
+    ] {
+        made.push(b.autosave(now).unwrap());
+    }
+    let left = bl_project::autosaves(b.root()).unwrap();
+    assert_eq!(
+        left.last(),
+        made.last(),
+        "the newest autosave must survive pruning"
+    );
+    let mut sorted = left.clone();
+    sorted.sort();
+    assert_eq!(left, sorted);
+}
+
+#[test]
+fn an_audio_file_deleted_mid_session_is_an_error_not_a_crash() {
+    let d = tempfile::tempdir().unwrap();
+    let src = d.path().join("in.wav");
+    fs::write(&src, wav(1, 44_100, 16, false, 100)).unwrap();
+    let mut b = ProjectBundle::create(d.path().join("D.backline"), "D", Some(1)).unwrap();
+    let t = track(&mut b);
+    let c = b.import_audio(&src, t, 0).unwrap().clip;
+    for e in fs::read_dir(b.root().join("Audio Files")).unwrap() {
+        fs::remove_file(e.unwrap().path()).unwrap();
+    }
+    let _ = b.clear_cache();
+    assert!(b.playable_path(&c.asset).is_err());
+    assert!(!b.folder().verify().is_empty());
+    b.save().unwrap(); // the song itself still saves
+}
+
+#[test]
+fn a_project_folder_deleted_while_open_fails_save_loudly() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("Gone.backline");
+    let b = ProjectBundle::create(&root, "Gone", Some(1)).unwrap();
+    // The OS lock may keep the folder alive on Windows; that's fine too.
+    if fs::remove_dir_all(&root).is_ok() {
+        assert!(b.save().is_err());
+        assert!(b.autosave(1).is_ok() || b.autosave(1).is_err()); // no panic either way
+    }
+}
+
+#[test]
+fn leftovers_from_a_crash_mid_write_are_ignored() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("Torn.backline");
+    let mut b = ProjectBundle::create(&root, "Torn", Some(1)).unwrap();
+    track(&mut b);
+    b.save().unwrap();
+    let good = b.project().snapshot();
+    drop(b);
+    // A crash between writing the temp file and renaming it leaves these.
+    let pdir = root.join("Project");
+    for name in [
+        "song.loro.tmp",
+        "song.loro.part",
+        "assets.json.tmp",
+        ".song.loro.tmp",
+    ] {
+        fs::write(pdir.join(name), b"half-written garbage").unwrap();
+    }
+    fs::write(
+        pdir.join("Autosave").join("song-000000000000099.loro.tmp"),
+        b"x",
+    )
+    .ok();
+    let (b, report) = ProjectBundle::open(&root, Some(2)).unwrap();
+    assert!(report.previous_session_unclean);
+    assert_eq!(b.project().snapshot(), good);
+}
+
+#[test]
+fn a_read_only_project_opens_and_refuses_to_save_cleanly() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("RO.backline");
+    ProjectBundle::create(&root, "RO", Some(1))
+        .unwrap()
+        .close()
+        .unwrap();
+    let song = root.join("Project").join("song.loro");
+    let mut perm = fs::metadata(&song).unwrap().permissions();
+    perm.set_readonly(true);
+    fs::set_permissions(&song, perm.clone()).unwrap();
+    if let Ok((mut b, _)) = ProjectBundle::open(&root, Some(2)) {
+        track(&mut b);
+        // Atomic rename over a read-only file fails on Windows and works on
+        // Unix (the folder is writable). Either way: no panic, and on failure
+        // the original file is untouched.
+        let before = fs::read(&song).unwrap();
+        if b.save().is_err() {
+            assert_eq!(fs::read(&song).unwrap(), before);
+        }
+    }
+    perm.set_readonly(false);
+    let _ = fs::set_permissions(&song, perm);
+}
+
+#[test]
+fn importing_the_same_file_twice_and_odd_paths() {
+    let d = tempfile::tempdir().unwrap();
+    let odd = d.path().join("ünïcødé 🎸 take (final) [2].wav");
+    fs::write(&odd, wav(2, 48_000, 24, false, 50)).unwrap();
+    let mut b = ProjectBundle::create(d.path().join("Odd.backline"), "Odd", Some(1)).unwrap();
+    let t = track(&mut b);
+    let a = b.import_audio(&odd, t, 0).unwrap();
+    let a2 = b.import_audio(&odd, t, 48_000).unwrap();
+    assert_eq!(a.asset_id, a2.asset_id, "same bytes, one asset");
+    assert_eq!(b.project().snapshot().roots[0].clips.len(), 2);
+    assert!(b.import_audio(d.path().join("missing.wav"), t, 0).is_err());
+    assert!(
+        b.import_audio(d.path(), t, 0).is_err(),
+        "a folder isn't audio"
+    );
+    let empty = d.path().join("empty.wav");
+    fs::write(&empty, b"").unwrap();
+    assert!(b.import_audio(&empty, t, 0).is_err());
+}
