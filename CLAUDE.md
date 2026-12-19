@@ -33,6 +33,21 @@ A feature isn't done until it passes all of these. AJ asked for this on every pi
 - **Performance budget.** State one (e.g. "snapshot of 1,000 tracks < 5 ms") and test it in release mode. Nothing on the audio thread allocates, locks or blocks.
 - **Say what was covered** in the milestone report, including what couldn't be tested and why.
 
+## Conventions (the code should explain itself)
+- **One job per file and type.** A file that needs "and" to describe it should be two. No `utils`, `helpers`, `manager` or `misc`: name things for what they hold or do (`EditBinder`, `SessionLock`, `safe_file_name`).
+- **Where code goes:** song rules → `bl-model`; files and formats → `bl-assets`; anything touching the project folder over time (save, lock, import, cache) → `bl-project`; C++ access → `bl-bridge`; sound → `engine/`; pixels and gestures → `app/`, one view or panel per file pair. New user actions become commands (ADR-0004) once `bl-commands` exists.
+- **Names:** Rust `snake_case` functions, `CamelCase` types; C++ `camelCase` functions, `CamelCase` types, in `namespace bl`. Use the same words everywhere, in code and UI: Version, stack, scope, take, clip, asset (as `docs/plan.md` uses them). `docs/design/glossary.md` is Stripline's, for design-system terms only.
+- **Tests are sentences** that state the behaviour: `a_project_cannot_be_open_twice`, `"dev notes write a readable bundle"`. Rust unit tests sit in the file or a `tests.rs` beside it; fuzz and failure tests in `tests/hostile.rs`; budgets in `tests/perf.rs`.
+- **Errors** are values with a message a musician could act on ("save the project to a folder before importing audio"), never panics.
+- **Comments say why**, not what. Every source file starts with a short header comment saying what it holds; public items get doc comments.
+- **Docs travel with code:** when a change alters what a folder does, update its README and, if it has one, its CLAUDE.md in the same commit. Big choices get an ADR.
+
+## Structure notes (cleanups to do, in order)
+- `app/src/Main.cpp` (~900 lines) holds the application, menus, timers, file actions, Versions wiring and the smoke test. Split into `BacklineApplication`, `AppMenus`, `ProjectActions` and `SmokeTest` before adding more. Needs CI to verify (can't build C++ locally), so do it as its own commit with screenshots compared.
+- `crates/bl-bridge/src/lib.rs` (~800 lines): move the bridge tests to `tests.rs` and group functions by area (`project`, `media`, `versions`, `metrics`) once the command layer replaces per-action functions.
+- `crates/bl-model/src/lib.rs`: move snapshot reading (`snapshot_of`, `node_snapshot`, `clip_from_value`) to `snapshot.rs`. (`limits` already moved to `limits.rs`.)
+- `crates/bl-project/src/media.rs`: split conversion (`probe`, `resample_file`, the cache) from placing audio in the song (`import_audio`, `add_recorded_take`).
+
 ## Build
 - Rust: `cargo test --workspace`
 - App: `cmake -S . -B build` then `cmake --build build --config Debug` (Windows: `--config RelWithDebInfo`, since JUCE's Debug CRT does not match the Rust library's; the real-time guard is on in both)

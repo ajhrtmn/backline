@@ -1,0 +1,28 @@
+# crates/ — the Rust core
+
+Everything about a song that isn't sound or pixels lives here: the document,
+the project folder, the asset list, file formats and metrics. The C++ app
+(`../app`, `../engine`) reaches it only through `bl-bridge`.
+
+```text
+            bl-bridge  ── the only door to C++ (cxx)
+            /   |    \
+   bl-project   |   bl-metrics   (real-time-safe counters + logs)
+    /     \     |
+bl-model  bl-assets
+(the song) (files, hashes, BWF)
+```
+
+| Crate | What it owns | Start with |
+|---|---|---|
+| [`bl-model`](bl-model) | The song as a Loro CRDT: tracks and stacks, clips, undo, Versions, limits | `src/lib.rs` (`Project`, `ProjectSnapshot`), `src/versions.rs` |
+| [`bl-assets`](bl-assets) | The readable project folder, content-hashed asset list, safe file names, BWF `bext` | `src/lib.rs` (`ProjectFolder`), `src/bwf.rs` |
+| [`bl-project`](bl-project) | A song on disk: save/open, session lock, autosave and recovery, audio import, rate conversion cache, recorded takes | `src/lib.rs` (`ProjectBundle`), `src/media.rs` |
+| [`bl-metrics`](bl-metrics) | Counters and an event ring the audio thread may touch; log files | `src/lib.rs` |
+| [`bl-bridge`](bl-bridge) | The `cxx` bridge: every function C++ may call | `src/lib.rs` |
+
+Rules that hold across crates: no panics on outside data, everything read
+from disk or a collaborator is checked (see the hardening checklist in
+[`../CLAUDE.md`](../CLAUDE.md)), and nothing here talks to the audio device.
+
+Test: `cargo test --workspace` · budgets: see [`../docs/testing.md`](../docs/testing.md).

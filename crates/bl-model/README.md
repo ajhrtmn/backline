@@ -1,0 +1,19 @@
+# bl-model — the song
+
+The whole song is one [Loro](https://loro.dev) CRDT document (ADR-0002), so
+collaborators can edit offline and merge without conflicts, and history is
+free.
+
+- **Scopes**: tracks and stacks form a movable tree. Summing and folder
+  stacks hold tracks and more stacks, up to `limits::MAX_DEPTH`.
+- **Clips** point at assets by id; audio never goes in the document.
+- **Undo** is per user: you undo your own edits, not a collaborator's.
+- **Versions** (`versions.rs`) are named points in history you can restore;
+  restoring is one undo step and never loses a Version.
+- **Limits** (`limits`): every value is refused when set if it isn't a
+  number, and clamped when read, so a damaged or hostile document only ever
+  shows the app sane data.
+
+Read `ProjectSnapshot` for what the GUI sees, `Project` for every edit.
+Tests: `src/tests.rs` (rules), `tests/properties.rs` (merges converge; damaged
+input is safe).

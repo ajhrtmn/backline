@@ -1,0 +1,17 @@
+# engine/ — sound
+
+The C++ layer around [Tracktion Engine](https://github.com/Tracktion/tracktion_engine)
+and JUCE. It never owns song state: `EditBinder` rebuilds a Tracktion `Edit`
+from the Rust document whenever the document changes (the CRDT is the source
+of truth).
+
+| File | What it does |
+|---|---|
+| `EditBinder` | Document → Tracktion Edit (tracks, stacks, clips, levels); resolves assets to playable files |
+| `RealtimeGuard` | Debug builds trap allocation on the audio thread (`ScopedNoAlloc`) |
+| `CrashReporter` | Writes a local crash report; nothing is sent anywhere |
+| `SessionState` | Where you were (song, playhead, zoom, scroll, open panels) for warm restarts |
+| `DevNotes` | "Note for Dev": a note, the recent log and a screenshot, saved as a bundle |
+| `BacklineEngine.h` | One include for the app |
+
+Agent rules: [`CLAUDE.md`](CLAUDE.md). Tests: `../tests/cpp`.
