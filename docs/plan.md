@@ -176,6 +176,43 @@ means it waits.
 Add fast beat making (FL), deep editing (Pro Tools) and any-knob modulation
 (Bitwig) on top. Those six together are the pitch.
 
+## 2e. Build it while using it (live dev loop)
+
+Goal: AJ produces, mixes and records in Backline while it is being built, and
+a new build never costs work or flow. Four layers, cheapest first.
+
+1. **Warm restart.** The CRDT on disk is the truth, so a restart loses
+   nothing. Add a session file (open project, playhead, zoom, scroll, open
+   panels, diagnostics) written on every change, and a `--resume` launch that
+   puts everything back. A new build is then "quit, relaunch, keep going" in a
+   few seconds. A Version is saved automatically before each dev restart.
+   Audio stops during the restart; nothing else is lost. *M1.*
+2. **Live data, no restart.** Anything that is data reloads while running:
+   design tokens (`design/tokens.json`), keymaps, the players' and Changes'
+   pattern libraries, Stripline presets, Simple-view layouts. A file watcher in
+   dev builds swaps them in on save. *M2 onward, as each arrives.*
+3. **Plugin reload in place.** Stripline (and any plugin in development) can
+   be reloaded in its slot: save state, unload, load the new binary, restore
+   state, all while the transport keeps running on the other tracks. This is
+   where most DSP work happens, so it is the biggest win. *M3, with the
+   out-of-process scanner.*
+4. **Split engine and UI (maybe).** Run the audio engine in its own process
+   so the UI can restart with audio still playing. Large change; only if
+   layers 1–3 aren't enough. Decide by ADR after M3.
+
+Also in dev builds: a **"Note for dev"** key that saves a Version mark plus the
+last 30 s of logs and a screenshot into `Lyrics & Notes/Dev notes/`, so a bug
+found mid-mix becomes a reproducible ticket without leaving the song; a
+**stable and dev build side by side** (separate app data, same project format,
+format version checked on open so a dev build never corrupts a song the stable
+build needs).
+
+**Windows catch:** Smart App Control blocks unsigned local builds, so on AJ's
+PC the loop runs through CI: push, CI builds and signs (needs a signing
+service, see code-signing note), the running app sees the new build and offers
+"Restart into new build" with warm restart. About 10–20 minutes per round.
+On a Mac, local builds run directly and the loop is under a minute.
+
 ## 3. Repo layout (`C:\Sites\Backline-DAW`, git repo `backline`)
 
 ```
