@@ -25,3 +25,9 @@
 - Projects on disk in the app: File ▸ New Project, Open Project, Save (Cmd/Ctrl+N, O, S), Reveal Project Folder; untitled projects Save As into a new folder keeping their history; autosave every 2 minutes; on open, a crash-recovery prompt that merges the newer autosave; the project is saved and unlocked on quit; a project folder passed on the command line opens at launch.
 - Bridge: `project_create_at`, `project_open_at`, `save_to_disk`, `save_as`, `autosave`, `recover_autosave`, `close_session`, `add_node`; Rust errors reach C++ as exceptions.
 - Tests: bridge disk-session tests in Rust and C++; the smoke test now round-trips a project through a folder and into the UI.
+- Audio import: drop WAV/BWF files on an audio track's lane to copy them into `Audio Files` (identical files are reused) and place clips end to end from the drop point. Clip lengths are in project samples.
+- Sample-rate cache (ADR-0003): a file at another rate plays from a converted copy in `Project/Cache` (rubato FFT resampler, sizes chosen so there is no sub-sample delay; level and phase checked within 0.002 at six rate pairs). The cache can be deleted at any time.
+- Engine binding places clips as Tracktion wave clips; the golden description lists them.
+- Undo and redo in the app (Cmd/Ctrl+Z, Shift+Cmd/Ctrl+Z or Ctrl+Y, Edit menu).
+- Smoke test: imports a 44.1 kHz file into a 48 kHz project, checks the cache and the engine clip, then undoes and redoes it.
+- Plan: inspiration map (§2d); ADR-0003 follow-on for a capture rate.

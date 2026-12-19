@@ -103,6 +103,9 @@ public:
         mainComponent->onNew  = [this] { newProject(); };
         mainComponent->onOpen = [this] { openProject(); };
         mainComponent->onSave = [this] { saveProject(); };
+        mainComponent->onUndo = [this] { undo(); };
+        mainComponent->onRedo = [this] { redo(); };
+        mainComponent->onFilesDropped = [this] (const juce::StringArray& files, int node, int64_t start) { importAudio (files, node, start); };
         mainWindow = std::make_unique<MainWindow> (mainComponent, this);
         updateWindowTitle();
 
@@ -140,7 +143,7 @@ public:
 
     //==============================================================================
     // Menu bar
-    juce::StringArray getMenuBarNames() override { return { "File", "View" }; }
+    juce::StringArray getMenuBarNames() override { return { "File", "Edit", "View" }; }
 
     juce::PopupMenu getMenuForIndex (int index, const juce::String&) override
     {
@@ -162,6 +165,11 @@ public:
             m.addItem (menuQuit, "Quit");
            #endif
         }
+        else if (index == 1)
+        {
+            m.addItem (menuUndo, "Undo\t" + mod + "+Z");
+            m.addItem (menuRedo, "Redo\t" + mod + "+Shift+Z");
+        }
         else
         {
             m.addItem (menuDiagnostics, "Diagnostics\t" + mod + "+Alt+D", true, mainComponent->isDiagnosticsVisible());
@@ -179,6 +187,8 @@ public:
             case menuSave:        saveProject(); break;
             case menuReveal:      juce::File (toJuce (project->root_path())).revealToUser(); break;
             case menuQuit:        systemRequestedQuit(); break;
+            case menuUndo:        undo(); break;
+            case menuRedo:        redo(); break;
             case menuDiagnostics: mainComponent->setDiagnosticsVisible (! mainComponent->isDiagnosticsVisible()); break;
             case menuLogs:        getLogDirectory().revealToUser(); break;
             default: break;
@@ -186,7 +196,7 @@ public:
     }
 
 private:
-    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuDiagnostics, menuLogs };
+    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs };
 
     BacklineLookAndFeel lookAndFeel;
     std::unique_ptr<te::Engine> engine;
@@ -238,13 +248,66 @@ private:
         catch (const std::exception& e) { showError ("Couldn't save the project before closing", e); }
     }
 
+    /** Mirror the project into the engine (tracks and clips) and the UI. */
+    void rebind()
+    {
+        binder->rebuild (*project, [this] (const juce::String& assetId)
+        {
+            if (! project->is_on_disk())
+                return juce::File();
+            try { return juce::File (toJuce (project->playable_path (toRust (assetId)))); }
+            catch (const std::exception& e)
+            {
+                log_warn (toRust ("can't play asset " + assetId + ": " + e.what()));
+                return juce::File();
+            }
+        });
+        if (mainComponent != nullptr)
+            mainComponent->setProject (*project);
+    }
+
+    void undo() { try { if (project->undo()) rebind(); } catch (const std::exception& e) { showError ("Undo failed", e); } }
+    void redo() { try { if (project->redo()) rebind(); } catch (const std::exception& e) { showError ("Redo failed", e); } }
+
+    void tell (const juce::String& title, const juce::String& message)
+    {
+        log_info (toRust (title + ": " + message));
+        if (! smokeTest)
+            juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::InfoIcon)
+                                              .withTitle (title).withMessage (message).withButton ("OK"), nullptr);
+    }
+
+    /** Import WAV files onto a track, one after another from `start`. */
+    void importAudio (const juce::StringArray& files, int nodeIndex, int64_t start)
+    {
+        auto& arrange = mainComponent->getArrangeView();
+        if (! project->is_on_disk())
+            return tell ("Save the project first", "Audio is copied into the project folder, so save the project (Ctrl/Cmd+S) before importing.");
+        if (! arrange.nodeHoldsClips (nodeIndex))
+            return tell ("Drop onto a track", "Drop audio files onto an audio track's lane, not a stack.");
+
+        auto trackId = arrange.nodeId (nodeIndex);
+        int imported = 0;
+        for (auto& f : files)
+        {
+            try
+            {
+                auto clip = project->import_audio (toRust (trackId), toRust (f), start);
+                start += clip.length;
+                ++imported;
+            }
+            catch (const std::exception& e) { showError ("Couldn't import " + juce::File (f).getFileName(), e); }
+        }
+        if (imported > 0)
+            rebind();
+    }
+
     /** Make `next` the current project: bind it into the engine and show it. */
     void adopt (rust::Box<Project> next)
     {
         closeCurrentSession();
         project = std::move (next);
-        binder->rebuild (*project);
-        mainComponent->setProject (*project);
+        rebind();
         updateWindowTitle();
         menuItemsChanged();
         log_info (toRust ("now showing \"" + toJuce (project->title()) + "\" ("
@@ -360,8 +423,7 @@ private:
                                           try
                                           {
                                               project->recover_autosave (toRust (autosave));
-                                              binder->rebuild (*project);
-                                              mainComponent->setProject (*project);
+                                              rebind();
                                           }
                                           catch (const std::exception& e) { showError ("Couldn't recover the autosave", e); }
                                       });
@@ -391,6 +453,17 @@ private:
     }
 
     //==============================================================================
+    static void writeTestTone (const juce::File& f, double rate, int frames)
+    {
+        juce::AudioBuffer<float> buf (1, frames);
+        for (int i = 0; i < frames; ++i)
+            buf.setSample (0, i, 0.25f * std::sin (juce::MathConstants<float>::twoPi * 440.0f * (float) i / (float) rate));
+        juce::WavAudioFormat fmt;
+        f.deleteFile();
+        if (auto w = std::unique_ptr<juce::AudioFormatWriter> (fmt.createWriterFor (new juce::FileOutputStream (f), rate, 1, 24, {}, 0)))
+            w->writeFromAudioSampleBuffer (buf, 0, frames);
+    }
+
     // Smoke test: runs once, after the window has had time to paint.
     void timerCallback() override
     {
@@ -423,6 +496,22 @@ private:
             expect (project->nodes().size() == 2, "reopened project lost tracks");
             expect (arrange.getNumRows() == 2, "arrange didn't switch to the reopened project");
             expect (binder->getNumBoundTracks() == 2, "binder didn't switch to the reopened project");
+
+            // Import a 44.1 kHz file into the 48 kHz project by dropping it on "Kick".
+            auto wav = folder.getSiblingFile (folder.getFileNameWithoutExtension() + "-tone.wav");
+            writeTestTone (wav, 44100.0, 44100);
+            importAudio ({ wav.getFullPathName() }, 1, 48000);
+            wav.deleteFile();
+            expect (project->clips().size() == 1, "import didn't add a clip");
+            expect (binder->getNumBoundClips() == 1, "imported clip not placed in the engine");
+            if (project->clips().size() == 1)
+                expect (project->clips()[0].length == 48000, "clip length not in project samples");
+            expect (folder.getChildFile ("Project/Cache").getNumberOfChildFiles (juce::File::findFiles, "*.wav") == 1,
+                    "no converted copy in the cache");
+            undo();
+            expect (project->clips().empty() && binder->getNumBoundClips() == 0, "undo didn't remove the clip");
+            redo();
+            expect (binder->getNumBoundClips() == 1, "redo didn't restore the clip");
             autosaveNow();
             closeCurrentSession();
         }

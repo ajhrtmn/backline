@@ -22,8 +22,14 @@ class EditBinder
 public:
     explicit EditBinder (tracktion::Edit&);
 
-    /** Replace the Edit's tracks with the project's scope tree. Message thread only. */
-    void rebuild (const Project&);
+    /** Finds the file to play for an asset id (or an invalid File to skip the clip). */
+    using AssetResolver = std::function<juce::File (const juce::String& assetId)>;
+
+    /** Replace the Edit's tracks with the project's scope tree, and place the
+        project's clips whose assets `resolve` finds. Message thread only. */
+    void rebuild (const Project&, const AssetResolver& resolve = {});
+
+    size_t getNumBoundClips() const noexcept    { return numClips; }
 
     /** The Tracktion track for row `index` of Project::nodes(), or nullptr. */
     tracktion::Track* trackForNode (size_t index) const;
@@ -37,6 +43,7 @@ public:
 private:
     tracktion::Edit& edit;
     std::vector<tracktion::Track::Ptr> tracks;
+    size_t numClips = 0;
 };
 
 /** An empty Edit with no tracks, for binding into. */

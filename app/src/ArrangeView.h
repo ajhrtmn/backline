@@ -24,6 +24,14 @@ public:
     int getNumVisibleRows() const;
     int getNumRows() const { return (int) nodes.size(); }
 
+    /** The node (index into Project::nodes()) whose lane is at `p`, or -1. */
+    int nodeIndexAt (juce::Point<int> p) const;
+    /** The project sample under x (clamped at 0). */
+    int64_t sampleAtX (int x) const;
+    /** The node's id, for passing back to the project. */
+    juce::String nodeId (int index) const;
+    bool nodeHoldsClips (int index) const;
+
     static constexpr int headerWidth = 260;
     static constexpr int rowHeight = 44;
     static constexpr int rulerHeight = 28;

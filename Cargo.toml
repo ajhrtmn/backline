@@ -24,6 +24,8 @@ cxx = "1.0.206"
 cxx-build = "1.0.206"
 tempfile = "3"
 proptest = "1.12"
+hound = "3.5"
+rubato = "5.1"
 bl-model = { path = "crates/bl-model" }
 bl-assets = { path = "crates/bl-assets" }
 bl-metrics = { path = "crates/bl-metrics" }

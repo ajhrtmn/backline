@@ -8,7 +8,8 @@
 namespace bl
 {
 
-class MainComponent : public juce::Component
+class MainComponent : public juce::Component,
+                      public juce::FileDragAndDropTarget
 {
 public:
     MainComponent (tracktion::Engine&, Project&, EditBinder&);
@@ -27,7 +28,14 @@ public:
     DiagnosticsPanel& getDiagnostics() { return diagnostics; }
 
     /** File commands, wired up by the application. */
-    std::function<void()> onNew, onOpen, onSave;
+    std::function<void()> onNew, onOpen, onSave, onUndo, onRedo;
+
+    /** Audio files dropped on a lane: node index (-1 = not a track lane) and
+        the project sample under the drop point. */
+    std::function<void (const juce::StringArray& files, int nodeIndex, int64_t startSample)> onFilesDropped;
+
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void filesDropped (const juce::StringArray&, int x, int y) override;
 
     static constexpr int topBarHeight = 48;
 

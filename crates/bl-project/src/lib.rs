@@ -20,6 +20,8 @@ use bl_model::Project;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub mod media;
+
 pub const SONG_FILE: &str = "song.loro";
 pub const AUTOSAVE_DIR: &str = "Autosave";
 pub const LOCK_FILE: &str = ".session.lock";
@@ -38,6 +40,8 @@ pub enum ProjectError {
     AlreadyExists(PathBuf),
     #[error("no song file in {0}")]
     NoSong(PathBuf),
+    #[error("{0}")]
+    Media(String),
 }
 
 pub type Result<T> = std::result::Result<T, ProjectError>;

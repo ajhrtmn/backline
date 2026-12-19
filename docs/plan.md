@@ -143,6 +143,39 @@ Both start in M0 and grow with every milestone; a milestone isn't done until its
 - **Project inspector** (debug builds): shows the CRDT document as a tree with its Versions and peers, for tracking down sync bugs.
 - **Repro bundles** (from M1): one click packs the project, logs and diagnostics into a zip for a bug report.
 
+## 2d. Inspiration map: what each DAW does well, and where it lands
+
+We borrow *how a feature works*, never names, looks or layouts (same rule as
+the design system). Each idea is tagged with the milestone it fits; "after v1"
+means it waits.
+
+| From | What people love | Backline version | Fits |
+|---|---|---|---|
+| Bitwig | Modulators: drop an LFO, envelope or follower on any device and drag it onto any knob | **Modulators** on every insert and on macros; per-voice on hosted synths later. Shown in the micro strip | M3 (insert/macro), M4 (instruments) |
+| Bitwig | The Grid (modular patching) | Fits the Circuits synths idea | after v1 |
+| Bitwig | Clip launcher next to a linear timeline, in one window | **Sketch** lanes (already planned) can be launched as clips, then dropped into the arrangement | M6 |
+| Studio One | Drag-and-drop everything: plugins onto tracks, tracks onto other tracks, bounces out to the browser | A drag rule for every object; drop targets light up | M2, M3, M5 |
+| Studio One | Arranger track: move or duplicate whole sections | Arrangement markers that carry everything (M6 test: moving a section moves everything) | M6 |
+| Studio One | Scratch Pads: try a structure without touching the song | **Alternates** and **Sketch** cover this, with Compare and Bring over | M6 |
+| Studio One | Mix engine FX on the console, channel-strip workflow | Stripline slot + default strip, micro strips | M3 |
+| FL Studio | Step sequencer + piano roll that make a beat in minutes; ghost notes; per-step slides | Step sequencer and piano roll built for speed first; ghost notes from other tracks; patterns as clips | M4, M7 |
+| FL Studio | Lifetime free updates; endless patterns | Business note, not code; noted for AJ | — |
+| Cubase | Chord track that drives MIDI and audio; expression maps; MIDI logical editor | Chord track and **Changes** (planned); articulation maps; a rule-based MIDI transform editor (no AI) | M4, M7 |
+| Cubase | VariAudio-style pitch editing | Contour | after v1 |
+| Reaper | Any track can be anything (audio, MIDI, folder, bus); routing matrix; tiny, fast, scriptable | Tracks are already kind-free in the model; routing matrix in the mixer; a scripting API on the Rust core | M3, after v1 (scripts) |
+| Reaper | Speed on old machines | The Intel Mac mini target and the 4-hour soak | M9 |
+| Ableton Live | Warping that just works; session view; Push-style hardware | Time-stretch and warp markers; MPC One+ support | M6, M8 |
+| Logic | Drummer, Smart Tempo, Track Stacks, Live Loops | Players, tempo detection, summing/folder stacks (done in the model), Sketch | M3, M6, M7 |
+| Pro Tools | Editing speed, keyboard focus, playlists, Clip Gain | Smart tool, single-key mode, playlists and comping | M2, M6 |
+| Luna | Tape-machine feel, summing, everything recorded through | Stripline drive/tape modules on the default strip | M3 |
+| Ardour | Open source done properly; session folder you can read | The readable project folder (done) | M1 |
+| Renoise / trackers | Keyboard-only pattern entry | A tracker-style keyboard mode for the step sequencer | after v1 |
+
+**What would make it a holy grail:** no other DAW has all three of git-style
+**Versions**, real-time **collaboration** on one song, and a **teaching** mode.
+Add fast beat making (FL), deep editing (Pro Tools) and any-knob modulation
+(Bitwig) on top. Those six together are the pitch.
+
 ## 3. Repo layout (`C:\Sites\Backline-DAW`, git repo `backline`)
 
 ```

@@ -87,6 +87,21 @@ mod ffi {
         /// contents and history. From then on it is a project on disk.
         fn save_as(self: &mut Project, path: &str) -> Result<()>;
 
+        // Audio (projects on disk only). Message thread only.
+        /// Copy a WAV file into Audio Files (or reuse an identical one) and
+        /// place it on the track `track_id` at `start` (project samples).
+        /// Returns the clip as placed.
+        fn import_audio(
+            self: &mut Project,
+            track_id: &str,
+            path: &str,
+            start: i64,
+        ) -> Result<BridgeClip>;
+        /// The file the engine should play for an asset: the original, or a
+        /// converted copy when its sample rate differs from the project's
+        /// (built now if missing, so this can take a moment).
+        fn playable_path(self: &Project, asset_id: &str) -> Result<String>;
+
         fn core_version() -> String;
 
         // Logging and metrics (any thread except audio).
@@ -383,6 +398,36 @@ impl Project {
         Ok(())
     }
 
+    fn import_audio(&mut self, track_id: &str, path: &str, start: i64) -> BridgeResult<BridgeClip> {
+        let track = self.find(track_id)?;
+        let index = self
+            .nodes()
+            .iter()
+            .position(|n| n.id == track_id)
+            .ok_or("track vanished")? as u32;
+        let Session::Disk(b) = &mut self.session else {
+            return Err("save the project to a folder before importing audio".into());
+        };
+        let imported = b.import_audio(path, track, start)?;
+        let c = imported.clip;
+        Ok(BridgeClip {
+            node: index,
+            asset: c.asset,
+            start: c.start,
+            length: c.length,
+            offset: c.offset,
+            gain_db: c.gain_db,
+        })
+    }
+
+    fn playable_path(&self, asset_id: &str) -> BridgeResult<String> {
+        Ok(self
+            .bundle()?
+            .playable_path(asset_id)?
+            .to_string_lossy()
+            .into_owned())
+    }
+
     fn save_as(&mut self, path: &str) -> BridgeResult<()> {
         if self.is_on_disk() {
             return Err("Save As for a project already in a folder isn't supported yet".into());
@@ -570,6 +615,42 @@ mod tests {
         assert!(other.save_as(root).is_err());
         assert_eq!(other.nodes().len(), 11);
         assert!(!other.is_on_disk());
+    }
+
+    #[test]
+    fn import_audio_then_undo_redo() {
+        let d = tempfile::tempdir().unwrap();
+        let wav = d.path().join("tone.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 44_100,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+        for i in 0..44_100 {
+            w.write_sample(((i % 100) as i16 - 50) * 100).unwrap();
+        }
+        w.finalize().unwrap();
+
+        let root = d.path().join("I.backline");
+        let mut p = project_create_at(root.to_str().unwrap(), "I").unwrap();
+        let t = p.add_node("", "audio_track", "Gtr").unwrap();
+        let c = p.import_audio(&t, wav.to_str().unwrap(), 480).unwrap();
+        assert_eq!((c.node, c.start, c.length), (0, 480, 48_000));
+        let playable = p.playable_path(&c.asset).unwrap();
+        assert!(playable.contains("Cache"));
+        assert!(p.undo().unwrap());
+        assert!(p.clips().is_empty());
+        assert!(p.redo().unwrap());
+        assert_eq!(p.clips().len(), 1);
+
+        let mut m = project_demo().unwrap();
+        let id = m.nodes()[1].id.clone();
+        assert!(
+            m.import_audio(&id, wav.to_str().unwrap(), 0).is_err(),
+            "memory projects can't import"
+        );
     }
 
     #[test]

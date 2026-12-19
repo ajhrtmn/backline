@@ -23,7 +23,7 @@ static te::VolumeAndPanPlugin* volumePluginFor (te::Track& t)
     return nullptr;
 }
 
-void EditBinder::rebuild (const Project& project)
+void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
 {
     // Remove the tracks we own (audio and folder tracks); keep Tracktion's
     // global tracks (tempo, markers, chords, arranger, master).
@@ -77,6 +77,36 @@ void EditBinder::rebuild (const Project& project)
         lastChild[n.parent] = track.get();
         tracks.push_back (track);
     }
+
+    // Clips: positions are in project samples.
+    numClips = 0;
+    if (! resolve)
+        return;
+
+    const double rate = (double) project.sample_rate();
+    std::map<juce::String, juce::File> files;
+    for (const auto& c : project.clips())
+    {
+        auto at = dynamic_cast<te::AudioTrack*> (trackForNode (c.node));
+        if (at == nullptr)
+            continue;
+
+        const auto id = toJuce (c.asset);
+        auto it = files.find (id);
+        if (it == files.end())
+            it = files.emplace (id, resolve (id)).first;
+        if (! it->second.existsAsFile())
+            continue;
+
+        te::ClipPosition pos { { te::TimePosition::fromSeconds ((double) c.start / rate),
+                                 te::TimeDuration::fromSeconds ((double) c.length / rate) },
+                               te::TimeDuration::fromSeconds ((double) c.offset / rate) };
+        if (auto clip = at->insertWaveClip (it->second.getFileNameWithoutExtension(), it->second, pos, false))
+        {
+            clip->setGainDB ((float) c.gain_db);
+            ++numClips;
+        }
+    }
 }
 
 te::Track* EditBinder::trackForNode (size_t index) const
@@ -114,6 +144,12 @@ static void describeTrack (te::Track& t, int depth, juce::String& out)
     if (muted) out << " M";
     if (solo)  out << " S";
     out << "\n";
+
+    if (auto at = dynamic_cast<te::AudioTrack*> (&t))
+        for (auto c : at->getClips())
+            out << juce::String::repeatedString ("  ", depth + 1) << "clip \"" << c->getName() << "\" at="
+                << juce::String (c->getPosition().getStart().inSeconds(), 3) << "s len="
+                << juce::String (c->getPosition().getLength().inSeconds(), 3) << "s\n";
 
     for (auto child : t.getAllSubTracks (false))
         describeTrack (*child, depth + 1, out);

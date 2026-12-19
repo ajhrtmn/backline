@@ -19,6 +19,7 @@ tracing.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+hound.workspace = true
 
 [build-dependencies]
 cxx-build.workspace = true

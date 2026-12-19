@@ -69,6 +69,26 @@ void MainComponent::setDiagnosticsVisible (bool v)
     resized();
 }
 
+bool MainComponent::isInterestedInFileDrag (const juce::StringArray& files)
+{
+    for (auto& f : files)
+        if (juce::File (f).hasFileExtension ("wav;wave;bwf"))
+            return true;
+    return false;
+}
+
+void MainComponent::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    juce::StringArray audio;
+    for (auto& f : files)
+        if (juce::File (f).hasFileExtension ("wav;wave;bwf"))
+            audio.add (f);
+
+    auto p = arrange.getLocalPoint (this, juce::Point<int> (x, y));
+    if (onFilesDropped && ! audio.isEmpty())
+        onFilesDropped (audio, arrange.nodeIndexAt (p), arrange.sampleAtX (p.x));
+}
+
 bool MainComponent::keyPressed (const juce::KeyPress& k)
 {
     const auto cmd = juce::ModifierKeys::commandModifier;
@@ -76,6 +96,9 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (k == juce::KeyPress ('n', cmd, 0)) return fire (onNew);
     if (k == juce::KeyPress ('o', cmd, 0)) return fire (onOpen);
     if (k == juce::KeyPress ('s', cmd, 0)) return fire (onSave);
+    if (k == juce::KeyPress ('z', cmd, 0)) return fire (onUndo);
+    if (k == juce::KeyPress ('z', cmd | juce::ModifierKeys::shiftModifier, 0)
+        || k == juce::KeyPress ('y', cmd, 0)) return fire (onRedo);
 
     if (k == juce::KeyPress ('d', juce::ModifierKeys::commandModifier | juce::ModifierKeys::altModifier, 0))
     {

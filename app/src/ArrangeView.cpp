@@ -164,6 +164,33 @@ void ArrangeView::paintLane (juce::Graphics& g, juce::Rectangle<int> r, size_t i
     }
 }
 
+int ArrangeView::nodeIndexAt (juce::Point<int> p) const
+{
+    if (p.y < rulerHeight)
+        return -1;
+    auto rows = visibleRows();
+    auto r = (size_t) ((p.y - rulerHeight) / rowHeight);
+    return r < rows.size() ? (int) rows[r] : -1;
+}
+
+int64_t ArrangeView::sampleAtX (int x) const
+{
+    return (int64_t) (juce::jmax (0.0, (x - headerWidth) / pixelsPerSecond) * sampleRate);
+}
+
+juce::String ArrangeView::nodeId (int index) const
+{
+    return juce::isPositiveAndBelow (index, (int) nodes.size()) ? toJuce (nodes[(size_t) index].id) : juce::String();
+}
+
+bool ArrangeView::nodeHoldsClips (int index) const
+{
+    if (! juce::isPositiveAndBelow (index, (int) nodes.size()))
+        return false;
+    auto k = std::string (nodes[(size_t) index].kind);
+    return k == "audio_track" || k == "instrument_track";
+}
+
 void ArrangeView::mouseDown (const juce::MouseEvent& e)
 {
     if (e.x >= headerWidth || e.y < rulerHeight)

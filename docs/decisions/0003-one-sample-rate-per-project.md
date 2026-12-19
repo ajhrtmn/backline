@@ -26,3 +26,22 @@ AJ asked whether tracks could each run at their own sample rate. The mix bus, se
 - Importing a mismatched file takes a moment before it plays. Conversion runs on worker threads and is cached, so it happens once per file and rate.
 - The cache can be deleted at any time; it is rebuilt on demand and never synced (each collaborator converts locally).
 - This is built in M1 with import. The resampler choice (r8brain, MIT, or libsamplerate, BSD-2) is decided then.
+
+## Follow-on: capture rate (planned, M2)
+
+AJ asked for a "dynamic" rate: record at a high rate, work at a lower one,
+convert either way later. This decision already allows it:
+
+- **Capture rate** (project setting, off by default): recordings are kept at
+  the capture rate (e.g. 96 kHz) while the project processes at its own rate
+  (e.g. 48 kHz). The engine plays cached conversions, as for any imported
+  file. Switching the project to 96 kHz for a final bounce then uses the
+  originals with no conversion at all.
+- The interface runs at one rate at a time. Either the device runs at the
+  capture rate and Backline converts the input to the project rate live for
+  monitoring and playback, or the device runs at the project rate and capture
+  rate is just the project rate. Live conversion of a few inputs costs far
+  less than running every plugin at double rate.
+- **Bit depth** needs no option: recordings are 32-bit float by default (no
+  clipping, negligible cost). Bounces choose their own depth, with dither,
+  in the Mix Export wizard.
