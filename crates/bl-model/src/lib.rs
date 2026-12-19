@@ -1,0 +1,527 @@
+//! Backline's project model.
+//!
+//! The whole project lives in one Loro CRDT document (ADR-0002). Tracks and
+//! stacks form a movable tree of **scopes**: a summing stack or folder stack can
+//! hold tracks and more stacks, to any depth. Audio never goes in the document;
+//! clips point at assets by id (see `bl-assets`).
+//!
+//! Layout of the document:
+//! - `scopes` (tree): one node per track or stack; the node's metadata map holds
+//!   its properties, and tracks hold a `clips` list of clip maps.
+//! - `versions` (map): version id → { name, frontiers, created_ms, author }.
+//! - `song` (map): tempo, sample rate, title.
+
+use loro::{
+    ExportMode, Frontiers, LoroDoc, LoroList, LoroMap, LoroTree, LoroValue, TreeID, TreeParentId,
+    UndoManager, ValueOrContainer,
+};
+use serde::{Deserialize, Serialize};
+
+mod versions;
+pub use versions::Version;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ModelError {
+    #[error("crdt: {0}")]
+    Crdt(#[from] loro::LoroError),
+    #[error("crdt encode: {0}")]
+    Encode(#[from] loro::LoroEncodeError),
+    #[error("no such node {0}")]
+    NoSuchNode(NodeId),
+    #[error("{0} is a {1:?}, which cannot hold other tracks")]
+    NotAScope(NodeId, NodeKind),
+    #[error("{0} is a {1:?}, which cannot hold clips")]
+    NotATrack(NodeId, NodeKind),
+    #[error("no such version {0}")]
+    NoSuchVersion(String),
+}
+
+pub type Result<T> = std::result::Result<T, ModelError>;
+
+/// Stable id of a track or stack: the CRDT tree node id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct NodeId {
+    pub peer: u64,
+    pub counter: i32,
+}
+
+impl std::fmt::Display for NodeId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}@{}", self.counter, self.peer)
+    }
+}
+
+impl From<TreeID> for NodeId {
+    fn from(t: TreeID) -> Self {
+        NodeId {
+            peer: t.peer,
+            counter: t.counter,
+        }
+    }
+}
+
+impl From<NodeId> for TreeID {
+    fn from(n: NodeId) -> Self {
+        TreeID::new(n.peer, n.counter)
+    }
+}
+
+/// What a node in the scope tree is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NodeKind {
+    /// Children mix into the stack's own strip, which acts as a bus.
+    SummingStack,
+    /// Grouping only; children keep their own outputs.
+    FolderStack,
+    AudioTrack,
+    InstrumentTrack,
+    AuxTrack,
+    VcaTrack,
+}
+
+impl NodeKind {
+    pub fn is_scope(self) -> bool {
+        matches!(self, NodeKind::SummingStack | NodeKind::FolderStack)
+    }
+    pub fn holds_clips(self) -> bool {
+        matches!(self, NodeKind::AudioTrack | NodeKind::InstrumentTrack)
+    }
+    fn as_str(self) -> &'static str {
+        match self {
+            NodeKind::SummingStack => "summing_stack",
+            NodeKind::FolderStack => "folder_stack",
+            NodeKind::AudioTrack => "audio_track",
+            NodeKind::InstrumentTrack => "instrument_track",
+            NodeKind::AuxTrack => "aux_track",
+            NodeKind::VcaTrack => "vca_track",
+        }
+    }
+    fn parse(s: &str) -> Option<Self> {
+        Some(match s {
+            "summing_stack" => NodeKind::SummingStack,
+            "folder_stack" => NodeKind::FolderStack,
+            "audio_track" => NodeKind::AudioTrack,
+            "instrument_track" => NodeKind::InstrumentTrack,
+            "aux_track" => NodeKind::AuxTrack,
+            "vca_track" => NodeKind::VcaTrack,
+            _ => return None,
+        })
+    }
+}
+
+/// A clip on the timeline. Positions are in samples at the project rate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Clip {
+    /// Asset id from the manifest (`bl-assets`).
+    pub asset: String,
+    pub start: i64,
+    pub length: i64,
+    /// Offset into the source file.
+    pub offset: i64,
+    pub gain_db: f64,
+}
+
+/// A plain, read-only copy of a node and everything under it.
+/// This is what the engine binding and the UI read; it never touches the CRDT.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NodeSnapshot {
+    pub id: NodeId,
+    pub kind: NodeKind,
+    pub name: String,
+    pub fader_db: f64,
+    pub pan: f64,
+    pub mute: bool,
+    pub solo: bool,
+    pub clips: Vec<Clip>,
+    pub children: Vec<NodeSnapshot>,
+}
+
+/// The project at one point in time, as plain data.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectSnapshot {
+    pub title: String,
+    pub sample_rate: u32,
+    pub tempo_bpm: f64,
+    pub roots: Vec<NodeSnapshot>,
+}
+
+impl ProjectSnapshot {
+    /// Depth-first walk: (depth, node).
+    pub fn walk(&self) -> Vec<(usize, &NodeSnapshot)> {
+        fn go<'a>(n: &'a NodeSnapshot, d: usize, out: &mut Vec<(usize, &'a NodeSnapshot)>) {
+            out.push((d, n));
+            for c in &n.children {
+                go(c, d + 1, out);
+            }
+        }
+        let mut out = Vec::new();
+        for r in &self.roots {
+            go(r, 0, &mut out);
+        }
+        out
+    }
+}
+
+/// A Backline project document.
+pub struct Project {
+    doc: LoroDoc,
+    undo: UndoManager,
+}
+
+impl Project {
+    /// A new empty project. `peer` must be unique per user session; pass `None`
+    /// for a random one.
+    pub fn new(peer: Option<u64>) -> Result<Self> {
+        let doc = LoroDoc::new();
+        if let Some(p) = peer {
+            doc.set_peer_id(p)?;
+        }
+        doc.get_tree("scopes").enable_fractional_index(0);
+        let song = doc.get_map("song");
+        song.insert("title", "Untitled")?;
+        song.insert("sample_rate", 48_000i64)?;
+        song.insert("tempo_bpm", 120.0)?;
+        doc.commit();
+        Ok(Self::wrap(doc))
+    }
+
+    fn wrap(doc: LoroDoc) -> Self {
+        let mut undo = UndoManager::new(&doc);
+        undo.set_max_undo_steps(10_000);
+        Project { doc, undo }
+    }
+
+    /// Load from bytes saved by [`Project::save`].
+    pub fn load(bytes: &[u8], peer: Option<u64>) -> Result<Self> {
+        let doc = LoroDoc::from_snapshot(bytes)?;
+        if let Some(p) = peer {
+            doc.set_peer_id(p)?;
+        }
+        Ok(Self::wrap(doc))
+    }
+
+    /// Full snapshot with history (needed for Versions).
+    pub fn save(&self) -> Result<Vec<u8>> {
+        self.doc.commit();
+        Ok(self.doc.export(ExportMode::Snapshot)?)
+    }
+
+    /// Updates since `since` (empty = everything), for sync and merging alternates.
+    pub fn export_updates(&self) -> Result<Vec<u8>> {
+        self.doc.commit();
+        Ok(self.doc.export(ExportMode::all_updates())?)
+    }
+
+    /// Merge updates from another peer or alternate. CRDT merges never conflict.
+    pub fn import(&mut self, bytes: &[u8]) -> Result<()> {
+        self.doc.import(bytes)?;
+        Ok(())
+    }
+
+    pub fn peer_id(&self) -> u64 {
+        self.doc.peer_id()
+    }
+
+    fn tree(&self) -> LoroTree {
+        self.doc.get_tree("scopes")
+    }
+
+    fn meta(&self, id: NodeId) -> Result<LoroMap> {
+        let tree = self.tree();
+        let tid: TreeID = id.into();
+        if !tree.contains(tid) || tree.is_node_deleted(&tid).unwrap_or(true) {
+            return Err(ModelError::NoSuchNode(id));
+        }
+        Ok(tree.get_meta(tid)?)
+    }
+
+    pub fn kind(&self, id: NodeId) -> Result<NodeKind> {
+        let m = self.meta(id)?;
+        get_str(&m, "kind")
+            .and_then(|s| NodeKind::parse(&s))
+            .ok_or(ModelError::NoSuchNode(id))
+    }
+
+    fn parent_ref(&self, parent: Option<NodeId>) -> Result<TreeParentId> {
+        match parent {
+            None => Ok(TreeParentId::Root),
+            Some(p) => {
+                let k = self.kind(p)?;
+                if !k.is_scope() {
+                    return Err(ModelError::NotAScope(p, k));
+                }
+                Ok(TreeParentId::Node(p.into()))
+            }
+        }
+    }
+
+    /// Add a track or stack under `parent` (`None` = top level), at the end.
+    pub fn add_node(
+        &mut self,
+        parent: Option<NodeId>,
+        kind: NodeKind,
+        name: &str,
+    ) -> Result<NodeId> {
+        let p = self.parent_ref(parent)?;
+        let tree = self.tree();
+        let id = tree.create(p)?;
+        let m = tree.get_meta(id)?;
+        m.insert("kind", kind.as_str())?;
+        m.insert("name", name)?;
+        m.insert("fader_db", 0.0)?;
+        m.insert("pan", 0.0)?;
+        m.insert("mute", false)?;
+        m.insert("solo", false)?;
+        if kind.holds_clips() {
+            m.insert_container("clips", LoroList::new())?;
+        }
+        self.doc.commit();
+        Ok(id.into())
+    }
+
+    /// Move a node into another scope (or the top level) at `index`
+    /// (`None` = end). Concurrent moves can never create a cycle.
+    pub fn move_node(
+        &mut self,
+        id: NodeId,
+        parent: Option<NodeId>,
+        index: Option<usize>,
+    ) -> Result<()> {
+        self.meta(id)?;
+        let p = self.parent_ref(parent)?;
+        let tree = self.tree();
+        match index {
+            Some(i) => tree.mov_to(id.into(), p, i)?,
+            None => tree.mov(id.into(), p)?,
+        }
+        self.doc.commit();
+        Ok(())
+    }
+
+    pub fn delete_node(&mut self, id: NodeId) -> Result<()> {
+        self.meta(id)?;
+        self.tree().delete(id.into())?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    pub fn rename(&mut self, id: NodeId, name: &str) -> Result<()> {
+        self.meta(id)?.insert("name", name)?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    pub fn set_fader_db(&mut self, id: NodeId, db: f64) -> Result<()> {
+        self.meta(id)?.insert("fader_db", db)?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    pub fn set_pan(&mut self, id: NodeId, pan: f64) -> Result<()> {
+        self.meta(id)?.insert("pan", pan.clamp(-1.0, 1.0))?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    pub fn set_mute(&mut self, id: NodeId, on: bool) -> Result<()> {
+        self.meta(id)?.insert("mute", on)?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    pub fn set_solo(&mut self, id: NodeId, on: bool) -> Result<()> {
+        self.meta(id)?.insert("solo", on)?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    pub fn add_clip(&mut self, track: NodeId, clip: &Clip) -> Result<()> {
+        let k = self.kind(track)?;
+        if !k.holds_clips() {
+            return Err(ModelError::NotATrack(track, k));
+        }
+        let m = self.meta(track)?;
+        let clips = match m.get("clips") {
+            Some(ValueOrContainer::Container(loro::Container::List(l))) => l,
+            _ => m.insert_container("clips", LoroList::new())?,
+        };
+        let c = clips.push_container(LoroMap::new())?;
+        c.insert("asset", clip.asset.as_str())?;
+        c.insert("start", clip.start)?;
+        c.insert("length", clip.length)?;
+        c.insert("offset", clip.offset)?;
+        c.insert("gain_db", clip.gain_db)?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    pub fn set_title(&mut self, title: &str) -> Result<()> {
+        self.doc.get_map("song").insert("title", title)?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    /// Undo this user's last change (never other collaborators').
+    pub fn undo(&mut self) -> Result<bool> {
+        Ok(self.undo.undo()?)
+    }
+
+    pub fn redo(&mut self) -> Result<bool> {
+        Ok(self.undo.redo()?)
+    }
+
+    /// The current state as plain data.
+    pub fn snapshot(&self) -> ProjectSnapshot {
+        snapshot_of(&self.doc)
+    }
+
+    pub(crate) fn doc(&self) -> &LoroDoc {
+        &self.doc
+    }
+}
+
+fn snapshot_of(doc: &LoroDoc) -> ProjectSnapshot {
+    let song = doc.get_map("song");
+    let tree = doc.get_tree("scopes");
+    let roots = tree
+        .children(TreeParentId::Root)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|id| node_snapshot(&tree, id))
+        .collect();
+    ProjectSnapshot {
+        title: get_str(&song, "title").unwrap_or_default(),
+        sample_rate: get_f64(&song, "sample_rate").unwrap_or(48_000.0) as u32,
+        tempo_bpm: get_f64(&song, "tempo_bpm").unwrap_or(120.0),
+        roots,
+    }
+}
+
+fn node_snapshot(tree: &LoroTree, id: TreeID) -> Option<NodeSnapshot> {
+    let m = tree.get_meta(id).ok()?;
+    let kind = get_str(&m, "kind").and_then(|s| NodeKind::parse(&s))?;
+    let clips = match m.get("clips") {
+        Some(ValueOrContainer::Container(loro::Container::List(l))) => match l.get_deep_value() {
+            LoroValue::List(items) => items.iter().filter_map(clip_from_value).collect(),
+            _ => Vec::new(),
+        },
+        _ => Vec::new(),
+    };
+    let children = tree
+        .children(TreeParentId::Node(id))
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|c| node_snapshot(tree, c))
+        .collect();
+    Some(NodeSnapshot {
+        id: id.into(),
+        kind,
+        name: get_str(&m, "name").unwrap_or_default(),
+        fader_db: get_f64(&m, "fader_db").unwrap_or(0.0),
+        pan: get_f64(&m, "pan").unwrap_or(0.0),
+        mute: get_bool(&m, "mute").unwrap_or(false),
+        solo: get_bool(&m, "solo").unwrap_or(false),
+        clips,
+        children,
+    })
+}
+
+fn clip_from_value(v: &LoroValue) -> Option<Clip> {
+    let LoroValue::Map(m) = v else { return None };
+    let i = |k: &str| match m.get(k) {
+        Some(LoroValue::I64(x)) => Some(*x),
+        Some(LoroValue::Double(x)) => Some(*x as i64),
+        _ => None,
+    };
+    Some(Clip {
+        asset: match m.get("asset") {
+            Some(LoroValue::String(s)) => s.to_string(),
+            _ => return None,
+        },
+        start: i("start")?,
+        length: i("length")?,
+        offset: i("offset").unwrap_or(0),
+        gain_db: match m.get("gain_db") {
+            Some(LoroValue::Double(x)) => *x,
+            Some(LoroValue::I64(x)) => *x as f64,
+            _ => 0.0,
+        },
+    })
+}
+
+fn value(m: &LoroMap, k: &str) -> Option<LoroValue> {
+    match m.get(k)? {
+        ValueOrContainer::Value(v) => Some(v),
+        _ => None,
+    }
+}
+
+fn get_str(m: &LoroMap, k: &str) -> Option<String> {
+    match value(m, k)? {
+        LoroValue::String(s) => Some(s.to_string()),
+        _ => None,
+    }
+}
+
+fn get_f64(m: &LoroMap, k: &str) -> Option<f64> {
+    match value(m, k)? {
+        LoroValue::Double(x) => Some(x),
+        LoroValue::I64(x) => Some(x as f64),
+        _ => None,
+    }
+}
+
+fn get_bool(m: &LoroMap, k: &str) -> Option<bool> {
+    match value(m, k)? {
+        LoroValue::Bool(b) => Some(b),
+        _ => None,
+    }
+}
+
+/// Build the demo project used by tests and the empty app: a drum summing
+/// stack holding a nested cymbals stack, a guitar folder stack, and a vocal.
+pub fn demo_project(peer: Option<u64>) -> Result<Project> {
+    let mut p = Project::new(peer)?;
+    p.set_title("Demo Song")?;
+    let drums = p.add_node(None, NodeKind::SummingStack, "Drums")?;
+    let kick = p.add_node(Some(drums), NodeKind::AudioTrack, "Kick In")?;
+    p.add_node(Some(drums), NodeKind::AudioTrack, "Snare Top")?;
+    let cym = p.add_node(Some(drums), NodeKind::SummingStack, "Cymbals")?;
+    p.add_node(Some(cym), NodeKind::AudioTrack, "Hi-Hat")?;
+    p.add_node(Some(cym), NodeKind::AudioTrack, "Overheads")?;
+    let gtr = p.add_node(None, NodeKind::FolderStack, "Guitars")?;
+    p.add_node(Some(gtr), NodeKind::AudioTrack, "Gtr L")?;
+    p.add_node(Some(gtr), NodeKind::AudioTrack, "Gtr R")?;
+    p.add_node(None, NodeKind::InstrumentTrack, "Bass Synth")?;
+    let vox = p.add_node(None, NodeKind::AudioTrack, "Vox Lead")?;
+    p.add_clip(
+        kick,
+        &Clip {
+            asset: "demo-kick".into(),
+            start: 0,
+            length: 96_000,
+            offset: 0,
+            gain_db: 0.0,
+        },
+    )?;
+    p.add_clip(
+        vox,
+        &Clip {
+            asset: "demo-vox".into(),
+            start: 192_000,
+            length: 384_000,
+            offset: 0,
+            gain_db: -2.0,
+        },
+    )?;
+    Ok(p)
+}
+
+// Keep Frontiers in the public surface tidy for `versions`.
+pub(crate) fn frontiers_decode(b: &[u8]) -> Result<Frontiers> {
+    Ok(Frontiers::decode(b)?)
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,74 @@
+# Backline architecture
+
+Kept current with each milestone. Decisions are recorded in `docs/decisions/`. The product plan is in `docs/plan.md`.
+
+## Module boundaries
+
+```
+ ┌───────────────────────── app/ (C++, JUCE GUI) ─────────────────────────┐
+ │ MainWindow · ArrangeView · DiagnosticsPanel · LookAndFeel (tokens)     │
+ └──────────────┬───────────────────────────────────────┬─────────────────┘
+                │                                       │
+ ┌──────────────▼──────────── engine/ (C++) ─────────────▼─────────────────┐
+ │ EditBinder (CRDT → Tracktion Edit) · CrashReporter · RealtimeGuard     │
+ │ Tracktion Engine (edit model, playback, plugins) · JUCE (I/O, GUI)     │
+ └──────────────┬─────────────────────────────────────────────────────────┘
+                │ cxx bridge (bl-bridge: bl/bridge.h)
+ ┌──────────────▼──────────── crates/ (Rust) ──────────────────────────────┐
+ │ bl-model   CRDT project document (Loro): scopes, clips, Versions, undo  │
+ │ bl-assets  content-addressed manifest, readable project folder          │
+ │ bl-metrics lock-free audio-thread metrics + event ring, log files       │
+ │ bl-bridge  the only crate C++ sees                                      │
+ └─────────────────────────────────────────────────────────────────────────┘
+```
+
+**Rust owns logic; C++ owns engine integration and GUI.** The crates below `bl-bridge` don't depend on JUCE, Tracktion or `cxx`, so they also build for WASM (the web companion, M8b).
+
+## Data flow
+
+1. **Every edit goes into the CRDT document** (`bl-model::Project`), whether it comes from the UI, an undo, or a collaborator's update arriving over sync.
+2. **The document is the single source of truth.** `EditBinder` mirrors it one way into Tracktion's `Edit`, which plays it. M0 rebuilds the track tree; M1 makes updates incremental.
+3. **Tracktion's own undo is off** (`numUndoLevelsToStore = 0`). Undo is per-user and lives in the CRDT (Loro `UndoManager`), so it only undoes *my* changes.
+4. **Audio never enters the document.** Clips hold an asset id; `bl-assets` maps ids to files by BLAKE3 hash in `Project/assets.json`.
+
+## Threads
+
+| Thread | Does | Must not |
+|---|---|---|
+| Audio (device callback, Tracktion graph) | DSP, `rt_*` bridge calls | allocate, lock, log, do I/O, call any non-`rt_` bridge function |
+| Message (UI) | GUI, CRDT edits, binder rebuilds | block on disk or network |
+| Metrics drain (`bl-metrics-drain`) | Moves audio-thread events into the log every 50 ms | — |
+| Log writer (tracing-appender) | Writes rotating log files | — |
+| Background workers (from M1) | File writes, BWF stamping, MIDI mirroring, analysis, proxies | touch the Edit off the message thread |
+
+**Enforcement**
+
+- `bl::rt::ScopedNoAlloc` replaces global `operator new` in Debug builds (`BL_RT_GUARD=1`), so any allocation inside the guard is counted. The diagnostics panel and the smoke test fail on any violation.
+- The `rt_*` bridge functions only touch atomics and a fixed `rtrb` ring, taken with a try-lock that never waits. When the ring is full or busy, the event is dropped and counted.
+
+## Project folder (plan §4b)
+
+```
+My Song.backline/
+  Audio Files/  MIDI Files/  Samples/  Bounces/  Lyrics & Notes/
+  Project/      song.loro (CRDT snapshot, from M1) · assets.json (manifest)
+```
+
+## Parameter and id scheme
+
+- **Tracks and stacks** are identified by their CRDT tree node id, `counter@peer` (`bl_model::NodeId`).
+- **Assets** are `a-<first 16 hex digits of the BLAKE3 hash>`.
+- **Versions** are `v<ms>-<peer>`.
+
+## Debug tooling
+
+- **Diagnostics panel** (Ctrl/Cmd+Alt+D): audio load and peak, xruns, RT violations, dropped events, UI frame time, device rate, buffer and latency, and the live event log.
+- **Logs:** `<app data>/Backline/Logs/backline.<date>.log`, kept for 14 days. `BACKLINE_LOG=debug` raises the level.
+- **Crash reports:** `<app data>/Backline/Crashes/crash-*.txt`, offered on the next launch and never sent anywhere.
+- **`--smoke-test`:** opens the demo project headless, checks the views and diagnostics, and exits with 0 or 1.
+
+## Licensing
+
+- Our sources are GPL-3.0-or-later.
+- The desktop binary is AGPLv3 because of JUCE 8 (ADR-0001).
+- Rust dependencies are checked by `cargo deny` (`deny.toml`). That check also bans ML inference crates.

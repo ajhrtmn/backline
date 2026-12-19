@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "BacklineLookAndFeel.h"
+
+namespace bl
+{
+
+/** M0 arrange view: the nested scope tree as track headers, with clips drawn
+    on a timeline. Read-only for now; M2 replaces the timeline with the
+    GPU-drawn edit window. */
+class ArrangeView : public juce::Component
+{
+public:
+    ArrangeView();
+
+    /** Take a fresh copy of the project's rows and clips. */
+    void setProject (const Project&);
+
+    void paint (juce::Graphics&) override;
+    void mouseDown (const juce::MouseEvent&) override;
+
+    /** Rows currently visible (collapsed stacks hide their children). */
+    int getNumVisibleRows() const;
+    int getNumRows() const { return (int) nodes.size(); }
+
+    static constexpr int headerWidth = 260;
+    static constexpr int rowHeight = 44;
+    static constexpr int rulerHeight = 28;
+
+private:
+    std::vector<BridgeNode> nodes;
+    std::vector<BridgeClip> clips;
+    std::vector<bool> collapsed;
+    double sampleRate = 48000.0, tempo = 120.0;
+    double pixelsPerSecond = 40.0;
+
+    bool isHidden (size_t index) const;
+    std::vector<size_t> visibleRows() const;
+    void paintRuler (juce::Graphics&, juce::Rectangle<int>);
+    void paintHeader (juce::Graphics&, juce::Rectangle<int>, const BridgeNode&, size_t index);
+    void paintLane (juce::Graphics&, juce::Rectangle<int>, size_t index);
+};
+
+} // namespace bl

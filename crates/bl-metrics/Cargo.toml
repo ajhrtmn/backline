@@ -1,0 +1,13 @@
+[package]
+name = "bl-metrics"
+description = "Backline real-time-safe metrics and logging (nothing on the audio thread allocates or locks)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+rtrb.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+tracing-appender.workspace = true

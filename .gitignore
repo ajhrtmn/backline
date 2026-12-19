@@ -1,0 +1,5 @@
+/build/
+/target/
+spikes/*/target/
+*.part
+.DS_Store

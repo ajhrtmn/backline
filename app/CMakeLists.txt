@@ -1,0 +1,26 @@
+juce_add_gui_app(Backline
+    PRODUCT_NAME "Backline"
+    COMPANY_NAME "Backline"
+    BUNDLE_ID "org.backline.app"
+    VERSION "${PROJECT_VERSION}"
+    NEEDS_CURL FALSE
+    NEEDS_WEB_BROWSER FALSE
+    MICROPHONE_PERMISSION_ENABLED TRUE
+    MICROPHONE_PERMISSION_TEXT "Backline records audio from your inputs.")
+
+target_sources(Backline PRIVATE
+    src/Main.cpp
+    src/BacklineLookAndFeel.h
+    src/BacklineLookAndFeel.cpp
+    src/MainComponent.h
+    src/MainComponent.cpp
+    src/ArrangeView.h
+    src/ArrangeView.cpp
+    src/DiagnosticsPanel.h
+    src/DiagnosticsPanel.cpp)
+
+target_link_libraries(Backline PRIVATE backline_engine BacklineFonts)
+
+if(MSVC)
+    target_compile_options(Backline PRIVATE /W4)
+endif()

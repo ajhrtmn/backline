@@ -1,0 +1,200 @@
+# Backline — merged plan (brief + existing DAW spec)
+
+Dec 19, 2026 · draft for AJ's approval
+
+This plan folds together two sources:
+
+- **The brief:** "Build Backline — a Logic × Pro Tools DAW". It brings the GPLv3 Tracktion/JUCE stack, CRDT collaboration, the readable project folder, the Mix Export wizard and DAWproject.
+- **The DAW spec:** `Backline/docs/daw-spec.md` in the Stripline repo. It brings nested scopes, micro strips, low-latency mode, render-ahead, The Riser, Changes/Counterpart/Lyrics, the MPC One+ table, the keymap and its done-when tests.
+
+When they conflict, the stack and license come from the brief. The product and UX detail comes from the spec, wherever the spec is more specific.
+
+## 1. What changes from each source
+
+| Topic | Decision | Source |
+|---|---|---|
+| License | Backline app: **GPLv3**. Sync server: **AGPLv3**. Stripline stays PolyForm Shield in its own repo | Brief (ADR-0001) |
+| Engine | Tracktion Engine v3.2 + JUCE (GPLv3 option), with Rust core crates bridged through `cxx` | Brief |
+| GUI | Native JUCE, GPU-accelerated for arrange, edit, piano roll and mixer. JUCE WebView only for browser, inspectors and settings | Brief |
+| Look | **Stripline design system** ported to JUCE: `tokens.json` → a generated C++ token header, the three OFL fonts, Catmull-Rom curves (SHP-02), flat precision surfaces (PRI-01/02), the DAW screens `daw-*.png` as targets | Spec (AJ owns it; copied in under GPLv3, fonts stay OFL) |
+| Stripline | Loaded **as a plugin** in a first-class "channel strip slot" on every track, stack, bus and master, if installed. Otherwise a built-in default strip built from open effects | Brief, with spec's "on every channel" intent |
+| Stripline mix window as mixer | Dropped. Backline has its own mixer. Later: an optional plugin extension so Stripline can show its scope/track context | Brief wins (plugin boundary) |
+| Track model | **Nested scopes**: summing stack, folder stack, track; any depth; mute/solo/VCA inherited; Shift+D, B on a scope | Spec + brief agree |
+| Edit window | Pro Tools smart tool, clip gain spline, shaped fades, slip/grid/shuffle/spot, nudge, sample zoom with the spec's done-when tests | Both |
+| Keys | Three keymap presets: **Backline** (the spec's table), **Pro Tools**, **Logic**. Single-key mode can be toggled. `?` opens the cheat sheet | Both |
+| Mini device views | **Micro strips** in track headers (slim/medium/tall) plus compact insert views in the mixer, expandable to the full UI | Spec's micro strips = brief's mini device views |
+| Low latency | Spec's version: Alt+L, optional auto on arm, badge listing what changed and the latency before and after. For third-party plugins: bypass or swap any plugin above a latency threshold | Both |
+| Render-ahead | Kept as a goal. ADR in M3 on how to build it on Tracktion's graph (pre-render non-live tracks on worker threads) | Spec |
+| Instruments, v1 | **Hosted** Surge XT, Vitalium, Dexed, OB-Xf, Odin 2 (allowed now that Backline is GPL), sfizz sampler | Brief |
+| Circuits (own synths) | After v1, optional. Built later if the hosted synths leave gaps | Spec, moved later |
+| Effects | NAM, Airwindows, ChowTape/BYOD, an OTT-style multiband, our own nih-plug effects where needed | Brief |
+| The Riser | Drum kit builder on sfizz: pads, layers, choke groups, per-pad FX, kit = summing stack, step sequencer, MPC .xpm in/out | Spec (fuller than the brief) |
+| Writing tools | **Changes** (progression finder + style lenses), **Counterpart** (counter ideas), **drummer and bass players**, **Lyrics pad** with syllables, rhymes and prompter. All deterministic, seeded, no ML | Spec (fills in the brief's chord tools) |
+| Musical typing | The spec's layout, scale lock, chord pads, guitar view, capture recording (Shift+R) | Spec |
+| Pitch | ARA2 + Melodyne in v1. **Contour** native editor after v1 | Both |
+| Project format | **Loro CRDT** document (decided by spike in M0) + the readable folder (BWF audio, mirrored .mid, Song.mid, Lyrics & Notes). Replaces the spec's `session.json` | Brief |
+| Collaboration | Invites, roles, presence, comments, history, offline sync, frozen plugin proxies, E2E encryption, web companion | Brief |
+| Export | Mix Export wizard, DAWproject in/out, collect all files, AAF as a stretch goal | Brief |
+| Ableton Link | **Now possible** (GPLv2+ is compatible with GPLv3). Ships with the MPC work in M8 | New, unlocked by GPL |
+| Sample rates | One processing rate per project (the mix bus can only run at one). Files keep their native rate on disk and in exports; files at another rate get a high-quality converted copy cached in the background, never resampled live during playback. Per-track rates rejected: live resampling costs CPU, adds latency and phase shift, and complicates PDC. ADR in M1 | Spec, confirmed with AJ |
+| ASIO | **Now possible** through Steinberg's GPLv3 ASIO SDK option. Ships in the Windows build | New, unlocked by GPL |
+| No generative AI | Kept word for word. A CI check fails the build if a model-inference dependency enters the musical crates | Both |
+| Timing | Starts **now**, alongside Stripline. Backline no longer embeds Stripline's engine, so it doesn't wait for Stripline v1 | Consequence of the plugin boundary |
+| Platforms | macOS x86_64 + arm64, Windows x64, Linux x64 in CI. Reference machines: 2018 Intel Mac mini, modest Windows PC | Both |
+
+## 2. Versions: git-style version control for songs
+
+Git's ideas, mapped onto the timeline instead of text files. Because the Loro document records every edit, the full history is already there; this feature adds names, branches and tools on top of it. The UI uses musical words, with the git term in each tooltip for people who know git.
+
+| Git | Backline | How it works on the timeline |
+|---|---|---|
+| commit | **Version** | A named point in history ("Bridge rewrite") with an auto summary of what changed ("moved Chorus 2, +3 takes on Vox Lead, EQ on Bass"). Autosave keeps unnamed checkpoints between versions |
+| branch | **Alternate** | A parallel version of the whole song: "Radio edit", "Mix B", "Acoustic bridge". Switching is instant, and audio files are shared, so it costs almost no disk |
+| log / graph | **History lane** | A lane above the arrange, shaped like a take folder. Each alternate is a row; versions are marks along it. Scrub it to hear the song as it was |
+| diff | **Compare** | Overlay two versions on the arrange: added clips outlined, removed ones as ghosts, moved ones with an arrow, changed mixer and plugin settings listed per track. **A/B playback** switches between them at the playhead, loudness-matched. **Null listen** plays only the difference |
+| merge / cherry-pick | **Bring over** | Pick a section, a time range, a track or a scope from another alternate and bring it into this one. CRDT merges never conflict in data; where both sides changed the same clip, both versions come over as takes so nothing is lost |
+| — | **Song comping** | The linear part of the idea: with arrangement sections as the grid, swipe across the History lane to build the song from the best section of each alternate, the way you comp takes |
+| blame | **Who changed this** | Hover any clip, fader or plugin setting to see who changed it and in which version; click to jump there |
+| tag | **Marks** | Exports tag themselves ("Sent to mix engineer, Jan 4"), so you always know exactly which state produced a bounce or stem package |
+| stash | **Sketch** | Try an idea in a throwaway alternate; keep it, bring parts over, or drop it |
+| bisect | **When did it change?** | Stretch goal: Backline plays versions in a binary search and you say "good" or "bad" until it finds where a sound changed |
+| push / pull | Collaboration sync | Already part of M8b; alternates and versions sync like everything else |
+| gc | **Clean up** | Only removes audio no version references, after showing what will go and asking first |
+
+Rules:
+- Undo stays per-user and linear for the current session; Versions are the persistent history across sessions and collaborators.
+- Restoring an old version never deletes anything: it creates a new version on top of the current one.
+- Bounces and frozen proxies are tied to the version that made them, so Compare can play them without re-rendering.
+- Compare and Song comping are computed in `bl-model` (Rust), so the web companion gets them too.
+
+## 2a. Design goals: three "paradise" targets
+
+Backline should be a full-spectrum tool for audio artists. M3 (mixer), M9 (polish) and every UI review are judged against these three targets. The references below shape workflow and feel only. Every screen is drawn in Backline's own design system: no copied layouts, faceplates, names or trade dress.
+
+**A mixer's paradise.** The mixer window draws on Logic's and Pro Tools' mix windows for layout and speed, and on the console feel of a console-style DAW such as UAD Luna:
+- Tall, readable channel strips: input/trim, inserts with micro views, sends, I/O, pan, a long-throw fader, meters with peak hold and gain-reduction readout, track name and color.
+- Console feel: strips grouped into named sections like a desk (drums, music, vocals, returns, master), a scope or stack opening as its own bank, and the optional console-style default strip (in-line EQ and dynamics) sitting under the inserts.
+- Speed: Pro Tools-style narrow/wide strips, show/hide by type, groups and VCAs, spill a VCA or stack to its members, keyboard focus on the mixer, solo-safe, and mix snapshots compared with Versions → Compare.
+- Meters you trust: true peak, LUFS on the master, correlation, smooth at 60 fps on the Intel Mac mini.
+
+**A producer's paradise.** Ideas move fast from browser to beat to arrangement:
+- In-key, in-tempo browser previews; drag to make tracks.
+- The Riser and the step sequencer; musical typing and chord pads.
+- Changes, Counterpart and the players for ideas.
+- Bounce in place, Alternates for trying things, and everything one key away.
+
+**An audio artist's dream, idea to master.** The whole path in one app, with no dead ends:
+- writing (Lyrics pad, chord track)
+- tracking (low-latency mode, comping)
+- editing (Pro Tools speed)
+- mixing (the mixer above)
+- finishing (master meters, exports)
+- handing off (Mix Export, DAWproject, open files)
+- working with others (live collaboration, Versions)
+- learning (teaching tools)
+
+## 2b. Teaching: a DAW you can learn production in
+
+Backline should be a good place to learn beat making, mixing, recording and production, alone or in a class (possibly in a music school; details to come). Teaching is built from features Backline already has, not a separate "edu mode".
+
+| Feature | What it is | Built on | Lands in |
+|---|---|---|---|
+| **What is this doing?** | Hover or press `?` on any built-in plugin control, mixer setting or edit tool for a plain-words explanation, a small diagram and "try this" listening tips. Third-party plugins get the generic category explanation (compressor, EQ, ...) | Stripline's glossary + a content folder of Markdown explainers anyone can edit | M3 (mixer, built-ins), M9 (full pass) |
+| **Hear the difference** | One click from any explainer: Compare before/after, loudness-matched, with null listen to hear exactly what a setting does | Versions → Compare | M6 |
+| **Lessons** | A lesson is an ordinary project plus a script of steps pinned to the timeline ("solo the kick, set the attack until the click comes through"). Steps can check themselves (is the high-pass on? is the bass sidechained?) and show hints | Comments + the CRDT document; checks are plain rules in Rust | M9 (format + 3 starter lessons: a beat, a vocal mix, a recording session) |
+| **Classroom roles** | **Teacher** and **student** roles on top of collaboration: hand out a lesson as an assignment, each student works on their own alternate, the teacher listens, compares to a reference, and leaves time-pinned comments | Roles, Alternates, Comments, web companion for listening on Chromebooks | M8b |
+| **Show your work** | Version history doubles as a process log: a teacher scrubs the History lane to see how a student got to the mix, not just the result | Versions | M6 / M8b |
+| **Low barrier** | Free, runs on modest school PCs (the reference machines), works offline, Linux build for lab machines, built-in instruments so nothing needs buying | Existing targets | All |
+
+**Shaped for a music school.** The first target is a music school for kids and teens: private lessons, student bands, and recording/production camps. That shapes the teaching features:
+
+- **Student bands:** a band is a shared project; each member records into their own track or alternate, and the instructor comps and mixes with them. Presence colors and Who changed this make it clear who played what.
+- **Camps on shared school machines:** projects open from a class folder or the sync server with no install-time accounts; a "camp mode" sign-in by class code, with work saved to the student's project even when the lab PC is wiped. Runs on modest PCs and Chromebooks (listening and comments through the web companion).
+- **Younger students:** an optional **Simple view** that hides advanced panes (routing, automation modes, PDC) behind one switch, bigger targets, and lessons sized for 30–45 minute sessions.
+- **Take it home:** students leave with their song: a bounce, the stems and an open project folder, plus a free app they can install at home.
+- **Instructor tools:** hand out a starter project to a class, see every student's alternate in one list, play them back one after another, leave time-pinned comments.
+- Backline ships with no school's branding; any school-specific setup lives in a class template or config file.
+
+Open questions for AJ: how your location runs camps and bands (group size, ages, session length), what machines the rooms have (Mac, Windows, Chromebook, interfaces), and whether instructors need rosters or grading export or just sharing.
+
+## 2c. Testing and debug tools
+
+Both start in M0 and grow with every milestone; a milestone isn't done until its tests are in CI on all four platforms.
+
+**Test suite**
+
+| Layer | What | Where |
+|---|---|---|
+| Rust unit tests | Every crate: model rules, merges, per-user undo, Versions, asset hashing, metrics ring | `crates/*/src` (`cargo test`) |
+| Property / fuzz tests | Random edit sequences from several peers must converge; random project bytes must never crash the loader (cargo-fuzz from M1, nightly CI) | `crates/*/tests`, `fuzz/` |
+| Golden files | Saved projects reload identically; the CRDT → Tracktion binding produces a saved reference track tree; from M1, offline renders compare to reference audio within a tolerance (null test) | `tests/golden/` |
+| C++ tests | Engine wrapper, the Rust bridge, binding, device-less rendering | `tests/cpp` (ctest) |
+| Real-time safety | Debug builds trap allocation and locks on the audio thread (a scoped allocator guard), so a test fails instead of a glitch shipping | `engine/` + C++ tests |
+| UI smoke | Launch the app headless, open the demo project, check every main view builds and the diagnostics panel reports no dropouts; quit cleanly | `--smoke-test` flag, run in CI |
+| Performance | Bench scenarios (64-track mix at 256 samples from M3) with a 10% regression gate; numbers go in each `docs/milestones/Mx.md` | `benches/` |
+| Exchange | From M8: exported stems, MIDI and DAWproject re-imported and checked for alignment to the sample | `tests/exchange/` |
+
+**Debug tools in the app**
+
+- **Diagnostics panel** (View ▸ Diagnostics, Ctrl+Alt+D): audio-thread load, dropout (xrun) count and timeline, CPU per track and per plugin, UI frame time, device buffer and round-trip latency, a latency report per plugin (PDC), and a live event log.
+- **Event log**: the audio thread pushes fixed-size events into a lock-free ring; a background thread writes them to the log. Nothing on the audio thread allocates, locks or does I/O.
+- **Rotating log files** in the user's app-data folder, with a "Reveal logs" button.
+- **Crash reporter**: writes a crash report (stack trace, recent log, system info) on a crash and offers to save or attach it on the next launch. Nothing is sent anywhere without the user's say-so.
+- **Project inspector** (debug builds): shows the CRDT document as a tree with its Versions and peers, for tracking down sync bugs.
+- **Repro bundles** (from M1): one click packs the project, logs and diagnostics into a zip for a bug report.
+
+## 3. Repo layout (`C:\Sites\Backline-DAW`, git repo `backline`)
+
+```
+backline/
+  CMakeLists.txt            top-level: JUCE app, Tracktion, Corrosion for Rust
+  Cargo.toml                Rust workspace
+  app/                      JUCE application (C++): main window, views, LookAndFeel
+    src/ui/                 arrange, edit, mixer, piano roll (native, GPU)
+    src/web/                WebView panels (browser, inspectors, settings)
+  engine/                   C++ wrapper around Tracktion Engine; the CRDT→Edit binder
+  crates/
+    bl-model/               CRDT project model (Loro): scopes, clips, mixer, markers
+    bl-assets/              content-addressed asset manifest, BWF stamping, file naming
+    bl-theory/              scales, chords, Changes, Counterpart (from M7)
+    bl-typing/              musical typing, keymaps
+    bl-metrics/             lock-free metrics ring (CPU per track, xruns, frame time)
+    bl-bridge/              cxx bridge exposing the crates to C++
+    bl-sync/                sync protocol (M8b)
+  server/                   self-hostable sync server, AGPLv3 (M8b)
+  web/                      WASM companion (M8b)
+  design/                   tokens.json, fonts, screens copied from Stripline's design system
+  third_party/              git submodules (tracktion_engine incl. JUCE), patches/
+  tests/                    golden projects and renders, C++ tests, UI smoke tests
+  docs/
+    architecture.md  plan.md  decisions/ (ADRs)  milestones/  glossary.md
+  THIRD_PARTY.md  CHANGELOG.md  LICENSE (GPLv3)  CLAUDE.md
+  .github/workflows/ci.yml  macOS x64/arm64, Windows x64, Linux x64
+```
+
+## 4. Milestones (brief's M0–M9; spec items and tests folded in)
+
+| # | Build | Done when |
+|---|---|---|
+| **M0** | Repo, CMake + Cargo, Corrosion + `cxx` bridge, 4-target CI, tracing off the audio thread, crash reporter, metrics ring, test harness, ADR template, THIRD_PARTY.md, design tokens → C++. **Loro vs Automerge spike (ADR), judged also on fork, checkout and history size for Versions**, `bl-model` with nested scopes, `bl-assets`, one-way CRDT → Tracktion Edit binding | App launches on all 4 targets and shows a window in the Stripline style; a CRDT doc with nested scopes builds an identical Tracktion Edit (golden test); bridge round-trip test passes |
+| **M1** | Tracktion integrated, device settings (ASIO on Windows), transport, record/play, metronome, count-in, out-of-process plugin scan (VST3/AU/CLAP), save/load (CRDT + readable folder, BWF-stamped audio), per-user undo, autosave + crash recovery, **Versions** (save with a name, history list, restore) | A stereo WAV plays at 64 samples for 1 hour with no dropouts; a recorded take drops into another DAW at the right position; a forced crash loses < 2 min |
+| **M2** | Edit window: smart tool, clip gain spline, fades/crossfades, edit modes, grid, nudge, sample zoom, single-key mode, 3 keymap presets | The spec's editing tests: zone hit-tests, crossfade flat within 0.1 dB, zoom < 4 ms per frame |
+| **M3** | Mixer, inserts with micro strips, Stripline strip slot + default strip, sends, busses, summing/folder stacks, nested scopes, sidechain, PDC, low-latency mode, freeze, render-ahead ADR | Phase-aligned null across mixed-latency paths; summing stack nulls against bus routing |
+| **M4** | Instrument tracks, piano roll, musical typing, scale lock, chord pads, step input, capture recording, quantize/humanize, MIDI FX, hosted synths | Key-to-sound < 10 ms; no stuck notes in a 1-hour fuzz |
+| **M5** | Browser: library index (SQLite), aubio analysis, in-key/in-tempo preview, drag-and-drop, patches, channel-strip presets | Preview follows project key and tempo; 20k-file library searches in < 200 ms |
+| **= Alpha** | | |
+| **M6** | Takes/playlists and comping, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
+| **M7** | Chord track, Changes, Counterpart, drummer + bass players, The Riser, step sequencer, Lyrics pad | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI |
+| **M8** | ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
+| **M8b** | Sync server, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
+| **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
+| **= Beta** | | |
+
+After v1: Contour native pitch editor, Circuits synths, AAF/OMF.
+
+## 5. Things AJ should know
+
+- **Stripline's repo still says Backline waits for Stripline v1** (its CLAUDE.md and `docs/daw-spec.md`). Once this plan is approved, those need a short note saying Backline moved to its own GPLv3 repo. I won't edit them without your OK.
+- **Two projects at once.** Stripline M0 is still in progress on `m0-scaffold`. Backline M0 can run in parallel because nothing depends on Stripline until M3's strip slot.
+- **CI** needs a GitHub repo. I'll set up the workflow, but it only runs once you push to a remote you create.
+- **Local Windows build** uses the VS 2022 Build Tools already installed (MSVC 14.44 with its bundled CMake and Ninja). Mac and Linux builds are checked in CI only.

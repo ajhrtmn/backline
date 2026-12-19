@@ -1,0 +1,372 @@
+//! Content-addressed assets and the readable project folder (plan §4b).
+//!
+//! Audio and MIDI stay ordinary files in the project folder. The manifest maps a
+//! stable asset id to the file's content hash (BLAKE3) and its current path, so:
+//! - the same audio imported twice is stored once (dedupe),
+//! - files can be renamed on disk without breaking clips (clips hold the id),
+//! - sync uploads each blob once, keyed by hash.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+
+pub const AUDIO_DIR: &str = "Audio Files";
+pub const MIDI_DIR: &str = "MIDI Files";
+pub const SAMPLES_DIR: &str = "Samples";
+pub const BOUNCES_DIR: &str = "Bounces";
+pub const NOTES_DIR: &str = "Lyrics & Notes";
+pub const PROJECT_DIR: &str = "Project";
+pub const MANIFEST_FILE: &str = "assets.json";
+
+#[derive(Debug, thiserror::Error)]
+pub enum AssetError {
+    #[error("io: {0}")]
+    Io(#[from] io::Error),
+    #[error("manifest: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("no such asset {0}")]
+    NoSuchAsset(String),
+    #[error("not a project folder: {0}")]
+    NotAProject(PathBuf),
+}
+
+pub type Result<T> = std::result::Result<T, AssetError>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetKind {
+    Audio,
+    Midi,
+    Sample,
+    Bounce,
+}
+
+impl AssetKind {
+    pub fn dir(self) -> &'static str {
+        match self {
+            AssetKind::Audio => AUDIO_DIR,
+            AssetKind::Midi => MIDI_DIR,
+            AssetKind::Sample => SAMPLES_DIR,
+            AssetKind::Bounce => BOUNCES_DIR,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Asset {
+    pub id: String,
+    /// BLAKE3 of the file's bytes, hex.
+    pub hash: String,
+    /// Path relative to the project folder, with `/` separators.
+    pub path: String,
+    pub kind: AssetKind,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Manifest {
+    pub version: u32,
+    pub assets: BTreeMap<String, Asset>,
+}
+
+/// A `My Song.backline/` folder on disk.
+pub struct ProjectFolder {
+    root: PathBuf,
+    manifest: Manifest,
+}
+
+impl ProjectFolder {
+    /// Create the folder layout (or adopt an existing one) and load its manifest.
+    pub fn create(root: impl AsRef<Path>) -> Result<Self> {
+        let root = root.as_ref().to_path_buf();
+        for d in [
+            AUDIO_DIR,
+            MIDI_DIR,
+            SAMPLES_DIR,
+            BOUNCES_DIR,
+            NOTES_DIR,
+            PROJECT_DIR,
+        ] {
+            fs::create_dir_all(root.join(d))?;
+        }
+        Self::open(root)
+    }
+
+    pub fn open(root: impl AsRef<Path>) -> Result<Self> {
+        let root = root.as_ref().to_path_buf();
+        if !root.join(PROJECT_DIR).is_dir() {
+            return Err(AssetError::NotAProject(root));
+        }
+        let mpath = root.join(PROJECT_DIR).join(MANIFEST_FILE);
+        let manifest = if mpath.exists() {
+            serde_json::from_slice(&fs::read(&mpath)?)?
+        } else {
+            Manifest {
+                version: 1,
+                assets: BTreeMap::new(),
+            }
+        };
+        Ok(ProjectFolder { root, manifest })
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+
+    pub fn get(&self, id: &str) -> Option<&Asset> {
+        self.manifest.assets.get(id)
+    }
+
+    pub fn find_by_hash(&self, hash: &str) -> Option<&Asset> {
+        self.manifest.assets.values().find(|a| a.hash == hash)
+    }
+
+    pub fn abs_path(&self, a: &Asset) -> PathBuf {
+        self.root
+            .join(a.path.replace('/', std::path::MAIN_SEPARATOR_STR))
+    }
+
+    /// Copy a file into the project. If the same content is already there, the
+    /// existing asset is returned and nothing is copied.
+    pub fn import(&mut self, src: impl AsRef<Path>, kind: AssetKind, name: &str) -> Result<Asset> {
+        let src = src.as_ref();
+        let hash = hash_file(src)?;
+        if let Some(a) = self.find_by_hash(&hash) {
+            return Ok(a.clone());
+        }
+        let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("");
+        let rel = self.unique_rel_path(kind, name, ext);
+        let dst = self.root.join(&rel);
+        let tmp = dst.with_extension("part");
+        fs::copy(src, &tmp)?;
+        fs::rename(&tmp, &dst)?;
+        let asset = Asset {
+            id: format!("a-{}", &hash[..16]),
+            bytes: fs::metadata(&dst)?.len(),
+            hash,
+            path: rel.to_string_lossy().replace('\\', "/"),
+            kind,
+        };
+        self.manifest.assets.insert(asset.id.clone(), asset.clone());
+        self.save()?;
+        Ok(asset)
+    }
+
+    /// Rename an asset's file on disk (e.g. when its track is renamed).
+    /// Clips keep working because they refer to the id.
+    pub fn rename(&mut self, id: &str, new_name: &str) -> Result<Asset> {
+        let a = self
+            .get(id)
+            .cloned()
+            .ok_or_else(|| AssetError::NoSuchAsset(id.into()))?;
+        let ext = Path::new(&a.path)
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_string();
+        let rel = self.unique_rel_path(a.kind, new_name, &ext);
+        fs::rename(self.abs_path(&a), self.root.join(&rel))?;
+        let entry = self.manifest.assets.get_mut(id).expect("checked above");
+        entry.path = rel.to_string_lossy().replace('\\', "/");
+        let out = entry.clone();
+        self.save()?;
+        Ok(out)
+    }
+
+    /// Check every asset: returns ids whose file is missing or whose bytes changed.
+    pub fn verify(&self) -> Vec<(String, AssetProblem)> {
+        let mut bad = Vec::new();
+        for a in self.manifest.assets.values() {
+            let p = self.abs_path(a);
+            match hash_file(&p) {
+                Err(_) => bad.push((a.id.clone(), AssetProblem::Missing)),
+                Ok(h) if h != a.hash => bad.push((a.id.clone(), AssetProblem::Changed)),
+                Ok(_) => {}
+            }
+        }
+        bad
+    }
+
+    fn unique_rel_path(&self, kind: AssetKind, name: &str, ext: &str) -> PathBuf {
+        let base = safe_file_name(name);
+        let dot = if ext.is_empty() {
+            String::new()
+        } else {
+            format!(".{ext}")
+        };
+        let mut n = 1;
+        loop {
+            let file = if n == 1 {
+                format!("{base}{dot}")
+            } else {
+                format!("{base} {n}{dot}")
+            };
+            let rel = Path::new(kind.dir()).join(file);
+            if !self.root.join(&rel).exists() {
+                return rel;
+            }
+            n += 1;
+        }
+    }
+
+    /// Write the manifest atomically (temp file, then rename).
+    pub fn save(&self) -> Result<()> {
+        let p = self.root.join(PROJECT_DIR).join(MANIFEST_FILE);
+        let tmp = p.with_extension("json.tmp");
+        fs::write(&tmp, serde_json::to_vec_pretty(&self.manifest)?)?;
+        fs::rename(tmp, p)?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum AssetProblem {
+    Missing,
+    Changed,
+}
+
+/// BLAKE3 of a file, streamed.
+pub fn hash_file(p: impl AsRef<Path>) -> Result<String> {
+    let mut f = fs::File::open(p)?;
+    let mut h = blake3::Hasher::new();
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize().to_hex().to_string())
+}
+
+/// A file name that works on macOS, Windows and Linux and in other DAWs:
+/// no path separators, reserved characters, control characters, trailing dots
+/// or spaces, or Windows reserved names; never empty.
+pub fn safe_file_name(name: &str) -> String {
+    let mut s: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '-',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+    s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let trimmed = s.trim_end_matches(['.', ' ']).trim_start();
+    let mut s = trimmed.chars().take(120).collect::<String>();
+    const RESERVED: [&str; 22] = [
+        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    ];
+    if s.is_empty() {
+        s = "Untitled".into();
+    }
+    if RESERVED.iter().any(|r| r.eq_ignore_ascii_case(&s)) {
+        s.push('_');
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write(p: &Path, bytes: &[u8]) {
+        fs::write(p, bytes).unwrap();
+    }
+
+    #[test]
+    fn creates_readable_layout() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("My Song.backline");
+        ProjectFolder::create(&root).unwrap();
+        for sub in [
+            AUDIO_DIR,
+            MIDI_DIR,
+            SAMPLES_DIR,
+            BOUNCES_DIR,
+            NOTES_DIR,
+            PROJECT_DIR,
+        ] {
+            assert!(root.join(sub).is_dir(), "{sub}");
+        }
+    }
+
+    #[test]
+    fn import_dedupes_by_content() {
+        let d = tempfile::tempdir().unwrap();
+        let mut f = ProjectFolder::create(d.path().join("S.backline")).unwrap();
+        let a = d.path().join("a.wav");
+        let b = d.path().join("b.wav");
+        write(&a, b"same bytes");
+        write(&b, b"same bytes");
+        let x = f.import(&a, AssetKind::Audio, "Guitar_Take01").unwrap();
+        let y = f.import(&b, AssetKind::Audio, "Guitar_Take02").unwrap();
+        assert_eq!(x, y);
+        assert_eq!(f.manifest().assets.len(), 1);
+        assert_eq!(x.path, "Audio Files/Guitar_Take01.wav");
+    }
+
+    #[test]
+    fn rename_moves_file_and_keeps_id() {
+        let d = tempfile::tempdir().unwrap();
+        let mut f = ProjectFolder::create(d.path().join("S.backline")).unwrap();
+        let a = d.path().join("a.wav");
+        write(&a, b"vox");
+        let x = f.import(&a, AssetKind::Audio, "Audio 1_Take07").unwrap();
+        let r = f.rename(&x.id, "Vox Lead_Take07").unwrap();
+        assert_eq!(r.id, x.id);
+        assert_eq!(r.path, "Audio Files/Vox Lead_Take07.wav");
+        assert!(f.abs_path(&r).exists());
+        assert!(f.verify().is_empty());
+        let reopened = ProjectFolder::open(f.root()).unwrap();
+        assert_eq!(reopened.get(&x.id), Some(&r));
+    }
+
+    #[test]
+    fn name_clash_gets_a_number() {
+        let d = tempfile::tempdir().unwrap();
+        let mut f = ProjectFolder::create(d.path().join("S.backline")).unwrap();
+        let a = d.path().join("a.wav");
+        let b = d.path().join("b.wav");
+        write(&a, b"one");
+        write(&b, b"two");
+        f.import(&a, AssetKind::Audio, "Kick").unwrap();
+        let y = f.import(&b, AssetKind::Audio, "Kick").unwrap();
+        assert_eq!(y.path, "Audio Files/Kick 2.wav");
+    }
+
+    #[test]
+    fn verify_reports_missing_and_changed() {
+        let d = tempfile::tempdir().unwrap();
+        let mut f = ProjectFolder::create(d.path().join("S.backline")).unwrap();
+        let a = d.path().join("a.wav");
+        let b = d.path().join("b.wav");
+        write(&a, b"one");
+        write(&b, b"two");
+        let x = f.import(&a, AssetKind::Audio, "A").unwrap();
+        let y = f.import(&b, AssetKind::Audio, "B").unwrap();
+        fs::remove_file(f.abs_path(&x)).unwrap();
+        fs::write(f.abs_path(&y), b"edited").unwrap();
+        let mut v = f.verify();
+        v.sort();
+        let mut want = vec![(x.id, AssetProblem::Missing), (y.id, AssetProblem::Changed)];
+        want.sort();
+        assert_eq!(v, want);
+    }
+
+    #[test]
+    fn safe_names() {
+        assert_eq!(safe_file_name("01 Kick: In/Out?"), "01 Kick- In-Out-");
+        assert_eq!(safe_file_name("  Vox   Lead.. "), "Vox Lead");
+        assert_eq!(safe_file_name(""), "Untitled");
+        assert_eq!(safe_file_name("con"), "con_");
+    }
+}

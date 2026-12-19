@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, tests, licenses)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check licenses bans sources
+
+  app:
+    name: App ${{ matrix.name }}
+    needs: rust
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS arm64
+            os: macos-14
+            generator: Ninja
+            app: build/app/Backline_artefacts/Debug/Backline.app/Contents/MacOS/Backline
+            tests: build/tests/cpp/BacklineTests
+          - name: macOS x86_64
+            os: macos-13
+            generator: Ninja
+            app: build/app/Backline_artefacts/Debug/Backline.app/Contents/MacOS/Backline
+            tests: build/tests/cpp/BacklineTests
+          - name: Windows x64
+            os: windows-2022
+            generator: Visual Studio 17 2022
+            app: build/app/Backline_artefacts/Debug/Backline.exe
+            tests: build/tests/cpp/Debug/BacklineTests.exe
+          - name: Linux x64
+            os: ubuntu-24.04
+            generator: Ninja
+            app: build/app/Backline_artefacts/Debug/Backline
+            tests: build/tests/cpp/BacklineTests
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      # Tracktion's JUCE submodule uses an SSH URL; fetch it over HTTPS instead.
+      - name: Submodules
+        shell: bash
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --recursive --depth 1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libjack-jackd2-dev libfreetype-dev \
+            libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev \
+            libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev libcurl4-openssl-dev xvfb
+      - name: macOS packages
+        if: runner.os == 'macOS'
+        run: brew install ninja
+      - name: Configure
+        shell: bash
+        run: |
+          if [ "${{ matrix.generator }}" = "Ninja" ]; then
+            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          else
+            cmake -S . -B build -G "${{ matrix.generator }}" -A x64
+          fi
+      - name: Build
+        run: cmake --build build --config Debug --parallel
+      - name: C++ tests
+        shell: bash
+        run: ${{ matrix.tests }}
+      - name: UI smoke test
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            xvfb-run -a ${{ matrix.app }} --smoke-test
+          else
+            ${{ matrix.app }} --smoke-test
+          fi
+      - name: Upload logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-${{ matrix.os }}
+          path: |
+            ~/Library/Backline/Logs
+            ~/.config/Backline/Logs
+            ~/AppData/Roaming/Backline/Logs
+            tests/golden
+          if-no-files-found: ignore

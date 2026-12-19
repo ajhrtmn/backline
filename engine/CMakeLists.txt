@@ -1,0 +1,67 @@
+# backline_engine: a static library holding JUCE, Tracktion Engine, the Rust
+# bridge and Backline's engine layer. The app and the tests both link it, so
+# JUCE and Tracktion compile once.
+
+add_library(backline_engine STATIC
+    src/BacklineEngine.h
+    src/EditBinder.h
+    src/EditBinder.cpp
+    src/RealtimeGuard.h
+    src/RealtimeGuard.cpp
+    src/CrashReporter.h
+    src/CrashReporter.cpp)
+
+target_include_directories(backline_engine PUBLIC src "${BL_CXX_HEADER_DIR}")
+
+target_compile_definitions(backline_engine PUBLIC
+    JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
+    JUCE_PLUGINHOST_VST3=1
+    $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
+    $<$<PLATFORM_ID:Linux>:JUCE_PLUGINHOST_LADSPA=1>
+    JUCE_USE_CURL=0
+    JUCE_WEB_BROWSER=0
+    JUCE_STRICT_REFCOUNTEDPOINTER=1
+    JUCE_MODAL_LOOPS_PERMITTED=1
+    JUCE_DISPLAY_SPLASH_SCREEN=0
+    JUCE_REPORT_APP_USAGE=0
+    TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
+    TRACKTION_LOG_DEVICES=0
+    $<$<CONFIG:Debug>:BL_RT_GUARD=1>
+    BL_VERSION="${PROJECT_VERSION}")
+
+target_link_libraries(backline_engine
+    PRIVATE
+        tracktion::tracktion_core
+        tracktion::tracktion_engine
+        tracktion::tracktion_graph
+        juce::juce_audio_devices
+        juce::juce_audio_processors
+        juce::juce_audio_utils
+        juce::juce_gui_extra
+    PUBLIC
+        bl_bridge
+        juce::juce_recommended_config_flags
+        juce::juce_recommended_lto_flags)
+
+# Consumers need the module headers and definitions without compiling the
+# module sources again (JUCE's static-library pattern).
+target_include_directories(backline_engine INTERFACE
+    $<TARGET_PROPERTY:backline_engine,INCLUDE_DIRECTORIES>)
+target_compile_definitions(backline_engine INTERFACE
+    $<TARGET_PROPERTY:backline_engine,COMPILE_DEFINITIONS>)
+
+set_target_properties(backline_engine PROPERTIES
+    POSITION_INDEPENDENT_CODE TRUE
+    VISIBILITY_INLINES_HIDDEN TRUE
+    C_VISIBILITY_PRESET hidden
+    CXX_VISIBILITY_PRESET hidden)
+
+if(APPLE)
+    target_compile_options(backline_engine PRIVATE -fno-aligned-allocation)
+endif()
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    target_link_libraries(backline_engine PUBLIC atomic)
+endif()
+
+# The generated bridge header must exist before any C++ compiles.
+add_dependencies(backline_engine cargo-build_bl_bridge)

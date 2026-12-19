@@ -1,0 +1,20 @@
+[package]
+name = "bl-bridge"
+description = "cxx bridge exposing Backline's Rust core to the C++ app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+cxx.workspace = true
+bl-model.workspace = true
+bl-assets.workspace = true
+bl-metrics.workspace = true
+tracing.workspace = true
+
+[build-dependencies]
+cxx-build.workspace = true

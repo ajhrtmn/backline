@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ArrangeView.h"
+
+namespace bl
+{
+
+using namespace tokens;
+
+ArrangeView::ArrangeView()
+{
+    setOpaque (true);
+}
+
+void ArrangeView::setProject (const Project& p)
+{
+    nodes.clear();
+    for (auto& n : p.nodes()) nodes.push_back (n);
+    clips.clear();
+    for (auto& c : p.clips()) clips.push_back (c);
+    collapsed.assign (nodes.size(), false);
+    sampleRate = p.sample_rate();
+    tempo = p.tempo_bpm();
+    repaint();
+}
+
+bool ArrangeView::isHidden (size_t index) const
+{
+    for (auto p = nodes[index].parent; p >= 0; p = nodes[(size_t) p].parent)
+        if (collapsed[(size_t) p])
+            return true;
+    return false;
+}
+
+std::vector<size_t> ArrangeView::visibleRows() const
+{
+    std::vector<size_t> out;
+    for (size_t i = 0; i < nodes.size(); ++i)
+        if (! isHidden (i))
+            out.push_back (i);
+    return out;
+}
+
+int ArrangeView::getNumVisibleRows() const
+{
+    return (int) visibleRows().size();
+}
+
+static bool isStack (const BridgeNode& n)
+{
+    auto k = std::string (n.kind);
+    return k == "summing_stack" || k == "folder_stack";
+}
+
+static juce::String kindLabel (const BridgeNode& n)
+{
+    auto k = std::string (n.kind);
+    if (k == "summing_stack")    return "SUM";
+    if (k == "folder_stack")     return "FOLDER";
+    if (k == "instrument_track") return "INST";
+    if (k == "aux_track")        return "AUX";
+    if (k == "vca_track")        return "VCA";
+    return "AUDIO";
+}
+
+void ArrangeView::paint (juce::Graphics& g)
+{
+    const auto started = juce::Time::getMillisecondCounterHiRes();
+    struct ReportFrameTime
+    {
+        double t0;
+        ~ReportFrameTime() { ui_frame_ms ((float) (juce::Time::getMillisecondCounterHiRes() - t0)); }
+    } report { started };
+
+    g.fillAll (Theme::colour (color::bg));
+
+    auto area = getLocalBounds();
+    paintRuler (g, area.removeFromTop (rulerHeight));
+
+    for (auto i : visibleRows())
+    {
+        auto row = area.removeFromTop (rowHeight);
+        if (row.getY() > getHeight())
+            break;
+        paintHeader (g, row.removeFromLeft (headerWidth), nodes[i], i);
+        paintLane (g, row, i);
+    }
+
+    // Header/timeline divider
+    g.setColour (Theme::colour (color::line));
+    g.fillRect (headerWidth - 1, 0, 1, getHeight());
+}
+
+void ArrangeView::paintRuler (juce::Graphics& g, juce::Rectangle<int> r)
+{
+    g.setColour (Theme::colour (color::panel));
+    g.fillRect (r);
+    g.setColour (Theme::colour (color::line));
+    g.fillRect (r.removeFromBottom (1));
+
+    g.setFont (Theme::value (Theme::size (1)));
+    const double secondsPerBar = 4.0 * 60.0 / tempo;
+    for (int bar = 0;; ++bar)
+    {
+        auto x = headerWidth + (int) (bar * secondsPerBar * pixelsPerSecond);
+        if (x > getWidth()) break;
+        g.setColour (Theme::colour (color::line));
+        g.fillRect (x, r.getBottom() - 8, 1, 8);
+        g.setColour (Theme::colour (color::muted));
+        g.drawText (juce::String (bar + 1), x + 4, r.getY(), 40, r.getHeight(), juce::Justification::centredLeft);
+    }
+}
+
+void ArrangeView::paintHeader (juce::Graphics& g, juce::Rectangle<int> r, const BridgeNode& n, size_t index)
+{
+    const auto indent = (int) n.depth * Theme::space (2);
+    auto card = r.reduced (Theme::space (0), 2).withTrimmedLeft (indent).toFloat();
+
+    g.setColour (Theme::colour (isStack (n) ? color::raise : color::panel));
+    g.fillPath (Theme::corners (card, radius::tile));
+
+    auto inner = card.toNearestInt().reduced (Theme::space (1), 0);
+
+    if (isStack (n))
+    {
+        auto tri = inner.removeFromLeft (14).toFloat().withSizeKeepingCentre (8, 8);
+        juce::Path p;
+        if (collapsed[index]) p.addTriangle (tri.getTopLeft(), tri.getBottomLeft(), { tri.getRight(), tri.getCentreY() });
+        else                  p.addTriangle (tri.getTopLeft(), tri.getTopRight(), { tri.getCentreX(), tri.getBottom() });
+        g.setColour (Theme::colour (color::muted));
+        g.fillPath (p);
+    }
+
+    auto badge = inner.removeFromRight (58);
+    g.setFont (Theme::ui (Theme::size (0), true));
+    g.setColour (Theme::colour (std::string (n.kind) == "summing_stack" ? color::signal : color::muted));
+    g.drawText (kindLabel (n), badge.removeFromTop (badge.getHeight() / 2), juce::Justification::bottomRight);
+    g.setFont (Theme::value (Theme::size (1)));
+    g.setColour (Theme::colour (color::muted));
+    g.drawText (juce::String (n.fader_db, 1) + " dB", badge, juce::Justification::topRight);
+
+    g.setFont (Theme::ui (Theme::size (3), isStack (n)));
+    g.setColour (Theme::colour (n.mute ? color::muted : color::text));
+    g.drawText (toJuce (n.name), inner.withTrimmedLeft (4), juce::Justification::centredLeft, true);
+}
+
+void ArrangeView::paintLane (juce::Graphics& g, juce::Rectangle<int> r, size_t index)
+{
+    g.setColour (Theme::colour (color::line).withAlpha (0.5f));
+    g.fillRect (r.getX(), r.getBottom() - 1, r.getWidth(), 1);
+
+    const auto clipColour = Theme::colour (band::b2);
+    for (auto& c : clips)
+    {
+        if (c.node != index) continue;
+        auto x = (float) (r.getX() + (c.start / sampleRate) * pixelsPerSecond);
+        auto w = (float) ((c.length / sampleRate) * pixelsPerSecond);
+        auto box = juce::Rectangle<float> (x, (float) r.getY() + 3, w, (float) r.getHeight() - 6);
+        g.setColour (clipColour.withAlpha (0.25f));
+        g.fillRoundedRectangle (box, radius::control);
+        g.setColour (clipColour);
+        g.drawRoundedRectangle (box, radius::control, 1.0f);
+        g.setFont (Theme::ui (Theme::size (0)));
+        g.drawText (toJuce (c.asset), box.reduced (6, 2).toNearestInt(), juce::Justification::topLeft, true);
+    }
+}
+
+void ArrangeView::mouseDown (const juce::MouseEvent& e)
+{
+    if (e.x >= headerWidth || e.y < rulerHeight)
+        return;
+
+    auto rows = visibleRows();
+    auto r = (size_t) ((e.y - rulerHeight) / rowHeight);
+    if (r < rows.size() && isStack (nodes[rows[r]]))
+    {
+        collapsed[rows[r]] = ! collapsed[rows[r]];
+        repaint();
+    }
+}
+
+} // namespace bl

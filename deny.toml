@@ -1,0 +1,45 @@
+# cargo-deny: every Rust dependency must be GPL-3.0-compatible (ADR-0001), and
+# no machine-learning inference crate may enter the build (no generative AI in
+# anything musical; analysis-only models would need their own ADR).
+
+[graph]
+all-features = true
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "CC0-1.0",
+    "BSL-1.0",
+    "Unlicense",
+    "GPL-3.0-or-later",
+    "AGPL-3.0-or-later",
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+deny = [
+    { crate = "ort", reason = "ML inference runtime: no generative AI (plan §1)" },
+    { crate = "tch", reason = "ML inference runtime: no generative AI (plan §1)" },
+    { crate = "candle-core", reason = "ML inference runtime: no generative AI (plan §1)" },
+    { crate = "burn", reason = "ML inference runtime: no generative AI (plan §1)" },
+    { crate = "tract-onnx", reason = "ML inference runtime: no generative AI (plan §1)" },
+    { crate = "tensorflow", reason = "ML inference runtime: no generative AI (plan §1)" },
+    { crate = "llama-cpp-2", reason = "ML inference runtime: no generative AI (plan §1)" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

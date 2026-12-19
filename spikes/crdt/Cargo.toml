@@ -1,0 +1,10 @@
+[package]
+name = "crdt-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-or-later"
+
+[dependencies]
+loro = "1.21"
+automerge = "0.13"

@@ -1,0 +1,45 @@
+// Backline — one-way binding from the CRDT project document to a Tracktion Edit.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "BacklineEngine.h"
+
+namespace bl
+{
+
+/** Builds and updates a Tracktion Edit from a Backline project.
+
+    The CRDT document (Rust, bl-model) is the single source of truth. This class
+    mirrors it into Tracktion's edit model: nested scopes become folder tracks
+    (summing stacks become submix folders), tracks become audio tracks, and the
+    mixer state (fader, pan, mute, solo) is copied across.
+
+    It is one-way: edits made directly on the Edit are overwritten on the next
+    rebuild. M1 adds incremental updates; M0 rebuilds the track tree.
+*/
+class EditBinder
+{
+public:
+    explicit EditBinder (tracktion::Edit&);
+
+    /** Replace the Edit's tracks with the project's scope tree. Message thread only. */
+    void rebuild (const Project&);
+
+    /** The Tracktion track for row `index` of Project::nodes(), or nullptr. */
+    tracktion::Track* trackForNode (size_t index) const;
+
+    size_t getNumBoundTracks() const noexcept   { return tracks.size(); }
+
+    /** A plain-text description of the Edit's track tree, used by golden tests
+        and the project inspector. */
+    static juce::String describe (tracktion::Edit&);
+
+private:
+    tracktion::Edit& edit;
+    std::vector<tracktion::Track::Ptr> tracks;
+};
+
+/** An empty Edit with no tracks, for binding into. */
+std::unique_ptr<tracktion::Edit> createEmptyEdit (tracktion::Engine&);
+
+} // namespace bl

@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "EditBinder.h"
+
+namespace te = tracktion;
+
+namespace bl
+{
+
+std::unique_ptr<te::Edit> createEmptyEdit (te::Engine& engine)
+{
+    te::Edit::Options options { engine, te::createEmptyEdit (engine), te::ProjectItemID::createNewID (0) };
+    options.numAudioTracks = 0;
+    options.numUndoLevelsToStore = 0; // undo lives in the CRDT (per user), not in the Edit
+    return te::Edit::createEdit (std::move (options));
+}
+
+EditBinder::EditBinder (te::Edit& e) : edit (e) {}
+
+static te::VolumeAndPanPlugin* volumePluginFor (te::Track& t)
+{
+    if (auto at = dynamic_cast<te::AudioTrack*> (&t))  return at->getVolumePlugin();
+    if (auto ft = dynamic_cast<te::FolderTrack*> (&t)) return ft->getVolumePlugin();
+    return nullptr;
+}
+
+void EditBinder::rebuild (const Project& project)
+{
+    // Remove the tracks we own (audio and folder tracks); keep Tracktion's
+    // global tracks (tempo, markers, chords, arranger, master).
+    for (auto t : te::getTopLevelTracks (edit))
+        if (dynamic_cast<te::AudioTrack*> (t) != nullptr || dynamic_cast<te::FolderTrack*> (t) != nullptr)
+            edit.deleteTrack (t);
+
+    tracks.clear();
+
+    auto nodes = project.nodes();
+    tracks.reserve (nodes.size());
+
+    // Last track inserted under each parent (-1 = top level), so siblings keep order.
+    std::map<int, te::Track*> lastChild;
+
+    for (size_t i = 0; i < nodes.size(); ++i)
+    {
+        const auto& n = nodes[i];
+        auto kind = std::string (n.kind);
+
+        te::Track* parent = n.parent >= 0 ? tracks[(size_t) n.parent].get() : nullptr;
+        te::Track* preceding = nullptr;
+
+        if (auto it = lastChild.find (n.parent); it != lastChild.end())
+            preceding = it->second;
+        else if (parent == nullptr)
+            preceding = te::getTopLevelTracks (edit).getLast(); // after Tracktion's global tracks
+
+        te::TrackInsertPoint ip (parent, preceding);
+        te::Track::Ptr track;
+
+        if (kind == "summing_stack")
+            track = edit.insertNewFolderTrack (ip, nullptr, true);
+        else if (kind == "folder_stack" || kind == "vca_track")
+            track = edit.insertNewFolderTrack (ip, nullptr, false);
+        else
+            track = edit.insertNewAudioTrack (ip, nullptr, true);
+
+        jassert (track != nullptr);
+        track->setName (juce::String (std::string (n.name)));
+
+        if (auto vp = volumePluginFor (*track))
+        {
+            vp->setVolumeDb ((float) n.fader_db);
+            vp->setPan ((float) n.pan);
+        }
+
+        if (auto at = dynamic_cast<te::AudioTrack*> (track.get()))  { at->setMute (n.mute); at->setSolo (n.solo); }
+        if (auto ft = dynamic_cast<te::FolderTrack*> (track.get())) { ft->setMute (n.mute); ft->setSolo (n.solo); }
+
+        lastChild[n.parent] = track.get();
+        tracks.push_back (track);
+    }
+}
+
+te::Track* EditBinder::trackForNode (size_t index) const
+{
+    return index < tracks.size() ? tracks[index].get() : nullptr;
+}
+
+static void describeTrack (te::Track& t, int depth, juce::String& out)
+{
+    juce::String kind;
+    bool muted = false, solo = false;
+
+    if (auto ft = dynamic_cast<te::FolderTrack*> (&t))
+    {
+        kind = ft->isSubmixFolder() ? "submix" : "folder";
+        muted = ft->isMuted (false);
+        solo = ft->isSolo (false);
+    }
+    else if (auto at = dynamic_cast<te::AudioTrack*> (&t))
+    {
+        kind = "audio";
+        muted = at->isMuted (false);
+        solo = at->isSolo (false);
+    }
+    else
+    {
+        return; // global tracks are not part of the scope tree
+    }
+
+    out << juce::String::repeatedString ("  ", depth) << kind << " \"" << t.getName() << "\"";
+
+    if (auto vp = volumePluginFor (t))
+        out << " vol=" << juce::String (vp->getVolumeDb(), 1) << "dB pan=" << juce::String (vp->getPan(), 2);
+
+    if (muted) out << " M";
+    if (solo)  out << " S";
+    out << "\n";
+
+    for (auto child : t.getAllSubTracks (false))
+        describeTrack (*child, depth + 1, out);
+}
+
+juce::String EditBinder::describe (te::Edit& edit)
+{
+    juce::String out;
+    for (auto t : te::getTopLevelTracks (edit))
+        describeTrack (*t, 0, out);
+    return out;
+}
+
+} // namespace bl

@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+exclude = ["spikes", "third_party"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "GPL-3.0-or-later"
+rust-version = "1.85"
+publish = false
+
+[workspace.dependencies]
+loro = "1.21"
+blake3 = "1.8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"
+rtrb = "0.4"
+cxx = "1.0.206"
+cxx-build = "1.0.206"
+tempfile = "3"
+bl-model = { path = "crates/bl-model" }
+bl-assets = { path = "crates/bl-assets" }
+bl-metrics = { path = "crates/bl-metrics" }
+
+[profile.release]
+debug = "line-tables-only"
