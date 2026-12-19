@@ -115,6 +115,17 @@ mod ffi {
         /// converted copy when its sample rate differs from the project's
         /// (built now if missing, so this can take a moment).
         fn playable_path(self: &Project, asset_id: &str) -> Result<String>;
+        /// A finished recording: name it "<track> take NN", stamp its position
+        /// (BWF), move it into Audio Files and place it at `start`. `date` and
+        /// `time` are when recording began ("yyyy-mm-dd", "hh:mm:ss").
+        fn add_recorded_take(
+            self: &mut Project,
+            track_id: &str,
+            path: &str,
+            start: i64,
+            date: &str,
+            time: &str,
+        ) -> Result<BridgeClip>;
 
         fn core_version() -> String;
 
@@ -455,6 +466,34 @@ impl Project {
         })
     }
 
+    fn add_recorded_take(
+        &mut self,
+        track_id: &str,
+        path: &str,
+        start: i64,
+        date: &str,
+        time: &str,
+    ) -> BridgeResult<BridgeClip> {
+        let track = self.find(track_id)?;
+        let index = self
+            .nodes()
+            .iter()
+            .position(|n| n.id == track_id)
+            .ok_or("track vanished")? as u32;
+        let Session::Disk(b) = &mut self.session else {
+            return Err("save the project to a folder before recording".into());
+        };
+        let c = b.add_recorded_take(path, track, start, date, time)?.clip;
+        Ok(BridgeClip {
+            node: index,
+            asset: c.asset,
+            start: c.start,
+            length: c.length,
+            offset: c.offset,
+            gain_db: c.gain_db,
+        })
+    }
+
     fn playable_path(&self, asset_id: &str) -> BridgeResult<String> {
         Ok(self
             .bundle()?
@@ -650,6 +689,34 @@ mod tests {
         assert!(other.save_as(root).is_err());
         assert_eq!(other.nodes().len(), 11);
         assert!(!other.is_on_disk());
+    }
+
+    #[test]
+    fn recorded_take_through_the_bridge() {
+        let d = tempfile::tempdir().unwrap();
+        let rec = d.path().join("rec.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut w = hound::WavWriter::create(&rec, spec).unwrap();
+        for _ in 0..4_800 {
+            w.write_sample(0.1f32).unwrap();
+        }
+        w.finalize().unwrap();
+
+        let root = d.path().join("R.backline");
+        let mut p = project_create_at(root.to_str().unwrap(), "R").unwrap();
+        let t = p.add_node("", "audio_track", "Vox").unwrap();
+        let c = p
+            .add_recorded_take(&t, rec.to_str().unwrap(), 1_000, "2026-12-19", "21:00:00")
+            .unwrap();
+        assert_eq!((c.node, c.start, c.length), (0, 1_000, 4_800));
+        assert!(root.join("Audio Files").join("Vox take 01.wav").exists());
+        assert!(p.undo().unwrap(), "a take is one undo step");
+        assert!(p.clips().is_empty());
     }
 
     #[test]

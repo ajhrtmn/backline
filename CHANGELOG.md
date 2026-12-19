@@ -45,3 +45,4 @@
 - Session build workflow: nightly (only when main has changed) or on demand, Windows Release with Ninja and sccache, all tests and the smoke test, signed via SignPath when set up, published as a `session-…` pre-release listing the changes since the previous one.
 - Fix: Versions window didn't compile (rust::Vec has no reverse iterators).
 - CI saves screenshots of the real app on every platform (demo song, after an audio import, the Versions window, after a restore) and uploads them as `screenshots-<platform>` artifacts. The smoke test now runs whenever the build succeeds, even if a C++ test failed.
+- Recording groundwork (Rust): a finished take is named "<track> take NN", stamped with its timeline position in the BWF `bext` chunk (at the file's own rate, so other DAWs place it correctly), moved into `Audio Files`, and placed as a clip in one undo step (`add_recorded_take`, also on the bridge).
