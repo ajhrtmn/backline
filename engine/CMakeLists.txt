@@ -11,6 +11,8 @@ add_library(backline_engine STATIC
     src/CrashReporter.h
     src/CrashReporter.cpp
     src/SessionState.h
+    src/DevNotes.h
+    src/DevNotes.cpp
     src/SessionState.cpp)
 
 target_include_directories(backline_engine PUBLIC src "${BL_CXX_HEADER_DIR}")

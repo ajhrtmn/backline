@@ -35,7 +35,7 @@ public:
 
     /** File commands, wired up by the application. */
     std::function<void()> onNew, onOpen, onSave, onUndo, onRedo, onRestart;
-    std::function<void()> onPlayPause, onReturnToStart, onVersions;
+    std::function<void()> onPlayPause, onReturnToStart, onVersions, onDevNote;
 
     /** Show where the transport is (called about 30 times a second). */
     void setTransportInfo (double seconds, bool playing);

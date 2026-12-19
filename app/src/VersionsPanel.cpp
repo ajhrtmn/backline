@@ -29,8 +29,9 @@ VersionsPanel::VersionsPanel()
 void VersionsPanel::setVersions (rust::Vec<BridgeVersion> vs)
 {
     versions.clear();
-    for (auto it = vs.rbegin(); it != vs.rend(); ++it) // newest first
-        versions.push_back ({ toJuce (it->id), toJuce (it->name), juce::Time (it->created_ms) });
+    for (const auto& v : vs)
+        versions.push_back (Row { toJuce (v.id), toJuce (v.name), juce::Time ((juce::int64) v.created_ms) });
+    std::reverse (versions.begin(), versions.end()); // newest first
     list.updateContent();
     list.deselectAllRows();
     restoreButton.setEnabled (false);

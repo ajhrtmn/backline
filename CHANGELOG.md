@@ -41,3 +41,6 @@
 - Audio Settings dialog (File menu): choose the audio device, sample rate, buffer size, inputs and outputs, MIDI devices.
 - Versions window (File ▸ Versions…, Ctrl/Cmd+Shift+V): save a named Version, see them all newest first, restore one. Restoring saves "Before restoring …" first, keeps every later Version, syncs like any edit, and one Undo takes it back.
 - Fix: the golden description printed "-0.0 dB" on Apple silicon (float round trip); values are now rounded with no negative zero.
+- Note for Dev (View menu, Ctrl/Cmd+Alt+N): type what you noticed and keep working. Saved to `Lyrics & Notes/Dev notes/<time> <words>/` (or app data for an unsaved song) with note.md (build, project, playhead), the recent log and a screenshot, and marked as a Version.
+- Session build workflow: nightly (only when main has changed) or on demand, Windows Release with Ninja and sccache, all tests and the smoke test, signed via SignPath when set up, published as a `session-…` pre-release listing the changes since the previous one.
+- Fix: Versions window didn't compile (rust::Vec has no reverse iterators).

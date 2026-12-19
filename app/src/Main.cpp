@@ -14,6 +14,7 @@
 #include "MainComponent.h"
 #include "RealtimeGuard.h"
 #include "SessionState.h"
+#include "DevNotes.h"
 #include "VersionsPanel.h"
 
 namespace te = tracktion;
@@ -111,6 +112,7 @@ public:
         mainComponent->onRestart = [this] { restartKeepingPlace(); };
         mainComponent->onPlayPause = [this] { playPause(); };
         mainComponent->onVersions = [this] { showVersions(); };
+        mainComponent->onDevNote = [this] { noteForDev(); };
         mainComponent->onReturnToStart = [this] { edit->getTransport().setPosition (te::TimePosition()); };
         mainComponent->getArrangeView().onSeek = [this] (double s) { edit->getTransport().setPosition (te::TimePosition::fromSeconds (s)); };
         transportTimer.startTimerHz (30);
@@ -202,6 +204,7 @@ public:
             m.addItem (menuDiagnostics, "Diagnostics\t" + mod + "+Alt+D", true, mainComponent->isDiagnosticsVisible());
             m.addItem (menuLogs, "Reveal Logs");
             m.addSeparator();
+            m.addItem (menuDevNote, "Note for Dev...\t" + mod + "+Alt+N");
             m.addItem (menuRestart, "Restart Backline (keep my place)\t" + mod + "+Alt+R");
         }
         return m;
@@ -222,13 +225,14 @@ public:
             case menuLogs:        getLogDirectory().revealToUser(); break;
             case menuRestart:     restartKeepingPlace(); break;
             case menuVersions:      showVersions(); break;
+            case menuDevNote:       noteForDev(); break;
             case menuAudioSettings: showAudioSettings(); break;
             default: break;
         }
     }
 
 private:
-    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart, menuVersions, menuAudioSettings };
+    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart, menuVersions, menuAudioSettings, menuDevNote };
 
     BacklineLookAndFeel lookAndFeel;
     std::unique_ptr<te::Engine> engine;
@@ -497,6 +501,63 @@ private:
         refreshVersions();
         versionsWindow->setVisible (true);
         versionsWindow->toFront (true);
+    }
+
+    //==============================================================================
+    // Note for dev (plan §2e): capture a thought without leaving the song.
+
+    juce::File devNotesFolder() const
+    {
+        if (project->is_on_disk())
+            return juce::File (toJuce (project->root_path())).getChildFile ("Lyrics & Notes").getChildFile ("Dev notes");
+        return getAppDataDirectory().getChildFile ("Dev notes");
+    }
+
+    /** Write a note now. Returns the note's folder (invalid on failure). */
+    juce::File saveDevNote (const juce::String& text)
+    {
+        DevNote n;
+        n.text = text;
+        n.buildVersion = BL_VERSION;
+        n.projectTitle = toJuce (project->title());
+        if (project->is_on_disk())
+            n.projectPath = toJuce (project->root_path());
+        n.playheadSeconds = edit->getTransport().getPosition().inSeconds();
+        for (auto& line : recent_events (300))
+            n.recentLog.add (toJuce (line));
+
+        // Mark this moment in the song's history so the note can be replayed.
+        try { n.versionId = toJuce (project->save_version (toRust ("Dev note: " + text.substring (0, 40)), juce::Time::currentTimeMillis())); }
+        catch (const std::exception& e) { log_warn (toRust (juce::String ("dev note Version failed: ") + e.what())); }
+
+        juce::Image shot;
+        if (mainWindow != nullptr && ! smokeTest)
+            shot = mainWindow->createComponentSnapshot (mainWindow->getLocalBounds());
+
+        auto folder = writeDevNote (devNotesFolder(), n, shot);
+        log_info (toRust ("dev note saved: " + folder.getFullPathName()));
+        return folder;
+    }
+
+    void noteForDev()
+    {
+        auto* w = new juce::AlertWindow ("Note for dev", "What did you notice? Backline keeps going; this is saved with a marker, the recent log and a screenshot.",
+                                         juce::MessageBoxIconType::NoIcon);
+        w->addTextEditor ("note", {}, {});
+        w->addButton ("Save note", 1, juce::KeyPress (juce::KeyPress::returnKey));
+        w->addButton ("Cancel", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+        w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int result)
+        {
+            auto text = w->getTextEditorContents ("note").trim();
+            if (result != 1 || text.isEmpty())
+                return;
+            auto folder = saveDevNote (text);
+            if (folder.isDirectory())
+                mainComponent->showNotice ("  Note saved for the next batch of fixes.", "Show note",
+                                           [this, folder] { folder.revealToUser(); mainComponent->hideNotice(); });
+            else
+                tell ("Couldn't save the note", "The note folder couldn't be written: " + devNotesFolder().getFullPathName());
+        }), true);
     }
 
     /** Mirror the project into the engine (tracks and clips) and the UI. */
@@ -795,6 +856,12 @@ private:
             expect (versionsPanel->getNumVersions() == 2, "restore didn't keep a safety Version");
             versionsWindow = nullptr;
             versionsPanel = nullptr;
+
+            // Note for dev: lands in the project's Lyrics & Notes/Dev notes with a Version mark.
+            auto noteFolder = saveDevNote ("smoke test note");
+            expect (noteFolder.getChildFile ("note.md").existsAsFile(), "dev note not written");
+            expect (noteFolder.isAChildOf (folder.getChildFile ("Lyrics & Notes")), "dev note not in the project folder");
+            expect (toJuce (project->versions().back().name).startsWith ("Dev note: "), "dev note didn't mark a Version");
 
             // Transport: seek from the ruler and return to start.
             arrange.onSeek (2.0);

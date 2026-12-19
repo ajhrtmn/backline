@@ -1,0 +1,131 @@
+# Session builds (docs/plan.md §2e): a tested, signed Windows build cut at a
+# chosen moment instead of on every push. Triggers:
+#   - nightly, only if main has new commits since the last session build
+#   - by hand: Actions > Session build > Run workflow ("build for my next session"),
+#     or `gh workflow run session-build.yml -f reason="..."`
+# Each one is published as a pre-release named session-YYYYMMDD-HHMM with the
+# list of changes since the previous one. Signing happens only after every test
+# and the smoke test pass, and only once SignPath is set up (see release.yml).
+name: Session build
+
+on:
+  schedule:
+    - cron: "0 9 * * *"   # 09:00 UTC = early morning in the US
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "What this build is for (shown in the release notes)"
+        required: false
+        default: "Build for my next session"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: session-build
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Anything new?
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.decide.outputs.build }}
+      previous: ${{ steps.decide.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: decide
+        shell: bash
+        run: |
+          prev=$(git tag --list 'session-*' --sort=-creatordate | head -1)
+          echo "previous=$prev" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] || [ -z "$prev" ] \
+             || [ "$(git rev-parse "$prev^{commit}")" != "$(git rev-parse HEAD)" ]; then
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing new since $prev; skipping."
+          fi
+
+  windows:
+    name: Windows session build
+    needs: check
+    if: needs.check.outputs.build == 'true'
+    runs-on: windows-2022
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Submodules
+        shell: bash
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --recursive
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Configure (Ninja + sccache)
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Tests
+        run: build/tests/cpp/BacklineTests.exe
+      - name: Smoke test
+        run: build/app/Backline_artefacts/Release/Backline.exe --smoke-test
+      - name: Cache stats
+        if: always()
+        run: sccache --show-stats
+      - name: Stage
+        shell: bash
+        run: |
+          mkdir -p dist/Backline
+          cp build/app/Backline_artefacts/Release/Backline.exe dist/Backline/
+          cp LICENSE THIRD_PARTY.md CODE_SIGNING_POLICY.md dist/Backline/
+      - name: Upload unsigned
+        id: unsigned
+        uses: actions/upload-artifact@v5
+        with:
+          name: Backline-windows-unsigned
+          path: dist/Backline
+      - name: Sign with SignPath
+        id: sign
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: dist/signed
+      - name: Publish pre-release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ needs.check.outputs.previous }}
+          REASON: ${{ github.event.inputs.reason || 'Nightly session build' }}
+        run: |
+          tag="session-$(date -u +%Y%m%d-%H%M)"
+          signed="unsigned"
+          src=dist/Backline
+          if [ -d dist/signed ]; then signed="signed"; src=dist/signed; fi
+          (cd "$src" && 7z a "../../Backline-$tag-windows-$signed.zip" . > /dev/null)
+          {
+            echo "$REASON"
+            echo
+            echo "Windows build, $signed. All tests and the smoke test passed."
+            echo
+            echo "## Changes since ${PREVIOUS:-the start}"
+            if [ -n "$PREVIOUS" ]; then range="$PREVIOUS..HEAD"; else range="HEAD"; fi
+            git log --no-merges --format='- %s' $range | head -100
+          } > notes.md
+          gh release create "$tag" "Backline-$tag-windows-$signed.zip" \
+            --prerelease --target "$GITHUB_SHA" --title "Session build $tag" --notes-file notes.md

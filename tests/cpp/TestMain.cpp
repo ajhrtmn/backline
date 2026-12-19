@@ -8,6 +8,7 @@
 #include "EditBinder.h"
 #include "RealtimeGuard.h"
 #include "SessionState.h"
+#include "DevNotes.h"
 
 #include <functional>
 #include <iostream>
@@ -199,6 +200,32 @@ int main (int argc, char** argv)
         CHECK (out.scroll.x == 0);
         CHECK (out.playheadSeconds == 0.0);
         CHECK (out.collapsedNodes == juce::StringArray { "a" });
+    });
+
+    run ("dev notes write a readable bundle", []
+    {
+        CHECK (bl::devNoteSlug ("The fader jumps when I undo!! twice") == "the-fader-jumps-when-i-undo");
+        CHECK (bl::devNoteSlug ("???") == "note");
+
+        auto dir = juce::File::createTempFile ("devnotes");
+        bl::DevNote n;
+        n.text = "Fader jumps after undo";
+        n.buildVersion = "0.1.0";
+        n.projectTitle = "Song";
+        n.playheadSeconds = 75.5;
+        n.recentLog = { "a", "b" };
+        juce::Image img (juce::Image::RGB, 8, 8, true);
+        auto f = bl::writeDevNote (dir, n, img);
+        CHECK (f.isDirectory());
+        auto md = f.getChildFile ("note.md").loadFileAsString();
+        CHECK (md.contains ("Fader jumps after undo"));
+        CHECK (md.contains ("1:15.500"));
+        CHECK (md.contains ("(not saved)"));
+        CHECK (f.getChildFile ("log.txt").loadFileAsString() == "a\nb\n");
+        CHECK (f.getChildFile ("screen.png").getSize() > 0);
+        auto g = bl::writeDevNote (dir, n);
+        CHECK (g.isDirectory() && g != f); // same second: a second folder, not an overwrite
+        dir.deleteRecursively();
     });
 
     run ("realtime guard catches allocations on the audio thread", []

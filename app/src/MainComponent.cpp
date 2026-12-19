@@ -156,6 +156,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
         || k == juce::KeyPress ('y', cmd, 0)) return fire (onRedo);
 
     if (k == juce::KeyPress ('r', cmd | juce::ModifierKeys::altModifier, 0)) return fire (onRestart);
+    if (k == juce::KeyPress ('n', cmd | juce::ModifierKeys::altModifier, 0)) return fire (onDevNote);
     if (k == juce::KeyPress ('v', cmd | juce::ModifierKeys::shiftModifier, 0)) return fire (onVersions);
     if (k == juce::KeyPress (juce::KeyPress::spaceKey)) return fire (onPlayPause);
     if (k == juce::KeyPress (juce::KeyPress::returnKey) || k == juce::KeyPress (juce::KeyPress::homeKey)) return fire (onReturnToStart);
