@@ -99,6 +99,7 @@ public:
 
         edit = createBindableEdit (*engine);
         binder = std::make_unique<EditBinder> (*edit);
+        stream_safe_from_env();
         project = project_demo();
         binder->rebuild (*project);
         log_info (toRust ("demo project bound: " + juce::String ((int) binder->getNumBoundTracks()) + " tracks"));
@@ -113,6 +114,8 @@ public:
         mainComponent->onPlayPause = [this] { playPause(); };
         mainComponent->onVersions = [this] { showVersions(); };
         mainComponent->onDevNote = [this] { noteForDev(); };
+        mainComponent->getCommandBar().onRun = [this] (const juce::String& line) { return runCommand (line); };
+        mainComponent->onViewChanged = [this] { menuItemsChanged(); };
         mainComponent->onReturnToStart = [this] { edit->getTransport().setPosition (te::TimePosition()); };
         mainComponent->getArrangeView().onSeek = [this] (double s) { edit->getTransport().setPosition (te::TimePosition::fromSeconds (s)); };
         transportTimer.startTimerHz (30);
@@ -201,6 +204,10 @@ public:
         }
         else
         {
+            m.addItem (menuCommandBar, "Command Bar...\t" + mod + "+K");
+            m.addItem (menuStreamSafe, "Stream-Safe Mode\t" + mod + "+Alt+S", true, mainComponent->isStreamSafe());
+            m.addItem (menuActionOverlay, "Show Actions on Screen", true, mainComponent->isActionOverlayVisible());
+            m.addSeparator();
             m.addItem (menuDiagnostics, "Diagnostics\t" + mod + "+Alt+D", true, mainComponent->isDiagnosticsVisible());
             m.addItem (menuLogs, "Reveal Logs");
             m.addSeparator();
@@ -221,6 +228,9 @@ public:
             case menuQuit:        systemRequestedQuit(); break;
             case menuUndo:        undo(); break;
             case menuRedo:        redo(); break;
+            case menuCommandBar:    mainComponent->openCommandBar(); break;
+            case menuStreamSafe:    mainComponent->setStreamSafe (! mainComponent->isStreamSafe()); menuItemsChanged(); break;
+            case menuActionOverlay: mainComponent->setActionOverlayVisible (! mainComponent->isActionOverlayVisible()); menuItemsChanged(); break;
             case menuDiagnostics: mainComponent->setDiagnosticsVisible (! mainComponent->isDiagnosticsVisible()); break;
             case menuLogs:        getLogDirectory().revealToUser(); break;
             case menuRestart:     restartKeepingPlace(); break;
@@ -232,7 +242,7 @@ public:
     }
 
 private:
-    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart, menuVersions, menuAudioSettings, menuDevNote };
+    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart, menuVersions, menuAudioSettings, menuDevNote, menuCommandBar, menuStreamSafe, menuActionOverlay };
 
     BacklineLookAndFeel lookAndFeel;
     std::unique_ptr<te::Engine> engine;
@@ -267,7 +277,7 @@ private:
         juce::AlertWindow::showAsync (juce::MessageBoxOptions()
                                           .withIconType (juce::MessageBoxIconType::WarningIcon)
                                           .withTitle (what)
-                                          .withMessage (e.what())
+                                          .withMessage (toJuce (redact_text (e.what())))
                                           .withButton ("OK"),
                                       nullptr);
     }
@@ -314,6 +324,8 @@ private:
             s.scroll = mainComponent->getScroll();
             s.collapsedNodes = arrange.getCollapsedNodeIds();
             s.diagnosticsVisible = mainComponent->isDiagnosticsVisible();
+            s.streamSafe = mainComponent->isStreamSafe();
+            s.actionOverlay = mainComponent->isActionOverlayVisible();
         }
         if (mainWindow != nullptr)
             s.windowState = mainWindow->getWindowStateAsString();
@@ -329,6 +341,9 @@ private:
         arrange.setPixelsPerSecond (s.pixelsPerSecond);
         arrange.setCollapsedNodeIds (s.collapsedNodes);
         mainComponent->setDiagnosticsVisible (s.diagnosticsVisible);
+        // BACKLINE_STREAM_SAFE=1 wins over a session saved with it off.
+        mainComponent->setStreamSafe (s.streamSafe || stream_safe());
+        mainComponent->setActionOverlayVisible (s.actionOverlay);
         mainComponent->resized();
         mainComponent->setScroll (s.scroll);
         edit->getTransport().setPosition (te::TimePosition::fromSeconds (s.playheadSeconds));
@@ -427,6 +442,7 @@ private:
     void playPause()
     {
         auto& t = edit->getTransport();
+        mainComponent->showAction (t.isPlaying() ? "stop" : "play", "Space");
         if (t.isPlaying())
             t.stop (false, false);
         else
@@ -560,6 +576,35 @@ private:
         }), true);
     }
 
+    //==============================================================================
+    // Commands (ADR-0004): the command bar, and later every button, run these.
+
+    static juce::String shortcut (const juce::String& key)
+    {
+       #if JUCE_MAC
+        return "Cmd+" + key;
+       #else
+        return "Ctrl+" + key;
+       #endif
+    }
+
+    CommandBar::Result runCommand (const juce::String& line)
+    {
+        try
+        {
+            auto said = toJuce (project->run_command (toRust (line), nowMs()));
+            log_info (toRust ("command: " + line));
+            rebind();
+            updateWindowTitle();
+            mainComponent->showAction (line);
+            return { true, toJuce (redact_text (toRust (said))) };
+        }
+        catch (const std::exception& e)
+        {
+            return { false, toJuce (redact_text (e.what())) };
+        }
+    }
+
     /** Mirror the project into the engine (tracks and clips) and the UI. */
     void rebind()
     {
@@ -578,15 +623,15 @@ private:
             mainComponent->setProject (*project);
     }
 
-    void undo() { try { if (project->undo()) rebind(); } catch (const std::exception& e) { showError ("Undo failed", e); } }
-    void redo() { try { if (project->redo()) rebind(); } catch (const std::exception& e) { showError ("Redo failed", e); } }
+    void undo() { mainComponent->showAction ("undo", shortcut ("Z")); try { if (project->undo()) rebind(); } catch (const std::exception& e) { showError ("Undo failed", e); } }
+    void redo() { mainComponent->showAction ("redo", shortcut ("Shift+Z")); try { if (project->redo()) rebind(); } catch (const std::exception& e) { showError ("Redo failed", e); } }
 
     void tell (const juce::String& title, const juce::String& message)
     {
         log_info (toRust (title + ": " + message));
         if (! smokeTest)
             juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::InfoIcon)
-                                              .withTitle (title).withMessage (message).withButton ("OK"), nullptr);
+                                              .withTitle (title).withMessage (toJuce (redact_text (toRust (message)))).withButton ("OK"), nullptr);
     }
 
     /** Import WAV files onto a track, one after another from `start`. */
@@ -679,6 +724,7 @@ private:
 
     void saveProject()
     {
+        mainComponent->showAction ("save", shortcut ("S"));
         if (project->is_on_disk())
         {
             try { project->save_to_disk(); log_info ("saved"); }
@@ -884,6 +930,31 @@ private:
             expect (noteFolder.getChildFile ("note.md").existsAsFile(), "dev note not written");
             expect (noteFolder.isAChildOf (folder.getChildFile ("Lyrics & Notes")), "dev note not in the project folder");
             expect (toJuce (project->versions().back().name).startsWith ("Dev note: "), "dev note didn't mark a Version");
+
+            // Command bar, action overlay and stream-safe mode (ADR-0004, plan §2i).
+            {
+                auto before = project->nodes().size();
+                mainComponent->setActionOverlayVisible (true);
+                mainComponent->setStreamSafe (true);
+                mainComponent->openCommandBar();
+                auto& bar = mainComponent->getCommandBar();
+                expect (bar.runLine ("track.add audio \"Smoke Bass\"").ok, "command bar couldn't add a track");
+                expect (bar.runLine ("fader.set \"Smoke Bass\" -6").ok, "command bar couldn't set a fader");
+                expect (project->nodes().size() == before + 1, "command didn't add a node");
+                expect (binder->getNumBoundTracks() == project->nodes().size(), "command didn't rebind the engine");
+                auto bad = bar.runLine ("fader.set Nobody 0");
+                expect (! bad.ok && bad.message.contains ("Nobody"), "a bad command wasn't refused readably");
+                expect (mainComponent->getActionOverlay().getNumShown() == 2, "overlay didn't show the two commands");
+                expect (mainComponent->getActionOverlay().getLatest().startsWith ("fader.set"), "overlay shows the wrong command");
+                auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getFullPathName();
+                expect (! toJuce (redact_text (toRust ("saved to " + home + "/Music/x")) ).contains (home), "stream-safe mode left the home folder on screen");
+                expect (captureSession().streamSafe && captureSession().actionOverlay, "session doesn't remember stream-safe/overlay");
+                mainComponent->resized();
+                screenshot ("5-command-bar-and-overlay", *mainWindow);
+                mainComponent->getCommandBar().close();
+                mainComponent->setStreamSafe (false);
+                mainComponent->setActionOverlayVisible (false);
+            }
 
             // Transport: seek from the ruler and return to start.
             arrange.onSeek (2.0);

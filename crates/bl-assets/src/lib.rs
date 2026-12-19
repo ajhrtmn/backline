@@ -181,20 +181,46 @@ impl ProjectFolder {
         Ok(p)
     }
 
+    /// Move a file the project owns (a just-recorded take) into the project:
+    /// a rename when it's on the same drive, else a copy and then removal of
+    /// the original. If the same content is already there, the original is
+    /// removed and the existing asset returned.
+    pub fn adopt(&mut self, src: impl AsRef<Path>, kind: AssetKind, name: &str) -> Result<Asset> {
+        self.bring_in(src.as_ref(), kind, name, true)
+    }
+
     /// Copy a file into the project. If the same content is already there, the
     /// existing asset is returned and nothing is copied.
     pub fn import(&mut self, src: impl AsRef<Path>, kind: AssetKind, name: &str) -> Result<Asset> {
-        let src = src.as_ref();
+        self.bring_in(src.as_ref(), kind, name, false)
+    }
+
+    fn bring_in(
+        &mut self,
+        src: &Path,
+        kind: AssetKind,
+        name: &str,
+        by_moving: bool,
+    ) -> Result<Asset> {
         let hash = hash_file(src)?;
         if let Some(a) = self.find_by_hash(&hash) {
+            let a = a.clone();
+            if by_moving {
+                fs::remove_file(src)?;
+            }
             return Ok(a.clone());
         }
         let ext = src.extension().and_then(|e| e.to_str()).unwrap_or("");
         let rel = self.unique_rel_path(kind, name, ext);
         let dst = self.root.join(&rel);
         let tmp = dst.with_extension("part");
-        fs::copy(src, &tmp)?;
-        fs::rename(&tmp, &dst)?;
+        if !(by_moving && fs::rename(src, &dst).is_ok()) {
+            fs::copy(src, &tmp)?;
+            fs::rename(&tmp, &dst)?;
+            if by_moving {
+                fs::remove_file(src)?;
+            }
+        }
         let asset = Asset {
             id: format!("a-{}", &hash[..16]),
             bytes: fs::metadata(&dst)?.len(),
@@ -389,6 +415,24 @@ mod tests {
         assert_eq!(x, y);
         assert_eq!(f.manifest().assets.len(), 1);
         assert_eq!(x.path, "Audio Files/Guitar_Take01.wav");
+    }
+
+    #[test]
+    fn adopt_moves_the_file_in_and_dedupes() {
+        let d = tempfile::tempdir().unwrap();
+        let mut f = ProjectFolder::create(d.path().join("S.backline")).unwrap();
+        let a = d.path().join("take.wav");
+        let b = d.path().join("again.wav");
+        write(&a, b"take bytes");
+        write(&b, b"take bytes");
+        let x = f.adopt(&a, AssetKind::Audio, "Gtr take 01").unwrap();
+        assert!(!a.exists(), "the original is moved, not copied");
+        assert!(f.root().join(&x.path).is_file());
+        assert_eq!(hash_file(f.root().join(&x.path)).unwrap(), x.hash);
+        let y = f.adopt(&b, AssetKind::Audio, "Gtr take 02").unwrap();
+        assert_eq!(x, y);
+        assert!(!b.exists(), "a duplicate's original is removed too");
+        assert!(f.adopt(&a, AssetKind::Audio, "gone").is_err());
     }
 
     #[test]

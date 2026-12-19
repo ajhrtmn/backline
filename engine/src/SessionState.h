@@ -23,6 +23,8 @@ struct SessionState
     juce::Point<int> scroll;           // arrange viewport position
     juce::StringArray collapsedNodes;  // node ids of collapsed stacks
     bool diagnosticsVisible = false;
+    bool streamSafe = false;           // plan §2i: hide paths, names, emails
+    bool actionOverlay = false;        // show each action on screen
     juce::String windowState;          // from DocumentWindow::getWindowStateAsString
     juce::String writtenByVersion;
 

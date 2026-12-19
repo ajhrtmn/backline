@@ -18,6 +18,8 @@ juce::String SessionState::toJson() const
     for (auto& id : collapsedNodes) c.add (id);
     o->setProperty ("collapsed", c);
     o->setProperty ("diagnostics", diagnosticsVisible);
+    o->setProperty ("stream_safe", streamSafe);
+    o->setProperty ("action_overlay", actionOverlay);
     o->setProperty ("window", windowState);
     return juce::JSON::toString (juce::var (o));
 }
@@ -46,6 +48,10 @@ bool SessionState::fromJson (const juce::String& text, SessionState& out)
             if (id.isString()) out.collapsedNodes.add (id.toString());
     if (o->hasProperty ("diagnostics"))
         out.diagnosticsVisible = (bool) o->getProperty ("diagnostics");
+    if (o->hasProperty ("stream_safe"))
+        out.streamSafe = (bool) o->getProperty ("stream_safe");
+    if (o->hasProperty ("action_overlay"))
+        out.actionOverlay = (bool) o->getProperty ("action_overlay");
 
     // Keep values sane whatever the file says.
     out.playheadSeconds = juce::jmax (0.0, out.playheadSeconds);
@@ -73,6 +79,7 @@ bool SessionState::operator== (const SessionState& o) const
     return projectPath == o.projectPath && playheadSeconds == o.playheadSeconds
         && pixelsPerSecond == o.pixelsPerSecond && scroll == o.scroll
         && collapsedNodes == o.collapsedNodes && diagnosticsVisible == o.diagnosticsVisible
+        && streamSafe == o.streamSafe && actionOverlay == o.actionOverlay
         && windowState == o.windowState && writtenByVersion == o.writtenByVersion;
 }
 

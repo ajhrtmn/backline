@@ -57,7 +57,7 @@ void DiagnosticsPanel::refresh()
 
     juce::String text;
     for (auto& line : recent_events (200))
-        text << toJuce (line) << "\n";
+        text << toJuce (redact_text (line)) << "\n";
     if (text != log.getText())
     {
         log.setText (text, false);

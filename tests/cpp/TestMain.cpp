@@ -188,6 +188,8 @@ int main (int argc, char** argv)
         s.scroll = { 400, 88 };
         s.collapsedNodes = { "1@42", "3@7" };
         s.diagnosticsVisible = true;
+        s.streamSafe = true;
+        s.actionOverlay = true;
         s.windowState = "10 20 1280 800";
         s.writtenByVersion = "0.1.0";
 

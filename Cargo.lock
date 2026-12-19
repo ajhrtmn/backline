@@ -170,6 +170,7 @@ dependencies = [
  "bl-commands",
  "bl-metrics",
  "bl-model",
+ "bl-privacy",
  "bl-project",
  "cxx",
  "cxx-build",

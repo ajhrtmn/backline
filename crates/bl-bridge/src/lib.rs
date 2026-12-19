@@ -150,6 +150,16 @@ mod ffi {
         fn metrics_snapshot() -> MetricsSnapshot;
         fn metrics_reset_peak();
         fn recent_events(max: u32) -> Vec<String>;
+
+        // Stream-safe mode (plan §2i): hide paths, names and emails on screen.
+        fn set_stream_safe(on: bool);
+        fn stream_safe() -> bool;
+        /// Turn stream-safe mode on if BACKLINE_STREAM_SAFE=1.
+        fn stream_safe_from_env();
+        /// Text for the screen: unchanged unless stream-safe mode is on.
+        fn redact_text(text: &str) -> String;
+        /// A path for the screen: `~` for home; two parts in stream-safe mode.
+        fn display_path(path: &str) -> String;
         fn track_times_ns(count: u32) -> Vec<u32>;
         fn metrics_warm_up();
 
@@ -573,7 +583,7 @@ fn serde_json_string<T: std::fmt::Debug>(v: &T) -> String {
     format!("{v:#?}")
 }
 
-// ------------------------------------------------------------------ commands
+// ------------------------------------------------------------------ commands (ADR-0004)
 
 impl bl_commands::Workspace for Session {
     fn project(&self) -> &bl_model::Project {
@@ -665,6 +675,22 @@ fn metrics_reset_peak() {
 }
 fn recent_events(max: u32) -> Vec<String> {
     bl_metrics::recent(max as usize)
+}
+fn set_stream_safe(on: bool) {
+    bl_privacy::set_stream_safe(on);
+    tracing::info!("stream-safe mode {}", if on { "on" } else { "off" });
+}
+fn stream_safe() -> bool {
+    bl_privacy::stream_safe()
+}
+fn stream_safe_from_env() {
+    bl_privacy::init_from_env()
+}
+fn redact_text(text: &str) -> String {
+    bl_privacy::redact(text)
+}
+fn display_path(path: &str) -> String {
+    bl_privacy::display_path(std::path::Path::new(path))
 }
 fn track_times_ns(count: u32) -> Vec<u32> {
     bl_metrics::track_times_ns(count as usize)

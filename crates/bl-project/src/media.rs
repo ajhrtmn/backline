@@ -305,7 +305,7 @@ impl ProjectBundle {
     /// place it at the right time), move it into `Audio Files`, and put it on
     /// `track` at `start` (project samples). `date` and `time` are the
     /// recording's wall-clock start ("yyyy-mm-dd", "hh:mm:ss"), supplied by
-    /// the caller. The recorded file is removed once it's safely copied.
+    /// the caller. The recorded file is moved (renamed when on the same drive).
     pub fn add_recorded_take(
         &mut self,
         recorded: impl AsRef<Path>,
@@ -360,9 +360,7 @@ impl ProjectBundle {
         )
         .map_err(|e| ProjectError::Media(format!("{}: {e}", recorded.display())))?;
 
-        let asset = self
-            .folder_mut()
-            .import(recorded, AssetKind::Audio, &name)?;
+        let asset = self.folder_mut().adopt(recorded, AssetKind::Audio, &name)?;
         self.folder().save()?;
         let clip = Clip {
             asset: asset.id.clone(),
@@ -372,7 +370,6 @@ impl ProjectBundle {
             gain_db: 0.0,
         };
         self.project_mut().add_clip(track, &clip)?;
-        let _ = std::fs::remove_file(recorded);
         tracing::info!("recorded {} at sample {start}", asset.path);
         Ok(RecordedTake {
             asset_id: asset.id,

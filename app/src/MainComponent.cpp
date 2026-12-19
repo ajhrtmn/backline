@@ -19,6 +19,9 @@ MainComponent::MainComponent (tracktion::Engine& engine, Project& p, EditBinder&
     notice.setFont (Theme::ui (Theme::size (2), false));
     addChildComponent (notice);
     addChildComponent (noticeButton);
+    addChildComponent (commandBar);
+    commandBar.onClose = [this] { resized(); grabKeyboardFocus(); };
+    addChildComponent (overlay);
     setWantsKeyboardFocus (true);
 }
 
@@ -56,8 +59,52 @@ void MainComponent::paint (juce::Graphics& g)
     g.setFont (Theme::value (Theme::size (1)));
     g.setColour (Theme::colour (color::muted));
     auto info = juce::String (project->tempo_bpm(), 0) + " BPM  ·  " + juce::String ((int) project->sample_rate()) + " Hz  ·  "
-              + juce::String ((int) binder.getNumBoundTracks()) + " tracks  ·  Ctrl+Alt+D diagnostics";
+              + juce::String ((int) binder.getNumBoundTracks()) + " tracks  ·  Ctrl+K commands";
     g.drawText (info, bar, juce::Justification::centredRight);
+
+    if (isStreamSafe())
+    {
+        auto b = streamBadgeArea().toFloat().reduced (0, 12);
+        g.setColour (Theme::colour (color::signal));
+        g.fillRoundedRectangle (b, radius::control);
+        g.setColour (Theme::colour (color::bg));
+        g.setFont (Theme::ui (Theme::size (0), true));
+        g.drawText ("STREAM SAFE", b, juce::Justification::centred);
+    }
+}
+
+juce::Rectangle<int> MainComponent::streamBadgeArea() const
+{
+    return { transportArea().getRight() + Theme::space (2), 0, 104, topBarHeight };
+}
+
+void MainComponent::openCommandBar()
+{
+    commandBar.open();
+    resized();
+}
+
+void MainComponent::showAction (const juce::String& what, const juce::String& keys)
+{
+    if (overlayOn)
+        overlay.add (what, keys);
+}
+
+void MainComponent::setActionOverlayVisible (bool v)
+{
+    overlayOn = v;
+    overlay.setVisible (v);
+    if (! v) overlay.clear();
+    resized();
+}
+
+bool MainComponent::isStreamSafe() const { return stream_safe(); }
+
+void MainComponent::setStreamSafe (bool on)
+{
+    set_stream_safe (on);
+    if (diagnostics.isVisible()) diagnostics.refresh();
+    repaint();
 }
 
 juce::Rectangle<int> MainComponent::transportArea() const
@@ -85,9 +132,13 @@ void MainComponent::resized()
         noticeButton.setBounds (bar.removeFromRight (220).reduced (4));
         notice.setBounds (bar);
     }
+    if (commandBar.isVisible())
+        commandBar.setBounds (r.removeFromTop (CommandBar::height));
     if (diagnostics.isVisible())
         diagnostics.setBounds (r.removeFromBottom (260));
     arrangeViewport.setBounds (r);
+    overlay.setBounds (r.reduced (Theme::space (3)).removeFromBottom (ActionOverlay::maxLines * 30).removeFromLeft (720));
+    overlay.toFront (false);
     arrange.setSize (juce::jmax (r.getWidth(), 2000),
                      juce::jmax (r.getHeight(), ArrangeView::rulerHeight + arrange.getNumRows() * ArrangeView::rowHeight));
 }
@@ -160,6 +211,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (k == juce::KeyPress ('v', cmd | juce::ModifierKeys::shiftModifier, 0)) return fire (onVersions);
     if (k == juce::KeyPress (juce::KeyPress::spaceKey)) return fire (onPlayPause);
     if (k == juce::KeyPress (juce::KeyPress::returnKey) || k == juce::KeyPress (juce::KeyPress::homeKey)) return fire (onReturnToStart);
+
+    if (k == juce::KeyPress ('k', cmd, 0)) { openCommandBar(); return true; }
+    if (k == juce::KeyPress ('s', cmd | juce::ModifierKeys::altModifier, 0))
+    {
+        setStreamSafe (! isStreamSafe());
+        if (onViewChanged) onViewChanged();
+        return true;
+    }
 
     if (k == juce::KeyPress ('d', juce::ModifierKeys::commandModifier | juce::ModifierKeys::altModifier, 0))
     {

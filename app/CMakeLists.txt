@@ -18,6 +18,10 @@ target_sources(Backline PRIVATE
     src/ArrangeView.cpp
     src/DiagnosticsPanel.h
     src/DiagnosticsPanel.cpp
+    src/CommandBar.h
+    src/CommandBar.cpp
+    src/ActionOverlay.h
+    src/ActionOverlay.cpp
     src/VersionsPanel.h
     src/VersionsPanel.cpp)
 

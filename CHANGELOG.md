@@ -53,3 +53,8 @@
 - Command layer (ADR-0004): `bl-commands` turns every action into a named command (song, tracks, mixer, Versions, audio import, asset check) with help, readable errors, lookup by name/path/id, a replayable command log, and a fuzzer of random command sequences. The app reaches it through `run_command` on the bridge.
 - `backline` CLI: `new`, `run`, `script`, `info`, `doctor`, `help`. Refuses songs open in the app or holding unrecovered crash work; a failing script saves nothing; `doctor` changes nothing.
 - Plan: §2g sound library (Logic's loops where installed, any folders, preview following key/tempo/bar), §2h video after v1 (audio-first, classic Final Cut Pro-style editing, commands and CLI), §2i live-stream friendly (stream-safe mode, action overlay, stream bus, presenter view).
+- Stream-safe mode (plan §2i): `bl-privacy` shows home as `~`, and with the mode on cuts paths to their last two parts and hides the user's name, computer name and emails. In the app: View ▸ Stream-Safe Mode (Ctrl/Cmd+Alt+S), a STREAM SAFE badge, a filtered Diagnostics log and filtered dialogs; on the CLI: `--stream-safe` or `BACKLINE_STREAM_SAFE=1`.
+- Command bar (Ctrl/Cmd+K): type any command the CLI takes; Up/Down for history.
+- View ▸ Show Actions on Screen: each command and shortcut appears in a fading corner strip, for streams and lessons.
+- Recorded takes are moved into the project instead of copied (one fewer full read and write).
+- Fixed: CLI flags meant for a song command (`--in`) were taken as CLI options; `--title` was ignored; unknown options are now errors.

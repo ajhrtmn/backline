@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "ActionOverlay.h"
 #include "ArrangeView.h"
+#include "CommandBar.h"
 #include "DiagnosticsPanel.h"
 #include "EditBinder.h"
 
@@ -25,6 +27,20 @@ public:
     bool isDiagnosticsVisible() const { return diagnostics.isVisible(); }
 
     ArrangeView& getArrangeView() { return arrange; }
+    CommandBar& getCommandBar() { return commandBar; }
+    ActionOverlay& getActionOverlay() { return overlay; }
+
+    /** The command bar (Ctrl/Cmd+K). */
+    void openCommandBar();
+
+    /** Show an action on screen if the overlay is on (plan §2i). */
+    void showAction (const juce::String& what, const juce::String& keys = {});
+    void setActionOverlayVisible (bool);
+    bool isActionOverlayVisible() const { return overlayOn; }
+
+    /** Stream-safe mode: hides paths, names and emails everywhere on screen. */
+    void setStreamSafe (bool);
+    bool isStreamSafe() const;
     DiagnosticsPanel& getDiagnostics() { return diagnostics; }
     juce::Point<int> getScroll() const { return arrangeViewport.getViewPosition(); }
     void setScroll (juce::Point<int> p) { arrangeViewport.setViewPosition (p); }
@@ -36,6 +52,8 @@ public:
     /** File commands, wired up by the application. */
     std::function<void()> onNew, onOpen, onSave, onUndo, onRedo, onRestart;
     std::function<void()> onPlayPause, onReturnToStart, onVersions, onDevNote;
+    /** Called when stream-safe mode or the overlay is toggled from the keyboard. */
+    std::function<void()> onViewChanged;
 
     /** Show where the transport is (called about 30 times a second). */
     void setTransportInfo (double seconds, bool playing);
@@ -54,6 +72,10 @@ private:
     EditBinder& binder;
     ArrangeView arrange;
     DiagnosticsPanel diagnostics;
+    CommandBar commandBar;
+    ActionOverlay overlay;
+    bool overlayOn = false;
+    juce::Rectangle<int> streamBadgeArea() const;
     juce::Viewport arrangeViewport;
     double transportSeconds = -1.0;
     bool transportPlaying = false;
