@@ -12,16 +12,58 @@
 #           localhost reloads itself) and the same GUI as a native window,
 #           which opens on the Windows desktop through WSLg
 #     ui    just open the native window once
-#     test  cargo test with the rest of the arguments, e.g. `test -p bl-edit`
+#     test  tests with the rest of the arguments, e.g. `test -p bl-edit`
+#     changed [BASE]  only what this change touches (against BASE, default
+#           the merge base with origin/main, plus uncommitted and new files):
+#           fmt, then clippy and tests for the changed crates and every crate
+#           that depends on them; the web check if the page or its crates
+#           changed; the app if C++, CMake or the bridge's crates changed.
+#           `changed HEAD` checks just the uncommitted work.
+#
+# Tests run under cargo-nextest when it is installed (BL_NEXTEST=0 to use
+# cargo test), plus the doc tests, which nextest can't run.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
 
+run_tests() { # cargo test arguments, e.g. --workspace or -p bl-edit
+  if [ "${BL_NEXTEST:-1}" != 0 ] && command -v cargo-nextest > /dev/null; then
+    cargo nextest run --cargo-quiet --status-level fail --final-status-level fail \
+      --no-tests pass "$@"
+    cargo test -q --doc "$@"
+  else
+    cargo test -q "$@"
+  fi
+}
+
 mode=${1:-fast}
 if [ "$mode" = test ]; then
   shift
-  cargo test "$@"
+  run_tests "$@"
   exit $?
+fi
+if [ "$mode" = changed ]; then
+  touched=$(scripts/affected.sh "${2:-}")
+  if [ -z "$touched" ]; then
+    echo "wsl-check changed: nothing to check"
+    exit 0
+  fi
+  echo "touched: $(echo "$touched" | sed 's/^crate //' | tr '\n' ' ')"
+  if grep -qx all-rust <<< "$touched"; then
+    pkgs=(--workspace)
+  else
+    pkgs=()
+    for c in $(sed -n 's/^crate //p' <<< "$touched"); do pkgs+=(-p "$c"); done
+  fi
+  if [ ${#pkgs[@]} -gt 0 ]; then
+    cargo fmt --all --check
+    cargo clippy -q "${pkgs[@]}" --all-targets -- -D warnings
+    run_tests "${pkgs[@]}"
+  fi
+  if grep -qx web <<< "$touched"; then bash "$0" web; fi
+  if grep -qx app <<< "$touched"; then bash "$0" app; fi
+  echo "wsl-check changed: PASS"
+  exit 0
 fi
 if [ "$mode" = ui ]; then
   cargo run --release -q -p bl-webui --features window --bin backline-ui
@@ -48,11 +90,17 @@ if [ "$mode" = watch ]; then
 fi
 if [ "$mode" = app ]; then
   cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug > /dev/null
-  # 3 jobs: JUCE and Tracktion units are big, and WSL has about 7 GB by default.
-  cmake --build build --parallel "${BL_JOBS:-3}"
+  # One job per 2 GB of WSL memory (JUCE and Tracktion units are big): 3 with
+  # WSL's default ~7 GB, more if .wslconfig gives it more. BL_JOBS overrides.
+  mem_gb=$(awk '/MemTotal/ {print int($2 / 1048576)}' /proc/meminfo)
+  jobs=$(( mem_gb / 2 )); [ "$jobs" -lt 1 ] && jobs=1
+  [ "$jobs" -gt "$(nproc)" ] && jobs=$(nproc)
+  cmake --build build --parallel "${BL_JOBS:-$jobs}"
   build/tests/cpp/BacklineTests
+  # A time limit: the app has been seen to hang now and then after the test
+  # finishes (Dec 20), and that should fail the check, not stall it.
   BL_SCREENSHOT_DIR=${BL_SCREENSHOT_DIR:-$ROOT/screenshots} \
-    xvfb-run -a -s "-screen 0 1600x1000x24" build/app/Backline_artefacts/Debug/Backline --smoke-test
+    timeout "${BL_SMOKE_TIMEOUT:-300}" xvfb-run -a -s "-screen 0 1600x1000x24" build/app/Backline_artefacts/Debug/Backline --smoke-test
   echo "wsl-check app: PASS (screenshots in ${BL_SCREENSHOT_DIR:-$ROOT/screenshots})"
   exit 0
 fi
@@ -60,7 +108,7 @@ fi
 if [ "$mode" != web ]; then
   cargo fmt --all --check
   cargo clippy --workspace --all-targets -- -D warnings
-  cargo test --workspace -q
+  run_tests --workspace
 fi
 if [ "$mode" = full ]; then
   BL_PERF_SLACK=${BL_PERF_SLACK:-1} cargo test --release -p bl-project --test perf -- --ignored --nocapture

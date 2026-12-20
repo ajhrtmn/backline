@@ -13,18 +13,72 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # Which parts a pull request can affect. Pushes to main always run
+  # everything, so main stays checked on all four targets.
+  changes:
+    name: What changed
+    runs-on: ubuntu-24.04
+    outputs:
+      rust: ${{ github.event_name != 'pull_request' || steps.f.outputs.rust == 'true' }}
+      app: ${{ github.event_name != 'pull_request' || steps.f.outputs.app == 'true' }}
+      web: ${{ github.event_name != 'pull_request' || steps.f.outputs.web == 'true' }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dorny/paths-filter@v3
+        id: f
+        with:
+          filters: |
+            shared: &shared
+              - 'crates/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.cargo/**'
+              - 'rust-toolchain*'
+              - '.github/workflows/ci.yml'
+            rust:
+              - *shared
+              - 'deny.toml'
+            app:
+              - *shared
+              - 'engine/**'
+              - 'app/**'
+              - 'tests/cpp/**'
+              - 'tests/golden/**'
+              - 'cmake/**'
+              - 'CMakeLists.txt'
+              - 'third_party/**'
+              - '.gitmodules'
+              - 'design/**'
+            web:
+              - *shared
+              - 'web/**'
+              - 'design/**'
+              - 'scripts/build-web.sh'
+
   rust:
     name: Rust (fmt, clippy, tests, licenses)
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
+      # Caches are written only from main (pull requests read them), so
+      # branches can't evict main's caches from the 10 GB limit.
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      - run: cargo test --workspace
+      # nextest runs each test binary in parallel (about half the time of
+      # cargo test here); it can't run doc tests, so those run after.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - run: cargo nextest run --workspace --no-tests pass
+      - run: cargo test --workspace --doc
       - name: Performance budgets (release)
         run: cargo test --release -p bl-project -p bl-edit --test perf -- --ignored --nocapture
         env:
@@ -35,6 +89,8 @@ jobs:
 
   rust-os:
     name: Rust tests ${{ matrix.os }}
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -44,8 +100,16 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # Paths, locks, links and permissions behave differently per OS.
-      - run: cargo test --workspace
+      # nextest runs each test binary in parallel (about half the time of
+      # cargo test here); it can't run doc tests, so those run after.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-nextest
+      - run: cargo nextest run --workspace --no-tests pass
+      - run: cargo test --workspace --doc
       - name: Performance budgets (release)
         run: cargo test --release -p bl-project -p bl-edit --test perf -- --ignored --nocapture
         env:
@@ -57,6 +121,8 @@ jobs:
 
   web:
     name: Web (WebAssembly core + page)
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -64,6 +130,8 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: wasm-bindgen at the Cargo.lock version
         run: echo "WB=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')" >> "$GITHUB_ENV"
       - uses: taiki-e/install-action@v2
@@ -79,7 +147,12 @@ jobs:
 
   app:
     name: App ${{ matrix.name }}
-    needs: rust
+    needs: [changes, rust]
+    # Still waits for the quick Rust job when it runs, but not when a change
+    # (C++ only) skipped it.
+    if: >-
+      !cancelled() && needs.changes.outputs.app == 'true'
+      && (needs.rust.result == 'success' || needs.rust.result == 'skipped')
     strategy:
       fail-fast: false
       matrix:
@@ -96,12 +169,18 @@ jobs:
             config: Debug
             app: build/app/Backline_artefacts/Debug/Backline.app/Contents/MacOS/Backline
             tests: build/tests/cpp/BacklineTests
+          # Ninja (not the Visual Studio generator) so sccache can cache
+          # compiles, as in session-build.yml; Embedded (/Z7) debug info,
+          # since /Zi's shared PDB can't be cached.
           - name: Windows x64
             os: windows-2022
-            generator: Visual Studio 17 2022
+            generator: Ninja
             config: RelWithDebInfo
+            cmake_args: >-
+              -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+              -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
             app: build/app/Backline_artefacts/RelWithDebInfo/Backline.exe
-            tests: build/tests/cpp/RelWithDebInfo/BacklineTests.exe
+            tests: build/tests/cpp/BacklineTests.exe
           - name: Linux x64
             os: ubuntu-24.04
             generator: Ninja
@@ -118,25 +197,38 @@ jobs:
           git config --global url."https://github.com/".insteadOf "git@github.com:"
           git submodule update --init --recursive --depth 1
       - uses: dtolnay/rust-toolchain@stable
+      # The bridge library is built by Corrosion into build/cargo, which
+      # rust-cache doesn't know about: cache that folder as it is.
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: app
+          cache-directories: build/cargo
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # One compiler cache per target (JUCE, Tracktion and our C++);
+      # cmake/FastBuild.cmake picks ccache up, Windows passes sccache.
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: app-${{ matrix.name }}-${{ matrix.config }}
+          variant: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}
+          max-size: 2G
+          save: ${{ github.ref == 'refs/heads/main' }}
+      - name: Windows build tools
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
       - name: Linux packages
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build libasound2-dev libjack-jackd2-dev libfreetype-dev \
             libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev \
-            libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev libcurl4-openssl-dev xvfb
+            libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev libcurl4-openssl-dev xvfb mold
       - name: macOS packages
         if: runner.os == 'macOS'
         run: brew install ninja
+      # Default shell (PowerShell on Windows): Git Bash's own link.exe would
+      # shadow MSVC's.
       - name: Configure
-        shell: bash
-        run: |
-          if [ "${{ matrix.generator }}" = "Ninja" ]; then
-            cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
-          else
-            cmake -S . -B build -G "${{ matrix.generator }}" -A x64
-          fi
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }} ${{ matrix.cmake_args }}
       - name: Build
         id: build
         run: cmake --build build --config ${{ matrix.config }} --parallel

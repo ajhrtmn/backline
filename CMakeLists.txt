@@ -5,17 +5,28 @@ if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "Minimum macOS")
 endif()
 
+# Lets CI pick embedded (/Z7) debug info, which sccache and ccache can cache.
+if(POLICY CMP0141)
+    cmake_policy(SET CMP0141 NEW)
+endif()
+
 project(Backline VERSION 0.0.1 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
+include(cmake/FastBuild.cmake)
 
 # Use the DLL C runtime in every config so C++ and the Rust static library
 # (built by cc/cxx with /MD) agree.
 if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
-    add_compile_options(/utf-8 /MP)
+    add_compile_options(/utf-8)
+    # /MP parallelises inside one MSBuild project; Ninja runs units in
+    # parallel itself, and compiler caches can't handle /MP.
+    if(CMAKE_GENERATOR MATCHES "Visual Studio")
+        add_compile_options(/MP)
+    endif()
 endif()
 
 option(BL_BUILD_TESTS "Build the C++ test runner" ON)
