@@ -1248,12 +1248,26 @@ private:
             const double now = juce::Time::getMillisecondCounterHiRes();
             const bool late = now - st->since > 10000.0;
 
+            // CI runners without a GPU (Windows, the Intel Mac VM) have no
+            // usable OpenGL. There, and only where BL_SMOKE_NO_GL=skip says
+            // so, the canvas step is skipped out loud instead of failing;
+            // the canvas is still tested by bl-webui's GUI tests and the
+            // web smoke test. Anywhere else no OpenGL is a failure.
+            auto noGl = [finish] (const juce::String& why) mutable
+            {
+                if (juce::SystemStats::getEnvironmentVariable ("BL_SMOKE_NO_GL", {}) == "skip")
+                {
+                    std::cout << "smoke test: canvas SKIPPED, no usable OpenGL here (" << why << ")\n";
+                    return finish ({});
+                }
+                return finish ({ "canvas: " + why });
+            };
             if (st->stage == 0) // a few real frames
             {
                 if (c.glError.isNotEmpty())
-                    return finish ({ "canvas: " + c.glError });
+                    return noGl (c.glError);
                 if (late)
-                    return finish ({ "canvas: no frames in 10 s (no OpenGL 3.2 context?)" });
+                    return noGl ("no frames in 10 s (no OpenGL 3.2 context?)");
                 if (c.painted < 3)
                     return;
                 st->nodesBefore = c.songNodes;

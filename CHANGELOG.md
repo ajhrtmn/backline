@@ -83,3 +83,19 @@
 - Ubuntu (WSL) leads: builds, tests and perf run there; `wsl-check.sh test` runs any cargo test.
 - Plan: §2l (smart meters, gain-match, presets and templates, plugin management, start browser) and §2m (tempo-following clips, stretch, looping, normalize, freeze, bounce in place, pre/post-fader meters, mono, knob, busses in the track view, track heights, view engine, drawing out clicks) and §2n (routing, hardware inserts, sends to hardware, reamping, printed vs monitor-only input effects, external instruments).
 
+## M3 — Mixer (in progress; report in docs/milestones/M3.md)
+
+- Engine routing: outputs, sends (pre/post), busses, summing and folder stacks, mono on tracks and the master, the track ceiling. Exit tests pass: a phase-aligned null across mixed-latency paths, and a summing stack nulls against bus routing.
+- Smart meters on every track and the master (peak, true peak, RMS, LUFS M/S/I, LRA), beside every fader; the master's loudness panel shows the loudness target (`master.target`) and the distance from it.
+- The canvas GUI runs inside the desktop app and edits its project (ADR-0005 spike); mixer strips with the master pinned, sections that fold on short windows.
+- Inserts (cap 12): slots with a bypass dot, a plugin picker, drag to reorder, settings in the inspector with knobs on control laws, a gain-reduction readout, a hint past 8.
+- Backline's own plugins (`bl-dsp`): tone, noise, utility, gate, compressor, true-peak limiter, multiband upward/downward compressor. Tracktion's EQ, reverb, delay, chorus, phaser and pitch shift as inserts. A Stripline slot (passes sound through until plugin scanning lands).
+- Auto gain-match and delta listen on Backline's own plugins (`insert.match`, `insert.delta`, `strip.match`).
+- The master has its own inserts before its fader (`insert.* master`).
+- Strip presets (`strips`, `strip.apply`) and default strips per track kind (`strip.default`).
+- Crossfades reach the engine; a null test checks an equal-gain crossfade against the whole file (−89 dB).
+- Perf budgets: every built-in under 10 ms per second of stereo (worst 2.7 ms); crossfade mapping of 2,000 clips under 50 ms.
+- Launcher (`wsl-check.sh ui`, the Start menu shortcut): numbered steps and cargo's progress bar.
+- CI: on the runners with no usable OpenGL (Windows, Intel Mac), the smoke test's canvas step says SKIPPED instead of failing (`BL_SMOKE_NO_GL=skip`, set only there).
+- UI copy: no other products' names in the sound library.
+- Plan: §2k flavours shelf and free plugin browser, §2m track on/off and clip mute, §2r windows, macros and extensions, §2s Settings.

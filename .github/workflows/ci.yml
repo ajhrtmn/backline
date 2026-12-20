@@ -240,6 +240,9 @@ jobs:
         shell: bash
         env:
           BL_SCREENSHOT_DIR: ${{ github.workspace }}/screenshots
+          # These runners have no GPU and no usable OpenGL: the canvas step
+          # says SKIPPED there instead of failing (see SmokeTest in Main.cpp).
+          BL_SMOKE_NO_GL: ${{ (runner.os == 'Windows' || matrix.os == 'macos-15-intel') && 'skip' || '' }}
         run: |
           if [ "${{ runner.os }}" = "Linux" ]; then
             xvfb-run -a -s "-screen 0 1600x1000x24" ${{ matrix.app }} --smoke-test
