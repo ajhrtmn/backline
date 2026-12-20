@@ -481,6 +481,76 @@ Outboard gear should be as easy to use as a plugin.
   keep the pass number, and nothing is ever deleted by recording.
   Generic names only ("cycle", "punch", "takes", "playlists").
 
+## 2p. Overlaps, folded stacks, control laws and automation (Dec 20, 2026, AJ)
+
+**Overlapping clips and crossfades.** *Gap found Dec 20:* bl-model works
+out a crossfade for every overlap, but neither the engine nor the edit
+window uses it yet, so both clips play at full level where they overlap.
+Fixed at the end of M3, with a null test.
+- **The later clip wins.** Where clips overlap on a track, the one placed
+  or moved last plays, like a tape splice. The part of the other clip
+  under it is hidden, not cut: move the top clip away and it comes back.
+  While dragging, the hidden part shows as a ghost outline.
+- **A crossfade is its own object, not the whole overlap.** Butting or
+  overlapping clips get a short default crossfade at the join (10 ms,
+  a preference). Drag the crossfade's top handle to lengthen it as far as
+  the clips' hidden media allows. It can sit before, across or after the
+  join. Its ends move separately (unlinked) or together (linked).
+- **What it looks like.** Two curves cross over the join, in the theme's
+  line colour. Both clips' waveforms show faded through the zone, so you
+  see what is blending. The zone is tinted, and its shape is named on
+  hover. The shapes are equal power (the default, for unrelated material),
+  equal gain (for the same material, such as edits within one take) and
+  S-curve. The model already checks that equal power stays within 0.1 dB
+  (M2 exit test).
+- **Batch crossfades:** select across several joins, press a key, and
+  each join gets the same length and shape.
+
+**Folded stacks show what's inside (M4).** A folded stack's lane draws its
+tracks' clips, as Logic does: thin rows, one per child track, in each
+child's colour. You can still see where the song is busy, select the
+stack's clips, and move them together (a move applies to every child clip
+in the range).
+
+**Control laws: one feel for every control (M3 faders, pan and sends;
+M4 clip gain; M6 automation).** Every control maps mouse travel through a
+law chosen for what it controls, the way a fader taper or an EQ's log
+frequency axis does:
+- **Levels** (faders, sends, clip gain, volume automation lanes) use the
+  fader taper: most of the travel goes to −24…+6 dB. Clip gain handles
+  and volume lanes draw their dB scale with the same marks, so 1 dB is
+  the same distance everywhere.
+- **Pan** gets more resolution near centre. **Frequency** is
+  logarithmic. **Time** (attack, release, delay) is logarithmic.
+  **Ratios** follow 1:1…∞ with detents at common values.
+- **Small moves are the default, big moves are deliberate.** A slow drag
+  is fine-grained and a fast drag covers ground. Shift forces fine moves.
+  Unity, centre and 0 dB have a soft detent, so you have to mean it to
+  move through them. A drag that would jump more than about 6 dB at once
+  (a rail click, say) eases there over 50 ms instead of stepping.
+- One shared `ControlLaw` in the GUI (shape, detents, fine ratio) and one
+  in the engine for automation, so a lane, a knob and a fader agree.
+
+**Automation (M6): the best of each DAW, easy to read.**
+- **Lanes under the track** (Logic): show the parameter you touch last
+  (Logic's "touched" lane), add lanes from any knob's menu, and fold them
+  like stacks.
+- **Draw** with the pencil (freehand, thinned to points) or with line
+  and curve tools. **Bend a segment** by Alt-dragging it (Logic). Each
+  segment has a **transition curve** (linear, fast, slow, S-curve, hold)
+  that you pick from its menu, so blends between values read as shapes.
+- **Write modes** (Pro Tools): read, touch, latch, write and trim. Trim
+  writes offsets in the same law as the control. **Write to selection** sets
+  a range to the current value with the chosen transition at each end.
+  A **snapshot** writes every touched parameter at once.
+- **Clip-gain-style automation on clips** (Ableton clip envelopes): any
+  parameter can be drawn on a clip, moves with the clip, and multiplies
+  or offsets the track's lane, shown as a line inside the clip.
+- **Transform a selection of points** (Studio One-style): handles on the
+  selection box scale, tilt and offset the shape.
+- Every lane uses its parameter's control law for its vertical axis and
+  shows the value under the pointer in the parameter's own units.
+
 ## 3. Repo layout (git repo `backline`; on AJ's PC at `~/backline` in WSL Ubuntu)
 
 ```
