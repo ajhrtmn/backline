@@ -13,6 +13,8 @@ use egui::{vec2, Align2, CornerRadius, FontId, Rect, RichText, Sense, Stroke};
 
 /// Slots a strip shows before any are filled (plan §2q).
 pub(crate) const FIRST_SLOTS: usize = 5;
+/// Width of one knob with its name and readout ("-20.0 dB", "5.00 ms").
+const KNOB_CELL: f32 = 60.0;
 /// Past this many inserts the list suggests a stack, a bus or a bounce.
 pub(crate) const HINT_AFTER: usize = 8;
 
@@ -355,25 +357,42 @@ impl App {
                         }
                     }
                 });
-                ui.horizontal_wrapped(|ui| {
-                    for p in ins.params.iter().filter(|p| matches!(p.law, "linear" | "log")) {
-                        ui.vertical(|ui| {
-                            ui.set_width(48.0);
-                            ui.label(RichText::new(p.name).size(t.size(0) - 1.0).color(t.muted));
-                            let law = law_of(p);
-                            let travel = Travel {
-                                to_pos: &|v| law.to_pos(v),
-                                from_pos: &|q| law.from_pos(q),
-                                text: &|v| value_text(v, p.unit),
-                            };
-                            let id = ui.scope_id().with(("ins", &n.id, i, p.id));
-                            let look = if p.min < 0.0 && p.max > 0.0 { Look::Bipolar } else { Look::Plain };
-                            if let Some(v) = law_knob(ui, t, id, p.value, p.default, p.name, look, &travel, 36.0) {
-                                out.push(set(p.id, format!("{v:.4}")));
-                            }
-                        });
-                    }
-                });
+                // Knobs in rows that fit the panel (wrapping layouts can't
+                // know a knob's width before drawing it).
+                let knobs: Vec<&ParamView> = ins
+                    .params
+                    .iter()
+                    .filter(|p| matches!(p.law, "linear" | "log"))
+                    .collect();
+                let cell = KNOB_CELL + ui.spacing().item_spacing.x;
+                let cols = ((ui.available_width() / cell).floor() as usize).max(1);
+                for row in knobs.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        for p in row {
+                            ui.vertical(|ui| {
+                                ui.set_width(KNOB_CELL);
+                                ui.label(RichText::new(p.name).size(t.size(0) - 1.0).color(t.muted));
+                                let law = law_of(p);
+                                let travel = Travel {
+                                    to_pos: &|v| law.to_pos(v),
+                                    from_pos: &|q| law.from_pos(q),
+                                    text: &|v| value_text(v, p.unit),
+                                };
+                                let id = ui.scope_id().with(("ins", &n.id, i, p.id));
+                                let look = if p.min < 0.0 && p.max > 0.0 {
+                                    Look::Bipolar
+                                } else {
+                                    Look::Plain
+                                };
+                                if let Some(v) =
+                                    law_knob(ui, t, id, p.value, p.default, p.name, look, &travel, 36.0)
+                                {
+                                    out.push(set(p.id, format!("{v:.4}")));
+                                }
+                            });
+                        }
+                    });
+                }
             });
     }
 }

@@ -1208,7 +1208,11 @@ impl App {
         match self.right {
             Right::Loops => {
                 ui.add(egui::TextEdit::singleline(&mut search).hint_text("Search loops"));
-                for group in ["Your folders", "Loop libraries on this computer", "Backline sounds"] {
+                for group in [
+                    "Your folders",
+                    "Loop libraries on this computer",
+                    "Backline sounds",
+                ] {
                     egui::CollapsingHeader::new(group)
                         .default_open(false)
                         .show(ui, |ui| {
@@ -1438,7 +1442,9 @@ impl App {
                 .inner_margin(6.0)
                 .show(ui, |ui| {
                     ui.set_width(master_w - 12.0);
-                    ui.vertical_centered(|ui| self.master_strip(ui, top, controls, height, out));
+                    ui.vertical_centered(|ui| {
+                        self.master_strip(ui, &sec, top, controls, height, out)
+                    });
                 });
         });
     }
@@ -1564,6 +1570,7 @@ impl App {
     fn master_strip(
         &mut self,
         ui: &mut egui::Ui,
+        sec: &MixSections,
         top: f32,
         controls: f32,
         height: f32,
@@ -1673,9 +1680,12 @@ impl App {
                 {
                     out.push(format!("master.mono {}", if mono { "off" } else { "on" }));
                 }
-                let m = self.master_node();
-                ui.label(RichText::new("INSERTS").size(t.size(0) - 1.0).color(t.muted));
-                self.strip_inserts(ui, &m, inserts::slots_for(&m).min(FIRST_MASTER_SLOTS), out);
+                // Folds with the track strips' inserts (short windows).
+                if sec.inserts {
+                    let m = self.master_node();
+                    ui.label(RichText::new("INSERTS").size(t.size(0) - 1.0).color(t.muted));
+                    self.strip_inserts(ui, &m, inserts::slots_for(&m).min(FIRST_MASTER_SLOTS), out);
+                }
             },
         );
         let db = self.level_fader(
