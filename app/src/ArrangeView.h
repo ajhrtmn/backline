@@ -37,6 +37,8 @@ public:
     void setCollapsedNodeIds (const juce::StringArray&);
     /** Clicked on the ruler: move the playhead here (seconds). */
     std::function<void (double)> onSeek;
+    /** The arm button on a track header was clicked: node index, and the state wanted. */
+    std::function<void (int, bool)> onArm;
 
     void setPlayheadSeconds (double);
     double getPlayheadSeconds() const noexcept { return playheadSeconds; }

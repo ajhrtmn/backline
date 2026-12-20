@@ -12,6 +12,7 @@
 #include "CrashReporter.h"
 #include "EditBinder.h"
 #include "MainComponent.h"
+#include "Recorder.h"
 #include "RealtimeGuard.h"
 #include "SessionState.h"
 #include "DevNotes.h"
@@ -102,6 +103,8 @@ public:
         stream_safe_from_env();
         project = project_demo();
         binder->rebuild (*project);
+        recorder = std::make_unique<Recorder> (*edit, *binder);
+        recorder->onTakes = [this] (std::vector<Recorder::Take> takes) { bringInTakes (std::move (takes)); };
         log_info (toRust ("demo project bound: " + juce::String ((int) binder->getNumBoundTracks()) + " tracks"));
 
         mainComponent = new MainComponent (*engine, *project, *binder);
@@ -112,6 +115,8 @@ public:
         mainComponent->onRedo = [this] { redo(); };
         mainComponent->onRestart = [this] { restartKeepingPlace(); };
         mainComponent->onPlayPause = [this] { playPause(); };
+        mainComponent->onRecord = [this] { toggleRecord(); };
+        mainComponent->getArrangeView().onArm = [this] (int node, bool on) { armTrack (node, on); };
         mainComponent->onVersions = [this] { showVersions(); };
         mainComponent->onDevNote = [this] { noteForDev(); };
         mainComponent->getCommandBar().onRun = [this] (const juce::String& line) { return runCommand (line); };
@@ -161,6 +166,7 @@ public:
         versionsWindow = nullptr;
         closeCurrentSession();
         mainWindow = nullptr;
+        recorder = nullptr; // stops listening to the transport before the edit goes
         binder = nullptr;
         edit = nullptr;
         engine = nullptr;
@@ -172,7 +178,7 @@ public:
 
     //==============================================================================
     // Menu bar
-    juce::StringArray getMenuBarNames() override { return { "File", "Edit", "View" }; }
+    juce::StringArray getMenuBarNames() override { return { "File", "Edit", "Transport", "View" }; }
 
     juce::PopupMenu getMenuForIndex (int index, const juce::String&) override
     {
@@ -201,6 +207,12 @@ public:
         {
             m.addItem (menuUndo, "Undo\t" + mod + "+Z");
             m.addItem (menuRedo, "Redo\t" + mod + "+Shift+Z");
+        }
+        else if (index == 2)
+        {
+            const bool recording = recorder != nullptr && recorder->isRecording();
+            m.addItem (menuPlay, juce::String (edit->getTransport().isPlaying() ? "Stop" : "Play") + "\tSpace");
+            m.addItem (menuRecord, juce::String (recording ? "Stop Recording" : "Record") + "\tR", true, recording);
         }
         else
         {
@@ -237,25 +249,29 @@ public:
             case menuVersions:      showVersions(); break;
             case menuDevNote:       noteForDev(); break;
             case menuAudioSettings: showAudioSettings(); break;
+            case menuPlay:          playPause(); break;
+            case menuRecord:        toggleRecord(); break;
             default: break;
         }
     }
 
 private:
-    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart, menuVersions, menuAudioSettings, menuDevNote, menuCommandBar, menuStreamSafe, menuActionOverlay };
+    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart, menuVersions, menuAudioSettings, menuDevNote, menuCommandBar, menuStreamSafe, menuActionOverlay, menuPlay, menuRecord };
 
     BacklineLookAndFeel lookAndFeel;
     std::unique_ptr<te::Engine> engine;
     std::unique_ptr<te::Edit> edit;
     rust::Box<Project> project = project_new();
     std::unique_ptr<EditBinder> binder;
+    std::unique_ptr<Recorder> recorder;
     MainComponent* mainComponent = nullptr; // owned by the window
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<juce::FileChooser> chooser;
     juce::TimedCallback autosaveTimer { [this] { autosaveNow(); } };
     juce::TimedCallback sessionTimer { [this] { saveSessionIfChanged(); } };
     juce::TimedCallback buildWatcher { [this] { checkForNewBuild(); } };
-    juce::TimedCallback transportTimer { [this] { mainComponent->setTransportInfo (edit->getTransport().getPosition().inSeconds(), edit->getTransport().isPlaying()); } };
+    juce::TimedCallback transportTimer { [this] { mainComponent->setTransportInfo (edit->getTransport().getPosition().inSeconds(), edit->getTransport().isPlaying(),
+                                                                                         recorder != nullptr && recorder->isRecording()); } };
     std::unique_ptr<juce::DialogWindow> versionsWindow;
     VersionsPanel* versionsPanel = nullptr; // owned by versionsWindow
     SessionState lastSavedSession;
@@ -447,6 +463,53 @@ private:
             t.stop (false, false);
         else
             t.play (false);
+    }
+
+    /** Record into the armed tracks, or stop and keep the takes. */
+    void toggleRecord()
+    {
+        if (recorder->isRecording())
+        {
+            mainComponent->showAction ("stop recording", "R");
+            recorder->stop(); // takes arrive in bringInTakes
+            return;
+        }
+        auto why = recorder->start (*project);
+        if (why.isNotEmpty())
+            return tell ("Can't record yet", why);
+        mainComponent->showAction ("record", "R");
+        log_info ("recording");
+    }
+
+    /** Each finished take becomes a clip on its track (stamped, moved into
+        Audio Files), as one undoable step per take. */
+    void bringInTakes (std::vector<Recorder::Take> takes)
+    {
+        int kept = 0;
+        for (auto& t : takes)
+        {
+            try
+            {
+                project->add_recorded_take (toRust (t.nodeId), toRust (t.file.getFullPathName()), t.startSample,
+                                            toRust (t.date), toRust (t.time));
+                ++kept;
+            }
+            catch (const std::exception& e) { showError ("Couldn't keep a take", e); }
+        }
+        if (kept > 0)
+        {
+            rebind();
+            log_info (toRust ("kept " + juce::String (kept) + " take(s)"));
+        }
+    }
+
+    /** The arm button on a track header: the same as the `arm` command. */
+    void armTrack (int node, bool on)
+    {
+        auto id = mainComponent->getArrangeView().nodeId (node);
+        auto r = runCommand ("arm " + id + (on ? " on" : " off"));
+        if (! r.ok)
+            tell ("Can't arm that", r.message);
     }
 
     void showAudioSettings()
@@ -954,6 +1017,37 @@ private:
                 mainComponent->getCommandBar().close();
                 mainComponent->setStreamSafe (false);
                 mainComponent->setActionOverlayVisible (false);
+            }
+
+            // Recording: refused readably with nothing armed; arming, settings
+            // and the arm button reach the engine.
+            {
+                for (auto& n : project->nodes())
+                    if (n.armed) project->run_command (toRust ("arm " + toJuce (n.id) + " off"), nowMs());
+                auto why = recorder->whyNot (*project);
+                expect (why.isNotEmpty(), "recording with nothing armed wasn't refused");
+                expect (! recorder->isRecording(), "recorder says it's recording with nothing armed");
+                auto& bar = mainComponent->getCommandBar();
+                expect (bar.runLine ("tempo 96").ok && bar.runLine ("song.meter 6/8").ok && bar.runLine ("click always").ok
+                            && bar.runLine ("countin 2").ok, "song settings commands failed");
+                auto* tempo = edit->tempoSequence.getTempo (0);
+                auto* sig = edit->tempoSequence.getTimeSig (0);
+                expect (tempo != nullptr && std::abs (tempo->getBpm() - 96.0) < 1e-6, "tempo didn't reach the engine");
+                expect (sig != nullptr && sig->numerator == 6 && sig->denominator == 8, "meter didn't reach the engine");
+                expect (edit->clickTrackEnabled && ! edit->clickTrackRecordingOnly, "click setting didn't reach the engine");
+                int track = -1;
+                for (int i = 0; i < (int) project->nodes().size(); ++i)
+                    if (arrange.nodeHoldsClips (i)) track = i; // the last one, so it isn't hidden in a collapsed stack
+                expect (track >= 0, "no audio track to arm");
+                if (track >= 0)
+                {
+                    arrange.onArm (track, true);
+                    expect (project->nodes()[(size_t) track].armed, "the arm button didn't arm the track");
+                    mainComponent->repaint();
+                    screenshot ("6-armed-track", *mainWindow);
+                    arrange.onArm (track, false);
+                    expect (! project->nodes()[(size_t) track].armed, "the arm button didn't disarm the track");
+                }
             }
 
             // Transport: seek from the ruler and return to start.

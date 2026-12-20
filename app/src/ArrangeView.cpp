@@ -142,8 +142,39 @@ void ArrangeView::paintRuler (juce::Graphics& g, juce::Rectangle<int> r)
     }
 }
 
+/** Where a track's arm button sits in its header (empty for stacks, which hold no clips). */
+static juce::Rectangle<int> armButtonArea (juce::Rectangle<int> header, const BridgeNode& n)
+{
+    if (isStack (n))
+        return {};
+    auto inner = header.reduced (Theme::space (0), 2).withTrimmedLeft ((int) n.depth * Theme::space (2)).reduced (Theme::space (1), 0);
+    inner.removeFromRight (58);
+    return inner.removeFromRight (28).withSizeKeepingCentre (20, 20);
+}
+
+/** Record arm, shown three ways (BL-ENC-02): a round button with an R, filled
+    when armed and outlined when not, in the clip colour. */
+static void paintArm (juce::Graphics& g, juce::Rectangle<int> a, bool armed)
+{
+    auto c = a.toFloat().reduced (0.5f);
+    if (armed)
+    {
+        g.setColour (Theme::colour (color::clip));
+        g.fillEllipse (c);
+        g.setColour (Theme::colour (color::bg));
+    }
+    else
+    {
+        g.setColour (Theme::colour (color::muted));
+        g.drawEllipse (c.reduced (0.75f), 1.5f);
+    }
+    g.setFont (Theme::value (Theme::size (armed ? 2 : 1)));
+    g.drawText ("R", a, juce::Justification::centred);
+}
+
 void ArrangeView::paintHeader (juce::Graphics& g, juce::Rectangle<int> r, const BridgeNode& n, size_t index)
 {
+
     const auto indent = (int) n.depth * Theme::space (2);
     auto card = r.reduced (Theme::space (0), 2).withTrimmedLeft (indent).toFloat();
 
@@ -163,6 +194,8 @@ void ArrangeView::paintHeader (juce::Graphics& g, juce::Rectangle<int> r, const 
     }
 
     auto badge = inner.removeFromRight (58);
+    if (! isStack (n))
+        inner.removeFromRight (28); // the arm button
     g.setFont (Theme::ui (Theme::size (0), true));
     g.setColour (Theme::colour (std::string (n.kind) == "summing_stack" ? color::signal : color::muted));
     g.drawText (kindLabel (n), badge.removeFromTop (badge.getHeight() / 2), juce::Justification::bottomRight);
@@ -173,6 +206,10 @@ void ArrangeView::paintHeader (juce::Graphics& g, juce::Rectangle<int> r, const 
     g.setFont (Theme::ui (Theme::size (3), isStack (n)));
     g.setColour (Theme::colour (n.mute ? color::muted : color::text));
     g.drawText (toJuce (n.name), inner.withTrimmedLeft (4), juce::Justification::centredLeft, true);
+
+    // Last, so the card behind it doesn't cover it.
+    if (auto a = armButtonArea (r, n); ! a.isEmpty())
+        paintArm (g, a, n.armed);
 }
 
 void ArrangeView::paintLane (juce::Graphics& g, juce::Rectangle<int> r, size_t index)
@@ -268,6 +305,16 @@ void ArrangeView::mouseDown (const juce::MouseEvent& e)
 
     auto rows = visibleRows();
     auto r = (size_t) ((e.y - rulerHeight) / rowHeight);
+    if (r < rows.size())
+    {
+        const auto& n = nodes[rows[r]];
+        juce::Rectangle<int> header (0, rulerHeight + (int) r * rowHeight, headerWidth, rowHeight);
+        if (armButtonArea (header, n).expanded (2).contains (e.getPosition()))
+        {
+            if (onArm) onArm ((int) rows[r], ! n.armed);
+            return;
+        }
+    }
     if (r < rows.size() && isStack (nodes[rows[r]]))
     {
         collapsed[rows[r]] = ! collapsed[rows[r]];

@@ -51,14 +51,28 @@ void MainComponent::paint (juce::Graphics& g)
         auto secs = t - mins * 60.0;
         auto text = juce::String (transportPlaying ? juce::CharPointer_UTF8 ("\xe2\x96\xb6  ") : juce::CharPointer_UTF8 ("\xe2\x96\xa0  "))
                   + juce::String (mins) + ":" + juce::String (secs, 3).paddedLeft ('0', 6);
+        auto area = transportArea();
+        if (transportRecording)
+        {
+            // Recording shows as a filled dot, the word REC and red time (BL-ENC-01).
+            auto rec = area.removeFromLeft (64);
+            g.setColour (Theme::colour (color::clip));
+            g.fillEllipse (rec.removeFromLeft (14).toFloat().withSizeKeepingCentre (12, 12));
+            g.setFont (Theme::ui (Theme::size (2), true));
+            g.drawText ("REC", rec.withTrimmedLeft (6), juce::Justification::centredLeft);
+        }
         g.setFont (Theme::value (Theme::size (4)));
-        g.setColour (Theme::colour (transportPlaying ? color::signal : color::text));
-        g.drawText (text, transportArea(), juce::Justification::centredLeft);
+        g.setColour (Theme::colour (transportRecording ? color::clip : transportPlaying ? color::signal : color::text));
+        g.drawText (text, area, juce::Justification::centredLeft);
     }
 
     g.setFont (Theme::value (Theme::size (1)));
     g.setColour (Theme::colour (color::muted));
-    auto info = juce::String (project->tempo_bpm(), 0) + " BPM  ·  " + juce::String ((int) project->sample_rate()) + " Hz  ·  "
+    auto s = project->settings();
+    static const char* clickNames[] = { "click off", "click rec", "click on" };
+    auto info = juce::String (s.tempo_bpm, 0) + " BPM  ·  " + juce::String ((int) s.meter_beats) + "/" + juce::String ((int) s.meter_unit)
+              + (s.key.empty() ? juce::String() : "  ·  " + toJuce (s.key))
+              + "  ·  " + clickNames[juce::jlimit (0, 2, (int) s.click)] + "  ·  " + juce::String ((int) project->sample_rate()) + " Hz  ·  "
               + juce::String ((int) binder.getNumBoundTracks()) + " tracks  ·  Ctrl+K commands";
     g.drawText (info, bar, juce::Justification::centredRight);
 
@@ -109,15 +123,16 @@ void MainComponent::setStreamSafe (bool on)
 
 juce::Rectangle<int> MainComponent::transportArea() const
 {
-    return { 160 + 300 + Theme::space (3), 0, 200, topBarHeight };
+    return { 160 + 300 + Theme::space (3), 0, 264, topBarHeight };
 }
 
-void MainComponent::setTransportInfo (double seconds, bool playing)
+void MainComponent::setTransportInfo (double seconds, bool playing, bool recording)
 {
-    if (seconds == transportSeconds && playing == transportPlaying)
+    if (seconds == transportSeconds && playing == transportPlaying && recording == transportRecording)
         return;
     transportSeconds = seconds;
     transportPlaying = playing;
+    transportRecording = recording;
     repaint (transportArea());
     arrange.setPlayheadSeconds (seconds);
 }
@@ -210,6 +225,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& k)
     if (k == juce::KeyPress ('n', cmd | juce::ModifierKeys::altModifier, 0)) return fire (onDevNote);
     if (k == juce::KeyPress ('v', cmd | juce::ModifierKeys::shiftModifier, 0)) return fire (onVersions);
     if (k == juce::KeyPress (juce::KeyPress::spaceKey)) return fire (onPlayPause);
+    if (k == juce::KeyPress ('r', 0, 0) || k == juce::KeyPress ('R', 0, 0)) return fire (onRecord);
     if (k == juce::KeyPress (juce::KeyPress::returnKey) || k == juce::KeyPress (juce::KeyPress::homeKey)) return fire (onReturnToStart);
 
     if (k == juce::KeyPress ('k', cmd, 0)) { openCommandBar(); return true; }

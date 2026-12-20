@@ -70,3 +70,10 @@ The nightly job uploads those files as an artifact and opens an issue.
 - The app's buttons and keys don't go through commands yet (the bridge has
   `run_command`; the GUI moves over as each view is touched), so the GUI
   itself is still covered by the smoke test.
+- The metronome level is stored from -60 to +6 dB, but Tracktion plays the
+  click only between about -14 and 0 dB, so quieter or louder settings sound
+  at those limits for now.
+- Recording itself (a real input writing a take) needs an audio device, so CI
+  and the headless smoke test cover the refusals, arming, settings and the
+  arm button, not a recorded take. The take-to-clip step is covered by the
+  Rust tests of `add_recorded_take`.
