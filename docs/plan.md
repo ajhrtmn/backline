@@ -341,6 +341,50 @@ instrument; the web version is how we look at things early.
   playback, plugins. Those need the browser version's audio and storage work
   (§2f).
 
+## 2k. Stock plugins
+
+Backline ships with good plugins so a new song can be mixed and played
+without installing anything. Three tiers:
+
+1. **Built in, drawn by Backline.** Compiled into the engine, so they open
+   instantly, never fail a scan, and use Backline's own controls (tokens,
+   faders, meters; their numbers always shown, PRI-04).
+   - Tracktion's effects: EQ, compressor, reverb, delay, chorus, phaser,
+     pitch shift, impulse-response loader, sampler, a 4-oscillator synth.
+   - Airwindows (MIT, Chris Johnson): 187 effects, from tape and console
+     colour to clean utilities. Switched on with `TRACKTION_AIR_WINDOWS`.
+2. **Bundled open-source plugins.** Shipped beside the app in a "Stock"
+   plugin folder and scanned like any other (out of process). Built in CI
+   from source at a pinned tag, never downloaded as someone else's binary,
+   and listed in THIRD_PARTY.md with tag, licence and source link (GPL asks
+   us to point to the exact source). Candidates, each checked for licence,
+   Windows/macOS/Linux builds and maintenance before it goes in:
+
+   | Plugin | What | Licence |
+   | --- | --- | --- |
+   | Surge XT, Surge XT Effects | Hybrid synth; its effects as a separate plugin | GPLv3 |
+   | Dexed | 6-operator FM synth | GPLv3 |
+   | Odin 2 | Semi-modular synth | GPLv3 |
+   | OB-Xf | Analog-style polysynth | GPLv3 |
+   | Vitalium | Wavetable synth (the open build of Vital, under its own name) | GPLv3 |
+   | sfizz | SFZ sample player | BSD-2-Clause |
+   | Dragonfly Reverb | Hall, room, plate and early-reflection reverbs | GPLv3 |
+   | ChowTapeModel, ChowMatrix, ChowCentaur | Tape, delay matrix, drive | GPLv3 / BSD |
+   | LSP Plugins | Large set of mixing and mastering tools (where its Windows/macOS builds are ready) | LGPLv3 |
+
+   They keep their own names and interfaces; Backline credits them in About
+   and never restyles or renames them. Each gets the same load, fuzz and
+   performance checks as everything else (harden everything).
+3. **Stripline** (AJ's channel strip) is the default strip on every channel
+   from M3. It has its own licence (PolyForm Shield), so it ships as a
+   separate plugin beside Backline and is never compiled into it.
+
+**When.** Tier 1 effects and Airwindows with the mixer's inserts (M3);
+bundled effects at M3 and synths with instrument tracks (M4); Stripline's
+slot at M3. Not stock: freeware that isn't open source, anything that can't
+be built from source in CI, and anything whose licence would stop Backline
+being shared under GPLv3.
+
 ## 3. Repo layout (`C:\Sites\Backline-DAW`, git repo `backline`)
 
 ```
@@ -377,8 +421,8 @@ backline/
 | **M0** | Repo, CMake + Cargo, Corrosion + `cxx` bridge, 4-target CI, tracing off the audio thread, crash reporter, metrics ring, test harness, ADR template, THIRD_PARTY.md, design tokens → C++. **Loro vs Automerge spike (ADR), judged also on fork, checkout and history size for Versions**, `bl-model` with nested scopes, `bl-assets`, one-way CRDT → Tracktion Edit binding | App launches on all 4 targets and shows a window in the Stripline style; a CRDT doc with nested scopes builds an identical Tracktion Edit (golden test); bridge round-trip test passes |
 | **M1** | Tracktion integrated, device settings (ASIO on Windows), transport, record/play, metronome, count-in, out-of-process plugin scan (VST3/AU/CLAP), save/load (CRDT + readable folder, BWF-stamped audio), per-user undo, autosave + crash recovery, **Versions** (save with a name, history list, restore), **command layer + `backline` CLI** (ADR-0004: every action a named command; `run`, `script`, `doctor`, `info`; command log + replay) | A stereo WAV plays at 64 samples for 1 hour with no dropouts; a recorded take drops into another DAW at the right position; a forced crash loses < 2 min |
 | **M2** | Edit window: smart tool, clip gain spline, fades/crossfades, edit modes, grid, nudge, sample zoom, single-key mode, 3 keymap presets | The spec's editing tests: zone hit-tests, crossfade flat within 0.1 dB, zoom < 4 ms per frame |
-| **M3** | Mixer, inserts with micro strips, Stripline strip slot + default strip, sends, busses, summing/folder stacks, nested scopes, sidechain, PDC, low-latency mode, freeze, render-ahead ADR | Phase-aligned null across mixed-latency paths; summing stack nulls against bus routing |
-| **M4** | Instrument tracks, piano roll, musical typing, scale lock, chord pads, step input, capture recording, quantize/humanize, MIDI FX, hosted synths | Key-to-sound < 10 ms; no stuck notes in a 1-hour fuzz |
+| **M3** | Mixer, inserts with micro strips, stock effects (§2k: built-in + Airwindows + bundled), Stripline strip slot + default strip, sends, busses, summing/folder stacks, nested scopes, sidechain, PDC, low-latency mode, freeze, render-ahead ADR | Phase-aligned null across mixed-latency paths; summing stack nulls against bus routing |
+| **M4** | Instrument tracks, piano roll, musical typing, scale lock, chord pads, step input, capture recording, quantize/humanize, MIDI FX, hosted synths, stock synths (§2k) | Key-to-sound < 10 ms; no stuck notes in a 1-hour fuzz |
 | **M5** | Browser: library index (SQLite) over Logic's loops where installed plus any folders (§2g), aubio analysis, in-key/in-tempo preview (follows song key, tempo and bar; `song.key`), drag-and-drop, patches, channel-strip presets | Preview follows project key and tempo; 20k-file library searches in < 200 ms |
 | **= Alpha** | | |
 | **M6** | Takes/playlists and comping, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
