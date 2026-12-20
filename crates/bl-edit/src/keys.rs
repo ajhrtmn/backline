@@ -1,6 +1,7 @@
-//! Keymaps: Backline's own (the DAW spec's table), a Pro Tools-style one and a
-//! Logic-style one, for people whose hands already know those. Only the key
-//! bindings are borrowed, as conventions; nothing else of either app.
+//! Keymaps: Backline's own (the DAW spec's table), an editor-first one
+//! (function keys pick modes and tools, letters edit at the cursor) and an
+//! arranger-first one (Cmd shortcuts edit, letters open views and move the
+//! transport), for hands used to either habit.
 //!
 //! **Single-key mode** (on by default) lets plain letters run commands. Off,
 //! only keys with Ctrl/Cmd, the function keys, Space and the arrows do, so
@@ -183,18 +184,18 @@ impl Chord {
 pub enum Preset {
     #[default]
     Backline,
-    ProToolsStyle,
-    LogicStyle,
+    EditorFirst,
+    ArrangerFirst,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 3] = [Preset::Backline, Preset::ProToolsStyle, Preset::LogicStyle];
+    pub const ALL: [Preset; 3] = [Preset::Backline, Preset::EditorFirst, Preset::ArrangerFirst];
 
     pub fn as_str(self) -> &'static str {
         match self {
             Preset::Backline => "backline",
-            Preset::ProToolsStyle => "pro-tools-style",
-            Preset::LogicStyle => "logic-style",
+            Preset::EditorFirst => "editor-first",
+            Preset::ArrangerFirst => "arranger-first",
         }
     }
 
@@ -204,8 +205,11 @@ impl Preset {
             .into_iter()
             .find(|p| p.as_str() == s)
             .or(match s.as_str() {
-                "pt" | "protools" | "pro-tools" | "pro tools" => Some(Preset::ProToolsStyle),
-                "logic" => Some(Preset::LogicStyle),
+                "editor" => Some(Preset::EditorFirst),
+                "arranger" => Some(Preset::ArrangerFirst),
+                // Names sessions saved before Dec 20, 2026.
+                "pro-tools-style" => Some(Preset::EditorFirst),
+                "logic-style" => Some(Preset::ArrangerFirst),
                 "default" => Some(Preset::Backline),
                 _ => None,
             })
@@ -245,8 +249,8 @@ const BACKLINE: &[(Chord, Action)] = &[
     (Chord::key("Period"), Action::GridFiner),
 ];
 
-/// Pro Tools-style: function keys pick modes and tools; letters edit at the cursor.
-const PRO_TOOLS_STYLE: &[(Chord, Action)] = &[
+/// Editor-first: function keys pick modes and tools; letters edit at the cursor.
+const EDITOR_FIRST: &[(Chord, Action)] = &[
     (Chord::key("F1"), Action::SetMode(EditMode::Shuffle)),
     (Chord::key("F2"), Action::SetMode(EditMode::Slip)),
     (Chord::key("F3"), Action::SetMode(EditMode::Spot)),
@@ -272,8 +276,8 @@ const PRO_TOOLS_STYLE: &[(Chord, Action)] = &[
     (Chord::cmd("Space"), Action::Record),
 ];
 
-/// Logic-style: Cmd shortcuts for edits, letters for views and the transport.
-const LOGIC_STYLE: &[(Chord, Action)] = &[
+/// Arranger-first: Cmd shortcuts for edits, letters for views and the transport.
+const ARRANGER_FIRST: &[(Chord, Action)] = &[
     (Chord::key("R"), Action::Record),
     (Chord::cmd("T"), Action::Split),
     (Chord::cmd("J"), Action::Join),
@@ -311,8 +315,8 @@ impl Keymap {
     fn table(&self) -> impl Iterator<Item = &'static (Chord, Action)> {
         let own: &'static [(Chord, Action)] = match self.preset {
             Preset::Backline => BACKLINE,
-            Preset::ProToolsStyle => PRO_TOOLS_STYLE,
-            Preset::LogicStyle => LOGIC_STYLE,
+            Preset::EditorFirst => EDITOR_FIRST,
+            Preset::ArrangerFirst => ARRANGER_FIRST,
         };
         own.iter().chain(COMMON.iter())
     }
@@ -391,7 +395,7 @@ mod tests {
         assert_eq!(k.action(Chord::alt("K")), Some(Action::ToggleSingleKey));
         assert_eq!(k.action(Chord::key("Question")), Some(Action::CheatSheet));
         let pt = Keymap {
-            preset: Preset::ProToolsStyle,
+            preset: Preset::EditorFirst,
             single_key: false,
         };
         assert_eq!(
@@ -403,13 +407,24 @@ mod tests {
     }
 
     #[test]
+    fn preset_names_round_trip_and_old_names_load() {
+        for p in Preset::ALL {
+            assert_eq!(Preset::parse(p.as_str()), Some(p));
+        }
+        assert_eq!(Preset::parse("pro-tools-style"), Some(Preset::EditorFirst));
+        assert_eq!(Preset::parse("logic-style"), Some(Preset::ArrangerFirst));
+        assert_eq!(Preset::parse(" Arranger "), Some(Preset::ArrangerFirst));
+        assert_eq!(Preset::parse("nonsense"), None);
+    }
+
+    #[test]
     fn presets_differ_where_they_should() {
         let pt = Keymap {
-            preset: Preset::ProToolsStyle,
+            preset: Preset::EditorFirst,
             single_key: true,
         };
         let logic = Keymap {
-            preset: Preset::LogicStyle,
+            preset: Preset::ArrangerFirst,
             single_key: true,
         };
         assert_eq!(pt.action(Chord::key("B")), Some(Action::Split));

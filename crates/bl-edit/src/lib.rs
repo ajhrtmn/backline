@@ -8,7 +8,7 @@
 //! | [`grid`] | Bars, beats and note divisions from the tempo and meter; snapping |
 //! | [`zones`] | What the smart tool does where the pointer is (fade, trim, gain, select, move) |
 //! | [`modes`] | Slip, grid, shuffle and spot: an edit as a checked plan, applied as one undo step |
-//! | [`keys`] | Three keymaps (Backline, Pro Tools-style, Logic-style) and single-key mode |
+//! | [`keys`] | Three keymaps (Backline, editor-first, arranger-first) and single-key mode |
 
 pub mod grid;
 pub mod keys;

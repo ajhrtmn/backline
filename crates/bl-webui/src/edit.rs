@@ -426,14 +426,14 @@ impl EditState {
             egui::ComboBox::from_id_salt("keymap")
                 .selected_text(match self.keymap.preset {
                     bl_edit::Preset::Backline => "Keys: Backline",
-                    bl_edit::Preset::ProToolsStyle => "Keys: Pro Tools-style",
-                    bl_edit::Preset::LogicStyle => "Keys: Logic-style",
+                    bl_edit::Preset::EditorFirst => "Keys: Editor-first",
+                    bl_edit::Preset::ArrangerFirst => "Keys: Arranger-first",
                 })
                 .show_ui(ui, |ui| {
                     for (p, name) in [
                         (bl_edit::Preset::Backline, "Backline"),
-                        (bl_edit::Preset::ProToolsStyle, "Pro Tools-style"),
-                        (bl_edit::Preset::LogicStyle, "Logic-style"),
+                        (bl_edit::Preset::EditorFirst, "Editor-first"),
+                        (bl_edit::Preset::ArrangerFirst, "Arranger-first"),
                     ] {
                         ui.selectable_value(&mut self.keymap.preset, p, name);
                     }

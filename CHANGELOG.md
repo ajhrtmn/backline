@@ -99,3 +99,4 @@
 - CI: on the runners with no usable OpenGL (Windows, Intel Mac), the smoke test's canvas step says SKIPPED instead of failing (`BL_SMOKE_NO_GL=skip`, set only there).
 - UI copy: no other products' names in the sound library.
 - Plan: §2k flavours shelf and free plugin browser, §2m track on/off and clip mute, §2r windows, macros and extensions, §2s Settings.
+- Key presets renamed Editor-first and Arranger-first (sessions saved with the old names still load).

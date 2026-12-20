@@ -417,8 +417,8 @@ impl App {
         }
     }
 
-    /// Keys go through the keymap (bl-edit): Backline's own, Pro Tools-style
-    /// or Logic-style, with single-key mode. Cmd/Ctrl+1 and +2 switch views.
+    /// Keys go through the keymap (bl-edit): Backline's own, editor-first
+    /// or arranger-first, with single-key mode. Cmd/Ctrl+1 and +2 switch views.
     fn shortcuts(&mut self, ctx: &egui::Context, out: &mut Vec<String>) {
         if ctx.egui_wants_keyboard_input() {
             return;
@@ -2189,14 +2189,14 @@ mod tests {
             command: false,
         };
         app.edit.row_height = 120.0;
-        app.edit.keymap.preset = bl_edit::Preset::LogicStyle;
+        app.edit.keymap.preset = bl_edit::Preset::ArrangerFirst;
         frame(&mut app, &mut song, &ctx, vec![]);
         let saved = app.prefs();
         let mut other = App::new(&Session::demo().unwrap());
         other.apply_prefs(&saved);
         assert_eq!(other.panes, app.panes);
         assert_eq!(other.edit.row_height, 120.0);
-        assert_eq!(other.edit.keymap.preset, bl_edit::Preset::LogicStyle);
+        assert_eq!(other.edit.keymap.preset, bl_edit::Preset::ArrangerFirst);
         // Folded stacks: Drums folded hides its five tracks' clips from the edit window.
         let drums = app.view.nodes[0].id.clone();
         app.panes = Panes::default();
