@@ -46,6 +46,7 @@ fn tracks_cannot_hold_tracks_and_stacks_cannot_hold_clips() {
         length: 1,
         offset: 0,
         gain_db: 0.0,
+        ..Default::default()
     };
     assert!(matches!(
         p.add_clip(s, &clip),
@@ -233,6 +234,7 @@ fn bad_values_are_refused_or_clamped() {
         length,
         offset: 0,
         gain_db,
+        ..Default::default()
     };
     assert!(p.add_clip(t, &clip(-1, 10, 0.0)).is_err());
     assert!(p.add_clip(t, &clip(0, 0, 0.0)).is_err());

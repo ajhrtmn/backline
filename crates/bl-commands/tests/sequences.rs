@@ -30,6 +30,51 @@ fn number() -> impl Strategy<Value = String> {
     ]
 }
 
+/// Positions as people type them, plus nonsense.
+fn pos() -> impl Strategy<Value = String> {
+    prop_oneof![
+        4 => (0.0f64..12.0).prop_map(|v| format!("{v:.3}s")),
+        2 => (0i64..600_000).prop_map(|v| v.to_string()),
+        1 => prop::sample::select(vec!["0", "-1s", "1:02.5", "99:99", "1e30s", "nan", "", "x"]).prop_map(String::from),
+    ]
+}
+
+/// A clip: mostly <track>#<n>, sometimes a bad name.
+fn clip_ref() -> impl Strategy<Value = String> {
+    prop_oneof![
+        5 => (prop::sample::select(vec!["Kick", "Snare", "Vox", "Bass"]), 1usize..5).prop_map(|(t, n)| format!("{}#{n}", quote(t))),
+        1 => prop::sample::select(vec!["Drums#1", "Kick#0", "Kick#", "nope", "1@1", ""]).prop_map(String::from),
+    ]
+}
+
+fn clip_command() -> impl Strategy<Value = String> {
+    prop_oneof![
+        3 => (prop::sample::select(vec!["Kick", "Snare", "Vox", "Bass", "Drums"]), pos(), pos())
+            .prop_map(|(t, at, len)| format!("clip.add {} take {} {}", quote(t), quote(&at), quote(&len))),
+        2 => (clip_ref(), pos(), proptest::option::of(prop::sample::select(vec!["Kick", "Vox", "Drums", "Bass"])))
+            .prop_map(|(c, at, to)| match to {
+                Some(t) => format!("clip.move {c} {} --to {}", quote(&at), quote(t)),
+                None => format!("clip.move {c} {}", quote(&at)),
+            }),
+        2 => (clip_ref(), prop::sample::select(vec!["start", "end", "middle"]), pos())
+            .prop_map(|(c, e, at)| format!("clip.trim {c} {e} {}", quote(&at))),
+        2 => (clip_ref(), pos()).prop_map(|(c, at)| format!("clip.split {c} {}", quote(&at))),
+        1 => clip_ref().prop_map(|c| format!("clip.delete {c}")),
+        2 => (clip_ref(), prop::sample::select(vec!["in", "out", "up"]), pos(), prop::sample::select(vec!["", " --shape linear", " --shape convex", " --shape s-curve", " --shape wobbly"]))
+            .prop_map(|(c, e, len, sh)| format!("clip.fade {c} {e} {}{sh}", quote(&len))),
+        1 => (clip_ref(), number()).prop_map(|(c, v)| format!("clip.gain {c} {}", quote(&v))),
+        1 => (clip_ref(), proptest::collection::vec((pos(), number()), 0..5))
+            .prop_map(|(c, pts)| {
+                let mut s = format!("clip.line {c}");
+                for (at, db) in pts {
+                    s.push_str(&format!(" {}", quote(&format!("{at}={db}"))));
+                }
+                s
+            }),
+        1 => Just("clip.list".to_string()),
+    ]
+}
+
 fn command() -> impl Strategy<Value = String> {
     let kind = prop::sample::select(vec![
         "audio",
@@ -74,6 +119,7 @@ fn command() -> impl Strategy<Value = String> {
         1 => number().prop_map(|v| format!("click.level {}", quote(&v))),
         1 => prop::sample::select(vec!["0", "1", "2", "3", "5", "-1", "1.5", "x"]).prop_map(|n| format!("countin {n}")),
         2 => (name(), prop::sample::select(vec!["", " on", " off"])).prop_map(|(n, s)| format!("arm {}{s}", quote(&n))),
+        8 => clip_command(),
         2 => Just("undo".to_string()),
         1 => Just("redo".to_string()),
         1 => prop::sample::select(vec!["tracks", "info", "help", "version.list", "help fader", "save", "assets.check"]).prop_map(String::from),
@@ -98,6 +144,27 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
         prop_assert!(n.name.chars().count() <= limits::NAME_MAX_CHARS);
         prop_assert!(n.kind.is_scope() || n.children.is_empty());
         prop_assert!(!n.armed || n.kind.holds_clips(), "a stack is armed");
+        prop_assert!(
+            n.kind.holds_clips() || n.clips.is_empty(),
+            "a stack holds clips"
+        );
+        let mut ids = std::collections::HashSet::new();
+        for c in &n.clips {
+            prop_assert!(
+                c.length > 0 && c.start >= 0 && c.offset >= 0,
+                "clip out of range: {:?}",
+                c
+            );
+            prop_assert!(c.gain_db.abs() <= limits::CLIP_GAIN_MAX_DB);
+            prop_assert!(c.fade_in.length >= 0 && c.fade_out.length >= 0);
+            let (fi, fo) = c.fade_lengths();
+            prop_assert!(fi + fo <= c.length);
+            prop_assert!(
+                c.gain_points.windows(2).all(|w| w[0].at < w[1].at),
+                "gain points out of order"
+            );
+            prop_assert!(ids.insert(c.id.clone()), "two clips share an id");
+        }
     }
     Ok(())
 }

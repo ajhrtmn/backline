@@ -232,6 +232,7 @@ impl ProjectBundle {
             length: info.frames_at(rate) as i64,
             offset: 0,
             gain_db: 0.0,
+            ..Default::default()
         };
         self.project_mut().add_clip(track, &clip)?;
         tracing::info!(
@@ -368,6 +369,7 @@ impl ProjectBundle {
             length: info.frames_at(project_rate) as i64,
             offset: 0,
             gain_db: 0.0,
+            ..Default::default()
         };
         self.project_mut().add_clip(track, &clip)?;
         tracing::info!("recorded {} at sample {start}", asset.path);

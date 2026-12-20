@@ -1,0 +1,1027 @@
+//! Clip editing (M2): stable clip ids, fades, a clip gain line, and the edits
+//! the edit window makes (move, trim, split, delete). Each edit is one commit,
+//! so one undo step, and edits a clip in place where it can, so two people
+//! changing different things about the same clip at once both keep theirs.
+//!
+//! Clips live in each track's `clips` list as maps. A clip's id is stored in
+//! its map (`id`); clips written before ids existed use the id of their map
+//! container, which is just as stable, so old songs need no conversion.
+
+use crate::{get_str, limits, Clip, ModelError, NodeId, Project, Result};
+use loro::{ContainerID, ContainerTrait, LoroList, LoroMap, LoroValue, ValueOrContainer};
+use serde::{Deserialize, Serialize};
+
+/// A clip's id: unique in the song and kept for the clip's whole life (a move
+/// to another track keeps it; a split gives the right-hand part a new one).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ClipId(pub String);
+
+impl std::fmt::Display for ClipId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl From<&str> for ClipId {
+    fn from(s: &str) -> Self {
+        ClipId(s.to_string())
+    }
+}
+
+/// The shape of a fade, the same four curves Tracktion plays
+/// (tracktion_AudioFadeCurve.h), so what's drawn is what's heard.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FadeShape {
+    Linear,
+    /// Sine: rises fast, then levels off. A pair of these is equal-power,
+    /// which keeps unrelated material at a steady level through a crossfade.
+    #[default]
+    Convex,
+    /// 1 - cosine: starts slow, then rises fast.
+    Concave,
+    /// Slow at both ends.
+    SCurve,
+}
+
+impl FadeShape {
+    pub const ALL: [FadeShape; 4] = [
+        FadeShape::Linear,
+        FadeShape::Convex,
+        FadeShape::Concave,
+        FadeShape::SCurve,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FadeShape::Linear => "linear",
+            FadeShape::Convex => "convex",
+            FadeShape::Concave => "concave",
+            FadeShape::SCurve => "s-curve",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<FadeShape> {
+        Some(match s.to_ascii_lowercase().as_str() {
+            "linear" | "lin" => FadeShape::Linear,
+            "convex" | "sine" | "equal-power" | "equalpower" | "power" => FadeShape::Convex,
+            "concave" | "exp" | "slow" => FadeShape::Concave,
+            "s-curve" | "scurve" | "s" => FadeShape::SCurve,
+            _ => return None,
+        })
+    }
+
+    /// Gain at `alpha` along a fade-in (0 = start, silent; 1 = end, full).
+    /// A fade-out is the same curve read backwards: `gain(1 - alpha)`.
+    pub fn gain(self, alpha: f64) -> f64 {
+        let a = if alpha.is_nan() {
+            0.0
+        } else {
+            alpha.clamp(0.0, 1.0)
+        };
+        let half_pi = std::f64::consts::FRAC_PI_2;
+        match self {
+            FadeShape::Linear => a,
+            FadeShape::Convex => (a * half_pi).sin(),
+            FadeShape::Concave => 1.0 - (a * half_pi).cos(),
+            FadeShape::SCurve => (1.0 - a) * (1.0 - (a * half_pi).cos()) + a * (a * half_pi).sin(),
+        }
+    }
+}
+
+/// A fade at one end of a clip: its length in samples and its shape.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fade {
+    pub length: i64,
+    pub shape: FadeShape,
+}
+
+/// A point on a clip's gain line: where (samples from the clip's start) and
+/// how much (dB). Between points the line is a Catmull-Rom spline (SHP-02).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct GainPoint {
+    pub at: i64,
+    pub db: f64,
+}
+
+/// Which end of a clip.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edge {
+    Start,
+    End,
+}
+
+/// Most points one clip's gain line may hold.
+pub const MAX_GAIN_POINTS: usize = 4096;
+
+/// Where two clips on one track overlap: the earlier one fades out over the
+/// overlap while the later one fades in, with the later clip's fade-in shape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Crossfade {
+    pub out_clip: ClipId,
+    pub in_clip: ClipId,
+    pub start: i64,
+    pub length: i64,
+    pub shape: FadeShape,
+}
+
+/// The crossfades on one track's clips (as read from a snapshot).
+pub fn crossfades(clips: &[Clip]) -> Vec<Crossfade> {
+    let mut sorted: Vec<&Clip> = clips.iter().collect();
+    sorted.sort_by_key(|c| (c.start, c.id.clone()));
+    let mut out = Vec::new();
+    for (i, a) in sorted.iter().enumerate() {
+        for b in &sorted[i + 1..] {
+            if b.start >= a.end() {
+                break;
+            }
+            let end = a.end().min(b.end());
+            if end > b.start {
+                out.push(Crossfade {
+                    out_clip: a.id.clone(),
+                    in_clip: b.id.clone(),
+                    start: b.start,
+                    length: end - b.start,
+                    shape: b.fade_in.shape,
+                });
+            }
+        }
+    }
+    out
+}
+
+impl Clip {
+    /// One past the clip's last sample.
+    pub fn end(&self) -> i64 {
+        self.start.saturating_add(self.length)
+    }
+
+    /// The clip's level (linear gain) at `at` samples from its start, from its
+    /// gain, its gain line and its fades. Used by drawing and by tests.
+    pub fn gain_at(&self, at: i64) -> f64 {
+        if at < 0 || at >= self.length {
+            return 0.0;
+        }
+        let mut g = db_to_gain(self.gain_db + self.line_db_at(at));
+        let (fi, fo) = self.fade_lengths();
+        if fi > 0 && at < fi {
+            g *= self.fade_in.shape.gain((at as f64 + 0.5) / fi as f64);
+        }
+        if fo > 0 && at >= self.length - fo {
+            let into = at - (self.length - fo);
+            g *= self
+                .fade_out
+                .shape
+                .gain(1.0 - (into as f64 + 0.5) / fo as f64);
+        }
+        g
+    }
+
+    /// Fade lengths as played: never longer than the clip together.
+    pub fn fade_lengths(&self) -> (i64, i64) {
+        let fi = self.fade_in.length.clamp(0, self.length);
+        let fo = self.fade_out.length.clamp(0, self.length);
+        if fi + fo <= self.length {
+            (fi, fo)
+        } else {
+            // Share the clip between them in proportion.
+            let fi2 = ((fi as f64 / (fi + fo) as f64) * self.length as f64).round() as i64;
+            (fi2, self.length - fi2)
+        }
+    }
+
+    /// The gain line's value in dB at `at` (0 with no points).
+    pub fn line_db_at(&self, at: i64) -> f64 {
+        let p = &self.gain_points;
+        match p.len() {
+            0 => 0.0,
+            1 => p[0].db,
+            _ => {
+                if at <= p[0].at {
+                    return p[0].db;
+                }
+                if at >= p[p.len() - 1].at {
+                    return p[p.len() - 1].db;
+                }
+                let i = p.partition_point(|q| q.at <= at) - 1;
+                let (p1, p2) = (p[i], p[i + 1]);
+                let p0 = if i > 0 { p[i - 1] } else { p1 };
+                let p3 = if i + 2 < p.len() { p[i + 2] } else { p2 };
+                let t = (at - p1.at) as f64 / (p2.at - p1.at).max(1) as f64;
+                // Catmull-Rom, then kept between its two neighbours so the line
+                // never overshoots past the points you set.
+                let v = catmull_rom(p0.db, p1.db, p2.db, p3.db, t);
+                v.clamp(p1.db.min(p2.db), p1.db.max(p2.db))
+            }
+        }
+    }
+}
+
+fn catmull_rom(p0: f64, p1: f64, p2: f64, p3: f64, t: f64) -> f64 {
+    let t2 = t * t;
+    let t3 = t2 * t;
+    0.5 * ((2.0 * p1)
+        + (-p0 + p2) * t
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+}
+
+pub fn db_to_gain(db: f64) -> f64 {
+    if db <= limits::FADER_MIN_DB {
+        0.0
+    } else {
+        10f64.powf(db / 20.0)
+    }
+}
+
+// ---------------------------------------------------------------- storage
+
+fn container_clip_id(m: &LoroMap) -> ClipId {
+    match m.id() {
+        ContainerID::Normal { peer, counter, .. } => ClipId(format!("{counter}@{peer}")),
+        ContainerID::Root { name, .. } => ClipId(name.to_string()),
+    }
+}
+
+/// A clip's id: the one stored in it, else its map's.
+pub(crate) fn clip_id_of(m: &LoroMap) -> ClipId {
+    match get_str(m, "id") {
+        Some(s) if !s.is_empty() && s.len() <= 128 => ClipId(s),
+        _ => container_clip_id(m),
+    }
+}
+
+/// A clip map's fields, read in one call (much faster than one lookup per
+/// field when a song holds thousands of clips).
+type Fields = loro::LoroMapValue;
+
+fn num(v: &Fields, k: &str) -> Option<f64> {
+    match v.get(k)? {
+        LoroValue::Double(x) if x.is_finite() => Some(*x),
+        LoroValue::I64(x) => Some(*x as f64),
+        _ => None,
+    }
+}
+
+fn text<'a>(v: &'a Fields, k: &str) -> Option<&'a str> {
+    match v.get(k)? {
+        LoroValue::String(s) => Some(s.as_str()),
+        _ => None,
+    }
+}
+
+fn whole(v: &Fields, k: &str) -> Option<i64> {
+    // Clamped so hostile values can't overflow later arithmetic.
+    num(v, k).map(|x| x.clamp(i64::MIN as f64 / 4.0, i64::MAX as f64 / 4.0) as i64)
+}
+
+fn fade_from(v: &Fields, which: &str) -> Fade {
+    let length = whole(v, &format!("{which}_len")).unwrap_or(0).max(0);
+    let shape = text(v, &format!("{which}_shape"))
+        .and_then(FadeShape::parse)
+        .unwrap_or_default();
+    Fade { length, shape }
+}
+
+fn points_from(v: &Fields) -> Vec<GainPoint> {
+    let Some(LoroValue::List(items)) = v.get("gain_points") else {
+        return Vec::new();
+    };
+    let mut pts: Vec<GainPoint> = items
+        .iter()
+        .take(MAX_GAIN_POINTS)
+        .filter_map(|v| match v {
+            LoroValue::List(pair) if pair.len() == 2 => {
+                let at = match &pair[0] {
+                    LoroValue::I64(x) => *x,
+                    LoroValue::Double(x) if x.is_finite() => {
+                        x.clamp(-1.0, i64::MAX as f64 / 4.0) as i64
+                    }
+                    _ => return None,
+                };
+                let db = match &pair[1] {
+                    LoroValue::Double(x) => *x,
+                    LoroValue::I64(x) => *x as f64,
+                    _ => return None,
+                };
+                (at >= 0 && db.is_finite()).then(|| GainPoint {
+                    at,
+                    db: limits::clip_gain_db(db),
+                })
+            }
+            _ => None,
+        })
+        .collect();
+    pts.sort_by_key(|p| p.at);
+    pts.dedup_by_key(|p| p.at);
+    pts
+}
+
+/// Read one clip map. `None` for clips that can't be placed (damaged or
+/// hostile values), so they never reach the engine.
+pub(crate) fn read_clip(m: &LoroMap) -> Option<Clip> {
+    let LoroValue::Map(v) = m.get_value() else {
+        return None;
+    };
+    let asset = text(&v, "asset").filter(|s| !s.is_empty())?.to_string();
+    let id = match text(&v, "id") {
+        Some(s) if !s.is_empty() && s.len() <= 128 => ClipId(s.to_string()),
+        _ => container_clip_id(m),
+    };
+    let c = Clip {
+        id,
+        asset,
+        start: whole(&v, "start")?,
+        length: whole(&v, "length")?,
+        offset: whole(&v, "offset").unwrap_or(0),
+        gain_db: limits::clip_gain_db(num(&v, "gain_db").unwrap_or(0.0)),
+        fade_in: fade_from(&v, "fade_in"),
+        fade_out: fade_from(&v, "fade_out"),
+        gain_points: points_from(&v),
+    };
+    (c.length > 0 && c.start >= 0 && c.offset >= 0 && c.start.checked_add(c.length).is_some())
+        .then_some(c)
+}
+
+pub(crate) fn read_clips(list: &LoroList) -> Vec<Clip> {
+    let mut out = Vec::with_capacity(list.len());
+    list.for_each(|item| {
+        if let ValueOrContainer::Container(loro::Container::Map(m)) = item {
+            if let Some(c) = read_clip(&m) {
+                out.push(c);
+            }
+        }
+    });
+    out
+}
+
+fn check(c: &Clip) -> Result<()> {
+    if c.length <= 0
+        || c.start < 0
+        || c.offset < 0
+        || c.asset.is_empty()
+        || !c.gain_db.is_finite()
+        || c.start.checked_add(c.length).is_none()
+    {
+        return Err(ModelError::Invalid(format!("not a valid clip: {c:?}")));
+    }
+    if c.fade_in.length < 0 || c.fade_out.length < 0 {
+        return Err(ModelError::Invalid("a fade can't be negative".into()));
+    }
+    if c.gain_points.len() > MAX_GAIN_POINTS
+        || c.gain_points.iter().any(|p| p.at < 0 || !p.db.is_finite())
+    {
+        return Err(ModelError::Invalid(
+            "gain points must be at or after the clip's start, with finite levels".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Write every field of `c` into `m` (the id is written once, on creation).
+fn write_clip(m: &LoroMap, c: &Clip) -> Result<()> {
+    m.insert("asset", c.asset.as_str())?;
+    m.insert("start", c.start)?;
+    m.insert("length", c.length)?;
+    m.insert("offset", c.offset)?;
+    m.insert("gain_db", limits::clip_gain_db(c.gain_db))?;
+    write_fade(m, "fade_in", c.fade_in)?;
+    write_fade(m, "fade_out", c.fade_out)?;
+    write_points(m, &c.gain_points)?;
+    Ok(())
+}
+
+fn write_fade(m: &LoroMap, which: &str, f: Fade) -> Result<()> {
+    m.insert(&format!("{which}_len"), f.length.max(0))?;
+    m.insert(&format!("{which}_shape"), f.shape.as_str())?;
+    Ok(())
+}
+
+fn write_points(m: &LoroMap, pts: &[GainPoint]) -> Result<()> {
+    if pts.is_empty() {
+        if m.get("gain_points").is_some() {
+            m.delete("gain_points")?;
+        }
+        return Ok(());
+    }
+    let list: Vec<LoroValue> = pts
+        .iter()
+        .map(|p| {
+            LoroValue::List(
+                vec![
+                    LoroValue::I64(p.at),
+                    LoroValue::Double(limits::clip_gain_db(p.db)),
+                ]
+                .into(),
+            )
+        })
+        .collect();
+    m.insert("gain_points", LoroValue::List(list.into()))?;
+    Ok(())
+}
+
+/// Where a clip is: its track, the track's clip list, its index and its map.
+struct Found {
+    track: NodeId,
+    list: LoroList,
+    index: usize,
+    map: LoroMap,
+}
+
+impl Project {
+    fn clip_list(&self, track: NodeId, create: bool) -> Result<LoroList> {
+        let k = self.kind(track)?;
+        if !k.holds_clips() {
+            return Err(ModelError::NotATrack(track, k));
+        }
+        let m = self.meta(track)?;
+        Ok(match m.get("clips") {
+            Some(ValueOrContainer::Container(loro::Container::List(l))) => l,
+            _ if create => m.insert_container("clips", LoroList::new())?,
+            _ => LoroList::new(),
+        })
+    }
+
+    fn find_clip(&self, id: &ClipId) -> Result<Found> {
+        let tree = self.tree();
+        for tid in tree.nodes() {
+            if tree.is_node_deleted(&tid).unwrap_or(true) {
+                continue;
+            }
+            let Ok(meta) = tree.get_meta(tid) else {
+                continue;
+            };
+            let Some(ValueOrContainer::Container(loro::Container::List(list))) = meta.get("clips")
+            else {
+                continue;
+            };
+            for index in 0..list.len() {
+                if let Some(ValueOrContainer::Container(loro::Container::Map(map))) =
+                    list.get(index)
+                {
+                    if clip_id_of(&map) == *id {
+                        return Ok(Found {
+                            track: tid.into(),
+                            list,
+                            index,
+                            map,
+                        });
+                    }
+                }
+            }
+        }
+        Err(ModelError::Invalid(format!("there's no clip {id}")))
+    }
+
+    /// Put a clip on a track. Returns its id.
+    pub fn add_clip(&mut self, track: NodeId, clip: &Clip) -> Result<ClipId> {
+        check(clip)?;
+        let list = self.clip_list(track, true)?;
+        let m = list.push_container(LoroMap::new())?;
+        let id = container_clip_id(&m);
+        m.insert("id", id.0.as_str())?;
+        write_clip(&m, clip)?;
+        self.doc.commit();
+        Ok(id)
+    }
+
+    /// A clip and the track it's on.
+    pub fn clip(&self, id: &ClipId) -> Result<(NodeId, Clip)> {
+        let f = self.find_clip(id)?;
+        let c = read_clip(&f.map)
+            .ok_or_else(|| ModelError::Invalid(format!("clip {id} is damaged")))?;
+        Ok((f.track, c))
+    }
+
+    /// Change a clip and write it back in place (one undo step).
+    fn update_clip(
+        &mut self,
+        id: &ClipId,
+        change: impl FnOnce(&mut Clip) -> Result<()>,
+    ) -> Result<Clip> {
+        let f = self.find_clip(id)?;
+        let mut c = read_clip(&f.map)
+            .ok_or_else(|| ModelError::Invalid(format!("clip {id} is damaged")))?;
+        change(&mut c)?;
+        check(&c)?;
+        write_clip(&f.map, &c)?;
+        self.doc.commit();
+        Ok(c)
+    }
+
+    /// Move a clip to `start`, and onto `to_track` if given. The clip keeps its id.
+    pub fn move_clip(&mut self, id: &ClipId, start: i64, to_track: Option<NodeId>) -> Result<()> {
+        if start < 0 {
+            return Err(ModelError::Invalid(
+                "a clip can't start before the song does".into(),
+            ));
+        }
+        let f = self.find_clip(id)?;
+        match to_track {
+            Some(t) if t != f.track => {
+                let mut c = read_clip(&f.map)
+                    .ok_or_else(|| ModelError::Invalid(format!("clip {id} is damaged")))?;
+                c.start = start;
+                check(&c)?;
+                let dest = self.clip_list(t, true)?;
+                let m = dest.push_container(LoroMap::new())?;
+                m.insert("id", id.0.as_str())?;
+                write_clip(&m, &c)?;
+                f.list.delete(f.index, 1)?;
+                self.doc.commit();
+                Ok(())
+            }
+            _ => self
+                .update_clip(id, |c| {
+                    c.start = start;
+                    Ok(())
+                })
+                .map(|_| ()),
+        }
+    }
+
+    /// Trim one edge to `at` (a song position). Trimming the start keeps the
+    /// audio where it was in time: the source offset moves with it.
+    pub fn trim_clip(&mut self, id: &ClipId, edge: Edge, at: i64) -> Result<()> {
+        self.update_clip(id, |c| {
+            match edge {
+                Edge::Start => {
+                    if at >= c.end() {
+                        return Err(ModelError::Invalid(
+                            "that would leave nothing of the clip".into(),
+                        ));
+                    }
+                    let delta = at - c.start;
+                    if c.offset + delta < 0 {
+                        return Err(ModelError::Invalid(
+                            "the clip's audio starts later than that".into(),
+                        ));
+                    }
+                    c.offset += delta;
+                    c.length -= delta;
+                    c.start = at;
+                    shift_points(&mut c.gain_points, -delta, c.length);
+                }
+                Edge::End => {
+                    if at <= c.start {
+                        return Err(ModelError::Invalid(
+                            "that would leave nothing of the clip".into(),
+                        ));
+                    }
+                    c.length = at - c.start;
+                    shift_points(&mut c.gain_points, 0, c.length);
+                }
+            }
+            Ok(())
+        })
+        .map(|_| ())
+    }
+
+    /// Split a clip at `at` (a song position strictly inside it). The left
+    /// part keeps the id and the fade-in; the right part gets a new id and
+    /// the fade-out. Returns the right part's id.
+    pub fn split_clip(&mut self, id: &ClipId, at: i64) -> Result<ClipId> {
+        let f = self.find_clip(id)?;
+        let c = read_clip(&f.map)
+            .ok_or_else(|| ModelError::Invalid(format!("clip {id} is damaged")))?;
+        if at <= c.start || at >= c.end() {
+            return Err(ModelError::Invalid(
+                "split inside the clip, not at or past its edges".into(),
+            ));
+        }
+        let cut = at - c.start;
+        let mut left = c.clone();
+        left.length = cut;
+        left.fade_out = Fade::default();
+        shift_points(&mut left.gain_points, 0, left.length);
+        let mut right = c.clone();
+        right.start = at;
+        right.offset = c.offset + cut;
+        right.length = c.length - cut;
+        right.fade_in = Fade::default();
+        shift_points(&mut right.gain_points, -cut, right.length);
+        // Keep the line's level at the cut on both sides.
+        let level = c.line_db_at(cut);
+        if !c.gain_points.is_empty() {
+            left.gain_points.push(GainPoint { at: cut, db: level });
+            right.gain_points.insert(0, GainPoint { at: 0, db: level });
+            dedup(&mut left.gain_points);
+            dedup(&mut right.gain_points);
+        }
+        write_clip(&f.map, &left)?;
+        let m = f.list.insert_container(f.index + 1, LoroMap::new())?;
+        let new_id = container_clip_id(&m);
+        m.insert("id", new_id.0.as_str())?;
+        write_clip(&m, &right)?;
+        self.doc.commit();
+        Ok(new_id)
+    }
+
+    pub fn delete_clip(&mut self, id: &ClipId) -> Result<()> {
+        let f = self.find_clip(id)?;
+        f.list.delete(f.index, 1)?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    /// Set the fade at one end. Lengths are kept within the clip.
+    pub fn set_fade(
+        &mut self,
+        id: &ClipId,
+        edge: Edge,
+        length: i64,
+        shape: FadeShape,
+    ) -> Result<()> {
+        if length < 0 {
+            return Err(ModelError::Invalid("a fade can't be negative".into()));
+        }
+        self.update_clip(id, |c| {
+            let fade = Fade {
+                length: length.min(c.length),
+                shape,
+            };
+            match edge {
+                Edge::Start => c.fade_in = fade,
+                Edge::End => c.fade_out = fade,
+            }
+            Ok(())
+        })
+        .map(|_| ())
+    }
+
+    pub fn set_clip_gain(&mut self, id: &ClipId, db: f64) -> Result<()> {
+        if !db.is_finite() {
+            return Err(ModelError::Invalid(format!(
+                "clip gain {db} is not a number"
+            )));
+        }
+        self.update_clip(id, |c| {
+            c.gain_db = limits::clip_gain_db(db);
+            Ok(())
+        })
+        .map(|_| ())
+    }
+
+    /// Replace a clip's gain line. Points are sorted, kept inside the clip,
+    /// and one per position.
+    pub fn set_gain_points(&mut self, id: &ClipId, points: &[GainPoint]) -> Result<()> {
+        if points.len() > MAX_GAIN_POINTS {
+            return Err(ModelError::Invalid(format!(
+                "at most {MAX_GAIN_POINTS} gain points per clip"
+            )));
+        }
+        if points.iter().any(|p| !p.db.is_finite() || p.at < 0) {
+            return Err(ModelError::Invalid(
+                "gain points need a place in the clip and a level".into(),
+            ));
+        }
+        self.update_clip(id, |c| {
+            let mut pts: Vec<GainPoint> = points
+                .iter()
+                .filter(|p| p.at <= c.length)
+                .map(|p| GainPoint {
+                    at: p.at,
+                    db: limits::clip_gain_db(p.db),
+                })
+                .collect();
+            pts.sort_by_key(|p| p.at);
+            dedup(&mut pts);
+            c.gain_points = pts;
+            Ok(())
+        })
+        .map(|_| ())
+    }
+}
+
+/// Move points by `delta` and drop those that fall outside 0..=length.
+fn shift_points(pts: &mut Vec<GainPoint>, delta: i64, length: i64) {
+    for p in pts.iter_mut() {
+        p.at += delta;
+    }
+    pts.retain(|p| p.at >= 0 && p.at <= length);
+}
+
+fn dedup(pts: &mut Vec<GainPoint>) {
+    pts.sort_by_key(|p| p.at);
+    pts.dedup_by_key(|p| p.at);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::NodeKind;
+
+    fn song_with_clip() -> (Project, NodeId, ClipId) {
+        let mut p = Project::new(Some(1)).unwrap();
+        let t = p.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
+        let id = p
+            .add_clip(
+                t,
+                &Clip {
+                    asset: "a".into(),
+                    start: 1000,
+                    length: 10_000,
+                    offset: 500,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        (p, t, id)
+    }
+
+    fn only_clip(p: &Project) -> Clip {
+        let all: Vec<Clip> = p
+            .snapshot()
+            .roots
+            .iter()
+            .flat_map(|n| n.clips.clone())
+            .collect();
+        assert_eq!(all.len(), 1);
+        all[0].clone()
+    }
+
+    #[test]
+    fn ids_are_stable_and_unique() {
+        let (mut p, t, a) = song_with_clip();
+        let b = p
+            .add_clip(
+                t,
+                &Clip {
+                    asset: "b".into(),
+                    start: 0,
+                    length: 10,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_ne!(a, b);
+        let snap = p.snapshot();
+        let ids: Vec<_> = snap.roots[0].clips.iter().map(|c| c.id.clone()).collect();
+        assert_eq!(ids, vec![a.clone(), b]);
+        // Reloading keeps them.
+        let q = Project::load(&p.save().unwrap(), Some(2)).unwrap();
+        assert_eq!(q.clip(&a).unwrap().1.start, 1000);
+    }
+
+    #[test]
+    fn trim_start_keeps_the_audio_in_place() {
+        let (mut p, _, id) = song_with_clip();
+        p.trim_clip(&id, Edge::Start, 3000).unwrap();
+        let c = only_clip(&p);
+        assert_eq!((c.start, c.length, c.offset), (3000, 8000, 2500));
+        // Trimming back out, as far as the audio goes.
+        p.trim_clip(&id, Edge::Start, 500).unwrap();
+        assert_eq!(only_clip(&p).offset, 0);
+        assert!(
+            p.trim_clip(&id, Edge::Start, 499).is_err(),
+            "no audio before the source's start"
+        );
+        assert!(
+            p.trim_clip(&id, Edge::Start, 11_000).is_err(),
+            "can't trim the clip away"
+        );
+        p.trim_clip(&id, Edge::End, 6000).unwrap();
+        assert_eq!(only_clip(&p).end(), 6000);
+        assert!(p.trim_clip(&id, Edge::End, 500).is_err());
+    }
+
+    #[test]
+    fn split_keeps_both_halves_and_the_fades_at_their_ends() {
+        let (mut p, _, id) = song_with_clip();
+        p.set_fade(&id, Edge::Start, 100, FadeShape::Linear)
+            .unwrap();
+        p.set_fade(&id, Edge::End, 200, FadeShape::SCurve).unwrap();
+        let right = p.split_clip(&id, 4000).unwrap();
+        let (_, l) = p.clip(&id).unwrap();
+        let (_, r) = p.clip(&right).unwrap();
+        assert_eq!((l.start, l.length, l.offset), (1000, 3000, 500));
+        assert_eq!((r.start, r.length, r.offset), (4000, 7000, 3500));
+        assert_eq!((l.fade_in.length, l.fade_out.length), (100, 0));
+        assert_eq!((r.fade_in.length, r.fade_out.length), (0, 200));
+        assert!(
+            p.split_clip(&id, 1000).is_err() && p.split_clip(&id, 4000).is_err(),
+            "edges aren't inside"
+        );
+        // One undo puts it back together.
+        assert!(p.undo().unwrap());
+        let c = only_clip(&p);
+        assert_eq!((c.id, c.length), (id, 10_000));
+    }
+
+    #[test]
+    fn moving_to_another_track_keeps_the_id() {
+        let (mut p, _, id) = song_with_clip();
+        let other = p.add_node(None, NodeKind::AudioTrack, "Gtr").unwrap();
+        p.move_clip(&id, 5000, Some(other)).unwrap();
+        let (track, c) = p.clip(&id).unwrap();
+        assert_eq!((track, c.start), (other, 5000));
+        assert!(p.move_clip(&id, -1, None).is_err());
+        let stack = p.add_node(None, NodeKind::SummingStack, "Bus").unwrap();
+        assert!(
+            p.move_clip(&id, 0, Some(stack)).is_err(),
+            "stacks hold no clips"
+        );
+        assert_eq!(
+            p.clip(&id).unwrap().0,
+            other,
+            "a refused move changes nothing"
+        );
+    }
+
+    #[test]
+    fn hostile_values_are_refused_or_kept_in_range() {
+        let (mut p, _, id) = song_with_clip();
+        assert!(p.set_fade(&id, Edge::Start, -5, FadeShape::Linear).is_err());
+        p.set_fade(&id, Edge::Start, i64::MAX, FadeShape::Linear)
+            .unwrap();
+        assert_eq!(
+            only_clip(&p).fade_in.length,
+            10_000,
+            "a fade is never longer than its clip"
+        );
+        assert!(p.set_clip_gain(&id, f64::NAN).is_err());
+        p.set_clip_gain(&id, 1e9).unwrap();
+        assert_eq!(only_clip(&p).gain_db, limits::CLIP_GAIN_MAX_DB);
+        assert!(p
+            .set_gain_points(&id, &[GainPoint { at: -1, db: 0.0 }])
+            .is_err());
+        assert!(p
+            .set_gain_points(
+                &id,
+                &[GainPoint {
+                    at: 1,
+                    db: f64::INFINITY
+                }]
+            )
+            .is_err());
+        assert!(p.delete_clip(&ClipId("nope".into())).is_err());
+        assert!(p
+            .add_clip(
+                p.snapshot().roots[0].id,
+                &Clip {
+                    asset: "x".into(),
+                    start: i64::MAX,
+                    length: 10,
+                    ..Default::default()
+                }
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn the_gain_line_is_smooth_and_never_overshoots() {
+        let (mut p, _, id) = song_with_clip();
+        let pts = [
+            GainPoint { at: 0, db: 0.0 },
+            GainPoint {
+                at: 2000,
+                db: -12.0,
+            },
+            GainPoint { at: 4000, db: 6.0 },
+            GainPoint { at: 9000, db: 0.0 },
+        ];
+        p.set_gain_points(&id, &pts).unwrap();
+        let c = only_clip(&p);
+        for pt in &pts {
+            assert!(
+                (c.line_db_at(pt.at) - pt.db).abs() < 1e-9,
+                "passes through its points"
+            );
+        }
+        for at in (0..10_000).step_by(37) {
+            let v = c.line_db_at(at);
+            assert!((-12.0..=6.0).contains(&v), "overshoot {v} at {at}");
+        }
+        // Splitting keeps the level at the cut on both sides.
+        let right = p.split_clip(&id, 1000 + 3000).unwrap();
+        let (_, l) = p.clip(&id).unwrap();
+        let (_, r) = p.clip(&right).unwrap();
+        assert!((l.line_db_at(l.length) - r.line_db_at(0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn fade_shapes_match_tracktion() {
+        for s in FadeShape::ALL {
+            assert_eq!(s.gain(0.0).abs() < 1e-12, true, "{s:?} starts silent");
+            assert!(
+                (s.gain(1.0) - 1.0).abs() < 1e-12,
+                "{s:?} ends at full level"
+            );
+            let mut last = -1.0;
+            for i in 0..=100 {
+                let g = s.gain(i as f64 / 100.0);
+                assert!(g >= last - 1e-12, "{s:?} only rises");
+                last = g;
+            }
+            assert_eq!(FadeShape::parse(s.as_str()), Some(s));
+        }
+        assert!((FadeShape::Convex.gain(0.5) - (std::f64::consts::FRAC_PI_4).sin()).abs() < 1e-12);
+        assert_eq!(FadeShape::Linear.gain(f64::NAN), 0.0);
+    }
+
+    /// M2 exit test: a crossfade stays flat within 0.1 dB. Equal-power
+    /// (convex) for unrelated material, linear for the same material (a
+    /// split clip rejoined), each measured on a real signal.
+    #[test]
+    fn crossfades_are_flat_within_a_tenth_of_a_db() {
+        // A 1 s crossfade between two steady tones at unrelated frequencies,
+        // measured in 100 ms windows. Their levels don't vary, so any change
+        // in level is the fade curve's own.
+        let rate = 48_000.0;
+        let n = 48_000usize;
+        let window = 4_800;
+        let tone = |hz: f64| -> Vec<f64> {
+            (0..n)
+                .map(|i| (std::f64::consts::TAU * hz * i as f64 / rate).sin())
+                .collect()
+        };
+        let a = tone(1000.0);
+        let b = tone(1370.0);
+        let ms = |x: &[f64]| x.iter().map(|v| v * v).sum::<f64>() / x.len() as f64;
+        let worst = |shape: FadeShape, same: bool| -> f64 {
+            let other = if same { &a } else { &b };
+            let mut worst = 0.0f64;
+            for w in (0..n).step_by(window) {
+                let r = w..(w + window).min(n);
+                let mixed: Vec<f64> = r
+                    .clone()
+                    .map(|i| {
+                        let alpha = (i as f64 + 0.5) / n as f64;
+                        a[i] * shape.gain(1.0 - alpha) + other[i] * shape.gain(alpha)
+                    })
+                    .collect();
+                let expected = (ms(&a[r.clone()]) + ms(&other[r.clone()])) / 2.0;
+                let db = 10.0 * (ms(&mixed) / expected).log10();
+                if db.abs() > worst.abs() {
+                    worst = db;
+                }
+            }
+            worst
+        };
+        // The same material (a split clip rejoined): linear is flat.
+        let same = worst(FadeShape::Linear, true);
+        // Unrelated material: equal-power (convex) is flat.
+        let unrelated = worst(FadeShape::Convex, false);
+        assert!(
+            same.abs() < 0.1,
+            "linear crossfade of the same material moved {same:.3} dB"
+        );
+        assert!(
+            unrelated.abs() < 0.1,
+            "equal-power crossfade moved {unrelated:.3} dB"
+        );
+        // And the wrong pairing is not flat, so the test can tell them apart.
+        assert!(
+            worst(FadeShape::Linear, false).abs() > 1.0,
+            "a linear crossfade of unrelated material should dip"
+        );
+    }
+
+    #[test]
+    fn overlapping_clips_make_a_crossfade() {
+        let mut p = Project::new(Some(1)).unwrap();
+        let t = p.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
+        let a = p
+            .add_clip(
+                t,
+                &Clip {
+                    asset: "a".into(),
+                    start: 0,
+                    length: 1000,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let b = p
+            .add_clip(
+                t,
+                &Clip {
+                    asset: "b".into(),
+                    start: 800,
+                    length: 1000,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        p.add_clip(
+            t,
+            &Clip {
+                asset: "c".into(),
+                start: 5000,
+                length: 10,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let x = crossfades(&p.snapshot().roots[0].clips);
+        assert_eq!(
+            x,
+            vec![Crossfade {
+                out_clip: a,
+                in_clip: b,
+                start: 800,
+                length: 200,
+                shape: FadeShape::Convex
+            }]
+        );
+    }
+}

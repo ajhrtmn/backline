@@ -18,8 +18,12 @@ use loro::{
 };
 use serde::{Deserialize, Serialize};
 
+mod clips;
 mod song;
 mod versions;
+pub use clips::{
+    crossfades, db_to_gain, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, MAX_GAIN_POINTS,
+};
 pub use song::{ClickMode, Key, Meter, SongSettings};
 pub use versions::Version;
 
@@ -130,8 +134,10 @@ impl NodeKind {
 }
 
 /// A clip on the timeline. Positions are in samples at the project rate.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
+    /// Stable id (empty when passed to `add_clip`, which assigns one).
+    pub id: ClipId,
     /// Asset id from the manifest (`bl-assets`).
     pub asset: String,
     pub start: i64,
@@ -139,6 +145,10 @@ pub struct Clip {
     /// Offset into the source file.
     pub offset: i64,
     pub gain_db: f64,
+    pub fade_in: Fade,
+    pub fade_out: Fade,
+    /// The clip gain line (empty = flat at `gain_db`).
+    pub gain_points: Vec<GainPoint>,
 }
 
 /// A plain, read-only copy of a node and everything under it.
@@ -423,34 +433,6 @@ impl Project {
         Ok(())
     }
 
-    pub fn add_clip(&mut self, track: NodeId, clip: &Clip) -> Result<()> {
-        let k = self.kind(track)?;
-        if !k.holds_clips() {
-            return Err(ModelError::NotATrack(track, k));
-        }
-        if clip.length <= 0
-            || clip.start < 0
-            || clip.offset < 0
-            || clip.asset.is_empty()
-            || !clip.gain_db.is_finite()
-        {
-            return Err(ModelError::Invalid(format!("not a valid clip: {clip:?}")));
-        }
-        let m = self.meta(track)?;
-        let clips = match m.get("clips") {
-            Some(ValueOrContainer::Container(loro::Container::List(l))) => l,
-            _ => m.insert_container("clips", LoroList::new())?,
-        };
-        let c = clips.push_container(LoroMap::new())?;
-        c.insert("asset", clip.asset.as_str())?;
-        c.insert("start", clip.start)?;
-        c.insert("length", clip.length)?;
-        c.insert("offset", clip.offset)?;
-        c.insert("gain_db", limits::clip_gain_db(clip.gain_db))?;
-        self.doc.commit();
-        Ok(())
-    }
-
     pub fn set_title(&mut self, title: &str) -> Result<()> {
         self.doc
             .get_map("song")
@@ -518,10 +500,7 @@ fn node_snapshot(tree: &LoroTree, id: TreeID, depth: usize) -> Option<NodeSnapsh
     let m = tree.get_meta(id).ok()?;
     let kind = get_str(&m, "kind").and_then(|s| NodeKind::parse(&s))?;
     let clips = match m.get("clips") {
-        Some(ValueOrContainer::Container(loro::Container::List(l))) => match l.get_deep_value() {
-            LoroValue::List(items) => items.iter().filter_map(clip_from_value).collect(),
-            _ => Vec::new(),
-        },
+        Some(ValueOrContainer::Container(loro::Container::List(l))) => clips::read_clips(&l),
         _ => Vec::new(),
     };
     let children = tree
@@ -542,31 +521,6 @@ fn node_snapshot(tree: &LoroTree, id: TreeID, depth: usize) -> Option<NodeSnapsh
         clips,
         children,
     })
-}
-
-fn clip_from_value(v: &LoroValue) -> Option<Clip> {
-    let LoroValue::Map(m) = v else { return None };
-    let i = |k: &str| match m.get(k) {
-        Some(LoroValue::I64(x)) => Some(*x),
-        Some(LoroValue::Double(x)) => Some(*x as i64),
-        _ => None,
-    };
-    let c = Clip {
-        asset: match m.get("asset") {
-            Some(LoroValue::String(s)) if !s.is_empty() => s.to_string(),
-            _ => return None,
-        },
-        start: i("start")?,
-        length: i("length")?,
-        offset: i("offset").unwrap_or(0),
-        gain_db: limits::clip_gain_db(match m.get("gain_db") {
-            Some(LoroValue::Double(x)) => *x,
-            Some(LoroValue::I64(x)) => *x as f64,
-            _ => 0.0,
-        }),
-    };
-    // Drop clips that can't be placed rather than letting them reach the engine.
-    (c.length > 0 && c.start >= 0 && c.offset >= 0).then_some(c)
 }
 
 fn value(m: &LoroMap, k: &str) -> Option<LoroValue> {
@@ -622,6 +576,7 @@ pub fn demo_project(peer: Option<u64>) -> Result<Project> {
             length: 96_000,
             offset: 0,
             gain_db: 0.0,
+            ..Default::default()
         },
     )?;
     p.add_clip(
@@ -632,6 +587,7 @@ pub fn demo_project(peer: Option<u64>) -> Result<Project> {
             length: 384_000,
             offset: 0,
             gain_db: -2.0,
+            ..Default::default()
         },
     )?;
     Ok(p)

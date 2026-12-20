@@ -60,6 +60,7 @@ fn big_project() -> Project {
                         length: 48_000,
                         offset: 0,
                         gain_db: 0.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -79,10 +80,18 @@ fn a_thousand_track_session_builds_reads_saves_and_loads_in_budget() {
     assert_eq!(s.walk().len(), 32 + 1_024);
     let bytes = timed("save to bytes", 250, || p.save().unwrap());
     println!("  song size: {} KiB", bytes.len() / 1024);
-    let q = timed("load from bytes", 100, || {
-        Project::load(&bytes, Some(2)).unwrap()
+    // Loro decodes a loaded song lazily, so the first snapshot pays for the
+    // decode: time opening as load + first snapshot together.
+    let (q, first) = timed("open: load + first snapshot", 160, || {
+        let q = Project::load(&bytes, Some(2)).unwrap();
+        let first = q.snapshot();
+        (q, first)
     });
-    assert_eq!(timed("snapshot after load", 60, || q.snapshot()), s);
+    assert_eq!(first, s);
+    assert_eq!(
+        timed("snapshot after load (decoded)", 60, || q.snapshot()),
+        s
+    );
 }
 
 #[test]

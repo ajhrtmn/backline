@@ -93,8 +93,16 @@ extern "C" {
 //-----------------------------------------------------------------------------
 // Type definitions
 //-----------------------------------------------------------------------------
+// Backline: JUCE 8 passes long* to the driver calls, as SDKs before 2.3.5
+// declared them. On Windows long is exactly 32 bits, so the layout drivers
+// see is unchanged; only the C++ type name differs.
+#if defined(_WIN32)
+typedef long ASIOInt32;
+typedef unsigned long ASIOUInt32;
+#else
 typedef int32_t ASIOInt32;
 typedef uint32_t ASIOUInt32;
+#endif
 typedef int64_t ASIOInt64;
 
 // scalar API types

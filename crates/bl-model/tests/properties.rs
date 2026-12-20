@@ -98,8 +98,10 @@ fn apply(p: &mut Project, op: &Op) {
                     length: 4800,
                     offset: 0,
                     gain_db: 0.0,
+                    ..Default::default()
                 },
             )
+            .map(|_| ())
         }),
         Op::Undo => p.undo().map(|_| ()),
         Op::Redo => p.redo().map(|_| ()),

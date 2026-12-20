@@ -20,6 +20,7 @@
 //! `media`. [`CommandLog`] records what ran so it can be replayed.
 
 mod args;
+mod edit;
 mod log;
 mod lookup;
 mod media;
@@ -33,6 +34,7 @@ mod tracks;
 mod versions;
 
 pub use args::Args;
+pub use edit::clip_ids;
 pub use log::{CommandLog, ReplayError};
 pub use registry::{all_commands, find_command, help_text, CommandSpec};
 pub use syntax::{quote, tokenize};

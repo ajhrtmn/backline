@@ -251,3 +251,87 @@ fn getting_ready_to_record() {
     ok(&mut p, "undo");
     assert!(p.snapshot().settings.key.is_some());
 }
+
+#[test]
+fn editing_clips_by_typing() {
+    use bl_model::{Clip, FadeShape};
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add audio \"Lead Vox\"");
+    ok(&mut p, "track.add audio Gtr");
+    let vox = p.snapshot().roots[0].id;
+    // 48 kHz: a 4 s clip at 1 s.
+    let id = p
+        .add_clip(
+            vox,
+            &Clip {
+                asset: "take1".into(),
+                start: 48_000,
+                length: 192_000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert!(ok(&mut p, "clip.list").contains(&id.0));
+
+    // By <track>#<n> and by id.
+    ok(&mut p, "clip.trim \"Lead Vox\"#1 start 1.5s");
+    ok(&mut p, &format!("clip.trim {} end 4s", id));
+    let c = p.clip(&id).unwrap().1;
+    assert_eq!((c.start, c.end(), c.offset), (72_000, 192_000, 24_000));
+
+    let said = ok(&mut p, "clip.split \"Lead Vox\"#1 3s");
+    assert!(said.contains("the right part is"), "{said}");
+    assert_eq!(p.snapshot().roots[0].clips.len(), 2);
+
+    ok(&mut p, "clip.fade \"Lead Vox\"#1 in 0.25s --shape s-curve");
+    ok(&mut p, "clip.fade \"Lead Vox\"#2 out 0.5s");
+    let first = p.clip(&id).unwrap().1;
+    assert_eq!(
+        (first.fade_in.length, first.fade_in.shape),
+        (12_000, FadeShape::SCurve)
+    );
+
+    ok(&mut p, "clip.gain \"Lead Vox\"#1 -4.5");
+    ok(&mut p, "clip.line \"Lead Vox\"#1 0=0 0.5s=-6 1s=0");
+    assert_eq!(p.clip(&id).unwrap().1.gain_points.len(), 3);
+    ok(&mut p, "clip.line \"Lead Vox\"#1");
+    assert!(
+        p.clip(&id).unwrap().1.gain_points.is_empty(),
+        "no points flattens the line"
+    );
+
+    ok(&mut p, "clip.move \"Lead Vox\"#2 10s --to Gtr");
+    let s = p.snapshot();
+    assert_eq!((s.roots[0].clips.len(), s.roots[1].clips.len()), (1, 1));
+    assert_eq!(s.roots[1].clips[0].start, 480_000);
+
+    ok(&mut p, "clip.delete Gtr#1");
+    assert!(p.snapshot().roots[1].clips.is_empty());
+    ok(&mut p, "undo");
+    assert_eq!(
+        p.snapshot().roots[1].clips.len(),
+        1,
+        "undo brings a deleted clip back"
+    );
+
+    // Mistakes say what's wrong and change nothing.
+    let before = p.snapshot();
+    for line in [
+        "clip.trim \"Lead Vox\"#9 start 1s",
+        "clip.trim \"Lead Vox\"#1 middle 1s",
+        "clip.trim \"Lead Vox\"#1 start 99s",
+        "clip.split \"Lead Vox\"#1 0s",
+        "clip.fade \"Lead Vox\"#1 in 1s --shape wobbly",
+        "clip.fade \"Lead Vox\"#1 sideways 1s",
+        "clip.gain \"Lead Vox\"#1 loud",
+        "clip.line \"Lead Vox\"#1 1s",
+        "clip.line \"Lead Vox\"#1 1s=nan",
+        "clip.move \"Lead Vox\"#1 -1s",
+        "clip.move nope 1s",
+        "clip.delete \"\"",
+    ] {
+        let e = err(&mut p, line);
+        assert!(!e.to_string().is_empty(), "{line}");
+    }
+    assert_eq!(p.snapshot(), before, "refused edits change nothing");
+}

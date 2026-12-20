@@ -50,8 +50,10 @@ jobs:
         run: cargo test --release -p bl-project --test perf -- --ignored --nocapture
         env:
           # Shared runners are slower than the reference machines; the Intel
-          # Mac VMs much more so (saves measured ~10x slower than arm64).
-          BL_PERF_SLACK: ${{ matrix.os == 'macos-15-intel' && '4' || '2' }}
+          # Mac VMs much more so (saves ~10x, resampling ~20x slower than a
+          # desktop). The 2018 Intel Mac mini reference machine is the real
+          # check for Intel; the VM only catches big regressions.
+          BL_PERF_SLACK: ${{ matrix.os == 'macos-15-intel' && '10' || '2' }}
 
   web:
     name: Web (WebAssembly core + page)
