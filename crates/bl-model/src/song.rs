@@ -185,6 +185,8 @@ pub struct SongSettings {
     pub click: ClickMode,
     pub click_level_db: f64,
     pub count_in_bars: u8,
+    /// The master bus summed to mono: a quick mono-compatibility check.
+    pub master_mono: bool,
 }
 
 impl Default for SongSettings {
@@ -195,6 +197,7 @@ impl Default for SongSettings {
             click: ClickMode::default(),
             click_level_db: -6.0,
             count_in_bars: 1,
+            master_mono: false,
         }
     }
 }
@@ -232,6 +235,7 @@ pub(crate) fn read(song: &LoroMap) -> SongSettings {
         count_in_bars: int("count_in_bars")
             .map(|v| v.clamp(0.0, COUNT_IN_MAX_BARS as f64) as u8)
             .unwrap_or(d.count_in_bars),
+        master_mono: crate::get_bool(song, "master_mono").unwrap_or(false),
     }
 }
 
@@ -290,6 +294,11 @@ impl Project {
         }
         let db = db.clamp(CLICK_LEVEL_MIN_DB, CLICK_LEVEL_MAX_DB);
         self.song_change(|s| Ok(s.insert("click_level_db", db).map(|_| ())?))
+    }
+
+    /// Sum the master bus to mono (or back to stereo).
+    pub fn set_master_mono(&mut self, on: bool) -> Result<()> {
+        self.song_change(|s| Ok(s.insert("master_mono", on).map(|_| ())?))
     }
 
     pub fn set_count_in(&mut self, bars: u8) -> Result<()> {

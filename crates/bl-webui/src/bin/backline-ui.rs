@@ -36,6 +36,9 @@ fn main() -> eframe::Result {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as i64);
             self.app.ui(ui, now);
+            if std::mem::take(&mut self.app.prefs_dirty) {
+                let _ = std::fs::write(self.path.with_extension("prefs"), self.app.prefs());
+            }
             if std::mem::take(&mut self.app.dirty) {
                 if let Ok(bytes) = self.app.session.save() {
                     if let Some(dir) = self.path.parent() {
@@ -61,10 +64,11 @@ fn main() -> eframe::Result {
         "Backline",
         options,
         Box::new(move |_cc| {
-            Ok(Box::new(Shell {
-                app: App::new(session),
-                path,
-            }))
+            let mut app = App::new(session);
+            if let Ok(p) = std::fs::read_to_string(path.with_extension("prefs")) {
+                app.apply_prefs(&p);
+            }
+            Ok(Box::new(Shell { app, path }))
         }),
     )
 }

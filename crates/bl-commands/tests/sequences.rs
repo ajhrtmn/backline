@@ -115,6 +115,8 @@ fn command() -> impl Strategy<Value = String> {
         2 => (name(), number()).prop_map(|(n, v)| format!("pan.set {} {}", quote(&n), quote(&v))),
         2 => (name(), prop::sample::select(vec!["", " on", " off", " maybe"])).prop_map(|(n, s)| format!("mute {}{s}", quote(&n))),
         1 => (name(), prop::sample::select(vec!["", " on", " off"])).prop_map(|(n, s)| format!("solo {}{s}", quote(&n))),
+        1 => (name(), prop::sample::select(vec!["", " on", " off", " both"])).prop_map(|(n, s)| format!("mono {}{s}", quote(&n))),
+        1 => prop::sample::select(vec!["master.mono", "master.mono on", "master.mono off", "master.mono sideways"]).prop_map(String::from),
         2 => (name(), name()).prop_map(|(a, b)| format!("track.rename {} {}", quote(&a), quote(&b))),
         2 => (name(), proptest::option::of(name()), proptest::option::of(0usize..6))
             .prop_map(|(n, into, at)| {

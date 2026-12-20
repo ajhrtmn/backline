@@ -11,6 +11,8 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 bl-web = { path = "../bl-web" }
+bl-model = { path = "../bl-model" }
+bl-edit = { path = "../bl-edit" }
 bl-privacy.workspace = true
 serde_json.workspace = true
 egui = { version = "0.38", default-features = false }

@@ -7,6 +7,7 @@ use bl_web::Session;
 use wasm_bindgen::prelude::*;
 
 const KEY: &str = "backline.song.v2";
+const PREFS: &str = "backline.prefs.v1";
 
 fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
@@ -27,6 +28,11 @@ struct Shell(App);
 impl eframe::App for Shell {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.0.ui(ui, js_sys::Date::now() as i64);
+        if std::mem::take(&mut self.0.prefs_dirty) {
+            if let Some(s) = storage() {
+                let _ = s.set_item(PREFS, &self.0.prefs());
+            }
+        }
         if std::mem::take(&mut self.0.dirty) {
             if let (Some(s), Ok(bytes)) = (storage(), self.0.session.save()) {
                 let _ = s.set_item(
@@ -50,7 +56,13 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
         .start(
             canvas,
             eframe::WebOptions::default(),
-            Box::new(|_cc| Ok(Box::new(Shell(App::new(load()))))),
+            Box::new(|_cc| {
+                let mut app = App::new(load());
+                if let Some(p) = storage().and_then(|s| s.get_item(PREFS).ok().flatten()) {
+                    app.apply_prefs(&p);
+                }
+                Ok(Box::new(Shell(app)))
+            }),
         )
         .await
 }

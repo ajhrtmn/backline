@@ -1,13 +1,17 @@
-//! The page: transport bar, Tracks or Mixer view, command bar.
+//! The page: transport bar on top; on the left the inspector (the selected
+//! track's fader, buttons and plugin slots) or the plugin browser; on the
+//! right loops and lyrics; in the middle the edit window or the mixer; the
+//! command bar at the bottom (plan §2j, Dec 20, 2026).
 
+use crate::edit::{self, EditState};
 use crate::fader::fader;
+use crate::knob::{knob, Look, PanMode, Spec};
 use crate::taper::{db_text, round_db};
 use crate::theme::{display, Theme};
 use crate::toggle::{toggle, Kind};
 use bl_web::{NodeView, Session, SongView};
-use egui::{
-    vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke, StrokeKind,
-};
+use egui::Rect;
+use egui::{vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -29,6 +33,51 @@ pub struct App {
     /// Set when the song changed and should be saved.
     pub dirty: bool,
     installed: bool,
+    /// The edit window's tool, mode, grid, zoom and selection.
+    pub edit: EditState,
+    left: Left,
+    right: Right,
+    /// A note from the edit window (a key whose action lives elsewhere).
+    note: Option<String>,
+    /// Which panes are open (every pane folds away; kept between sessions).
+    pub panes: Panes,
+    /// Set when a window preference changed and should be saved.
+    pub prefs_dirty: bool,
+    /// Fit the rows to the window on the next frame (Alt+F).
+    fit_now: bool,
+    /// How each track's pan knob pans and looks (by node id).
+    pan_modes: std::collections::HashMap<String, PanMode>,
+    /// Pan levels while a knob is being turned, by node id.
+    turning: std::collections::HashMap<String, f64>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Panes {
+    pub left: bool,
+    pub right: bool,
+    pub command: bool,
+}
+
+impl Default for Panes {
+    fn default() -> Self {
+        Panes {
+            left: true,
+            right: true,
+            command: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Left {
+    Inspector,
+    Plugins,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Right {
+    Loops,
+    Lyrics,
 }
 
 impl App {
@@ -45,6 +94,15 @@ impl App {
             dragging: Default::default(),
             dirty: false,
             installed: false,
+            edit: EditState::default(),
+            left: Left::Inspector,
+            right: Right::Loops,
+            note: None,
+            panes: Panes::default(),
+            prefs_dirty: false,
+            fit_now: false,
+            pan_modes: Default::default(),
+            turning: Default::default(),
         }
     }
 
@@ -60,6 +118,71 @@ impl App {
         }
     }
 
+    /// Window preferences as text (`key=value` lines), for the shell to keep.
+    pub fn prefs(&self) -> String {
+        let e = &self.edit;
+        format!(
+            "left={}\nright={}\ncommand={}\nrow_height={}\nkeys={}\nsingle_key={}\ngrid={}\n",
+            self.panes.left,
+            self.panes.right,
+            self.panes.command,
+            e.row_height,
+            e.keymap.preset.as_str(),
+            e.keymap.single_key,
+            e.division.as_str()
+        ) + &format!("keep_fitting={}\n", e.keep_fitting)
+            + &{
+                let mut hs: Vec<_> = e.heights.iter().collect();
+                hs.sort_by(|a, b| a.0.cmp(b.0));
+                hs.iter()
+                    .map(|(id, h)| format!("height.{id}={h}\n"))
+                    .collect::<String>()
+            }
+    }
+
+    /// Apply saved preferences; anything unknown or damaged is skipped.
+    pub fn apply_prefs(&mut self, text: &str) {
+        for line in text.lines().take(64 + edit::MAX_HEIGHTS) {
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let flag = v.trim().parse::<bool>().ok();
+            match (k.trim(), flag) {
+                ("left", Some(b)) => self.panes.left = b,
+                ("right", Some(b)) => self.panes.right = b,
+                ("command", Some(b)) => self.panes.command = b,
+                ("single_key", Some(b)) => self.edit.keymap.single_key = b,
+                ("keep_fitting", Some(b)) => self.edit.keep_fitting = b,
+                (k, _) if k.starts_with("height.") => {
+                    let id = &k["height.".len()..];
+                    if let Ok(h) = v.trim().parse::<f32>() {
+                        if h.is_finite() && !id.is_empty() && id.len() <= 64 {
+                            self.edit.set_height(id, h);
+                        }
+                    }
+                }
+                ("row_height", _) => {
+                    if let Ok(h) = v.trim().parse::<f32>() {
+                        if h.is_finite() {
+                            self.edit.row_height = h.clamp(edit::ROW_MIN, edit::ROW_MAX);
+                        }
+                    }
+                }
+                ("keys", _) => {
+                    if let Some(p) = bl_edit::Preset::parse(v) {
+                        self.edit.keymap.preset = p;
+                    }
+                }
+                ("grid", _) => {
+                    if let Some(d) = bl_edit::Division::parse(v) {
+                        self.edit.division = d;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Draw one frame. `now_ms` stamps any command the frame runs.
     pub fn ui(&mut self, root: &mut egui::Ui, now_ms: i64) {
         let ctx = &root.ctx().clone();
@@ -68,23 +191,46 @@ impl App {
             self.installed = true;
         }
         let mut commands: Vec<String> = Vec::new();
+        let before = self.prefs();
         self.shortcuts(ctx, &mut commands);
 
+        // Narrow windows wrap the transport onto a second line rather than cut it off.
+        let wide = ctx.content_rect().width() >= 1180.0;
         egui::Panel::top("transport")
-            .exact_size(44.0)
+            .exact_size(if wide { 44.0 } else { 84.0 })
             .frame(
                 egui::Frame::new()
                     .fill(self.theme.raise)
                     .inner_margin(vec2(self.theme.gap(2), 6.0)),
             )
             .show(root, |ui| self.transport(ui, &mut commands));
-        egui::Panel::bottom("command")
-            .frame(
-                egui::Frame::new()
-                    .fill(self.theme.bg)
-                    .inner_margin(self.theme.gap(1)),
-            )
-            .show(root, |ui| self.command_bar(ui, &mut commands));
+        if self.panes.command {
+            egui::Panel::bottom("command")
+                .frame(
+                    egui::Frame::new()
+                        .fill(self.theme.bg)
+                        .inner_margin(self.theme.gap(1)),
+                )
+                .show(root, |ui| self.command_bar(ui, &mut commands));
+        }
+        let side = egui::Frame::new()
+            .fill(self.theme.bg)
+            .inner_margin(self.theme.gap(1));
+        // Narrow windows fold the side panes (right first) so the edit window
+        // keeps room; your own toggles still apply.
+        let width = ctx.content_rect().width();
+        if self.panes.left && width >= 900.0 {
+            egui::Panel::left("left")
+                .exact_size(236.0)
+                .frame(side)
+                .show(root, |ui| self.left_panel(ui, &mut commands));
+        }
+        if self.panes.right && width >= 1180.0 {
+            egui::Panel::right("right")
+                .exact_size(220.0)
+                .frame(side)
+                .show(root, |ui| self.right_panel(ui));
+        }
         egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
@@ -95,38 +241,80 @@ impl App {
                 View::Tracks => self.tracks(ui, &mut commands),
                 View::Mixer => self.mixer(ui, &mut commands),
             });
+        let t = self.theme.clone();
+        self.edit.cheat_sheet_window(ctx, &t);
+        if self.prefs() != before {
+            self.prefs_dirty = true;
+        }
 
         for c in commands {
             self.run(&c, now_ms);
         }
     }
 
+    /// Keys go through the keymap (bl-edit): Backline's own, Pro Tools-style
+    /// or Logic-style, with single-key mode. Cmd/Ctrl+1 and +2 switch views.
     fn shortcuts(&mut self, ctx: &egui::Context, out: &mut Vec<String>) {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        ctx.input_mut(|i| {
-            if i.consume_key(
-                egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                egui::Key::Z,
-            ) {
-                out.push("redo".into());
-            } else if i.consume_key(egui::Modifiers::COMMAND, egui::Key::Z) {
-                out.push("undo".into());
-            }
-            if i.consume_key(egui::Modifiers::NONE, egui::Key::X) {
-                self.tab = if self.tab == View::Mixer {
-                    View::Tracks
-                } else {
-                    View::Mixer
-                };
-            }
+        let presses: Vec<(egui::Key, egui::Modifiers)> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key {
+                        key,
+                        pressed: true,
+                        repeat,
+                        modifiers,
+                        ..
+                    } if !*repeat
+                        || matches!(key, egui::Key::ArrowLeft | egui::Key::ArrowRight) =>
+                    {
+                        Some((*key, *modifiers))
+                    }
+                    _ => None,
+                })
+                .collect()
         });
+        for (key, m) in presses {
+            if m.alt && !m.command && key == egui::Key::F {
+                // Fit every track to the window; with Shift, keep fitting.
+                self.fit_now = true;
+                if m.shift {
+                    self.edit.keep_fitting = !self.edit.keep_fitting;
+                }
+                continue;
+            }
+            if m.alt && !m.command && key == egui::Key::Num0 {
+                self.edit.heights.clear();
+                self.edit.row_height = 56.0;
+                self.edit.keep_fitting = false;
+                continue;
+            }
+            if m.command && key == egui::Key::Num1 {
+                self.tab = View::Tracks;
+                continue;
+            }
+            if m.command && key == egui::Key::Num2 {
+                self.tab = View::Mixer;
+                continue;
+            }
+            let chord = bl_edit::Chord {
+                key: edit::key_name(key),
+                cmd: m.command,
+                shift: m.shift,
+                alt: m.alt,
+            };
+            if let Some(note) = self.edit.key(chord, &self.view, out) {
+                self.note = Some(note);
+            }
+        }
     }
 
     fn transport(&mut self, ui: &mut egui::Ui, out: &mut Vec<String>) {
         let t = self.theme.clone();
-        ui.horizontal_centered(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 RichText::new("BACKLINE")
                     .font(FontId::new(t.size(5), display()))
@@ -187,6 +375,39 @@ impl App {
             {
                 out.push(format!("countin {}", (self.view.count_in_bars + 1) % 3));
             }
+            let master = if self.view.master_mono {
+                "Master ● Mono"
+            } else {
+                "Master ●● Stereo"
+            };
+            if ui
+                .selectable_label(self.view.master_mono, master)
+                .on_hover_text("Sum the master to mono to check the mix (master.mono)")
+                .clicked()
+            {
+                out.push(format!(
+                    "master.mono {}",
+                    if self.view.master_mono { "off" } else { "on" }
+                ));
+            }
+            ui.separator();
+            for (on, label, tip) in [
+                (
+                    &mut self.panes.left,
+                    "▌",
+                    "Show or hide the left pane (inspector, plugins); narrow windows fold it",
+                ),
+                (&mut self.panes.command, "▁", "Show or hide the command bar"),
+                (
+                    &mut self.panes.right,
+                    "▐",
+                    "Show or hide the right pane (loops, lyrics); narrow windows fold it",
+                ),
+            ] {
+                if ui.selectable_label(*on, label).on_hover_text(tip).clicked() {
+                    *on = !*on;
+                }
+            }
             if self.view.stream_safe {
                 ui.add_space(t.gap(1));
                 ui.label(
@@ -200,74 +421,404 @@ impl App {
         });
     }
 
+    /// The edit window: toolbar, then the ruler and one row per track.
     fn tracks(&mut self, ui: &mut egui::Ui, out: &mut Vec<String>) {
         let t = self.theme.clone();
-        let rate = self.view.sample_rate.max(1) as f64;
-        let px_per_second = 24.0;
-        let nodes = self.view.nodes.clone();
-        egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
-            for (i, n) in nodes.iter().enumerate() {
-                let colour = t.track_colour(i);
-                ui.horizontal(|ui| {
-                    // Header: colour chip, indent, name, R M S.
-                    let (chip, _) = ui.allocate_exact_size(vec2(4.0, 40.0), Sense::hover());
-                    ui.painter()
-                        .rect_filled(chip, CornerRadius::same(2), colour);
-                    ui.add_space(n.depth as f32 * 12.0);
-                    ui.allocate_ui_with_layout(
-                        vec2(180.0 - n.depth as f32 * 12.0, 40.0),
-                        Layout::left_to_right(Align::Center),
-                        |ui| {
-                            let name = RichText::new(&n.name);
+        let view = self.view.clone();
+        self.edit.toolbar(ui, &t, &view);
+        ui.add_space(t.gap(0));
+        // Never wider than the middle pane, however wide its contents ask to be.
+        let area = ui.available_rect_before_wrap().intersect(ui.clip_rect());
+        ui.allocate_rect(area, Sense::hover());
+        if view.nodes.is_empty() {
+            ui.painter().text(
+                area.center(),
+                Align2::CENTER_CENTER,
+                "No tracks yet. Try “track.add audio Vox” below.",
+                FontId::proportional(t.size(2)),
+                t.muted,
+            );
+            return;
+        }
+        // The master bus is pinned under the tracks, always in view, with a
+        // lane for its automation (M3).
+        let master_h = 40.0;
+        let master =
+            Rect::from_min_max(egui::pos2(area.left(), area.bottom() - master_h), area.max);
+        let area = Rect::from_min_max(area.min, egui::pos2(area.right(), master.top() - 1.0));
+        let ids: Vec<&str> = view.nodes.iter().map(|n| n.id.as_str()).collect();
+        if self.edit.keep_fitting || std::mem::take(&mut self.fit_now) {
+            self.edit.fit_rows(&ids, area.height() - edit::RULER);
+        }
+        // Each track's own height (Logic-style), laid out top to bottom.
+        let heights: Vec<f32> = ids.iter().map(|id| self.edit.height_of(id)).collect();
+        let content: f32 = heights.iter().sum();
+        let lanes_left = area.left() + edit::HEADER;
+        edit::wheel(ui, &mut self.edit, area, lanes_left, content);
+        let top = area.top() + edit::RULER - self.edit.scroll_y;
+        let body = Rect::from_min_max(egui::pos2(area.left(), area.top() + edit::RULER), area.max);
+        let mut y = top;
+        let rows: Vec<(usize, Rect)> = heights
+            .iter()
+            .enumerate()
+            .map(|(i, h)| {
+                let r =
+                    Rect::from_min_max(egui::pos2(area.left(), y), egui::pos2(area.right(), y + h));
+                y += h;
+                (i, r)
+            })
+            .filter(|(_, r)| r.bottom() >= body.top() && r.top() <= body.bottom())
+            .collect();
+        let lanes = Rect::from_min_max(egui::pos2(lanes_left, area.top()), area.max);
+        edit::lanes(ui, &t, &view, &mut self.edit, &rows, lanes, out);
+
+        // Headers.
+        let g = ui.painter_at(Rect::from_min_max(
+            area.min,
+            egui::pos2(lanes_left, area.bottom()),
+        ));
+        g.rect_filled(
+            Rect::from_min_size(area.min, vec2(edit::HEADER, edit::RULER)),
+            CornerRadius::ZERO,
+            t.raise,
+        );
+        g.text(
+            egui::pos2(area.left() + 8.0, area.top() + edit::RULER / 2.0),
+            Align2::LEFT_CENTER,
+            format!(
+                "{} tracks",
+                view.nodes.iter().filter(|n| !is_stack(n)).count()
+            ),
+            FontId::proportional(t.size(0)),
+            t.muted,
+        );
+        for &(i, row) in &rows {
+            let n = &view.nodes[i];
+            let header = Rect::from_min_max(row.min, egui::pos2(lanes_left - 1.0, row.bottom()));
+            let selected = self.edit.selected_track.as_deref() == Some(n.id.as_str());
+            let mut clip_to = header.intersect(body);
+            clip_to.max.x = lanes_left;
+            ui.scope_builder(egui::UiBuilder::new().max_rect(header), |ui| {
+                ui.set_clip_rect(clip_to);
+                let p = ui.painter();
+                p.rect_filled(
+                    header,
+                    CornerRadius::ZERO,
+                    if selected { t.raise } else { t.panel },
+                );
+                p.line_segment(
+                    [header.left_bottom(), header.right_bottom()],
+                    Stroke::new(1.0, t.line),
+                );
+                // Track colour as a chip (BL-MON-02); the accent marks selection.
+                p.rect_filled(
+                    Rect::from_min_size(
+                        header.min + vec2(0.0, 2.0),
+                        vec2(4.0, header.height() - 4.0),
+                    ),
+                    CornerRadius::same(2),
+                    t.track_colour(i),
+                );
+                if selected {
+                    p.rect_filled(
+                        Rect::from_min_size(
+                            header.min + vec2(5.0, 2.0),
+                            vec2(2.0, header.height() - 4.0),
+                        ),
+                        CornerRadius::ZERO,
+                        t.accent,
+                    );
+                }
+                // Drag the bottom edge to size this track; it snaps to the
+                // standard heights; double-click goes back to the shared one.
+                let edge = Rect::from_min_max(
+                    egui::pos2(header.left(), header.bottom() - 3.0),
+                    egui::pos2(header.right(), header.bottom() + 3.0),
+                );
+                let e = ui
+                    .interact(edge, ui.scope_id().with(("height", &n.id)), Sense::click_and_drag())
+                    .on_hover_cursor(egui::CursorIcon::ResizeRow)
+                    .on_hover_text("Drag to size this track (snaps to standard heights); double-click to reset");
+                if e.dragged() {
+                    let h = self.edit.height_of(&n.id) + e.drag_delta().y;
+                    self.edit.heights.insert(n.id.clone(), h.clamp(edit::ROW_MIN, edit::ROW_MAX));
+                    self.edit.keep_fitting = false;
+                }
+                if e.drag_stopped() {
+                    let h = self.edit.height_of(&n.id);
+                    self.edit.set_height(&n.id, h);
+                }
+                if e.double_clicked() {
+                    self.edit.heights.remove(&n.id);
+                }
+                let r = ui.interact(
+                    header,
+                    ui.scope_id().with(("header", &n.id)),
+                    Sense::click(),
+                );
+                if r.clicked() {
+                    self.edit.selected_track = Some(n.id.clone());
+                }
+                let inner = header.shrink2(vec2(6.0, 0.0));
+                let inner = Rect::from_min_max(
+                    inner.min + vec2(4.0 + n.depth as f32 * 12.0, 0.0),
+                    inner.max,
+                );
+                ui.scope_builder(
+                    egui::UiBuilder::new().max_rect(Rect::from_center_size(
+                        egui::pos2(
+                            inner.center().x,
+                            header.top() + 20.0_f32.min(header.height() / 2.0),
+                        ),
+                        vec2(inner.width(), 24.0),
+                    )),
+                    |ui| {
+                        ui.horizontal(|ui| {
+                            let name = RichText::new(&n.name).color(if selected {
+                                t.text
+                            } else {
+                                t.muted
+                            });
                             ui.label(if is_stack(n) { name.strong() } else { name })
                                 .on_hover_text(&n.path);
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 self.rms(ui, n, out)
                             });
-                        },
-                    );
-                    // Lane: clips as blocks in the track colour.
-                    let width = ui.available_width().max(600.0);
-                    let (lane, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
-                    let g = ui.painter();
-                    g.rect_filled(lane, CornerRadius::ZERO, t.bg);
-                    for s in 0..((width / px_per_second) as i32) {
-                        let x = lane.left() + s as f32 * px_per_second;
-                        if s % 4 == 0 {
-                            g.line_segment(
-                                [egui::pos2(x, lane.top()), egui::pos2(x, lane.bottom())],
-                                Stroke::new(1.0, t.line),
-                            );
-                        }
-                    }
-                    for &(start, len) in &n.clips {
-                        let x0 = lane.left() + (start as f64 / rate) as f32 * px_per_second;
-                        let w = ((len as f64 / rate) as f32 * px_per_second).max(3.0);
-                        let r = egui::Rect::from_min_size(
-                            egui::pos2(x0, lane.top() + 3.0),
-                            vec2(w, lane.height() - 6.0),
-                        );
-                        g.rect_filled(r, CornerRadius::same(3), colour.gamma_multiply(0.35));
-                        g.rect_stroke(
-                            r,
-                            CornerRadius::same(3),
-                            Stroke::new(1.0, colour),
-                            StrokeKind::Inside,
-                        );
-                        g.rect_filled(
-                            egui::Rect::from_min_size(r.min, vec2(w, 4.0)),
-                            CornerRadius::same(2),
-                            colour,
-                        );
-                    }
-                });
-            }
-            if nodes.is_empty() {
-                ui.label(
-                    RichText::new("No tracks yet. Try “track.add audio Vox” below.").color(t.muted),
+                        });
+                    },
                 );
+            });
+        }
+        {
+            let g = ui.painter_at(master);
+            g.rect_filled(master, CornerRadius::ZERO, t.raise);
+            g.line_segment(
+                [master.left_top(), master.right_top()],
+                Stroke::new(1.0, t.line),
+            );
+            g.text(
+                egui::pos2(master.left() + 12.0, master.center().y),
+                Align2::LEFT_CENTER,
+                "Master",
+                FontId::proportional(t.size(2)),
+                t.text,
+            );
+            g.text(
+                egui::pos2(lanes_left + 8.0, master.center().y),
+                Align2::LEFT_CENTER,
+                if self.view.master_mono {
+                    "● mono check on · automation lanes arrive with the mixer (M3)"
+                } else {
+                    "automation lanes arrive with the mixer (M3)"
+                },
+                FontId::proportional(t.size(0)),
+                t.muted,
+            );
+        }
+        if let Some(note) = self.note.as_ref().or(self.edit.note.as_ref()) {
+            ui.painter().text(
+                egui::pos2(area.right() - 8.0, area.bottom() - 6.0),
+                Align2::RIGHT_BOTTOM,
+                note,
+                FontId::proportional(t.size(1)),
+                t.muted,
+            );
+        }
+    }
+
+    /// A pan knob for a track: drawn by its pan mode (right-click to change).
+    fn pan_knob(&mut self, ui: &mut egui::Ui, n: &NodeView, size: f32, out: &mut Vec<String>) {
+        let t = self.theme.clone();
+        let mode = self.pan_modes.get(&n.id).copied().unwrap_or_default();
+        let mut v = *self.turning.get(&n.id).unwrap_or(&n.pan);
+        let spec = Spec {
+            min: -1.0,
+            max: 1.0,
+            default: 0.0,
+            look: Look::Pan(mode),
+            name: &format!("{} pan", n.name),
+        };
+        let id = ui.scope_id().with(("pan", &n.id));
+        let k = knob(ui, &t, id, &mut v, &spec, size);
+        if k.response.dragged() {
+            self.turning.insert(n.id.clone(), v);
+        } else {
+            self.turning.remove(&n.id);
+        }
+        if k.committed {
+            out.push(format!("pan.set {} {:.2}", quote(&n.path), v));
+        }
+        k.response.context_menu(|ui| {
+            ui.label(RichText::new("Pan mode").size(t.size(0)).color(t.muted));
+            for m in PanMode::ALL {
+                if ui.selectable_label(mode == m, m.name()).clicked() {
+                    self.pan_modes.insert(n.id.clone(), m);
+                    ui.close();
+                }
+            }
+            ui.label(
+                RichText::new("Width, dual and binaural sound arrive with the mixer (M3).")
+                    .size(t.size(0))
+                    .color(t.muted),
+            );
+        });
+    }
+
+    /// Mono or stereo: a symbol and a word, not colour alone (BL-ENC-01).
+    fn mono_switch(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
+        let label = if n.mono { "● Mono" } else { "●● Stereo" };
+        if ui
+            .selectable_label(n.mono, label)
+            .on_hover_text("Sum this track to mono, or back to stereo")
+            .clicked()
+        {
+            out.push(format!(
+                "mono {} {}",
+                quote(&n.path),
+                if n.mono { "off" } else { "on" }
+            ));
+        }
+    }
+
+    /// The selected track, or the first track when none is selected.
+    fn inspected(&self) -> Option<NodeView> {
+        let id = self.edit.selected_track.as_ref();
+        id.and_then(|id| self.view.nodes.iter().find(|n| &n.id == id))
+            .or_else(|| self.view.nodes.iter().find(|n| !is_stack(n)))
+            .cloned()
+    }
+
+    fn left_panel(&mut self, ui: &mut egui::Ui, out: &mut Vec<String>) {
+        let t = self.theme.clone();
+        ui.horizontal(|ui| {
+            for (tab, name) in [(Left::Inspector, "Inspector"), (Left::Plugins, "Plugins")] {
+                if ui.selectable_label(self.left == tab, name).clicked() {
+                    self.left = tab;
+                }
             }
         });
+        ui.separator();
+        match self.left {
+            Left::Inspector => {
+                let Some(n) = self.inspected() else {
+                    ui.label(RichText::new("No track selected.").color(t.muted));
+                    return;
+                };
+                ui.label(RichText::new(&n.name).strong().size(t.size(3)));
+                ui.label(RichText::new(&n.path).size(t.size(0)).color(t.muted));
+                ui.add_space(t.gap(1));
+                section(ui, &t, "INSERTS").show(ui, |ui| {
+                    for slot in 1..=5 {
+                        slot_row(ui, &t, &format!("{slot}"), "empty");
+                    }
+                    ui.label(
+                        RichText::new("Plugins arrive with plugin hosting (M3).")
+                            .size(t.size(0))
+                            .color(t.muted),
+                    );
+                });
+                section(ui, &t, "SENDS").show(ui, |ui| {
+                    for slot in ["A", "B"] {
+                        slot_row(ui, &t, slot, "empty");
+                    }
+                });
+                section(ui, &t, "CHANNEL").show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            let id = ui.scope_id().with(("inspector-fader", &n.id));
+                            let stored = if n.fader_db <= -144.0 {
+                                f64::NEG_INFINITY
+                            } else {
+                                n.fader_db
+                            };
+                            let mut db = *self.dragging.get(&n.id).unwrap_or(&stored);
+                            let height = (ui.available_height() - 60.0).clamp(140.0, 300.0);
+                            let f = fader(ui, &t, id, &mut db, height);
+                            if f.response.dragged() {
+                                self.dragging.insert(n.id.clone(), db);
+                            } else {
+                                self.dragging.remove(&n.id);
+                            }
+                            if f.committed {
+                                let v = if db.is_finite() {
+                                    format!("{}", round_db(db))
+                                } else {
+                                    "-inf".into()
+                                };
+                                out.push(format!("fader.set {} {v}", quote(&n.path)));
+                            }
+                            ui.label(RichText::new(db_text(db)).monospace().color(t.accent));
+                        });
+                        ui.vertical(|ui| {
+                            ui.horizontal(|ui| self.rms(ui, &n, out));
+                            ui.add_space(t.gap(1));
+                            ui.label(RichText::new("PAN").size(t.size(0) - 1.0).color(t.muted));
+                            self.pan_knob(ui, &n, 44.0, out);
+                            self.mono_switch(ui, &n, out);
+                            ui.add_space(t.gap(1));
+                            readout(ui, &t, "INPUT", if is_stack(&n) { "—" } else { "In 1" });
+                            readout(ui, &t, "OUTPUT", "Main");
+                        });
+                    });
+                });
+            }
+            Left::Plugins => {
+                let mut search = String::new();
+                ui.add(egui::TextEdit::singleline(&mut search).hint_text("Search plugins"));
+                for (group, note) in [
+                    ("Stock", "Tracktion's effects and Airwindows (plan §2k)"),
+                    ("Stripline", "the channel strip, as a plugin"),
+                    ("Installed", "VST3, AU and CLAP plugins on this computer"),
+                ] {
+                    egui::CollapsingHeader::new(group)
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!("{note}: arrives with plugin hosting (M3)."))
+                                    .size(t.size(0))
+                                    .color(t.muted),
+                            );
+                        });
+                }
+            }
+        }
+    }
+
+    fn right_panel(&mut self, ui: &mut egui::Ui) {
+        let t = self.theme.clone();
+        ui.horizontal(|ui| {
+            for (tab, name) in [(Right::Loops, "Loops"), (Right::Lyrics, "Lyrics")] {
+                if ui.selectable_label(self.right == tab, name).clicked() {
+                    self.right = tab;
+                }
+            }
+        });
+        ui.separator();
+        let mut search = String::new();
+        match self.right {
+            Right::Loops => {
+                ui.add(egui::TextEdit::singleline(&mut search).hint_text("Search loops"));
+                for group in ["Your folders", "Logic's loop library", "Backline sounds"] {
+                    egui::CollapsingHeader::new(group)
+                        .default_open(false)
+                        .show(ui, |ui| {
+                            ui.label(
+                                RichText::new("Arrives with the sound library (plan §2g).")
+                                    .size(t.size(0))
+                                    .color(t.muted),
+                            );
+                        });
+                }
+                ui.label(
+                    RichText::new("Previews will follow the song's key and tempo.")
+                        .size(t.size(0))
+                        .color(t.muted),
+                );
+            }
+            Right::Lyrics => {
+                ui.label(RichText::new("The Lyrics pad arrives later: sections, syllable counts and a prompter while recording.").size(t.size(0)).color(t.muted));
+            }
+        }
     }
 
     fn mixer(&mut self, ui: &mut egui::Ui, out: &mut Vec<String>) {
@@ -289,6 +840,7 @@ impl App {
                                 ui.set_width(84.0);
                                 ui.vertical_centered(|ui| {
                                     ui.horizontal(|ui| self.rms(ui, n, out));
+                                    self.pan_knob(ui, n, 34.0, out);
                                     let id = ui.scope_id().with(("fader", &n.id));
                                     let stored = if n.fader_db <= -144.0 {
                                         f64::NEG_INFINITY
@@ -328,7 +880,7 @@ impl App {
     }
 
     /// R (tracks only), M and S buttons for one row or strip.
-    fn rms(&self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
+    pub(crate) fn rms(&self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
         let t = &self.theme;
         let p = quote(&n.path);
         if toggle(ui, t, Kind::Solo, n.solo, &n.name) {
@@ -371,6 +923,33 @@ impl App {
         }
         let _ = Align2::CENTER_CENTER;
     }
+}
+
+/// A section of a pane that folds away.
+fn section(_ui: &egui::Ui, t: &Theme, title: &str) -> egui::CollapsingHeader<'static> {
+    egui::CollapsingHeader::new(RichText::new(title).size(t.size(0)).color(t.muted).strong())
+        .default_open(true)
+}
+
+/// A plugin or send slot: a grey row with its number.
+fn slot_row(ui: &mut egui::Ui, t: &Theme, number: &str, what: &str) {
+    egui::Frame::new()
+        .fill(t.panel)
+        .stroke(Stroke::new(1.0, t.line))
+        .corner_radius(CornerRadius::same(3))
+        .inner_margin(vec2(6.0, 2.0))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(number)
+                        .monospace()
+                        .size(t.size(0))
+                        .color(t.muted),
+                );
+                ui.label(RichText::new(what).size(t.size(1)).color(t.muted));
+            });
+        });
 }
 
 fn readout(ui: &mut egui::Ui, t: &Theme, caption: &str, value: &str) {
@@ -477,5 +1056,195 @@ mod tests {
         assert_eq!(t.cap, [36.0, 22.0]);
         assert_eq!(t.sizes.len(), 7);
         assert!(t.tracks.len() >= 6);
+    }
+
+    fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn key(k: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key: k,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn clip_now(app: &App, id: &str) -> Option<bl_web::ClipView> {
+        app.view
+            .nodes
+            .iter()
+            .flat_map(|n| n.clips.iter())
+            .find(|c| c.id == id)
+            .cloned()
+    }
+
+    /// Drag from `from` to `to` over several frames, as a hand would.
+    fn drag(app: &mut App, ctx: &egui::Context, from: egui::Pos2, to: egui::Pos2) {
+        frame(app, ctx, vec![egui::Event::PointerMoved(from)]);
+        frame(app, ctx, vec![press(from, true)]);
+        for k in 1..=4 {
+            let p = from + (to - from) * (k as f32 / 4.0);
+            frame(app, ctx, vec![egui::Event::PointerMoved(p)]);
+        }
+        frame(app, ctx, vec![press(to, false)]);
+        frame(app, ctx, vec![]);
+    }
+
+    #[test]
+    fn dragging_clips_moves_and_trims_them() {
+        let mut app = App::new(Session::demo().unwrap());
+        let ctx = egui::Context::default();
+        // The whole width for the edit window, and short rows, so clips are big enough to grab.
+        app.panes = Panes {
+            left: false,
+            right: false,
+            command: true,
+        };
+        app.edit.row_height = 44.0;
+        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &ctx, vec![]);
+        let hit = app
+            .edit
+            .hits
+            .iter()
+            .find(|h| {
+                h.rect.width() > 80.0
+                    && h.rect.height() > 30.0
+                    && app.edit.lanes.contains_rect(h.rect)
+            })
+            .cloned()
+            .unwrap_or_else(|| {
+                panic!(
+                    "no grabbable clip; lanes {:?}, hits {:?}",
+                    app.edit.lanes,
+                    app.edit.hits.iter().map(|h| h.rect).collect::<Vec<_>>()
+                )
+            });
+        let spp = app.edit.timeline.samples_per_px;
+        // Bottom half, away from the edges: move.
+        let from = egui::pos2(hit.rect.center().x, hit.rect.bottom() - 6.0);
+        drag(&mut app, &ctx, from, from + vec2(40.0, 0.0));
+        let moved = clip_now(&app, &hit.clip.id).expect("still there");
+        let expected = hit.clip.start as f64 + 40.0 * spp;
+        assert!(
+            (moved.start as f64 - expected).abs() <= 2.0 * spp,
+            "moved to {} not about {expected} ({:?})",
+            moved.start,
+            app.answer
+        );
+        assert_eq!(moved.length, hit.clip.length, "a move keeps the length");
+
+        // Right edge, lower part: trim the end back.
+        frame(&mut app, &ctx, vec![]);
+        let hit = app
+            .edit
+            .hits
+            .iter()
+            .find(|h| h.clip.id == moved.id)
+            .cloned()
+            .unwrap();
+        let edge = egui::pos2(hit.rect.right() - 2.0, hit.rect.bottom() - 6.0);
+        drag(&mut app, &ctx, edge, edge - vec2(30.0, 0.0));
+        let trimmed = clip_now(&app, &hit.clip.id).unwrap();
+        assert_eq!(
+            trimmed.start, moved.start,
+            "trimming the end keeps the start"
+        );
+        assert!(trimmed.length < moved.length, "{:?}", app.answer);
+        // One undo per gesture.
+        app.run("undo", 0);
+        assert_eq!(clip_now(&app, &hit.clip.id).unwrap().length, moved.length);
+    }
+
+    #[test]
+    fn keys_edit_the_selected_clip() {
+        let mut app = App::new(Session::demo().unwrap());
+        let ctx = egui::Context::default();
+        frame(&mut app, &ctx, vec![]);
+        let c = app
+            .view
+            .nodes
+            .iter()
+            .flat_map(|n| n.clips.iter())
+            .next()
+            .cloned()
+            .unwrap();
+        let count = |app: &App| app.view.nodes.iter().map(|n| n.clips.len()).sum::<usize>();
+        let before = count(&app);
+        app.edit.selected_clip = Some(c.id.clone());
+        app.edit.cursor = c.start + c.length / 2;
+        frame(&mut app, &ctx, vec![key(egui::Key::X)]);
+        assert_eq!(
+            count(&app),
+            before + 1,
+            "X splits at the cursor: {:?}",
+            app.answer
+        );
+        // Single-key mode off: letters do nothing.
+        app.edit.keymap.single_key = false;
+        frame(&mut app, &ctx, vec![key(egui::Key::X)]);
+        assert_eq!(count(&app), before + 1);
+        app.edit.keymap.single_key = true;
+        // T cycles the tool, E the mode; ? opens the keys.
+        frame(
+            &mut app,
+            &ctx,
+            vec![
+                key(egui::Key::T),
+                key(egui::Key::E),
+                key(egui::Key::Questionmark),
+            ],
+        );
+        assert_eq!(app.edit.tool, bl_edit::Tool::Trim);
+        assert_eq!(app.edit.mode, bl_edit::EditMode::Grid);
+        assert!(app.edit.cheat_sheet);
+        frame(&mut app, &ctx, vec![]);
+        // Q nudges right by the grid.
+        app.edit.selected_clip = Some(c.id.clone());
+        let was = clip_now(&app, &c.id).unwrap().start;
+        frame(&mut app, &ctx, vec![key(egui::Key::Q)]);
+        assert!(
+            clip_now(&app, &c.id).unwrap().start > was,
+            "{:?}",
+            app.answer
+        );
+        // Space: playback lives in the desktop app; says so, changes nothing.
+        let snap = app.view.nodes.clone();
+        frame(&mut app, &ctx, vec![key(egui::Key::Space)]);
+        assert_eq!(app.view.nodes.len(), snap.len());
+    }
+
+    #[test]
+    fn panes_fold_and_preferences_survive_damage() {
+        let mut app = App::new(Session::demo().unwrap());
+        let ctx = egui::Context::default();
+        app.panes = Panes {
+            left: false,
+            right: false,
+            command: false,
+        };
+        app.edit.row_height = 120.0;
+        app.edit.keymap.preset = bl_edit::Preset::LogicStyle;
+        frame(&mut app, &ctx, vec![]);
+        let saved = app.prefs();
+        let mut other = App::new(Session::demo().unwrap());
+        other.apply_prefs(&saved);
+        assert_eq!(other.panes, app.panes);
+        assert_eq!(other.edit.row_height, 120.0);
+        assert_eq!(other.edit.keymap.preset, bl_edit::Preset::LogicStyle);
+        other.apply_prefs(
+            "row_height=NaN\nrow_height=1e30\nleft=maybe\nkeys=nope\n=\n\u{0}\ngrid=1/7",
+        );
+        assert_eq!(other.edit.row_height, crate::edit::ROW_MAX);
+        assert!(!other.panes.left);
+        frame(&mut other, &ctx, vec![]);
     }
 }

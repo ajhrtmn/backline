@@ -163,6 +163,8 @@ pub struct NodeSnapshot {
     pub pan: f64,
     pub mute: bool,
     pub solo: bool,
+    /// Summed to mono after its inserts (stereo when false).
+    pub mono: bool,
     /// Armed to record (tracks only).
     pub armed: bool,
     pub clips: Vec<Clip>,
@@ -419,6 +421,13 @@ impl Project {
         Ok(())
     }
 
+    /// Sum a track or stack to mono (or back to stereo).
+    pub fn set_mono(&mut self, id: NodeId, on: bool) -> Result<()> {
+        self.meta(id)?.insert("mono", on)?;
+        self.doc.commit();
+        Ok(())
+    }
+
     pub fn set_solo(&mut self, id: NodeId, on: bool) -> Result<()> {
         self.meta(id)?.insert("solo", on)?;
         self.doc.commit();
@@ -550,6 +559,7 @@ fn node_snapshot(
         pan: limits::pan(get_f64(&m, "pan").unwrap_or(0.0)),
         mute: get_bool(&m, "mute").unwrap_or(false),
         solo: get_bool(&m, "solo").unwrap_or(false),
+        mono: get_bool(&m, "mono").unwrap_or(false),
         armed: kind.holds_clips() && get_bool(&m, "armed").unwrap_or(false),
         clips,
         children,

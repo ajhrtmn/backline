@@ -3,15 +3,19 @@
 //! ```text
 //!   ┌fade in┬──────────── select (top half) ───────────┬fade out┐
 //!   │       │                                          │        │
-//!   trim    ├ ─ ─ ─ ─ ─ ─ gain line (±4 px) ─ ─ ─ ─ ─ ─ ┤   trim
-//!   start   │                                          │    end
+//!   trim    ├ ─ ─ ─ ─ ─ ─ gain line (±4 px) ─ ─ ─ ─ ─ ─ ┤   loop
+//!   start   │                                          ├────────┤
+//!   │       │                                          │   trim
 //!   │       │          move (bottom half)              │        │
 //!   └───────┴──────────────────────────────────────────┴────────┘
 //! ```
 //!
 //! Edge strips are 8 px wide, or a quarter of the clip when it's narrower
 //! than 32 px, so short clips stay movable at every zoom. Fade corners are
-//! the top quarter of the edge strips (at most 12 px tall).
+//! the top quarter of the edge strips (at most 12 px tall). The loop handle is
+//! the rest of the right edge's top half (as in Logic), so looping never takes
+//! space from fades, trims or selection. Alt/Option on a trim zone stretches
+//! instead of trimming; that's the caller's choice, not a zone.
 
 /// What the pointer will do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +24,8 @@ pub enum Zone {
     FadeOut,
     TrimStart,
     TrimEnd,
+    /// Drag to repeat the clip (M6).
+    Loop,
     Gain,
     Select,
     Move,
@@ -31,6 +37,7 @@ impl Zone {
         match self {
             Zone::FadeIn | Zone::FadeOut => "fade",
             Zone::TrimStart | Zone::TrimEnd => "trim",
+            Zone::Loop => "loop",
             Zone::Gain => "gain",
             Zone::Select => "text",
             Zone::Move => "grab",
@@ -138,6 +145,8 @@ pub fn hit(tool: Tool, b: ClipBox, gain_y: Option<f32>, x: f32, y: f32) -> Optio
                 Zone::FadeOut
             } else if near_left {
                 Zone::TrimStart
+            } else if near_right && y < b.y + b.h / 2.0 {
+                Zone::Loop
             } else if near_right {
                 Zone::TrimEnd
             } else if on_line {
@@ -170,6 +179,7 @@ mod tests {
         assert_eq!(h(497.0, 22.0), Some(Zone::FadeOut));
         assert_eq!(h(102.0, 70.0), Some(Zone::TrimStart));
         assert_eq!(h(497.0, 70.0), Some(Zone::TrimEnd));
+        assert_eq!(h(497.0, 45.0), Some(Zone::Loop));
         assert_eq!(h(300.0, 62.0), Some(Zone::Gain));
         assert_eq!(h(300.0, 30.0), Some(Zone::Select));
         assert_eq!(h(300.0, 90.0), Some(Zone::Move));
@@ -208,7 +218,7 @@ mod tests {
             let expected = if left < edge {
                 if top { Zone::FadeIn } else { Zone::TrimStart }
             } else if right <= edge {
-                if top { Zone::FadeOut } else { Zone::TrimEnd }
+                if top { Zone::FadeOut } else if y < b.y + h / 2.0 { Zone::Loop } else { Zone::TrimEnd }
             } else if y < b.y + h / 2.0 { Zone::Select } else { Zone::Move };
             prop_assert_eq!(z, expected);
             // Edge strips never cover more than half the clip, so the middle

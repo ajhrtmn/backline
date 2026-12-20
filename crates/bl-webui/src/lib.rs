@@ -6,7 +6,9 @@
 //! command bar at the bottom. Design rules: docs/design/backline-rules.md.
 
 pub mod app;
+pub mod edit;
 pub mod fader;
+pub mod knob;
 pub mod taper;
 pub mod theme;
 mod toggle;

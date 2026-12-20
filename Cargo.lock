@@ -630,6 +630,8 @@ name = "bl-webui"
 version = "0.0.1"
 dependencies = [
  "base64",
+ "bl-edit",
+ "bl-model",
  "bl-privacy",
  "bl-web",
  "eframe",

@@ -7,7 +7,7 @@
 //! its map (`id`); clips written before ids existed use the id of their map
 //! container, which is just as stable, so old songs need no conversion.
 
-use crate::{get_str, limits, Clip, ModelError, NodeId, Project, Result};
+use crate::{get_str, limits, Clip, ModelError, NodeId, NodeKind, Project, Result};
 use loro::{ContainerID, ContainerTrait, LoroList, LoroMap, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
 
@@ -535,6 +535,16 @@ impl Project {
         let f = self.find_clip(id)?;
         match to_track {
             Some(t) if t != f.track => {
+                // Audio clips stay on audio tracks, MIDI on instrument tracks.
+                let (from, into) = (self.kind(f.track)?, self.kind(t)?);
+                if into.holds_clips() && from != into {
+                    let (clip, track) = if from == NodeKind::AudioTrack {
+                        ("an audio clip", "an instrument (MIDI) track")
+                    } else {
+                        ("a MIDI clip", "an audio track")
+                    };
+                    return Err(ModelError::Invalid(format!("{clip} can't go on {track}")));
+                }
                 let mut c = read_clip(&f.map)
                     .ok_or_else(|| ModelError::Invalid(format!("clip {id} is damaged")))?;
                 c.start = start;
@@ -725,6 +735,37 @@ fn dedup(pts: &mut Vec<GainPoint>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clips_move_only_between_tracks_of_their_kind() {
+        let mut p = Project::new(Some(1)).unwrap();
+        let a = p.add_node(None, NodeKind::AudioTrack, "A").unwrap();
+        let b = p.add_node(None, NodeKind::AudioTrack, "B").unwrap();
+        let m = p.add_node(None, NodeKind::InstrumentTrack, "Keys").unwrap();
+        let s = p.add_node(None, NodeKind::SummingStack, "Bus").unwrap();
+        let clip = Clip {
+            asset: "take.wav".into(),
+            start: 0,
+            length: 100,
+            ..Default::default()
+        };
+        let id = p.add_clip(a, &clip).unwrap();
+        p.move_clip(&id, 10, Some(b)).unwrap();
+        let err = p.move_clip(&id, 10, Some(m)).unwrap_err().to_string();
+        assert!(err.contains("audio clip"), "{err}");
+        assert!(
+            p.move_clip(&id, 10, Some(s)).is_err(),
+            "stacks hold no clips"
+        );
+        assert_eq!(
+            p.clip(&id).unwrap().0,
+            b,
+            "a refused move leaves the clip where it was"
+        );
+        let midi = p.add_clip(m, &clip).unwrap();
+        let err = p.move_clip(&midi, 0, Some(a)).unwrap_err().to_string();
+        assert!(err.contains("MIDI clip"), "{err}");
+    }
     use crate::NodeKind;
 
     fn song_with_clip() -> (Project, NodeId, ClipId) {

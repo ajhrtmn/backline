@@ -313,6 +313,19 @@ AJ streams himself making music and building Backline. Both should look good on 
 
 **Later: light 3D.** egui can hand a panel to custom WebGL/GPU drawing, so a small engine such as `three-d` can draw inside one view without changing the rest. Use it only where depth tells you something (a spectrogram waterfall, a stereo-field view); faders, meters and readouts stay flat and exact (PRI-01).
 
+**Window layout and colour, Dec 20, 2026 (AJ).** Mostly monochrome and pro-looking; colour only where it means something.
+- **Colour means something.** Greys and their shades carry the structure (panels, clips, rails). The accent marks focus, selection and the thing you're adjusting. Red means record and clip. The solo and mute colours, track colour chips and meter zones keep their meanings. Track colour shows as a chip or edge, never a filled clip body.
+- **Left: an inspector** for the selected track, as Logic users expect: its fader, pan, M/S/R, input and output, plus its plugin slots listed in order the way Pro Tools users expect (a stack of inserts, then sends).
+- **Left, a second tab: a plugin browser** in the spirit of Ableton's: a searchable list by kind (stock, Stripline, third-party) that you drag onto a track or a slot.
+- **Right: a browser for loops** (§2g sound library) **and lyrics** (the Lyrics pad).
+- **Placeholders.** Plugin slots, the plugin browser, loops and lyrics stay empty, labelled sections until plugin hosting (M3/M4), the sound library and the Lyrics pad arrive. The layout is ours: the conventions are shared, the look is original.
+
+**Note editing in the edit window, Dec 20, 2026 (AJ).** The piano roll and the timing and tuning editors follow Logic's layout conventions. Zoom far enough in vertically and the same tools appear right on the track, the way Logic does it, alongside Pro Tools-style waveforms, clip gain lines and automation lanes. One edit window, many depths:
+- **Short tracks:** clips, waveforms, fades and the clip gain line (M2).
+- **Taller tracks:** automation lanes open beneath the track (with the mixer, M3).
+- **Taller still:** MIDI clips show the piano roll in place (with MIDI, M4); audio clips show the timing view (transients and anchors you drag, for quantizing audio) and the tuning view (notes as blobs with pitch curves, from pitch analysis), when those arrive.
+- The separate editor windows use the same code, just with more room. Built on `bl-edit`'s timeline, zones and peaks; the look stays original.
+
 GUI ideas are reviewed in a browser first, so AJ can see and try them on any
 machine without building or running anything native (and without Smart App
 Control in the way). The desktop app (JUCE + Tracktion) stays the real
@@ -385,6 +398,35 @@ slot at M3. Not stock: freeware that isn't open source, anything that can't
 be built from source in CI, and anything whose licence would stop Backline
 being shared under GPLv3.
 
+## 2l. Meters, gain match, presets and templates (Dec 20, 2026, AJ)
+
+- **Smart meters (M3).** Every meter can show peak, true peak, RMS and LUFS: momentary (400 ms), short-term (3 s) and integrated, per ITU-R BS.1770 / EBU R128. Mono-summed, gated the standard way, with a loudness range readout on the master. Meters follow BL-ENC-04: ticks, a scale, and a held clip shape.
+- **Auto gain-match for every plugin (M3 stock, M4 third-party).** With gain-match on, Backline measures loudness (short-term LUFS) before and after each insert while it plays, and trims the insert's output so bypassing it compares at equal loudness. The trim follows slowly and never boosts more than +12 dB or acts on silence. One switch per insert and one per strip; delta listen hears only what the plugin changed. It's a reversible trim stored with the slot, so bypass A/B tests are honest for stock and third-party plugins alike.
+- **Presets and templates (M3–M5).** Everything you can set up can be saved and reused, as plain files in a readable library folder:
+  - Default channel strips per track kind (audio, instrument, aux, master), with Stripline's default strip as an option.
+  - A default master bus (metering, a limiter off by default, loudness target).
+  - Preset effect sends: e.g. a plate reverb and a quarter-note delay on aux tracks, wired and named, added in one go.
+  - Saved track, strip, stack and whole-session templates, including routing, colours and inserts.
+  Presets are versioned like songs, and saving over one asks first.
+- **Plugin management in the left pane (M3–M4).** The Plugins tab manages plugins as well as browsing them: scan and rescan (out of process, with the crash list), enable or hide a plugin, favourites, and your own groups and folders by type, maker or tag (stock, Stripline and third-party alike). It's all searchable, and you drag from it onto a track or a slot.
+- **Every pane collapses.** Left, right, the command bar and each inspector section can be folded away, and stay that way between sessions.
+- **Start browser (M5).** Opening Backline shows a browser, as Logic does: templates (yours and stock), recent projects with their artwork and length, and each project's Versions to open directly. Search across all of it. Opening never blocks on a missing plugin; the song opens with that slot marked.
+
+## 2m. Clips that follow the song (Dec 20, 2026, AJ)
+
+- **Clips follow the tempo by default.** Every audio clip knows the tempo it was recorded or imported at (from the song at record time, the file's tags, or analysis), and plays at the song's tempo. A take recorded at 60 BPM plays 130/60 ≈ 2.17× as fast when the song moves to 130 BPM, at the same pitch. One switch per clip turns it off (sound effects, dialogue, a one-shot you want untouched). Engine: Tracktion's auto-tempo with the Rubber Band stretcher (GPL, fine in GPLv3 Backline); SoundTouch as the light fallback. **M6**, with the tempo track and time-stretch.
+- **Stretch to any length.** Alt/Option-drag a clip's edge to stretch it instead of trimming it: any length, not just bars, with the grid still snapping in grid mode. The stretch ratio shows while you drag. An edit-mode plan like any other, so it's one undo step and a command (`clip.stretch`). Zones in **M2**, sound in **M6**.
+- **Looping, out of the way.** A clip's loop handle is its own small zone in the top-right corner, below the fade-out corner, so it never fights fades, trims or selection. Drag it right to repeat the clip; each repeat is drawn with a notch. **M6**, with the engine's looping clips.
+- **Normalize clips** to a peak level (sample or true peak) or a loudness (integrated LUFS): `clip.normalize --peak -1` or `--lufs -16`. It sets the clip gain (never rewrites audio), so it's undoable and visible on the clip gain line. **M3**, with the smart meters' loudness code.
+- **Freeze and bounce in place,** Logic-style: freeze renders a track (or stack) through its plugins to save CPU and keeps it editable as a frozen track; bounce in place writes a new clip and hides and mutes the original (never deletes it). Freeze **M3**, bounce in place **M6**.
+- **Pre- and post-fader metering** toggles on every strip and in the inspector. **M3**.
+- **Mono / stereo switch** on every track and on the master (`mono <track>`, `master.mono`): one click, stored with the song now (M2), summing in the engine with the mixer (**M3**). The master's switch is the quick mono-compatibility check.
+- **One knob, many pan modes.** Every rotary setting uses the same knob (BL-KNB-01..03). Pan modes are balance, stereo pan (position and width), dual pan (L and R) and binaural, each drawn its own way and picked with a right-click. The drawings are in now; width, dual and binaural sound come with the mixer (**M3**).
+- **Track heights, Logic-style.** Each track has its own height: drag the bottom edge of its header, and it snaps to a set of standard heights (32 to 320 points) so tracks line up again; double-click resets it. Alt+wheel sizes the selected track (every track when none is selected). Alt+F shares the window's height between the tracks you haven't sized by hand; Alt+Shift+F keeps doing that as the window resizes; Alt+0 resets every height. Heights are kept between sessions. Done in M2.
+- **Clips keep to their kind.** Audio clips move freely between audio tracks, MIDI clips between instrument tracks; the model refuses a move across kinds (or onto a stack, bus or master) with a plain message, so a drag, a command and the fuzzer all meet the same rule. Done in M2.
+- **A view engine for any window.** Panes have priorities and fold in a set order as the window narrows (right first, then left; the edit window always keeps room), track heights can follow the window, and narrow windows will switch to compact strips. Your own pane choices always win. The first part is in M2; compact strips and density come with the M3 mixer.
+- **Busses and the master in the track view.** Aux and bus tracks show as rows by default, and the master is pinned under the tracks, so each has a lane for automation (lanes **M3**).
+
 ## 3. Repo layout (`C:\Sites\Backline-DAW`, git repo `backline`)
 
 ```
@@ -421,9 +463,9 @@ backline/
 | **M0** | Repo, CMake + Cargo, Corrosion + `cxx` bridge, 4-target CI, tracing off the audio thread, crash reporter, metrics ring, test harness, ADR template, THIRD_PARTY.md, design tokens → C++. **Loro vs Automerge spike (ADR), judged also on fork, checkout and history size for Versions**, `bl-model` with nested scopes, `bl-assets`, one-way CRDT → Tracktion Edit binding | App launches on all 4 targets and shows a window in the Stripline style; a CRDT doc with nested scopes builds an identical Tracktion Edit (golden test); bridge round-trip test passes |
 | **M1** | Tracktion integrated, device settings (ASIO on Windows), transport, record/play, metronome, count-in, out-of-process plugin scan (VST3/AU/CLAP), save/load (CRDT + readable folder, BWF-stamped audio), per-user undo, autosave + crash recovery, **Versions** (save with a name, history list, restore), **command layer + `backline` CLI** (ADR-0004: every action a named command; `run`, `script`, `doctor`, `info`; command log + replay) | A stereo WAV plays at 64 samples for 1 hour with no dropouts; a recorded take drops into another DAW at the right position; a forced crash loses < 2 min |
 | **M2** | Edit window: smart tool, clip gain spline, fades/crossfades, edit modes, grid, nudge, sample zoom, single-key mode, 3 keymap presets | The spec's editing tests: zone hit-tests, crossfade flat within 0.1 dB, zoom < 4 ms per frame |
-| **M3** | Mixer, inserts with micro strips, stock effects (§2k: built-in + Airwindows + bundled), Stripline strip slot + default strip, sends, busses, summing/folder stacks, nested scopes, sidechain, PDC, low-latency mode, freeze, render-ahead ADR | Phase-aligned null across mixed-latency paths; summing stack nulls against bus routing |
-| **M4** | Instrument tracks, piano roll, musical typing, scale lock, chord pads, step input, capture recording, quantize/humanize, MIDI FX, hosted synths, stock synths (§2k) | Key-to-sound < 10 ms; no stuck notes in a 1-hour fuzz |
-| **M5** | Browser: library index (SQLite) over Logic's loops where installed plus any folders (§2g), aubio analysis, in-key/in-tempo preview (follows song key, tempo and bar; `song.key`), drag-and-drop, patches, channel-strip presets | Preview follows project key and tempo; 20k-file library searches in < 200 ms |
+| **M3** | Mixer, smart meters (peak, true peak, RMS, LUFS; §2l), auto gain-match on stock inserts, default strips, default master bus, preset sends, inserts with micro strips, stock effects (§2k: built-in + Airwindows + bundled), Stripline strip slot + default strip, sends, busses, summing/folder stacks, nested scopes, sidechain, PDC, low-latency mode, freeze, render-ahead ADR | Phase-aligned null across mixed-latency paths; summing stack nulls against bus routing |
+| **M4** | Gain-match for third-party plugins (§2l), instrument tracks, piano roll in its own window and in place on tall tracks (§2j), musical typing, scale lock, chord pads, step input, capture recording, quantize/humanize, MIDI FX, hosted synths, stock synths (§2k) | Key-to-sound < 10 ms; no stuck notes in a 1-hour fuzz |
+| **M5** | Browser: library index (SQLite) over Logic's loops where installed plus any folders (§2g), aubio analysis, in-key/in-tempo preview (follows song key, tempo and bar; `song.key`), drag-and-drop, patches, channel-strip presets, track/strip/session templates and the start browser (templates, recent projects, Versions; §2l) | Preview follows project key and tempo; 20k-file library searches in < 200 ms |
 | **= Alpha** | | |
 | **M6** | Takes/playlists and comping, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
 | **M7** | Chord track, Changes, Counterpart, drummer + bass players, The Riser, step sequencer, Lyrics pad | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI |

@@ -112,6 +112,43 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "mono",
+        aliases: &["track.mono"],
+        usage: "mono <track> [on|off]",
+        summary: "Sum a track or stack to mono, or back to stereo; with no on/off it flips.",
+        positional: (1, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let on = switch(a, 1, n.mono)?;
+            ws.project_mut().set_mono(n.id, on)?;
+            Ok(Outcome::changed(format!(
+                "\"{}\" {}",
+                path_of(&s, n.id),
+                if on { "mono" } else { "stereo" }
+            )))
+        },
+    },
+    CommandSpec {
+        name: "master.mono",
+        aliases: &["monocheck"],
+        usage: "master.mono [on|off]",
+        summary:
+            "Sum the master bus to mono to check how the mix holds up; with no on/off it flips.",
+        positional: (0, 1),
+        flags: &[],
+        run: |ws, a, _| {
+            let on = switch(a, 0, ws.project().settings().master_mono)?;
+            ws.project_mut().set_master_mono(on)?;
+            Ok(Outcome::changed(if on {
+                "master in mono"
+            } else {
+                "master in stereo"
+            }))
+        },
+    },
+    CommandSpec {
         name: "solo",
         aliases: &["track.solo"],
         usage: "solo <track> [on|off]",

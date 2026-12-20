@@ -25,3 +25,19 @@ Backline's accent is orchid, in four shades from `design/tokens.json`:
 - **BL-ENC-03** · MUST · Focus is a thicker outline in `accentBright` and a lift in lightness, never a colour change alone.
 - **BL-ENC-04** · MUST · Meters have tick marks and a scale; clipping also changes the shape (a held block at the top), not only the colour.
 - **BL-ENC-05** · SHOULD · Check new colours against `signal`, `clip` and `solo` under the common colour-blindness simulations before adding them.
+
+## Monochrome by default
+
+- **BL-MON-01** · MUST · Structure is greys: panels, clips, rails and grid lines use `bg`, `panel`, `raise`, `line`, `muted` and `text`. A colour on screen means something.
+- **BL-MON-02** · MUST · Colours keep one meaning each: accent is focus, selection and the thing being adjusted; `clip` (red) is record and overload; `solo` and mute keep their own colours; `signal` is level. Track colour appears only as a chip or edge, never as a filled clip body.
+- **BL-MON-03** · SHOULD · Show a colour by adding it to a grey element (an outline, an edge, a letter), not by replacing the grey.
+
+## Knobs
+
+- **BL-KNB-01** · MUST · Every rotary setting uses the one knob (`bl-webui/src/knob.rs`): vertical drag, Shift for fine, wheel and arrow keys to step, double-click to reset, a readout underneath, one command per gesture.
+- **BL-KNB-02** · MUST · A knob is a grey body on a dark ring (`accentDeep`), its value arc in `accentDim`, its pointer `accentBright` (BL-ACC-02). Two-sided values draw the arc from a centre detent.
+- **BL-KNB-03** · MUST · Each pan mode is drawn its own way: balance (one pointer from the centre), stereo pan (an arc showing the image's width), dual pan (two lettered pointers, L and R), binaural (a top view with the source around a head). Right-click picks the mode.
+
+## Mono and stereo
+
+- **BL-MON-04** · MUST · Mono and stereo are shown by symbol and word (● Mono, ●● Stereo), on every track and on the master, never by colour alone.

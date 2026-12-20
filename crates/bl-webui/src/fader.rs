@@ -95,6 +95,9 @@ pub fn fader(ui: &mut Ui, theme: &Theme, id: egui::Id, db: &mut f64, height: f32
 
         // Scale: labels and ticks, with a longer, brighter tick at 0 dB.
         let small = FontId::monospace(theme.size(0) - 1.0);
+        // Labels need about 9 px each; on a short fader, close ones are skipped
+        // (the ticks stay).
+        let mut last_label = f32::NEG_INFINITY;
         for m in MARKS.iter().copied().chain([f64::NEG_INFINITY]) {
             let y = y_of(db_to_pos(m)).round() + 0.5;
             let zero = m == 0.0;
@@ -114,6 +117,10 @@ pub fn fader(ui: &mut Ui, theme: &Theme, id: egui::Id, db: &mut f64, height: f32
             } else {
                 format!("{m}")
             };
+            if (y - last_label).abs() < 9.0 {
+                continue;
+            }
+            last_label = y;
             g.text(
                 pos2(rail_x - cap_w / 2.0 - tick - 3.0, y),
                 Align2::RIGHT_CENTER,

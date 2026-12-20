@@ -17,6 +17,7 @@ pub struct SongView {
     pub click: &'static str,
     pub click_level_db: f64,
     pub count_in_bars: u8,
+    pub master_mono: bool,
     pub nodes: Vec<NodeView>,
     pub versions: Vec<VersionView>,
     pub stream_safe: bool,
@@ -33,6 +34,7 @@ pub struct NodeView {
     pub pan: f64,
     pub mute: bool,
     pub solo: bool,
+    pub mono: bool,
     pub armed: bool,
     pub clips: Vec<ClipView>,
 }
@@ -100,6 +102,7 @@ impl SongView {
                 pan: n.pan,
                 mute: n.mute,
                 solo: n.solo,
+                mono: n.mono,
                 armed: n.armed,
                 clips: n.clips.iter().map(ClipView::of).collect(),
             });
@@ -113,6 +116,7 @@ impl SongView {
             click: snap.settings.click.as_str(),
             click_level_db: snap.settings.click_level_db,
             count_in_bars: snap.settings.count_in_bars,
+            master_mono: snap.settings.master_mono,
             nodes,
             versions: p
                 .versions()
