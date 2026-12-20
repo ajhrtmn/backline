@@ -6,6 +6,7 @@
 use crate::edit::{self, EditState};
 use crate::fader::fader;
 use crate::knob::{knob, Look, PanMode, Spec};
+use crate::meter::{meter, Reading, Readout};
 use crate::taper::{db_text, round_db};
 use crate::theme::{display, Theme};
 use crate::toggle::{toggle, Kind};
@@ -27,13 +28,20 @@ pub struct App {
     history: Vec<String>,
     /// The last command's answer, and whether it was refused.
     answer: Option<(String, bool)>,
-    /// Fader levels while a drag is in progress, by node id.
     /// A fader drag in progress: the node, which fader widget owns it, and
     /// the live level. Every fader for that node shows it; only the owner ends it.
     dragging: std::collections::HashMap<String, (egui::Id, f64)>,
     /// Where each fader was drawn this frame (node id, rect): for tests and
     /// hit-testing from outside.
     pub(crate) fader_hits: Vec<(String, egui::Rect)>,
+    /// Latest meter readings by node id, and the master's; the shell sets
+    /// them before each frame (the page has no engine, so none).
+    meters: std::collections::HashMap<String, Reading>,
+    master_meter: Option<Reading>,
+    /// Which smart reading the strips' readouts show.
+    pub readout: Readout,
+    /// The user asked to reset every meter; the shell takes it.
+    pub reset_meters: bool,
     /// Set when the song changed and should be saved.
     pub dirty: bool,
     installed: bool,
@@ -85,6 +93,62 @@ enum Right {
 }
 
 impl App {
+    /// Give the GUI a node's latest meter reading (by node id).
+    pub fn set_meter(&mut self, node_id: &str, r: Reading) {
+        if let Some(m) = self.meters.get_mut(node_id) {
+            *m = r;
+        } else if self.meters.len() < 8192 {
+            self.meters.insert(node_id.to_owned(), r);
+        }
+    }
+
+    pub fn set_master_meter(&mut self, r: Option<Reading>) {
+        self.master_meter = r;
+    }
+
+    /// Forget every reading (a new song, or the engine went away).
+    pub fn clear_meters(&mut self) {
+        self.meters.clear();
+        self.master_meter = None;
+    }
+
+    pub fn master_meter(&self) -> Option<&Reading> {
+        self.master_meter.as_ref()
+    }
+
+    /// The readout under a fader: click cycles what it shows, Alt-click
+    /// resets every meter's peaks and loudness.
+    fn readout_button(&mut self, ui: &mut egui::Ui, node_id: &str) {
+        let t = &self.theme;
+        let r = self.meters.get(node_id);
+        let colour = if r.is_some_and(|r| r.clipped()) {
+            t.clip
+        } else {
+            t.muted
+        };
+        let b = ui
+            .add(
+                egui::Label::new(
+                    RichText::new(self.readout.text(r))
+                        .monospace()
+                        .size(t.size(0))
+                        .color(colour),
+                )
+                .sense(Sense::click()),
+            )
+            .on_hover_text(format!(
+                "{}\nClick: next reading · Alt-click: reset meters",
+                self.readout.name()
+            ));
+        if b.clicked() {
+            if ui.input(|i| i.modifiers.alt) {
+                self.reset_meters = true;
+            } else {
+                self.readout = self.readout.next();
+            }
+        }
+    }
+
     /// A GUI for `song`; each frame gets the song again (see [`App::ui`]).
     pub fn new(song: &dyn Song) -> Self {
         let view = song.view();
@@ -97,6 +161,10 @@ impl App {
             answer: None,
             dragging: Default::default(),
             fader_hits: Vec::new(),
+            meters: Default::default(),
+            master_meter: None,
+            readout: Readout::default(),
+            reset_meters: false,
             dirty: false,
             installed: false,
             edit: EditState::default(),
@@ -984,7 +1052,14 @@ impl App {
                             };
                             let mut db = self.dragging.get(&n.id).map_or(stored, |d| d.1);
                             let height = (ui.available_height() - 60.0).clamp(140.0, 300.0);
-                            let f = fader(ui, &t, id, &mut db, height);
+                            let reading = self.meters.get(&n.id).copied();
+                            let f = ui
+                                .horizontal(|ui| {
+                                    let f = fader(ui, &t, id, &mut db, height);
+                                    meter(ui, &t, height, reading.as_ref());
+                                    f
+                                })
+                                .inner;
                             self.fader_hits.push((n.id.clone(), f.response.rect));
                             if f.response.dragged() {
                                 self.dragging.insert(n.id.clone(), (id, db));
@@ -1002,6 +1077,7 @@ impl App {
                                 out.push(format!("fader.set {} {v}", quote(&n.path)));
                             }
                             ui.label(RichText::new(db_text(db)).monospace().color(t.accent));
+                            self.readout_button(ui, &n.id);
                         });
                         ui.vertical(|ui| {
                             ui.horizontal(|ui| self.rms(ui, &n, out));
@@ -1102,7 +1178,14 @@ impl App {
                                         n.fader_db
                                     };
                                     let mut db = self.dragging.get(&n.id).map_or(stored, |d| d.1);
-                                    let f = fader(ui, &t, id, &mut db, height);
+                                    let reading = self.meters.get(&n.id).copied();
+                                    let f = ui
+                                        .horizontal(|ui| {
+                                            let f = fader(ui, &t, id, &mut db, height);
+                                            meter(ui, &t, height, reading.as_ref());
+                                            f
+                                        })
+                                        .inner;
                                     self.fader_hits.push((n.id.clone(), f.response.rect));
                                     if f.response.dragged() {
                                         self.dragging.insert(n.id.clone(), (id, db));
@@ -1122,6 +1205,7 @@ impl App {
                                     ui.label(
                                         RichText::new(db_text(db)).monospace().color(t.accent),
                                     );
+                                    self.readout_button(ui, &n.id);
                                     let (chip, _) =
                                         ui.allocate_exact_size(vec2(72.0, 3.0), Sense::hover());
                                     ui.painter()

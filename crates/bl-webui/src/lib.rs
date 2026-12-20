@@ -9,6 +9,7 @@ pub mod app;
 pub mod edit;
 pub mod fader;
 pub mod knob;
+pub mod meter;
 pub mod taper;
 pub mod theme;
 mod toggle;

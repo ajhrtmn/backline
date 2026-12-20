@@ -20,6 +20,7 @@ pub use input::{Input, Mods};
 pub use painter::{Painted, Painter};
 
 use bl_web::Song;
+pub use bl_webui::meter::Reading as MeterReading;
 use bl_webui::App;
 use egui::{CursorIcon, Pos2, Rect, Vec2, ViewportId};
 use painter::{Handoff, Job};
@@ -50,6 +51,8 @@ pub struct Frame {
     pub song_nodes: usize,
     /// A command this frame changed the song: the shell rebinds the engine.
     pub song_changed: bool,
+    /// The user asked to reset every meter (Alt-click on a readout).
+    pub reset_meters: bool,
 }
 
 pub struct Canvas {
@@ -198,6 +201,7 @@ impl Canvas {
             triangles,
             song_nodes: self.app.view.nodes.len(),
             song_changed: std::mem::take(&mut self.app.dirty),
+            reset_meters: std::mem::take(&mut self.app.reset_meters),
         }
     }
 }

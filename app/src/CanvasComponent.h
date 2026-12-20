@@ -29,6 +29,12 @@ public:
 
     /** A command from the canvas changed the project: rebind the engine. */
     std::function<void()> onSongChanged;
+    /** Called before each frame is laid out, to hand the GUI live state
+        (meter readings). Return true to keep frames coming at about 30 Hz
+        (meters still moving); false lets the canvas wait for input. */
+    std::function<bool (Canvas&)> onBeforeFrame;
+    /** The user asked to reset every meter. */
+    std::function<void()> onResetMeters;
 
     struct Stats
     {
@@ -82,6 +88,7 @@ private:
     std::vector<CanvasEvent> pending;       // message thread
     int repaintAfterMs = -1;
     double lastRunAt = 0;
+    bool animating = false;
     int shownCursor = -1;
 
     juce::OpenGLContext gl;

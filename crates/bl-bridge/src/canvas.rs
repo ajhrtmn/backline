@@ -3,6 +3,21 @@
 //! `CanvasPainter` lives on the OpenGL thread and paints what it laid out.
 //! Nothing here may panic into C++: a GUI failure costs one frame, not the app.
 
+use crate::ffi::MeterReading;
+
+fn reading(r: &MeterReading) -> bl_canvas::MeterReading {
+    bl_canvas::MeterReading {
+        peak_db: r.peak_db,
+        peak_hold_db: r.peak_hold_db,
+        rms_db: r.rms_db,
+        true_peak_db: r.true_peak_db,
+        true_peak_max_db: r.true_peak_max_db,
+        momentary_lufs: r.momentary_lufs,
+        short_term_lufs: r.short_term_lufs,
+        integrated_lufs: r.integrated_lufs,
+        range_lu: r.range_lu,
+    }
+}
 use crate::ffi::{CanvasEvent, CanvasFrame};
 use crate::Project;
 use bl_canvas::{Input, Mods};
@@ -70,6 +85,22 @@ impl Canvas {
         }
     }
 
+    pub fn set_meter(&mut self, node_id: &str, r: &MeterReading) {
+        if r.live {
+            self.0.app_mut().set_meter(node_id, reading(r));
+        }
+    }
+
+    pub fn set_master_meter(&mut self, r: &MeterReading) {
+        self.0
+            .app_mut()
+            .set_master_meter(r.live.then(|| reading(r)));
+    }
+
+    pub fn clear_meters(&mut self) {
+        self.0.app_mut().clear_meters();
+    }
+
     pub fn run_frame(
         &mut self,
         project: &mut Project,
@@ -92,6 +123,7 @@ impl Canvas {
                 triangles: f.triangles.min(u32::MAX as usize) as u32,
                 song_nodes: f.song_nodes.min(u32::MAX as usize) as u32,
                 song_changed: f.song_changed,
+                reset_meters: f.reset_meters,
             },
             Err(_) => {
                 tracing::error!("the canvas GUI panicked; skipping this frame");
@@ -105,6 +137,7 @@ impl Canvas {
                     song_nodes: 0,
                     // A command may have run before the panic: rebind to be safe.
                     song_changed: true,
+                    reset_meters: false,
                 }
             }
         }

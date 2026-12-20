@@ -114,6 +114,8 @@ mod ffi {
         song_nodes: u32,
         /// A command this frame changed the project: rebind the engine.
         song_changed: bool,
+        /// Reset every meter (the user Alt-clicked a readout).
+        reset_meters: bool,
     }
 
     /// One meter's latest values (bl-meters), dB / LUFS / LU. `live` is false
@@ -264,6 +266,11 @@ mod ffi {
         fn has_gl(self: &CanvasPainter) -> bool;
         /// Paint the newest frame: milliseconds taken, or -1 if none.
         fn paint(self: &mut CanvasPainter) -> f32;
+        /// Meter readings for the next frame, by node id; the master's
+        /// (`live` false hides it); forget them all.
+        fn set_meter(self: &mut Canvas, node_id: &str, reading: &MeterReading);
+        fn set_master_meter(self: &mut Canvas, reading: &MeterReading);
+        fn clear_meters(self: &mut Canvas);
 
         // Smart meters: one slot per track and one for the master.
         type MeterBank;

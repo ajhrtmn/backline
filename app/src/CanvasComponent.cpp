@@ -158,6 +158,7 @@ void CanvasComponent::runFrame()
     const auto scale = (float) juce::jmax (1.0, gl.getRenderingScale());
     const auto w = (uint32_t) juce::roundToInt (scale * (float) getWidth());
     const auto h = (uint32_t) juce::roundToInt (scale * (float) getHeight());
+    animating = onBeforeFrame != nullptr && onBeforeFrame (*canvas);
     auto f = canvas->run_frame (*project, w, h, scale, (int64_t) juce::Time::currentTimeMillis());
     lastRunAt = juce::Time::getMillisecondCounterHiRes();
     repaintAfterMs = f.repaint_after_ms;
@@ -193,6 +194,8 @@ void CanvasComponent::runFrame()
         juce::SystemClipboard::copyTextToClipboard (toJuce (f.copied));
 
     gl.triggerRepaint();
+    if (f.reset_meters && onResetMeters)
+        onResetMeters();
     if (f.song_changed && onSongChanged)
         onSongChanged(); // may call setProject: it only queues another frame
 }
@@ -200,7 +203,8 @@ void CanvasComponent::runFrame()
 void CanvasComponent::timerCallback()
 {
     // The GUI asked to be laid out again without input (an animation, a timer).
-    if (repaintAfterMs >= 0 && juce::Time::getMillisecondCounterHiRes() - lastRunAt >= repaintAfterMs)
+    const auto since = juce::Time::getMillisecondCounterHiRes() - lastRunAt;
+    if ((repaintAfterMs >= 0 && since >= repaintAfterMs) || (animating && since >= 33.0))
         runFrame();
 }
 

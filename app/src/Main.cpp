@@ -155,7 +155,8 @@ public:
         }
 
         if (commandLine.contains ("--canvas"))
-            canvasWindow = std::make_unique<CanvasWindow> (*project, [this] { rebind(); });
+            canvasWindow = std::make_unique<CanvasWindow> (*project, [this] { rebind(); },
+            [this] (Canvas& c) { return feedCanvasMeters (c); }, [this] { if (binder) binder->resetMeters(); });
 
         offerPendingCrashReports();
 
@@ -712,6 +713,30 @@ private:
     }
 
     /** Mirror the project into the engine (tracks and clips) and the UI. */
+    /** Hand the canvas every strip's meter reading and the master's. True
+        while any meter still shows signal, so the canvas keeps redrawing. */
+    bool feedCanvasMeters (Canvas& c)
+    {
+        if (binder == nullptr)
+        {
+            c.clear_meters();
+            return false;
+        }
+        bool active = false;
+        auto note = [&] (const MeterReading& r) { active = active || (r.live && (r.peak_hold_db > -90.0 || r.rms_db > -90.0)); };
+        const auto nodes = project->nodes();
+        for (size_t i = 0; i < nodes.size(); ++i)
+        {
+            const auto r = binder->meterForNode (i);
+            note (r);
+            c.set_meter (nodes[i].id, r);
+        }
+        const auto m = binder->masterMeter();
+        note (m);
+        c.set_master_meter (m);
+        return active;
+    }
+
     void rebind()
     {
         binder->rebuild (*project, [this] (const juce::String& assetId)
@@ -1136,11 +1161,14 @@ private:
         by `--canvas` and by the smoke test. */
     struct CanvasWindow : juce::DocumentWindow
     {
-        CanvasWindow (Project& project, std::function<void()> songChanged)
+        CanvasWindow (Project& project, std::function<void()> songChanged,
+                      std::function<bool (Canvas&)> beforeFrame, std::function<void()> resetMeters)
             : juce::DocumentWindow ("Backline (canvas)", juce::Colours::black, juce::DocumentWindow::allButtons)
         {
             view = new CanvasComponent (project);
             view->onSongChanged = std::move (songChanged);
+            view->onBeforeFrame = std::move (beforeFrame);
+            view->onResetMeters = std::move (resetMeters);
             view->setSize (1280, 800);
             setContentOwned (view, true);
             setUsingNativeTitleBar (true);
@@ -1181,7 +1209,8 @@ private:
         frame reads back as a picture. Then report and quit. */
     void checkCanvas (juce::StringArray failures, float arrangeFrameMs)
     {
-        canvasWindow = std::make_unique<CanvasWindow> (*project, [this] { rebind(); });
+        canvasWindow = std::make_unique<CanvasWindow> (*project, [this] { rebind(); },
+            [this] (Canvas& c) { return feedCanvasMeters (c); }, [this] { if (binder) binder->resetMeters(); });
         canvasPoll = std::make_unique<Poll>();
         auto* view = canvasWindow->view;
         const double t0 = juce::Time::getMillisecondCounterHiRes();
