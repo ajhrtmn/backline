@@ -6,6 +6,7 @@ Every dependency must be compatible with GPLv3. Add each new one here when you a
 |---|---|---|---|---|
 | Tracktion Engine | 3.2.0 | GPLv3 (or commercial) | Edit model, playback, plugin hosting | git submodule `third_party/tracktion_engine` |
 | JUCE | 8.0.6 (pinned by Tracktion) | **AGPLv3** (or commercial) | Audio I/O, GUI, plugin formats | submodule of Tracktion Engine |
+| Steinberg ASIO SDK | 2.3.5 (Dec 10, 2026) | GPLv3 option of its dual licence | Low-latency audio on Windows (JUCE_ASIO) | sources and headers only in `third_party/asiosdk` (logo artwork and PDFs left out); from steinberg.net/asiosdk, zip sha256 ef5c3d2d6ce0ee83adfd90dad9fc1c77a7e0e82e46218312ff610919503d8da6. ASIO is a trademark of Steinberg Media Technologies GmbH; Backline doesn't use the ASIO name or logo in its own name or branding. |
 | Corrosion | 0.6.1 | MIT | Building the Rust crates from CMake | git submodule `third_party/corrosion` |
 | Loro | 1.21 | MIT | CRDT project document | crates.io |
 | cxx / cxx-build | 1.0.206 | MIT or Apache-2.0 | Rust ↔ C++ bridge | crates.io |

@@ -63,3 +63,5 @@
 - Accent: Backline's own orchid (`#E879F9`, 7.6:1 on the background) in four shades; design rules for it and for showing every state more than one way: docs/design/backline-rules.md.
 - Canvas GUI (`bl-webui`): the web page is now one canvas drawn with egui from Rust: transport bar, Tracks and Mixer views, long-throw faders (one command per move), R/M/S buttons and the command bar. The same code opens as a native window (`backline-ui`; under WSL via WSLg). The DOM page stays as `classic.html`.
 - `scripts/wsl-check.sh`: `app` builds and tests the C++ app in Ubuntu; `watch` rebuilds the page and the native window on every save, and the page reloads itself; `ui` opens the window.
+- Plugins: File ▸ Plugins… scans VST3 (and AU on macOS) in a separate process, so a plugin that crashes while being scanned is skipped instead of taking Backline down; the list is kept between runs. CLAP isn't scanned yet: JUCE 8 and Tracktion 3.2 can't host it.
+- ASIO on Windows: Steinberg's ASIO SDK 2.3.5 under its GPLv3 option (sources in `third_party/asiosdk`); ASIO drivers show up in File ▸ Audio Settings. The smoke test checks ASIO is offered on Windows.

@@ -18,11 +18,16 @@ add_library(backline_engine STATIC
     src/SessionState.cpp)
 
 target_include_directories(backline_engine PUBLIC src "${BL_CXX_HEADER_DIR}")
+if(WIN32)
+    target_include_directories(backline_engine PUBLIC "${CMAKE_SOURCE_DIR}/third_party/asiosdk/common")
+endif()
 
 target_compile_definitions(backline_engine PUBLIC
     JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
     JUCE_PLUGINHOST_VST3=1
     $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
+    # ASIO: Steinberg's SDK under its GPLv3 option (third_party/asiosdk).
+    $<$<PLATFORM_ID:Windows>:JUCE_ASIO=1>
     JUCE_USE_CURL=0
     JUCE_WEB_BROWSER=0
     JUCE_STRICT_REFCOUNTEDPOINTER=1

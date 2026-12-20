@@ -390,6 +390,8 @@ backline/
 
 After v1: **Video (§2h)**: picture tracks in the same timeline, film-style editing, titles and compositing, render, all as commands; Contour native pitch editor, Circuits synths, AAF/OMF, full Backline Web (sketching, beats, recording), tablet apps, phone companion.
 
+**M1 status, Dec 19, 2026.** Done: transport, record/play with arming and takes, metronome, count-in, save/load, undo, autosave and recovery, Versions, the command layer and CLI, out-of-process VST3/AU scan, ASIO on Windows (Steinberg SDK, GPLv3 option). Left: CLAP hosting (not in JUCE 8 / Tracktion 3.2; revisit when either adds it, or host it through a CLAP-to-JUCE wrapper), and the exit tests that need a real audio device (one hour at 64 samples, a recorded take placed correctly in another DAW).
+
 ## 5. Things AJ should know
 
 - **Stripline's repo still says Backline waits for Stripline v1** (its CLAUDE.md and `docs/daw-spec.md`). Once this plan is approved, those need a short note saying Backline moved to its own GPLv3 repo. I won't edit them without your OK.

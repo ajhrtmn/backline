@@ -37,7 +37,14 @@ static juce::File defaultProjectsFolder()
 
 static constexpr int autosaveIntervalMs = 2 * 60 * 1000;
 
-struct HeadlessBehaviour : te::EngineBehaviour
+/** Plugins are scanned in a child copy of the app, so one that crashes
+    while being scanned can't take Backline down (it's skipped instead). */
+struct BacklineBehaviour : te::EngineBehaviour
+{
+    bool canScanPluginsOutOfProcess() override { return true; }
+};
+
+struct HeadlessBehaviour : BacklineBehaviour
 {
     bool autoInitialiseDeviceManager() override { return false; }
 };
@@ -84,6 +91,13 @@ public:
 
     void initialise (const juce::String& commandLine) override
     {
+        // A child started to scan plugins: do only that, and nothing else.
+        if (te::PluginManager::startChildProcessPluginScan (commandLine))
+        {
+            scanChild = true;
+            return;
+        }
+
         smokeTest = commandLine.contains ("--smoke-test");
 
         try { init_logging (toRust (getLogDirectory().getFullPathName())); }
@@ -96,7 +110,7 @@ public:
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
         engine = smokeTest ? std::make_unique<te::Engine> ("Backline", nullptr, std::make_unique<HeadlessBehaviour>())
-                           : std::make_unique<te::Engine> ("Backline");
+                           : std::make_unique<te::Engine> ("Backline", nullptr, std::make_unique<BacklineBehaviour>());
 
         edit = createBindableEdit (*engine);
         binder = std::make_unique<EditBinder> (*edit);
@@ -155,6 +169,8 @@ public:
 
     void shutdown() override
     {
+        if (scanChild)
+            return;
         log_info ("shutting down");
         autosaveTimer.stopTimer();
         sessionTimer.stopTimer();
@@ -198,6 +214,7 @@ public:
             m.addSeparator();
             m.addItem (menuVersions, "Versions...\t" + mod + "+Shift+V");
             m.addItem (menuAudioSettings, "Audio Settings...");
+            m.addItem (menuPlugins, "Plugins...");
            #if ! JUCE_MAC
             m.addSeparator();
             m.addItem (menuQuit, "Quit");
@@ -249,6 +266,7 @@ public:
             case menuVersions:      showVersions(); break;
             case menuDevNote:       noteForDev(); break;
             case menuAudioSettings: showAudioSettings(); break;
+            case menuPlugins:       showPlugins(); break;
             case menuPlay:          playPause(); break;
             case menuRecord:        toggleRecord(); break;
             default: break;
@@ -256,7 +274,7 @@ public:
     }
 
 private:
-    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart, menuVersions, menuAudioSettings, menuDevNote, menuCommandBar, menuStreamSafe, menuActionOverlay, menuPlay, menuRecord };
+    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart, menuVersions, menuAudioSettings, menuDevNote, menuCommandBar, menuStreamSafe, menuActionOverlay, menuPlay, menuRecord, menuPlugins };
 
     BacklineLookAndFeel lookAndFeel;
     std::unique_ptr<te::Engine> engine;
@@ -279,6 +297,7 @@ private:
     bool newBuildOffered = false;
     bool restarting = false; // session already saved; the folder is closed
     bool smokeTest = false;
+    bool scanChild = false; // this process only scans plugins for the main one
 
     //==============================================================================
     // Projects
@@ -510,6 +529,22 @@ private:
         auto r = runCommand ("arm " + id + (on ? " on" : " off"));
         if (! r.ok)
             tell ("Can't arm that", r.message);
+    }
+
+    /** The plugin list: scan for VST3 (and AU on macOS) plugins, out of
+        process; the list is kept between runs. */
+    void showPlugins()
+    {
+        auto& pm = engine->getPluginManager();
+        auto* list = new juce::PluginListComponent (pm.pluginFormatManager, pm.knownPluginList,
+                                                    getAppDataDirectory().getChildFile ("PluginScan.crashed"), nullptr);
+        list->setSize (720, 520);
+        juce::DialogWindow::LaunchOptions o;
+        o.content.setOwned (list);
+        o.dialogTitle = "Plugins";
+        o.dialogBackgroundColour = Theme::colour (tokens::color::panel);
+        o.resizable = true;
+        o.launchAsync();
     }
 
     void showAudioSettings()
@@ -1049,6 +1084,22 @@ private:
                     expect (! project->nodes()[(size_t) track].armed, "the arm button didn't disarm the track");
                 }
             }
+
+            // Plugins are scanned out of process, with at least one format to scan.
+            {
+                auto& pm = engine->getPluginManager();
+                expect (engine->getEngineBehaviour().canScanPluginsOutOfProcess() && pm.usesSeparateProcessForScanning(),
+                        "plugins would be scanned in the app's own process");
+                expect (pm.pluginFormatManager.getNumFormats() > 0, "no plugin formats to scan");
+            }
+           #if JUCE_WINDOWS
+            {
+                bool asio = false;
+                for (auto* t : engine->getDeviceManager().deviceManager.getAvailableDeviceTypes())
+                    asio = asio || t->getTypeName() == "ASIO";
+                expect (asio, "ASIO isn't offered on Windows");
+            }
+           #endif
 
             // Transport: seek from the ruler and return to start.
             arrange.onSeek (2.0);
