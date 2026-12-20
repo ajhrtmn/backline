@@ -382,6 +382,27 @@ without installing anything. Three tiers:
      loud, dense sound people reach a well-known freeware plugin for, without
      its name or look). All use bl-meters for gain-reduction meters and the
      gain-match system (§2l).
+   - **Flavours shelf (AJ, Dec 20, 2026; after M3).** Like Logic's
+     compressor and EQ models, each stock processor offers a few
+     characters under one panel, plus the colourful tools people reach for
+     in beat-making. All original, generic names and looks; no product's
+     name, faceplate or curve is copied, the sound is evoked by its
+     behaviour only:
+     - **Clippers:** soft, hard, and a warm two-stage clipper (saturate,
+       then clip), with oversampling, a ceiling, and a mix knob.
+     - **Compressor characters:** clean (VCA-like), optical, FET-fast,
+       variable-mu, and bus glue, each a model inside the one compressor.
+     - **EQ characters:** clean digital, a broad musical console curve, and
+       a passive low/high shelf style with its interacting bands.
+     - **Brickwall limiters in the classic one-knob style:** threshold,
+       ceiling, release and an auto mode, with a heavier "loud" variant and
+       a transparent mastering one; true-peak aware.
+     - **Multiband upward/downward compression** (already M3, above), with
+       a depth knob and time scaling.
+     - **Modulation** (chorus, flanger, phaser, ensemble, tremolo,
+       vibrato) and **reverbs** (room, hall, plate, spring-style, shimmer).
+     Built in bl-dsp, drawn by Backline, hardened and gain-matched like
+     every stock plugin. Planned for M4–M5 so M3 can close.
    - AJ's wish (Dec 20, 2026): "lots of free plugins and utilities built in".
      So the utility shelf also gets gain/trim, phase invert, polarity per
      side, M/S encode/decode, width, channel swap, DC filter, and a
@@ -408,6 +429,23 @@ without installing anything. Three tiers:
    They keep their own names and interfaces; Backline credits them in About
    and never restyles or renames them. Each gets the same load, fuzz and
    performance checks as everything else (harden everything).
+   **Free plugin browser (AJ, Dec 20, 2026; M4–M5).** A curated,
+   searchable page in the Plugins tab of good free plugins: what each does,
+   its platforms and formats, its licence, and a link to the maker's own
+   download page (never a mirror). Once installed, Backline's scan finds
+   it and the entry turns into "installed: drag onto a track".
+   - Open-source ones whose licence allows it (the table above) are
+     built from source in CI and bundled, so they need no download.
+   - Closed-source freeware (for example a dynamic EQ or a free
+     reverb/delay from a well-known small maker) is never redistributed
+     inside Backline unless its maker gives written permission; it stays
+     a link to the maker. Third-party plugins keep their own names here,
+     as their makers publish them.
+   - Each entry's licence is checked before it is listed in either group
+     (one AJ asked about, an OTT-style multiband, is still to check).
+   - The list is a plain data file in the repo, reviewed like code, with
+     no tracking and no network call until you open a link.
+
 3. **Stripline** (AJ's channel strip) is the default strip on every channel
    from M3. It has its own licence (PolyForm Shield), so it ships as a
    separate plugin beside Backline and is never compiled into it.
@@ -447,6 +485,23 @@ being shared under GPLv3.
 - **Clips keep to their kind.** Audio clips move freely between audio tracks, MIDI clips between instrument tracks; the model refuses a move across kinds (or onto a stack, bus or master) with a plain message, so a drag, a command and the fuzzer all meet the same rule. Done in M2.
 - **A view engine for any window.** Panes have priorities and fold in a set order as the window narrows (right first, then left; the edit window always keeps room), track heights can follow the window, and narrow windows will switch to compact strips. Your own pane choices always win. The first part is in M2; compact strips and density come with the M3 mixer.
 - **Busses and the master in the track view.** Aux and bus tracks show as rows by default, and the master is pinned under the tracks, so each has a lane for automation (lanes **M3**).
+
+**Track on/off and clip mute (AJ's note, Dec 20, 2026; M4).** Both
+fit the existing model rather than copying another DAW's:
+- **Clip mute** is a clip property, set by `clip.mute [on|off]` and
+  Ctrl/Cmd+M on the selected clips. A muted clip stays where it is and
+  stays editable, is drawn hollow in the track's colour, and the engine
+  skips it. It's one undo step and lives in the document like any other
+  clip change. It also works on a folded stack's clips (§2p) and on
+  takes.
+- **Track on/off** is different from mute: a track that's off keeps its
+  clips, routing and inserts in the song, but the engine builds nothing
+  for it (no plugins loaded, no CPU, no meter). `track.active <track>
+  on|off`, the power switch on the header and strip, and the soft-limit
+  notice (§2q) offers it next to freeze. Turning a stack off turns off
+  everything in its scope. Off tracks are dimmed everywhere, and a song
+  opens with them off, so a heavy template costs nothing until you need
+  it.
 
 ## 2n. Hardware and routing (Dec 20, 2026, AJ)
 
@@ -587,6 +642,35 @@ on processing power and RAM."
 - **The GUI never scales with song size:** the mixer lays out only the
   strips in view (300 strips: 0.4 ms a frame, M3) and the edit window
   only the visible rows.
+
+## 2r. Windows, macros and extensions (Dec 20, 2026, AJ)
+
+"Multiple windows for the edit and mixer view as an option for power
+users", and "a way to let people easily script their own additions and
+macros... let people tailor it to their own liking."
+
+- **Multiple windows (M5).** Off by default. The edit window and the mixer
+  can each open in a window of their own (several of each, for two
+  screens), all on the same song and selection. Window layouts are saved
+  per user and recalled per screen setup; closing a window never loses
+  state. The view engine (§2m) lays out each window on its own.
+- **Macros (M5).** Record a run of commands and keys, or write one by
+  hand, and bind it to a key, a menu or a button. Macros are plain text
+  files of commands (ADR-0004), so they are readable, diffable and
+  shareable, and one undo step undoes a whole macro.
+- **Process builder (M6).** A step-by-step builder for repeated jobs
+  ("for each selected clip: normalize to -16 LUFS, fade 10 ms, colour
+  by take"): pick steps from the command list, fill in their settings,
+  preview, run. It saves as a macro.
+- **Custom commands, tools and editor extensions (M7–M8).** Extensions
+  add commands, tools, panels and inspector sections in a sandboxed
+  scripting runtime (chosen by ADR first; WebAssembly is the lead). They
+  act only through the command layer, never on the document or the audio
+  thread, and ask for permissions (files, network) the way a phone app
+  does, with network off by default. Hardened like everything else: fuzzed
+  inputs, time and memory limits, a crash-safe host, and one switch to
+  start without extensions. No generative AI in anything musical still
+  holds for extensions shipped with Backline.
 
 ## 3. Repo layout (git repo `backline`; on AJ's PC at `~/backline` in WSL Ubuntu)
 
