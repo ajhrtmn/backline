@@ -144,7 +144,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "clip.move",
-        aliases: &["move"],
+        aliases: &["clipmove"],
         usage: "clip.move <clip> <position> [--to <track>]",
         summary: "Move a clip to a new start, and onto another track with --to.",
         positional: (2, 2),
