@@ -672,6 +672,27 @@ macros... let people tailor it to their own liking."
   start without extensions. No generative AI in anything musical still
   holds for extensions shipped with Backline.
 
+## 2s. Settings (Dec 20, 2026, AJ)
+
+"App needs a settings menu for like interface selection and other
+settings." One Settings window (Ctrl/Cmd+,), drawn by Backline with its
+own controls and searchable, in place of JUCE's stock device dialog that
+the desktop app's "Audio Settings..." menu opens today.
+- **Audio (M3 closing pass, with hardware routing):** interface, input
+  and output channels with the names you give them (§2n), sample rate,
+  buffer size with the round-trip latency shown, and a test tone (the
+  tone generator) per output.
+- **MIDI (M4):** devices in and out, with names, and the external
+  instruments page.
+- **Everything else (M5, with the start browser):** default crossfade
+  length, meter options (scale, readout, peak hold), panes and layouts,
+  plugin folders and the scan, the machine budget (§2q), library and
+  preset folders, the GUI scale, and privacy (crash reports, off by
+  default).
+Settings are plain files in the user's folder, each change is undoable
+in the window, and a damaged settings file opens with defaults and says
+so.
+
 ## 3. Repo layout (git repo `backline`; on AJ's PC at `~/backline` in WSL Ubuntu)
 
 ```
