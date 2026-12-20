@@ -554,6 +554,7 @@ name = "bl-commands"
 version = "0.0.1"
 dependencies = [
  "bl-assets",
+ "bl-edit",
  "bl-model",
  "bl-privacy",
  "bl-project",

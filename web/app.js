@@ -117,7 +117,7 @@ function fader(n) {
 function lane(n) {
   const l = el("div", { className: "lane" });
   const secondsWide = 120;
-  for (const [start, len] of n.clips) {
+  for (const { start, length: len } of n.clips) {
     const s = start / song.sample_rate, d = len / song.sample_rate;
     l.append(el("span", { className: "clip", style: `left:${(s / secondsWide) * 100}%;width:${Math.max(0.5, (d / secondsWide) * 100)}%` }));
   }

@@ -335,3 +335,75 @@ fn editing_clips_by_typing() {
     }
     assert_eq!(p.snapshot(), before, "refused edits change nothing");
 }
+
+#[test]
+fn edit_modes_from_the_command_line() {
+    use bl_model::Clip;
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "song.tempo 120");
+    ok(&mut p, "track.add audio Vox");
+    let t = p.snapshot().roots[0].id;
+    for start in [0, 48_000, 240_000] {
+        p.add_clip(
+            t,
+            &Clip {
+                asset: "a".into(),
+                start,
+                length: 48_000,
+                offset: 96_000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let starts = |p: &Project| {
+        let mut v: Vec<i64> = p.snapshot().roots[0]
+            .clips
+            .iter()
+            .map(|c| c.start)
+            .collect();
+        v.sort();
+        v
+    };
+    // Grid: a quarter note at 120 BPM is 24,000 samples.
+    ok(&mut p, "clip.move Vox#3 250000 --mode grid");
+    assert_eq!(starts(&p), vec![0, 48_000, 240_000]);
+    ok(&mut p, "clip.move Vox#3 262000 --mode grid --grid 1/8");
+    assert_eq!(starts(&p), vec![0, 48_000, 264_000]);
+    // Shuffle delete closes the gap and says so.
+    let said = ok(&mut p, "clip.delete Vox#1 --mode shuffle");
+    assert!(said.contains("2 other clips moved"), "{said}");
+    assert_eq!(starts(&p), vec![0, 216_000]);
+    ok(&mut p, "undo");
+    assert_eq!(
+        starts(&p),
+        vec![0, 48_000, 264_000],
+        "one undo for the whole ripple"
+    );
+    // Nudge two clips together, by grid steps.
+    ok(&mut p, "clip.nudge Vox#2,Vox#3 right 2 --grid 1/16");
+    assert_eq!(starts(&p), vec![0, 60_000, 276_000]);
+    ok(&mut p, "clip.nudge Vox#1 left");
+    assert_eq!(starts(&p)[0], 0, "never before the start");
+    // Shuffle trim carries the later clips.
+    ok(&mut p, "clip.trim Vox#2 end 100000 --mode shuffle");
+    assert_eq!(starts(&p), vec![0, 60_000, 268_000]);
+    let said = ok(&mut p, "clip.duplicate Vox#1 2");
+    assert!(said.contains("2 times"), "{said}");
+    assert_eq!(starts(&p)[..3], [0, 48_000, 60_000]);
+
+    let before = p.snapshot();
+    for line in [
+        "clip.move Vox#1 1s --mode sideways",
+        "clip.move Vox#1 1s --grid 1/7",
+        "clip.nudge Vox#1 up",
+        "clip.nudge Vox#1 left 0",
+        "clip.nudge , left",
+        "clip.duplicate Vox#1 99",
+        "clip.trim Vox#1 end 0 --mode shuffle",
+    ] {
+        let e = err(&mut p, line);
+        assert!(!e.to_string().is_empty(), "{line}");
+    }
+    assert_eq!(p.snapshot(), before, "refused edits change nothing");
+}

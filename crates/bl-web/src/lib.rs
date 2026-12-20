@@ -10,7 +10,7 @@
 mod ffi;
 mod view;
 
-pub use view::{NodeView, SongView, VersionView};
+pub use view::{ClipView, NodeView, SongView, VersionView};
 
 use bl_commands::{CommandLog, Context};
 use bl_model::Project;

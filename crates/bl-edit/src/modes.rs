@@ -314,7 +314,15 @@ pub fn plan_move(
                 start: at,
                 to,
             });
-            let mut rest: Vec<(ClipId, i64)> = starts.into_iter().collect();
+            let was: HashMap<ClipId, i64> = index(snap)
+                .into_iter()
+                .map(|(id, (_, c))| (id, c.start))
+                .collect();
+            // Only clips that really move.
+            let mut rest: Vec<(ClipId, i64)> = starts
+                .into_iter()
+                .filter(|(id, s)| was.get(id) != Some(s))
+                .collect();
             rest.sort();
             for (clip, start) in rest {
                 plan.push(Step::Move {
@@ -349,7 +357,12 @@ pub fn plan_trim(
         edge,
         at,
     });
-    if mode == EditMode::Shuffle {
+    // A trim to where the edge already is changes nothing, and moves nothing.
+    let unchanged = match edge {
+        Edge::Start => at == c.start,
+        Edge::End => at == c.end(),
+    };
+    if mode == EditMode::Shuffle && !unchanged {
         let clips = track_clips(snap, track);
         let later: Vec<&Clip> = after(&clips, c.end(), id).collect();
         match edge {
@@ -609,6 +622,16 @@ mod tests {
             "keeps its place, loses its head"
         );
         assert_eq!(starts(&s)[2], 4_500);
+    }
+
+    #[test]
+    fn edits_that_change_nothing_move_nothing() {
+        let s = song();
+        let snap = s.p.snapshot();
+        let p = plan_trim(&snap, &s.ids[0], Edge::Start, 0, EditMode::Shuffle, &s.grid).unwrap();
+        assert_eq!(p.steps.len(), 1, "{p:?}");
+        let p = plan_move(&snap, &s.ids[2], 5_000, None, EditMode::Shuffle, &s.grid).unwrap();
+        assert!(p.steps.len() <= 2, "{p:?}");
     }
 
     #[test]

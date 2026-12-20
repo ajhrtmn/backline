@@ -1,4 +1,6 @@
-//! Editing clips (M2): list, move, trim, split, delete, fades and clip gain.
+//! Editing clips (M2): list, move, trim, split, delete, nudge, duplicate,
+//! fades and clip gain. Moves, trims, deletes and nudges follow an edit mode
+//! (`--mode slip|grid|shuffle|spot`, `--grid 1/4`) through `bl-edit`'s plans.
 //!
 //! A clip is named by its id (`clip.list` shows them) or as `<track>#<n>`,
 //! the nth clip on a track counted from the left, e.g. `"Lead Vox"#2`.
@@ -8,7 +10,52 @@ use crate::lookup::{node, path_of};
 use crate::registry::CommandSpec;
 use crate::time::{format_position, parse_position};
 use crate::{Args, CommandError, Outcome, Result};
+use bl_edit::modes::{self, EditMode, Plan};
+use bl_edit::{Division, Grid};
 use bl_model::{Clip, ClipId, Edge, FadeShape, GainPoint, NodeId, ProjectSnapshot};
+
+/// The edit mode and grid from `--mode` and `--grid` (slip and 1/4 when absent).
+fn mode_and_grid(a: &Args, s: &ProjectSnapshot) -> Result<(EditMode, Grid)> {
+    let mode = match a.flag("mode") {
+        None => EditMode::Slip,
+        Some(v) => EditMode::parse(v).ok_or_else(|| {
+            a.wrong(format!(
+                "modes are slip, grid, shuffle and spot, not \"{v}\""
+            ))
+        })?,
+    };
+    let division = match a.flag("grid") {
+        None => Division::Quarter,
+        Some(v) => Division::parse(v).ok_or_else(|| {
+            a.wrong(format!(
+                "grid is bar, 1/2, 1/4, 1/8, 1/16, 1/32, 1/8t or 1/16t, not \"{v}\""
+            ))
+        })?,
+    };
+    Ok((
+        mode,
+        Grid::new(division, s.tempo_bpm, s.settings.meter, s.sample_rate),
+    ))
+}
+
+fn failed(e: modes::PlanError) -> CommandError {
+    CommandError::Failed(e.to_string())
+}
+
+/// ", and 3 later clips moved" when an edit rippled.
+fn rippled(plan: &Plan) -> String {
+    let n = plan
+        .steps
+        .iter()
+        .skip(1)
+        .filter(|s| matches!(s, modes::Step::Move { .. }))
+        .count();
+    match n {
+        0 => String::new(),
+        1 => ", and 1 other clip moved".into(),
+        n => format!(", and {n} other clips moved"),
+    }
+}
 
 /// Find a clip by id or `<track>#<n>`.
 pub(crate) fn clip(snap: &ProjectSnapshot, what: &str) -> Result<(NodeId, Clip)> {
@@ -145,57 +192,66 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "clip.move",
         aliases: &["clipmove"],
-        usage: "clip.move <clip> <position> [--to <track>]",
-        summary: "Move a clip to a new start, and onto another track with --to.",
+        usage: "clip.move <clip> <position> [--to <track>] [--mode slip|grid|shuffle|spot] [--grid 1/4]",
+        summary: "Move a clip to a new start (and onto another track with --to); grid mode snaps, shuffle mode ripples.",
         positional: (2, 2),
-        flags: &[("to", true)],
+        flags: &[("to", true), ("mode", true), ("grid", true)],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
-            let (from, c) = clip(&s, a.at(0))?;
+            let (_, c) = clip(&s, a.at(0))?;
             let start = position(a, 1, s.sample_rate, "the position")?;
             let to = a.flag("to").map(|t| node(&s, t).map(|n| n.id)).transpose()?;
-            ws.project_mut().move_clip(&c.id, start, to)?;
-            let track = to.unwrap_or(from);
+            let (mode, grid) = mode_and_grid(a, &s)?;
+            let plan = modes::plan_move(&s, &c.id, start, to, mode, &grid).map_err(failed)?;
+            plan.apply(ws.project_mut()).map_err(failed)?;
+            let (track, now) = clip(&ws.project().snapshot(), &c.id.0)?;
             Ok(Outcome::changed(format!(
-                "moved {} to {} on \"{}\"",
+                "moved {} to {} on \"{}\"{}",
                 c.id,
-                format_position(start, s.sample_rate),
-                path_of(&s, track)
+                format_position(now.start, s.sample_rate),
+                path_of(&s, track),
+                rippled(&plan)
             )))
         },
     },
     CommandSpec {
         name: "clip.trim",
         aliases: &["trim"],
-        usage: "clip.trim <clip> <start|end> <position>",
+        usage: "clip.trim <clip> <start|end> <position> [--mode slip|grid|shuffle|spot] [--grid 1/4]",
         summary: "Move a clip's start or end edge to a song position; the audio stays where it is in time.",
         positional: (3, 3),
-        flags: &[],
+        flags: &[("mode", true), ("grid", true)],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let (_, c) = clip(&s, a.at(0))?;
             let e = edge(a, 1, &["start", "left", "in"], &["end", "right", "out"])?;
             let at = position(a, 2, s.sample_rate, "the position")?;
-            ws.project_mut().trim_clip(&c.id, e, at)?;
+            let (mode, grid) = mode_and_grid(a, &s)?;
+            let plan = modes::plan_trim(&s, &c.id, e, at, mode, &grid).map_err(failed)?;
+            plan.apply(ws.project_mut()).map_err(failed)?;
+            let (_, now) = clip(&ws.project().snapshot(), &c.id.0)?;
             Ok(Outcome::changed(format!(
-                "trimmed the {} of {} to {}",
-                if e == Edge::Start { "start" } else { "end" },
+                "trimmed {}: now {} → {}{}",
                 c.id,
-                format_position(at, s.sample_rate)
+                format_position(now.start, s.sample_rate),
+                format_position(now.end(), s.sample_rate),
+                rippled(&plan)
             )))
         },
     },
     CommandSpec {
         name: "clip.split",
         aliases: &["split"],
-        usage: "clip.split <clip> <position>",
-        summary: "Cut a clip in two at a song position.",
+        usage: "clip.split <clip> <position> [--mode grid] [--grid 1/4]",
+        summary: "Cut a clip in two at a song position (on the nearest grid line in grid mode).",
         positional: (2, 2),
-        flags: &[],
+        flags: &[("mode", true), ("grid", true)],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let (_, c) = clip(&s, a.at(0))?;
             let at = position(a, 1, s.sample_rate, "the position")?;
+            let (mode, grid) = mode_and_grid(a, &s)?;
+            let at = if mode == EditMode::Grid { grid.snap(at) } else { at };
             let right = ws.project_mut().split_clip(&c.id, at)?;
             Ok(Outcome::changed(format!(
                 "split {} at {}; the right part is {right}",
@@ -207,15 +263,98 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "clip.delete",
         aliases: &["clip.remove"],
-        usage: "clip.delete <clip>",
-        summary: "Remove a clip from the song (its audio file stays in the project).",
+        usage: "clip.delete <clip> [--mode shuffle]",
+        summary: "Remove a clip (its audio file stays in the project); in shuffle mode later clips close the gap.",
         positional: (1, 1),
+        flags: &[("mode", true), ("grid", true)],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let (track, c) = clip(&s, a.at(0))?;
+            let (mode, _) = mode_and_grid(a, &s)?;
+            let plan = modes::plan_delete(&s, &c.id, mode).map_err(failed)?;
+            plan.apply(ws.project_mut()).map_err(failed)?;
+            Ok(Outcome::changed(format!("removed {} from \"{}\"{}", c.id, path_of(&s, track), rippled(&plan))))
+        },
+    },
+    CommandSpec {
+        name: "clip.nudge",
+        aliases: &["nudge"],
+        usage: "clip.nudge <clip>[,<clip>...] <left|right> [<steps>] [--mode grid] [--grid 1/16]",
+        summary: "Move clips together by grid steps (onto grid lines in grid mode); never before the song's start.",
+        positional: (2, 3),
+        flags: &[("mode", true), ("grid", true)],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let mut ids = Vec::new();
+            for part in a.at(0).split(',').filter(|p| !p.trim().is_empty()) {
+                ids.push(clip(&s, part)?.1.id);
+            }
+            if ids.is_empty() {
+                return Err(a.wrong("name at least one clip"));
+            }
+            let dir = edge(a, 1, &["left", "earlier", "back"], &["right", "later", "forward"])?;
+            let steps = match a.get(2) {
+                None => 1,
+                Some(v) => v
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|n| (1..=10_000).contains(n))
+                    .ok_or_else(|| a.wrong(format!("steps is a whole number from 1 to 10000, not \"{v}\"")))?,
+            };
+            let steps = if dir == Edge::Start { -steps } else { steps };
+            let (mode, grid) = mode_and_grid(a, &s)?;
+            let plan = modes::plan_nudge(&s, &ids, steps, mode, &grid).map_err(failed)?;
+            plan.apply(ws.project_mut()).map_err(failed)?;
+            let moved = plan.steps.first().map(|st| match st {
+                modes::Step::Move { clip: id, start, .. } => {
+                    let was = s.walk().into_iter().flat_map(|(_, n)| n.clips.clone()).find(|c| c.id == *id).map_or(*start, |c| c.start);
+                    start - was
+                }
+                _ => 0,
+            });
+            Ok(Outcome::changed(format!(
+                "nudged {} clip{} by {}{}",
+                ids.len(),
+                if ids.len() == 1 { "" } else { "s" },
+                if moved.unwrap_or(0) < 0 { "-" } else { "+" },
+                format_position(moved.unwrap_or(0).abs(), s.sample_rate)
+            )))
+        },
+    },
+    CommandSpec {
+        name: "clip.duplicate",
+        aliases: &["dup"],
+        usage: "clip.duplicate <clip> [<times>]",
+        summary: "Copy a clip right after itself (fades and gain line included), once or a few times.",
+        positional: (1, 2),
         flags: &[],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let (track, c) = clip(&s, a.at(0))?;
-            ws.project_mut().delete_clip(&c.id)?;
-            Ok(Outcome::changed(format!("removed {} from \"{}\"", c.id, path_of(&s, track))))
+            let times = match a.get(1) {
+                None => 1,
+                Some(v) => v
+                    .parse::<i64>()
+                    .ok()
+                    .filter(|n| (1..=64).contains(n))
+                    .ok_or_else(|| a.wrong(format!("times is a whole number from 1 to 64, not \"{v}\"")))?,
+            };
+            let ids = ws.project_mut().together(|p| {
+                let mut ids = Vec::new();
+                for i in 1..=times {
+                    let mut copy = c.clone();
+                    copy.start = c.start.checked_add(c.length.checked_mul(i).ok_or_else(|| bl_model::ModelError::Invalid("too far".into()))?).ok_or_else(|| bl_model::ModelError::Invalid("too far".into()))?;
+                    ids.push(p.add_clip(track, &copy)?);
+                }
+                Ok(ids)
+            })?;
+            Ok(Outcome::changed(format!(
+                "copied {} {} time{}; the copies are {}",
+                c.id,
+                times,
+                if times == 1 { "" } else { "s" },
+                ids.iter().map(|i| i.0.as_str()).collect::<Vec<_>>().join(", ")
+            )))
         },
     },
     CommandSpec {

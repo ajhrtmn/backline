@@ -34,8 +34,45 @@ pub struct NodeView {
     pub mute: bool,
     pub solo: bool,
     pub armed: bool,
-    /// (start, length) in project samples.
-    pub clips: Vec<(i64, i64)>,
+    pub clips: Vec<ClipView>,
+}
+
+/// One clip, positions in project samples.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ClipView {
+    pub id: String,
+    pub start: i64,
+    pub length: i64,
+    pub offset: i64,
+    pub gain_db: f64,
+    pub fade_in: i64,
+    pub fade_in_shape: &'static str,
+    pub fade_out: i64,
+    pub fade_out_shape: &'static str,
+    /// (samples from the clip's start, dB)
+    pub gain_points: Vec<(i64, f64)>,
+}
+
+impl ClipView {
+    fn of(c: &bl_model::Clip) -> Self {
+        let (fi, fo) = c.fade_lengths();
+        ClipView {
+            id: c.id.0.clone(),
+            start: c.start,
+            length: c.length,
+            offset: c.offset,
+            gain_db: c.gain_db,
+            fade_in: fi,
+            fade_in_shape: c.fade_in.shape.as_str(),
+            fade_out: fo,
+            fade_out_shape: c.fade_out.shape.as_str(),
+            gain_points: c.gain_points.iter().map(|p| (p.at, p.db)).collect(),
+        }
+    }
+
+    pub fn end(&self) -> i64 {
+        self.start.saturating_add(self.length)
+    }
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -64,7 +101,7 @@ impl SongView {
                 mute: n.mute,
                 solo: n.solo,
                 armed: n.armed,
-                clips: n.clips.iter().map(|c| (c.start, c.length)).collect(),
+                clips: n.clips.iter().map(ClipView::of).collect(),
             });
         }
         SongView {

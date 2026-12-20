@@ -47,6 +47,20 @@ fn clip_ref() -> impl Strategy<Value = String> {
     ]
 }
 
+fn mode() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(vec![
+        "",
+        "",
+        " --mode grid",
+        " --mode shuffle",
+        " --mode spot",
+        " --mode grid --grid 1/16",
+        " --mode shuffle --grid 1/8t",
+        " --mode bogus",
+        " --grid bar",
+    ])
+}
+
 fn clip_command() -> impl Strategy<Value = String> {
     prop_oneof![
         3 => (prop::sample::select(vec!["Kick", "Snare", "Vox", "Bass", "Drums"]), pos(), pos())
@@ -58,8 +72,14 @@ fn clip_command() -> impl Strategy<Value = String> {
             }),
         2 => (clip_ref(), prop::sample::select(vec!["start", "end", "middle"]), pos())
             .prop_map(|(c, e, at)| format!("clip.trim {c} {e} {}", quote(&at))),
-        2 => (clip_ref(), pos()).prop_map(|(c, at)| format!("clip.split {c} {}", quote(&at))),
-        1 => clip_ref().prop_map(|c| format!("clip.delete {c}")),
+        2 => (clip_ref(), prop::sample::select(vec!["start", "end"]), pos(), mode())
+            .prop_map(|(c, e, at, m)| format!("clip.trim {c} {e} {}{m}", quote(&at))),
+        2 => (clip_ref(), pos(), mode()).prop_map(|(c, at, m)| format!("clip.move {c} {}{m}", quote(&at))),
+        2 => (clip_ref(), pos(), mode()).prop_map(|(c, at, m)| format!("clip.split {c} {}{m}", quote(&at))),
+        2 => (clip_ref(), clip_ref(), prop::sample::select(vec!["left", "right", "up"]), 0i64..4, mode())
+            .prop_map(|(a, b, d, n, m)| format!("clip.nudge {a},{b} {d} {n}{m}")),
+        1 => (clip_ref(), 0i64..4).prop_map(|(c, n)| format!("clip.duplicate {c} {n}")),
+        1 => (clip_ref(), mode()).prop_map(|(c, m)| format!("clip.delete {c}{m}")),
         2 => (clip_ref(), prop::sample::select(vec!["in", "out", "up"]), pos(), prop::sample::select(vec!["", " --shape linear", " --shape convex", " --shape s-curve", " --shape wobbly"]))
             .prop_map(|(c, e, len, sh)| format!("clip.fade {c} {e} {}{sh}", quote(&len))),
         1 => (clip_ref(), number()).prop_map(|(c, v)| format!("clip.gain {c} {}", quote(&v))),
