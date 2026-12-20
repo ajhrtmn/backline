@@ -5,13 +5,15 @@
 
 use crate::edit::{self, EditState};
 use crate::fader::fader_with;
-use crate::knob::{knob, Look, PanMode, Spec};
+use crate::knob::{knob, law_knob, Look, PanMode, Spec, Travel};
 use crate::meter::{meter, Reading, Readout};
-use crate::taper::{db_text, round_db};
+use crate::taper::{db_text, db_to_pos, pos_to_db, round_db};
 use crate::theme::{display, Theme};
 use crate::toggle::{toggle, Kind};
 use bl_web::{NodeView, Song, SongView};
 use egui::Rect;
+
+mod inserts;
 use egui::{vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -66,6 +68,10 @@ pub struct App {
     /// Pan levels while a knob is being turned, by node id.
     /// A pan turn in progress: node, owning knob, live value (as `dragging`).
     turning: std::collections::HashMap<String, (egui::Id, f64)>,
+    /// The insert whose settings the inspector shows (node id, slot).
+    open_insert: Option<(String, usize)>,
+    /// Latest gain reduction per node and slot, dB; the shell sets it.
+    reductions: std::collections::HashMap<String, Vec<f32>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -240,6 +246,8 @@ impl App {
             fit_now: false,
             pan_modes: Default::default(),
             turning: Default::default(),
+            open_insert: None,
+            reductions: Default::default(),
         }
     }
 
@@ -870,6 +878,7 @@ impl App {
             default: 0.0,
             look: Look::Pan(mode),
             name: &format!("{} pan", n.name),
+            text: None,
         };
         let id = ui.scope_id().with(("pan", &n.id));
         let k = knob(ui, &t, id, &mut v, &spec, size);
@@ -999,24 +1008,24 @@ impl App {
         let t = self.theme.clone();
         for s in &n.sends {
             ui.horizontal(|ui| {
-                let mut v = s.level_db;
-                let spec = Spec {
-                    min: -60.0,
-                    max: 6.0,
-                    default: 0.0,
-                    look: Look::Plain,
-                    name: &format!("send to {}", s.name),
+                let travel = Travel {
+                    to_pos: &|db| db_to_pos(db.min(6.0)),
+                    from_pos: &|p| round_db(pos_to_db(p).min(6.0)),
+                    text: &db_text,
                 };
-                let k = knob(
+                let got = law_knob(
                     ui,
                     &t,
                     ui.scope_id().with(("send", &n.id, &s.to)),
-                    &mut v,
-                    &spec,
+                    s.level_db,
+                    0.0,
+                    &format!("send to {}", s.name),
+                    Look::Plain,
+                    &travel,
                     30.0,
                 );
                 let pre = if s.pre { " --pre" } else { "" };
-                if k.committed {
+                if let Some(v) = got {
                     out.push(format!("send.set {} {} {v:.1}{pre}", quote(&n.path), s.to));
                 }
                 ui.vertical(|ui| {
@@ -1119,16 +1128,7 @@ impl App {
                 ui.label(RichText::new(&n.name).strong().size(t.size(3)));
                 ui.label(RichText::new(&n.path).size(t.size(0)).color(t.muted));
                 ui.add_space(t.gap(1));
-                section(ui, &t, "INSERTS").show(ui, |ui| {
-                    for slot in 1..=5 {
-                        slot_row(ui, &t, &format!("{slot}"), "empty");
-                    }
-                    ui.label(
-                        RichText::new("Plugins arrive with plugin hosting (M3).")
-                            .size(t.size(0))
-                            .color(t.muted),
-                    );
-                });
+                section(ui, &t, "INSERTS").show(ui, |ui| self.inspector_inserts(ui, &n, out));
                 section(ui, &t, "SENDS").show(ui, |ui| self.sends(ui, &n, out));
                 section(ui, &t, "CHANNEL").show(ui, |ui| {
                     // Input and output first, as in a channel strip (UX fix 12).
@@ -1272,13 +1272,18 @@ impl App {
             io: self.mix_sections.io,
             inserts: self.mix_sections.inserts && !short,
             sends: self.mix_sections.sends && !short,
+            slots: nodes
+                .iter()
+                .map(inserts::slots_for)
+                .max()
+                .unwrap_or(inserts::FIRST_SLOTS),
         };
 
         // Fixed section heights, so every strip's fader lines up.
         let row = t.size(1) + 8.0;
         let top = if sec.io { 2.0 * row + 6.0 } else { 0.0 }
             + if sec.inserts {
-                5.0 * (row - 2.0) + 18.0
+                sec.slots as f32 * (row - 2.0) + 18.0
             } else {
                 0.0
             }
@@ -1459,9 +1464,7 @@ impl App {
                 }
                 if sec.inserts {
                     ui.label(small("INSERTS"));
-                    for slot in 1..=5 {
-                        micro_slot(ui, &t, slot, None);
-                    }
+                    self.strip_inserts(ui, n, sec.slots, out);
                 }
                 if sec.sends {
                     ui.label(small("SENDS"));
@@ -1729,6 +1732,8 @@ pub struct MixSections {
     pub io: bool,
     pub inserts: bool,
     pub sends: bool,
+    /// Insert slots on every strip (the fullest strip's, so faders line up).
+    pub slots: usize,
 }
 
 impl Default for MixSections {
@@ -1737,60 +1742,9 @@ impl Default for MixSections {
             io: true,
             inserts: true,
             sends: true,
+            slots: inserts::FIRST_SLOTS,
         }
     }
-}
-
-/// One insert slot on a strip: number and plugin name, or an empty dash.
-fn micro_slot(ui: &mut egui::Ui, t: &Theme, slot: usize, what: Option<&str>) {
-    let h = t.size(1) + 4.0;
-    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width() - 4.0, h), Sense::hover());
-    let g = ui.painter();
-    g.rect(
-        r,
-        CornerRadius::same(2),
-        t.bg,
-        Stroke::new(1.0, t.line),
-        egui::StrokeKind::Inside,
-    );
-    g.text(
-        r.left_center() + vec2(4.0, 0.0),
-        Align2::LEFT_CENTER,
-        format!("{slot}"),
-        FontId::monospace(t.size(0) - 2.0),
-        t.muted,
-    );
-    g.text(
-        r.left_center() + vec2(14.0, 0.0),
-        Align2::LEFT_CENTER,
-        what.unwrap_or("—"),
-        FontId::proportional(t.size(0)),
-        if what.is_some() { t.text } else { t.muted },
-    );
-    resp.on_hover_text(what.map_or_else(
-        || format!("Insert {slot}: empty (plugins arrive later in M3)"),
-        |w| format!("Insert {slot}: {w}"),
-    ));
-}
-
-fn slot_row(ui: &mut egui::Ui, t: &Theme, number: &str, what: &str) {
-    egui::Frame::new()
-        .fill(t.panel)
-        .stroke(Stroke::new(1.0, t.line))
-        .corner_radius(CornerRadius::same(3))
-        .inner_margin(vec2(6.0, 2.0))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(number)
-                        .monospace()
-                        .size(t.size(0))
-                        .color(t.muted),
-                );
-                ui.label(RichText::new(what).size(t.size(1)).color(t.muted));
-            });
-        });
 }
 
 fn readout(ui: &mut egui::Ui, t: &Theme, caption: &str, value: &str) {
@@ -2056,6 +2010,7 @@ mod tests {
             io: false,
             inserts: false,
             sends: false,
+            slots: 5,
         };
         frame(&mut app, &mut song, &ctx, vec![]);
     }

@@ -23,6 +23,10 @@ public:
         the plugin joins a track; values may change later with setValue. */
     void setup (const juce::String& kind, std::vector<float> values);
     void setValue (size_t index, float value);
+    /** Auto gain-match and delta listen (plan §2l). Any time. */
+    void setMatching (bool gainMatch, bool delta);
+    /** The gain-match trim now, dB. */
+    float getMatchTrimDb() const { return dsp ? (*dsp)->match_trim_db() : 0.0f; }
     juce::String getKind() const { return kind; }
     /** Gain reduction now (dB, 0 or below), for a GR meter. */
     float getReductionDb() const { return dsp ? (*dsp)->reduction_db() : 0.0f; }
@@ -42,6 +46,7 @@ public:
 private:
     juce::String kind, displayName { getPluginName() };
     std::vector<float> values;
+    bool gainMatch = false, deltaListen = false;
     std::optional<rust::Box<Dsp>> dsp;
     double rate = 0;
 };

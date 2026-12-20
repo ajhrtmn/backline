@@ -91,6 +91,7 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
     auto nodes = project.nodes();
     const size_t count = nodes.size();
     tracks.assign (count, nullptr);
+    inserts.assign (count, {});
 
     auto kindOf = [&] (int i) { return std::string (nodes[(size_t) i].kind); };
 
@@ -152,14 +153,15 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
                 // registered Backline's plugins.)
                 if (auto* list = kind == "folder_stack" || kind == "vca_track" ? nullptr : pluginListFor (*track))
                     for (const auto& ins : n.inserts)
-                        if (auto p = edit.getPluginCache().createNewPlugin (DspPlugin::xmlTypeName, {}))
-                            if (auto* d = dynamic_cast<DspPlugin*> (p.get()))
-                            {
-                                d->setup (juce::String (std::string (ins.kind)),
-                                          std::vector<float> (ins.values.begin(), ins.values.end()));
-                                list->insertPlugin (p, list->indexOf (vp), nullptr);
-                                d->setEnabled (! ins.bypass);
-                            }
+                    {
+                        auto made = makeInsert (ins);
+                        if (made != nullptr)
+                        {
+                            list->insertPlugin (made, list->indexOf (vp), nullptr);
+                            made->setEnabled (! ins.bypass);
+                        }
+                        inserts[i].push_back (made);
+                    }
                 if (n.mono)
                     if (auto* list = pluginListFor (*track))
                         if (auto mono = edit.getPluginCache().createNewPlugin (MonoPlugin::xmlTypeName, {}))
@@ -306,6 +308,57 @@ MeterReading EditBinder::meterForNode (size_t index) const
 MeterReading EditBinder::masterMeter() const
 {
     return meters != nullptr ? meters->bank->reading ((uint32_t) tracks.size()) : meter_bank_new (0)->reading (0);
+}
+
+tracktion::Plugin::Ptr EditBinder::makeInsert (const BridgeInsert& ins)
+{
+    auto& cache = edit.getPluginCache();
+    switch (ins.host)
+    {
+        case 0: // Backline's own
+            if (auto p = cache.createNewPlugin (DspPlugin::xmlTypeName, {}))
+                if (auto* d = dynamic_cast<DspPlugin*> (p.get()))
+                {
+                    d->setup (juce::String (std::string (ins.kind)),
+                              std::vector<float> (ins.values.begin(), ins.values.end()));
+                    d->setMatching (ins.gain_match, ins.delta);
+                    return p;
+                }
+            return {};
+        case 1: // one of the engine's effects: settings by state property
+        {
+            auto p = cache.createNewPlugin (juce::String (std::string (ins.host_name)), {});
+            if (p == nullptr)
+                return {};
+            // Through the plugin's own restore, so its parameters (not just
+            // its stored values) pick the settings up.
+            juce::ValueTree v (tracktion::IDs::PLUGIN);
+            for (size_t k = 0; k < ins.ids.size() && k < ins.values.size(); ++k)
+                v.setProperty (juce::Identifier (juce::String (std::string (ins.ids[k]))),
+                               (double) ins.values[k], nullptr);
+            p->restorePluginStateFromValueTree (v);
+            return p;
+        }
+        case 2: // an installed plugin (Stripline), when a scan has found it
+        {
+            const auto want = juce::String (std::string (ins.host_name));
+            for (const auto& d : edit.engine.getPluginManager().knownPluginList.getTypes())
+                if (d.name.equalsIgnoreCase (want) && ! d.isInstrument)
+                    return cache.createNewPlugin (tracktion::ExternalPlugin::xmlTypeName, d);
+            return {}; // not installed here: the slot stays, the sound passes
+        }
+        default:
+            return {};
+    }
+}
+
+float EditBinder::reductionFor (size_t index, size_t slot) const
+{
+    if (index >= inserts.size() || slot >= inserts[index].size())
+        return 0.0f;
+    if (auto* d = dynamic_cast<DspPlugin*> (inserts[index][slot].get()))
+        return d->getReductionDb();
+    return 0.0f;
 }
 
 void EditBinder::resetMeters()

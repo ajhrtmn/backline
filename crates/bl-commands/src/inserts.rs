@@ -137,6 +137,80 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "insert.match",
+        aliases: &["gainmatch"],
+        usage: "insert.match <track> <slot> [on|off]",
+        summary: "Auto gain-match a plugin, so bypassing it compares at equal loudness.",
+        positional: (2, 3),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let i = slot(a, 1)?;
+            let now = n
+                .inserts
+                .get(i)
+                .map(|x| x.gain_match)
+                .ok_or_else(|| a.wrong(format!("there's no insert in slot {}", i + 1)))?;
+            let on = switch(a, 2, now)?;
+            ws.project_mut()
+                .set_insert_matching(n.id, i, Some(on), None)?;
+            Ok(Outcome::changed(format!(
+                "\"{}\" insert {} gain match {}",
+                path_of(&s, n.id),
+                i + 1,
+                if on { "on" } else { "off" }
+            )))
+        },
+    },
+    CommandSpec {
+        name: "insert.delta",
+        aliases: &["delta"],
+        usage: "insert.delta <track> <slot> [on|off]",
+        summary: "Delta listen: hear only what a plugin changes.",
+        positional: (2, 3),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let i = slot(a, 1)?;
+            let now = n
+                .inserts
+                .get(i)
+                .map(|x| x.delta)
+                .ok_or_else(|| a.wrong(format!("there's no insert in slot {}", i + 1)))?;
+            let on = switch(a, 2, now)?;
+            ws.project_mut()
+                .set_insert_matching(n.id, i, None, Some(on))?;
+            Ok(Outcome::changed(format!(
+                "\"{}\" insert {} delta listen {}",
+                path_of(&s, n.id),
+                i + 1,
+                if on { "on" } else { "off" }
+            )))
+        },
+    },
+    CommandSpec {
+        name: "strip.match",
+        aliases: &[],
+        usage: "strip.match <track> <on|off>",
+        summary: "Gain-match every plugin on a track or bus.",
+        positional: (2, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let on = switch(a, 1, false)?;
+            let count = ws.project_mut().set_strip_matching(n.id, on)?;
+            Ok(Outcome::changed(format!(
+                "\"{}\" gain match {} on {count} plugin{}",
+                path_of(&s, n.id),
+                if on { "on" } else { "off" },
+                if count == 1 { "" } else { "s" }
+            )))
+        },
+    },
+    CommandSpec {
         name: "insert.set",
         aliases: &["plugin.set"],
         usage: "insert.set <track> <slot> <setting> <value>",

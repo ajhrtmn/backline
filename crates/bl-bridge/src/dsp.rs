@@ -13,6 +13,11 @@ pub struct Dsp {
     reset: AtomicBool,
     reduction: AtomicU32,
     latency: u32,
+    /// Gain-match state; audio thread only, like `proc`.
+    matcher: UnsafeCell<bl_dsp::GainMatch>,
+    gain_match: AtomicBool,
+    delta: AtomicBool,
+    trim: AtomicU32,
 }
 
 // SAFETY: `proc` is only used from rt_process / rt_reset (the audio thread,
@@ -39,6 +44,10 @@ pub fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>, String> {
         reset: AtomicBool::new(false),
         reduction: AtomicU32::new(0f32.to_bits()),
         latency,
+        matcher: UnsafeCell::new(bl_dsp::GainMatch::new(rate)),
+        gain_match: AtomicBool::new(false),
+        delta: AtomicBool::new(false),
+        trim: AtomicU32::new(0f32.to_bits()),
     }))
 }
 
@@ -64,6 +73,17 @@ impl Dsp {
         f32::from_bits(self.reduction.load(Ordering::Relaxed))
     }
 
+    /// Any thread: gain-match and delta listen from the next block.
+    pub fn set_matching(&self, gain_match: bool, delta: bool) {
+        self.gain_match.store(gain_match, Ordering::Relaxed);
+        self.delta.store(delta, Ordering::Relaxed);
+    }
+
+    /// The gain-match trim now, dB.
+    pub fn match_trim_db(&self) -> f32 {
+        f32::from_bits(self.trim.load(Ordering::Relaxed))
+    }
+
     /// Forget envelopes and delay lines at the next block (a transport jump).
     pub fn reset_soon(&self) {
         self.reset.store(true, Ordering::Relaxed);
@@ -83,9 +103,17 @@ impl Dsp {
                 p.set(i, f32::from_bits(v.load(Ordering::Relaxed)));
             }
         }
+        // SAFETY: as `proc`.
+        let gm = unsafe { &mut *self.matcher.get() };
         if self.reset.swap(false, Ordering::Relaxed) {
             p.reset();
+            gm.reset();
         }
+        let matching = self.gain_match.load(Ordering::Relaxed);
+        let delta = self.delta.load(Ordering::Relaxed);
+        // Measure only when someone listens to the result, or the trim still
+        // has to ease back to unity.
+        let measure = matching || delta || gm.trim_db() != 0.0;
         let n = frames as usize;
         let mut done = 0;
         while done < n {
@@ -94,16 +122,31 @@ impl Dsp {
             unsafe {
                 let l = std::slice::from_raw_parts_mut(left.add(done), len);
                 if right.is_null() || right == left {
-                    p.process(&mut [l]);
+                    let mut ch = [l];
+                    if measure {
+                        gm.before(&ch);
+                    }
+                    p.process(&mut ch);
+                    if measure {
+                        gm.after(&mut ch, matching, delta);
+                    }
                 } else {
                     let r = std::slice::from_raw_parts_mut(right.add(done), len);
-                    p.process(&mut [l, r]);
+                    let mut ch = [l, r];
+                    if measure {
+                        gm.before(&ch);
+                    }
+                    p.process(&mut ch);
+                    if measure {
+                        gm.after(&mut ch, matching, delta);
+                    }
                 }
             }
             done += len;
         }
         self.reduction
             .store(p.reduction_db().to_bits(), Ordering::Relaxed);
+        self.trim.store(gm.trim_db().to_bits(), Ordering::Relaxed);
     }
 }
 

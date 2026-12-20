@@ -19,6 +19,14 @@ void DspPlugin::setValue (size_t index, float value)
         (*dsp)->set_param ((uint32_t) index, value);
 }
 
+void DspPlugin::setMatching (bool m, bool d)
+{
+    gainMatch = m;
+    deltaListen = d;
+    if (dsp)
+        (*dsp)->set_matching (m, d);
+}
+
 double DspPlugin::getLatencySeconds()
 {
     return dsp && rate > 0 ? (double) (*dsp)->latency_samples() / rate : 0.0;
@@ -36,6 +44,7 @@ void DspPlugin::initialise (const tracktion::PluginInitialisationInfo& info)
         dsp.emplace (dsp_new (kind.toStdString(), rate));
         for (size_t i = 0; i < values.size(); ++i)
             (*dsp)->set_param ((uint32_t) i, values[i]);
+        (*dsp)->set_matching (gainMatch, deltaListen);
     }
     catch (const std::exception& e)
     {

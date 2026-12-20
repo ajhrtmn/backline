@@ -17,6 +17,21 @@ pub use dynamics::{Compressor, Gate, Limiter};
 pub use gen::{Noise, Tone};
 pub use utility::Utility;
 
+mod gainmatch;
+mod hosted;
+pub use gainmatch::GainMatch;
+
+/// Who runs a plugin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Host {
+    /// Backline's own DSP, here in bl-dsp.
+    Backline,
+    /// One of the engine's (Tracktion's) built-in effects, by its type name.
+    Engine(&'static str),
+    /// A separately installed plugin, found by name (Stripline).
+    External(&'static str),
+}
+
 /// How a parameter's travel maps to its value (the control law, plan §2p).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Law {
@@ -65,6 +80,7 @@ pub struct PluginSpec {
     pub summary: &'static str,
     /// Makes sound of its own (replaces the input).
     pub generator: bool,
+    pub host: Host,
     pub params: &'static [ParamSpec],
 }
 
@@ -78,7 +94,7 @@ impl PluginSpec {
     }
 }
 
-const fn p(
+pub(crate) const fn p(
     id: &'static str,
     name: &'static str,
     min: f32,
@@ -108,6 +124,7 @@ pub const CATALOG: &[PluginSpec] = &[
         group: "Utility",
         summary: "A sine at any frequency, or a log sweep, for levels, routing and calibration",
         generator: true,
+        host: Host::Backline,
         params: &[
             p("on", "On", 0.0, 1.0, 1.0, "", Law::Switch),
             p(
@@ -138,6 +155,7 @@ pub const CATALOG: &[PluginSpec] = &[
         group: "Utility",
         summary: "White or pink noise for levels, routing and calibration",
         generator: true,
+        host: Host::Backline,
         params: &[
             p("on", "On", 0.0, 1.0, 1.0, "", Law::Switch),
             p(
@@ -166,6 +184,7 @@ pub const CATALOG: &[PluginSpec] = &[
         group: "Utility",
         summary: "Gain, polarity, width, channel swap, mid/side and a DC filter",
         generator: false,
+        host: Host::Backline,
         params: &[
             p("gain", "Gain", -48.0, 24.0, 0.0, "dB", Law::Linear),
             p("flip_l", "Polarity L", 0.0, 1.0, 0.0, "", Law::Switch),
@@ -190,6 +209,7 @@ pub const CATALOG: &[PluginSpec] = &[
         group: "Dynamics",
         summary: "Closes below a threshold; a sidechain high-pass keeps lows from opening it",
         generator: false,
+        host: Host::Backline,
         params: &[
             p(
                 "threshold",
@@ -221,6 +241,7 @@ pub const CATALOG: &[PluginSpec] = &[
         group: "Dynamics",
         summary: "Feed-forward, soft knee, auto make-up",
         generator: false,
+        host: Host::Backline,
         params: &[
             p(
                 "threshold",
@@ -245,12 +266,20 @@ pub const CATALOG: &[PluginSpec] = &[
         group: "Dynamics",
         summary: "True-peak brickwall with look-ahead; the ceiling is in dBTP",
         generator: false,
+        host: Host::Backline,
         params: &[
             p("ceiling", "Ceiling", -12.0, 0.0, -1.0, "dBTP", Law::Linear),
             p("gain", "Input gain", 0.0, 24.0, 0.0, "dB", Law::Linear),
             p("release", "Release", 1.0, 1_000.0, 60.0, "ms", Law::Log),
         ],
     },
+    hosted::EQ,
+    hosted::REVERB,
+    hosted::DELAY,
+    hosted::CHORUS,
+    hosted::PHASER,
+    hosted::PITCH,
+    hosted::STRIPLINE,
 ];
 
 pub fn spec(kind: &str) -> Option<&'static PluginSpec> {
@@ -354,7 +383,13 @@ mod tests {
                     assert_eq!(c.len() as f32 - 1.0, p.max, "{}.{}", s.kind, p.id);
                 }
             }
-            assert!(make(s.kind, 48_000.0).is_some(), "{} can be made", s.kind);
+            // Only Backline runs its own; the engine makes the rest.
+            assert_eq!(
+                make(s.kind, 48_000.0).is_some(),
+                s.host == Host::Backline,
+                "{}",
+                s.kind
+            );
             if s.generator {
                 let (_, l) = s.param("level").unwrap();
                 assert!(l.default <= GENERATOR_START_DBFS, "{} starts quiet", s.kind);
@@ -369,7 +404,7 @@ mod tests {
     fn every_processor_survives_hostile_input() {
         let mut buf_l = vec![0.0f32; MAX_BLOCK];
         let mut buf_r = vec![0.0f32; MAX_BLOCK];
-        for s in CATALOG {
+        for s in CATALOG.iter().filter(|s| s.host == Host::Backline) {
             for rate in [f64::NAN, 0.0, 1.0, 44_100.0, 1e12] {
                 let mut p = make(s.kind, rate).unwrap();
                 for i in 0..s.params.len() + 2 {

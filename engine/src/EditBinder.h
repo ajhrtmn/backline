@@ -45,6 +45,9 @@ public:
         this engine never registered Backline's plugins. */
     MeterReading meterForNode (size_t index) const;
     MeterReading masterMeter() const;
+    /** Gain reduction now (dB, 0 or below) of row `index`'s insert in `slot`;
+        0 for slots that don't reduce gain or weren't made. */
+    float reductionFor (size_t index, size_t slot) const;
     /** Forget peaks, holds and integrated loudness on every meter. */
     void resetMeters();
 
@@ -55,6 +58,10 @@ public:
 private:
     tracktion::Edit& edit;
     std::vector<tracktion::Track::Ptr> tracks;
+    /** Each row's insert plugins by slot (null where none was made). */
+    std::vector<std::vector<tracktion::Plugin::Ptr>> inserts;
+    /** The plugin for one insert, or null when this engine can't make it. */
+    tracktion::Plugin::Ptr makeInsert (const BridgeInsert&);
     /** Slots 0..n-1 are the nodes, slot n the master. Shared with the meter
         plugins, so one still playing after a rebuild meters safely. */
     std::shared_ptr<MeterTap> meters;

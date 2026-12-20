@@ -730,6 +730,8 @@ private:
             const auto r = binder->meterForNode (i);
             note (r);
             c.set_meter (nodes[i].id, r);
+            for (size_t s = 0; s < nodes[i].inserts.size(); ++s)
+                c.set_reduction (nodes[i].id, (uint32_t) s, binder->reductionFor (i, s));
         }
         const auto m = binder->masterMeter();
         note (m);

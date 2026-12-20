@@ -23,6 +23,12 @@ pub struct Insert {
     /// What it is: a built-in kind ("compressor") or, later, a plugin id.
     pub kind: String,
     pub bypass: bool,
+    /// Auto gain-match: trim the output to the input's loudness (plan §2l).
+    #[serde(default)]
+    pub gain_match: bool,
+    /// Delta listen: hear only what the plugin changes.
+    #[serde(default)]
+    pub delta: bool,
     /// Parameter values by id, sorted by id.
     pub params: Vec<(String, f64)>,
 }
@@ -76,6 +82,8 @@ pub(crate) fn read_inserts(m: &LoroMap) -> Vec<Insert> {
         out.push(Insert {
             kind: short(&kind),
             bypass: get_bool(&e, "bypass").unwrap_or(false),
+            gain_match: get_bool(&e, "match").unwrap_or(false),
+            delta: get_bool(&e, "delta").unwrap_or(false),
             params,
         });
     }
@@ -88,6 +96,12 @@ fn write_inserts(m: &LoroMap, inserts: &[Insert]) -> Result<()> {
         let e = l.push_container(LoroMap::new())?;
         e.insert("kind", ins.kind.as_str())?;
         e.insert("bypass", ins.bypass)?;
+        if ins.gain_match {
+            e.insert("match", true)?;
+        }
+        if ins.delta {
+            e.insert("delta", true)?;
+        }
         let p = e.insert_container("params", LoroMap::new())?;
         for (k, v) in &ins.params {
             p.insert(k, *v)?;
@@ -144,6 +158,8 @@ impl Project {
                 Insert {
                     kind: kind.to_owned(),
                     bypass: false,
+                    gain_match: false,
+                    delta: false,
                     params,
                 },
             );
@@ -181,6 +197,38 @@ impl Project {
                 .ok_or_else(|| bad(format!("there's no insert in slot {}", index + 1)))?;
             ins.bypass = bypass;
             Ok(())
+        })
+    }
+
+    /// Gain-match and delta listen for one insert (`None` leaves it).
+    pub fn set_insert_matching(
+        &mut self,
+        id: NodeId,
+        index: usize,
+        gain_match: Option<bool>,
+        delta: Option<bool>,
+    ) -> Result<()> {
+        self.edit_inserts(id, |list| {
+            let ins = list
+                .get_mut(index)
+                .ok_or_else(|| bad(format!("there's no insert in slot {}", index + 1)))?;
+            if let Some(m) = gain_match {
+                ins.gain_match = m;
+            }
+            if let Some(d) = delta {
+                ins.delta = d;
+            }
+            Ok(())
+        })
+    }
+
+    /// Gain-match on or off for every insert on a strip.
+    pub fn set_strip_matching(&mut self, id: NodeId, on: bool) -> Result<usize> {
+        self.edit_inserts(id, |list| {
+            for ins in list.iter_mut() {
+                ins.gain_match = on;
+            }
+            Ok(list.len())
         })
     }
 
@@ -259,6 +307,24 @@ mod tests {
         assert!(pr.remove_insert(t, 5).is_err());
         assert!(pr.set_insert_param(t, 0, "x", f64::NAN).is_err());
         assert!(pr.add_insert(t, None, "  ", &[]).is_err());
+    }
+
+    #[test]
+    fn gain_match_and_delta_are_kept_and_survive_a_reload() {
+        let mut pr = Project::new(Some(1)).unwrap();
+        let t = pr.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
+        pr.add_insert(t, None, "compressor", &[]).unwrap();
+        pr.add_insert(t, None, "limiter", &[]).unwrap();
+        pr.set_insert_matching(t, 0, Some(true), Some(true))
+            .unwrap();
+        assert!(pr.set_insert_matching(t, 9, Some(true), None).is_err());
+        let back = Project::load(&pr.save().unwrap(), Some(2)).unwrap();
+        let ins = back.snapshot().roots[0].inserts.clone();
+        assert!(ins[0].gain_match && ins[0].delta && !ins[1].gain_match);
+        assert_eq!(pr.set_strip_matching(t, true).unwrap(), 2);
+        assert!(pr.snapshot().roots[0].inserts.iter().all(|i| i.gain_match));
+        pr.set_insert_matching(t, 0, None, Some(false)).unwrap();
+        assert!(!pr.snapshot().roots[0].inserts[0].delta);
     }
 
     #[test]

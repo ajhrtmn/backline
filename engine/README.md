@@ -8,7 +8,7 @@ of truth).
 | File | What it does |
 |---|---|
 | `EditBinder` | Document → Tracktion Edit (tracks, stacks, clips, levels, outputs, sends, mono); resolves assets to playable files |
-| `DspPlugin` | Backline's own built-in plugins (bl-dsp: tone, noise, utility, gate, compressor, limiter) as inserts before the fader, delay reported for PDC |
+| `DspPlugin` | Backline's own built-in plugins (bl-dsp: tone, noise, utility, gate, compressor, limiter) as inserts before the fader, delay reported for PDC, with auto gain-match and delta listen. `EditBinder::makeInsert` also makes Tracktion's effects (EQ, reverb, delay, chorus, phaser, pitch) and, once a scan has found it, Stripline |
 | `MeterPlugin` | The smart-meter tap (last on each track and the master): feeds a slot of a Rust `MeterBank` on the audio thread |
 | `MonoPlugin` | The mono switch: L and R become their average on both sides |
 | `BuiltInPlugins` | Registers Backline's own plugins with an Engine (call once after making it) |

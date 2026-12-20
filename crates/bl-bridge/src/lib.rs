@@ -36,6 +36,15 @@ mod ffi {
         kind: String,
         bypass: bool,
         values: Vec<f32>,
+        /// 0 Backline's own (bl-dsp), 1 an engine effect, 2 an installed
+        /// plugin, 3 unknown (kept, passes sound through).
+        host: u8,
+        /// The engine effect's type name, or the installed plugin's name.
+        host_name: String,
+        /// Setting ids, matching `values`.
+        ids: Vec<String>,
+        gain_match: bool,
+        delta: bool,
     }
 
     /// A send: `to` is the bus's index in `nodes()`.
@@ -283,6 +292,8 @@ mod ffi {
         fn set_meter(self: &mut Canvas, node_id: &str, reading: &MeterReading);
         fn set_master_meter(self: &mut Canvas, reading: &MeterReading);
         fn clear_meters(self: &mut Canvas);
+        /// Gain reduction of a node's insert (0-based slot), dB.
+        fn set_reduction(self: &mut Canvas, node_id: &str, slot: u32, db: f32);
 
         // Built-in plugins (bl-dsp): one per insert.
         type Dsp;
@@ -293,6 +304,8 @@ mod ffi {
         fn latency_samples(self: &Dsp) -> u32;
         fn reduction_db(self: &Dsp) -> f32;
         fn reset_soon(self: &Dsp);
+        fn set_matching(self: &Dsp, gain_match: bool, delta: bool);
+        fn match_trim_db(self: &Dsp) -> f32;
         /// Audio thread: process in place. `right` may be null (mono).
         unsafe fn rt_process(self: &Dsp, left: *mut f32, right: *mut f32, frames: u32);
 
@@ -528,6 +541,23 @@ impl Project {
                                 .map(|p| p.clamp(i.param(p.id).map_or(p.default, |v| v as f32)))
                                 .collect()
                         }),
+                        host: match bl_dsp::spec(&i.kind).map(|s| s.host) {
+                            Some(bl_dsp::Host::Backline) => 0,
+                            Some(bl_dsp::Host::Engine(_)) => 1,
+                            Some(bl_dsp::Host::External(_)) => 2,
+                            None => 3,
+                        },
+                        host_name: match bl_dsp::spec(&i.kind).map(|s| s.host) {
+                            Some(bl_dsp::Host::Engine(n) | bl_dsp::Host::External(n)) => {
+                                n.to_owned()
+                            }
+                            _ => String::new(),
+                        },
+                        ids: bl_dsp::spec(&i.kind).map_or_else(Vec::new, |s| {
+                            s.params.iter().map(|p| p.id.to_owned()).collect()
+                        }),
+                        gain_match: i.gain_match,
+                        delta: i.delta,
                     })
                     .collect(),
             });

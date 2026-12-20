@@ -467,6 +467,11 @@ int main (int argc, char** argv)
                   << " dB; generator at -20: " << g.peak_hold_db << " dB\n";
         CHECK (r.peak_hold_db < -3.0 && r.peak_hold_db > -4.5);
         CHECK (g.peak_hold_db > -21.0 && g.peak_hold_db < -19.0);
+        // The limiter's gain reduction reaches the strip's readout.
+        std::cout << "  limiter GR: " << b.reductionFor ((size_t) tone, 1) << " dB\n";
+        CHECK (b.reductionFor ((size_t) tone, 1) < -1.0f);
+        CHECK (b.reductionFor ((size_t) tone, 0) == 0.0f);
+        CHECK (b.reductionFor ((size_t) tone, 99) == 0.0f && b.reductionFor (9999, 0) == 0.0f);
 
         // Bypass the limiter: just the utility's -6 dB, so -18 at the meter.
         p->run_command ("insert.bypass Tone 2 on", 0);
@@ -482,6 +487,64 @@ int main (int argc, char** argv)
         p->run_command ("insert.add Box utility", 0);
         b.rebuild (*p, resolve);
         CHECK (! bl::EditBinder::describe (*e).contains ("folder \"Box\" utility"));
+    });
+
+    run ("engine effects take their settings; a missing Stripline passes sound through", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile a (".wav");
+        writeTone (a.getFile(), 48000, 1000, 2.0); // -12 dBFS peak
+        auto p = bl::project_new();
+        for (auto line : { "track.add audio Eq", "clip.add Eq a 0 96000",
+                           "insert.add Eq eq", "insert.set Eq 1 midFreq1 1000", "insert.set Eq 1 midGain1 6",
+                           "track.add audio Strip", "clip.add Strip a 0 96000", "insert.add Strip stripline",
+                           "track.add audio Verb", "clip.add Verb a 0 96000", "insert.add Verb reverb",
+                           "insert.add Verb delay", "insert.add Verb chorus", "insert.add Verb phaser" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        auto resolve = [&] (const juce::String&) { return a.getFile(); };
+        b.rebuild (*p, resolve);
+        double ms = 0;
+        render (*e, ms);
+        const auto eq = b.meterForNode ((size_t) nodeIndex (*p, "Eq"));
+        const auto strip = b.meterForNode ((size_t) nodeIndex (*p, "Strip"));
+        const auto verb = b.meterForNode ((size_t) nodeIndex (*p, "Verb"));
+        std::cout << "  -12 tone through a +6 dB bell at 1 kHz: " << eq.peak_hold_db
+                  << " dB; Stripline not installed: " << strip.peak_hold_db
+                  << " dB; reverb, delay, chorus, phaser: " << verb.peak_hold_db << " dB\n";
+        CHECK (eq.peak_hold_db > -7.5 && eq.peak_hold_db < -4.5);
+        CHECK (std::abs (strip.peak_hold_db + 12.0) < 0.3);
+        CHECK (verb.live && std::isfinite (verb.peak_hold_db) && verb.peak_hold_db > -40.0);
+    });
+
+    run ("gain match trims a louder insert back to the dry loudness; delta of a gain is silence", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile a (".wav");
+        writeTone (a.getFile(), 48000, 1000, 14.0); // -12 dBFS peak
+        auto p = bl::project_new();
+        for (auto line : { "track.add audio Up", "clip.add Up a 0 672000",
+                           "insert.add Up utility", "insert.set Up 1 gain 6", "insert.match Up 1 on",
+                           "track.add audio Delta", "clip.add Delta a 0 672000",
+                           "track.add audio Dry", "clip.add Dry a 0 672000",
+                           "insert.add Delta utility", "insert.set Delta 1 gain 6",
+                           "insert.match Delta 1 on", "insert.delta Delta 1 on" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        b.rebuild (*p, [&] (const juce::String&) { return a.getFile(); });
+        double ms = 0;
+        render (*e, ms);
+        const auto up = b.meterForNode ((size_t) nodeIndex (*p, "Up"));
+        const auto delta = b.meterForNode ((size_t) nodeIndex (*p, "Delta"));
+        const auto dry = b.meterForNode ((size_t) nodeIndex (*p, "Dry"));
+        std::cout << "  +6 dB insert, matched, after 14 s: " << up.rms_db
+                  << " dB RMS (dry " << dry.rms_db << "); its delta: " << delta.rms_db << " dB RMS\n";
+        CHECK (std::abs (up.rms_db - dry.rms_db) < 0.5);
+        CHECK (delta.rms_db < -40.0);
     });
 
     run ("M3 exit: a summing stack nulls against the same tracks routed to a bus", []

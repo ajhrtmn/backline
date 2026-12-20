@@ -59,6 +59,8 @@ pub struct InsertView {
     pub known: bool,
     pub generator: bool,
     pub bypass: bool,
+    pub gain_match: bool,
+    pub delta: bool,
     pub params: Vec<ParamView>,
 }
 
@@ -85,6 +87,8 @@ impl InsertView {
                 known: true,
                 generator: spec.generator,
                 bypass: ins.bypass,
+                gain_match: ins.gain_match,
+                delta: ins.delta,
                 params: spec
                     .params
                     .iter()
@@ -116,6 +120,8 @@ impl InsertView {
                 known: false,
                 generator: false,
                 bypass: ins.bypass,
+                gain_match: ins.gain_match,
+                delta: ins.delta,
                 params: Vec::new(),
             },
         }

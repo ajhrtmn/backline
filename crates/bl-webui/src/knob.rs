@@ -61,6 +61,9 @@ pub struct Spec<'a> {
     pub look: Look,
     /// What it sets, for screen readers and the tooltip.
     pub name: &'a str,
+    /// The readout, when the value isn't what to show (a knob turning a
+    /// control law's 0..1 travel shows the value that travel sets).
+    pub text: Option<&'a str>,
 }
 
 pub struct KnobOutput {
@@ -255,6 +258,7 @@ pub fn knob(
             g.circle_stroke(c, r + 2.5, Stroke::new(1.5, t.accent_bright));
         }
         let text = match spec.look {
+            _ if spec.text.is_some() => spec.text.unwrap_or_default().to_owned(),
             Look::Pan(_) => pan_text(v),
             _ if span <= 2.0 => format!("{v:.2}"),
             _ => format!("{v:.1}"),
@@ -272,6 +276,51 @@ pub fn knob(
         response,
         committed,
     }
+}
+
+/// How a knob's travel maps to what it sets: the value at a point of the
+/// travel and back (a control law, plan §2p), and the readout.
+pub struct Travel<'a> {
+    pub to_pos: &'a dyn Fn(f64) -> f64,
+    pub from_pos: &'a dyn Fn(f64) -> f64,
+    pub text: &'a dyn Fn(f64) -> String,
+}
+
+/// A knob that turns along a control law. It holds the live value while
+/// dragged (so the readout follows the hand before the song changes) and
+/// returns the new value once a gesture changed it.
+#[allow(clippy::too_many_arguments)]
+pub fn law_knob(
+    ui: &mut Ui,
+    t: &Theme,
+    id: egui::Id,
+    stored: f64,
+    default: f64,
+    name: &str,
+    look: Look,
+    travel: &Travel,
+    size: f32,
+) -> Option<f64> {
+    let live = id.with("live");
+    let mut pos = ui
+        .data(|d| d.get_temp::<f64>(live))
+        .unwrap_or_else(|| (travel.to_pos)(stored));
+    let text = (travel.text)((travel.from_pos)(pos));
+    let spec = Spec {
+        min: 0.0,
+        max: 1.0,
+        default: (travel.to_pos)(default),
+        look,
+        name,
+        text: Some(&text),
+    };
+    let k = knob(ui, t, id, &mut pos, &spec, size);
+    if k.response.dragged() {
+        ui.data_mut(|d| d.insert_temp(live, pos));
+    } else {
+        ui.data_mut(|d| d.remove::<f64>(live));
+    }
+    k.committed.then(|| (travel.from_pos)(pos))
 }
 
 #[cfg(test)]
@@ -303,6 +352,7 @@ mod tests {
                         default: 0.0,
                         look,
                         name: "pan",
+                        text: None,
                     };
                     knob(ui, &t, egui::Id::NULL.with("k"), &mut v, &spec, 40.0);
                 });
