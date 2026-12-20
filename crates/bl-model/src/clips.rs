@@ -275,8 +275,12 @@ fn whole(v: &Fields, k: &str) -> Option<i64> {
 }
 
 fn fade_from(v: &Fields, which: &str) -> Fade {
-    let length = whole(v, &format!("{which}_len")).unwrap_or(0).max(0);
-    let shape = text(v, &format!("{which}_shape"))
+    let (len_key, shape_key) = match which {
+        "fade_in" => ("fade_in_len", "fade_in_shape"),
+        _ => ("fade_out_len", "fade_out_shape"),
+    };
+    let length = whole(v, len_key).unwrap_or(0).max(0);
+    let shape = text(v, shape_key)
         .and_then(FadeShape::parse)
         .unwrap_or_default();
     Fade { length, shape }
@@ -322,36 +326,49 @@ pub(crate) fn read_clip(m: &LoroMap) -> Option<Clip> {
     let LoroValue::Map(v) = m.get_value() else {
         return None;
     };
-    let asset = text(&v, "asset").filter(|s| !s.is_empty())?.to_string();
-    let id = match text(&v, "id") {
+    clip_from_fields(&v, || container_clip_id(m))
+}
+
+/// Build a clip from its fields; `fallback_id` is asked only when the clip
+/// has no stored id (clips written before M2).
+fn clip_from_fields(v: &Fields, fallback_id: impl FnOnce() -> ClipId) -> Option<Clip> {
+    let asset = text(v, "asset").filter(|s| !s.is_empty())?.to_string();
+    let id = match text(v, "id") {
         Some(s) if !s.is_empty() && s.len() <= 128 => ClipId(s.to_string()),
-        _ => container_clip_id(m),
+        _ => fallback_id(),
     };
     let c = Clip {
         id,
         asset,
-        start: whole(&v, "start")?,
-        length: whole(&v, "length")?,
-        offset: whole(&v, "offset").unwrap_or(0),
-        gain_db: limits::clip_gain_db(num(&v, "gain_db").unwrap_or(0.0)),
-        fade_in: fade_from(&v, "fade_in"),
-        fade_out: fade_from(&v, "fade_out"),
-        gain_points: points_from(&v),
+        start: whole(v, "start")?,
+        length: whole(v, "length")?,
+        offset: whole(v, "offset").unwrap_or(0),
+        gain_db: limits::clip_gain_db(num(v, "gain_db").unwrap_or(0.0)),
+        fade_in: fade_from(v, "fade_in"),
+        fade_out: fade_from(v, "fade_out"),
+        gain_points: points_from(v),
     };
     (c.length > 0 && c.start >= 0 && c.offset >= 0 && c.start.checked_add(c.length).is_some())
         .then_some(c)
 }
 
+/// A track's clips, read in one call. Only clips without a stored id (from
+/// before M2) need their container looked up for one.
 pub(crate) fn read_clips(list: &LoroList) -> Vec<Clip> {
-    let mut out = Vec::with_capacity(list.len());
-    list.for_each(|item| {
-        if let ValueOrContainer::Container(loro::Container::Map(m)) = item {
-            if let Some(c) = read_clip(&m) {
-                out.push(c);
-            }
-        }
-    });
-    out
+    let LoroValue::List(items) = list.get_deep_value() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| match item {
+            LoroValue::Map(v) => clip_from_fields(v, || match list.get(i) {
+                Some(ValueOrContainer::Container(loro::Container::Map(m))) => container_clip_id(&m),
+                _ => ClipId(format!("clip-{i}")),
+            }),
+            _ => None,
+        })
+        .collect()
 }
 
 fn check(c: &Clip) -> Result<()> {
@@ -763,6 +780,30 @@ mod tests {
     }
 
     #[test]
+    fn clips_from_before_ids_get_a_stable_one() {
+        let (mut p, t, _) = song_with_clip();
+        // Write a clip the way M1 did: no id field.
+        let list = p.clip_list(t, true).unwrap();
+        let m = list.push_container(LoroMap::new()).unwrap();
+        m.insert("asset", "old").unwrap();
+        m.insert("start", 50_000i64).unwrap();
+        m.insert("length", 100i64).unwrap();
+        p.doc.commit();
+        let old = p.snapshot().roots[0]
+            .clips
+            .iter()
+            .find(|c| c.asset == "old")
+            .unwrap()
+            .id
+            .clone();
+        assert_eq!(old, container_clip_id(&m));
+        let again = Project::load(&p.save().unwrap(), Some(3)).unwrap();
+        assert!(again.clip(&old).is_ok(), "the id survives a reload");
+        p.move_clip(&old, 60_000, None).unwrap();
+        assert_eq!(p.clip(&old).unwrap().1.start, 60_000, "and edits find it");
+    }
+
+    #[test]
     fn trim_start_keeps_the_audio_in_place() {
         let (mut p, _, id) = song_with_clip();
         p.trim_clip(&id, Edge::Start, 3000).unwrap();
@@ -901,7 +942,7 @@ mod tests {
     #[test]
     fn fade_shapes_match_tracktion() {
         for s in FadeShape::ALL {
-            assert_eq!(s.gain(0.0).abs() < 1e-12, true, "{s:?} starts silent");
+            assert!(s.gain(0.0).abs() < 1e-12, "{s:?} starts silent");
             assert!(
                 (s.gain(1.0) - 1.0).abs() < 1e-12,
                 "{s:?} ends at full level"
