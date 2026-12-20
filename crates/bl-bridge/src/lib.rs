@@ -75,6 +75,45 @@ mod ffi {
         author_peer: u64,
     }
 
+    /// One input for the canvas GUI, from JUCE (ADR-0005). Positions are in
+    /// component coordinates (points). `kind`: 0 move, 1 button (`button` 0
+    /// left, 1 right, 2 middle; `down`), 2 wheel (`dx`, `dy` in points),
+    /// 3 key (`key` is egui's name for it; `down`), 4 text, 5 pointer left,
+    /// 6 focus (`down` = focused), 7 copy, 8 cut, 9 paste (`text`).
+    /// `mods` bits: 1 shift, 2 ctrl, 4 alt, 8 command (Cmd on macOS, else Ctrl).
+    #[derive(Debug, Clone)]
+    struct CanvasEvent {
+        kind: u8,
+        x: f32,
+        y: f32,
+        button: u8,
+        down: bool,
+        dx: f32,
+        dy: f32,
+        key: String,
+        text: String,
+        mods: u8,
+    }
+
+    /// What a canvas frame asks of the shell.
+    #[derive(Debug, Clone)]
+    struct CanvasFrame {
+        /// 0 normal, 1 hidden, 2 hand, 3 text, 4 crosshair, 5 move, 6 grab,
+        /// 7 grabbing, 8 resize ↔, 9 resize ↕, 10 wait, 11 not allowed,
+        /// 12 resize ↖↘, 13 resize ↗↙.
+        cursor: u8,
+        /// Put `copied` on the clipboard.
+        has_copied: bool,
+        copied: String,
+        /// Draw again after this long without input; -1 = wait for input.
+        repaint_after_ms: i32,
+        /// Lay out, tessellate and paint; -1 if the GUI failed this frame.
+        cpu_ms: f32,
+        triangles: u32,
+        /// Tracks and stacks in the canvas's song (for the smoke test).
+        song_nodes: u32,
+    }
+
     #[derive(Debug, Clone, Copy)]
     struct MetricsSnapshot {
         xruns: u64,
@@ -176,6 +215,27 @@ mod ffi {
 
         fn core_version() -> String;
 
+        // The canvas GUI (ADR-0005). JUCE's OpenGL render thread only.
+        type Canvas;
+        /// The canvas GUI on the demo song (the M3 spike).
+        fn canvas_demo() -> Result<Box<Canvas>>;
+        /// Start painting with OpenGL on the context current now. `gl_loader`
+        /// is the address of a C function `void* (const char* name)` that
+        /// finds GL functions for that context.
+        unsafe fn attach_gl(self: &mut Canvas, gl_loader: usize) -> Result<()>;
+        /// Free GL resources; call with the context still current.
+        fn detach_gl(self: &mut Canvas);
+        fn has_gl(self: &Canvas) -> bool;
+        fn push_events(self: &mut Canvas, events: &[CanvasEvent]);
+        /// Run and paint one frame on a `width_px` × `height_px` surface.
+        fn frame(
+            self: &mut Canvas,
+            width_px: u32,
+            height_px: u32,
+            scale: f32,
+            now_ms: i64,
+        ) -> CanvasFrame;
+
         // Logging and metrics (any thread except audio).
         fn init_logging(dir: &str) -> Result<()>;
         fn log_info(msg: &str);
@@ -206,6 +266,9 @@ mod ffi {
     }
 }
 
+mod canvas;
+
+use canvas::{canvas_demo, Canvas};
 use ffi::{BridgeClip, BridgeNode, BridgeSettings, BridgeVersion, MetricsSnapshot};
 
 /// Errors crossing the bridge become C++ exceptions (`rust::Error`) carrying this text.

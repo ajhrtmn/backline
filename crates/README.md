@@ -24,6 +24,8 @@ the project folder, the asset list, file formats and metrics. The C++ app
 | [`bl-privacy`](bl-privacy) | Stream-safe display: home as ~, and in stream-safe mode short paths and no names or emails | `src/lib.rs` |
 | [`bl-edit`](bl-edit) | Editing logic with no drawing: timeline and zoom, waveform peaks, grid and nudge, smart-tool zones, edit modes (slip, grid, shuffle, spot) as plans, keymaps | `src/lib.rs`, then `src/modes.rs` |
 | [`bl-webui`](bl-webui) | The canvas GUI (egui) for the page and the native window: edit window, inspector, mixer, knob, faders | `src/app.rs`, `src/edit.rs` |
+| [`bl-canvas`](bl-canvas) | The canvas GUI inside the desktop app: JUCE input in, `bl-webui` frames painted with OpenGL on JUCE's context (ADR-0005) | `src/lib.rs` |
+| [`bl-meters`](bl-meters) | Smart meters, audio-thread safe: peak with hold, RMS, true peak, LUFS (momentary, short-term, integrated), loudness range | `src/lib.rs`, then `src/loudness.rs` |
 | [`bl-web`](bl-web) | The core for the browser (WebAssembly) used by `web/` | `src/lib.rs` |
 | [`backline-cli`](backline-cli) | The `backline` command: `run`, `script`, `info`, `doctor` | `src/lib.rs` |
 | [`bl-metrics`](bl-metrics) | Counters and an event ring the audio thread may touch; log files | `src/lib.rs` |

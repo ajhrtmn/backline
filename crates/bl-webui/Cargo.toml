@@ -28,10 +28,16 @@ web-sys = { version = "0.3", features = ["HtmlCanvasElement", "Window", "Documen
 base64 = "0.22"
 
 # The same GUI as a native window (Linux under WSLg, macOS, Windows): the
-# `backline-ui` binary. Same code as the page; only the shell differs.
+# `backline-ui` binary, with `--features window`. Same code as the page; only
+# the shell differs. Off by default, so the desktop app (bl-canvas) links
+# egui without a second windowing stack.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "accesskit"] }
+eframe = { version = "0.38", optional = true, default-features = false, features = ["glow", "wayland", "x11", "accesskit"] }
+
+[features]
+window = ["dep:eframe"]
 
 [[bin]]
 name = "backline-ui"
 path = "src/bin/backline-ui.rs"
+required-features = ["window"]

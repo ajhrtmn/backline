@@ -23,7 +23,9 @@ target_sources(Backline PRIVATE
     src/ActionOverlay.h
     src/ActionOverlay.cpp
     src/VersionsPanel.h
-    src/VersionsPanel.cpp)
+    src/VersionsPanel.cpp
+    src/CanvasComponent.h
+    src/CanvasComponent.cpp)
 
 target_link_libraries(Backline PRIVATE backline_engine BacklineFonts)
 

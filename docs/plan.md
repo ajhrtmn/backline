@@ -1,4 +1,4 @@
- (**Backline Web foundations**: core in WASM, browser playback and mixer, §2f)# Backline — merged plan (brief + existing DAW spec)
+# Backline — merged plan (brief + existing DAW spec)
 
 Dec 19, 2026 · draft for AJ's approval
 
@@ -366,6 +366,26 @@ without installing anything. Three tiers:
      pitch shift, impulse-response loader, sampler, a 4-oscillator synth.
    - Airwindows (MIT, Chris Johnson): 187 effects, from tape and console
      colour to clean utilities. Switched on with `TRACKTION_AIR_WINDOWS`.
+   - Backline's own utilities (M3), in `engine/` like the mono switch:
+     **tone generator** (sine at any frequency, 1 kHz and 440 Hz one click
+     away, a log sweep) and **noise generator** (white and pink), each with a
+     level in dBFS, on/off, and a safety cap so nothing starts louder than
+     −18 dBFS. As an insert they replace the track's sound; on a track of
+     their own their output goes anywhere a track's can (a bus, a hardware
+     output for reamping or calibrating gear, a send). Uses: setting levels,
+     checking routing and phase, calibrating monitors and hardware inserts.
+   - Backline's own dynamics (M3), with original names and looks: **gate**
+     (threshold, range, attack/hold/release, sidechain filter, look-ahead),
+     **compressor** (feed-forward, soft knee, auto make-up, sidechain),
+     **limiter** (true-peak, look-ahead, ceiling in dBTP), and a **multiband
+     upward/downward compressor** (three bands, depth and time controls; the
+     loud, dense sound people reach a well-known freeware plugin for, without
+     its name or look). All use bl-meters for gain-reduction meters and the
+     gain-match system (§2l).
+   - AJ's wish (Dec 20, 2026): "lots of free plugins and utilities built in".
+     So the utility shelf also gets gain/trim, phase invert, polarity per
+     side, M/S encode/decode, width, channel swap, DC filter, and a
+     correlation and spectrum view, all drawn by Backline.
 2. **Bundled open-source plugins.** Shipped beside the app in a "Stock"
    plugin folder and scanned like any other (out of process). Built in CI
    from source at a pinned tag, never downloaded as someone else's binary,

@@ -1,0 +1,14 @@
+[package]
+name = "bl-canvas"
+description = "The canvas GUI inside the desktop app: runs bl-webui's App on events from JUCE and paints it with OpenGL on JUCE's context (ADR-0005)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bl-web = { path = "../bl-web" }
+bl-webui = { path = "../bl-webui" }
+egui = { version = "0.38", default-features = false }
+egui_glow = { version = "0.38", default-features = false }
+glow = "0.17"

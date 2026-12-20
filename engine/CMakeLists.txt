@@ -52,6 +52,7 @@ target_link_libraries(backline_engine
         juce::juce_audio_processors
         juce::juce_audio_utils
         juce::juce_gui_extra
+        juce::juce_opengl
     PUBLIC
         bl_bridge
         juce::juce_recommended_config_flags

@@ -24,7 +24,7 @@ if [ "$mode" = test ]; then
   exit $?
 fi
 if [ "$mode" = ui ]; then
-  cargo run --release -q -p bl-webui --bin backline-ui
+  cargo run --release -q -p bl-webui --features window --bin backline-ui
   exit 0
 fi
 if [ "$mode" = watch ]; then
@@ -36,7 +36,7 @@ if [ "$mode" = watch ]; then
     touch "$stamp"
     bash "$0" web 2>&1 | grep -E "error|warning: unused|-->|PASS|FAIL|built" || true
     # The native window: rebuild, then swap the old window for the new one.
-    if cargo build --release -q -p bl-webui --bin backline-ui; then
+    if cargo build --release -q -p bl-webui --features window --bin backline-ui; then
       [ -n "$win_pid" ] && kill "$win_pid" 2>/dev/null
       target/release/backline-ui & win_pid=$!
     fi

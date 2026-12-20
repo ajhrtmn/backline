@@ -10,6 +10,7 @@
 
 #include "BacklineLookAndFeel.h"
 #include "BuiltInPlugins.h"
+#include "CanvasComponent.h"
 #include "CrashReporter.h"
 #include "EditBinder.h"
 #include "MainComponent.h"
@@ -153,6 +154,9 @@ public:
             return;
         }
 
+        if (commandLine.contains ("--canvas"))
+            canvasWindow = std::make_unique<CanvasWindow>();
+
         offerPendingCrashReports();
 
         // Warm restart: put back the last project and view, unless a project
@@ -174,6 +178,8 @@ public:
         if (scanChild)
             return;
         log_info ("shutting down");
+        canvasPoll.reset();
+        canvasWindow.reset(); // its GL context goes before anything else
         autosaveTimer.stopTimer();
         sessionTimer.stopTimer();
         transportTimer.stopTimer();
@@ -1120,14 +1126,151 @@ private:
         expect (s.rtViolations == 0, "real-time violations: " + juce::String ((juce::int64) s.rtViolations));
         expect (s.uiFrameMs > 0.0f, "no UI frame time reported (arrange never painted?)");
 
-        auto summary = "smoke test: " + juce::String (failures.isEmpty() ? "PASS" : "FAIL " + failures.joinIntoString ("; "))
-                     + " (frame=" + juce::String (s.uiFrameMs, 2) + " ms)";
-        log_info (toRust (summary));
-        std::fprintf (stdout, "%s\n", summary.toRawUTF8());
-        std::fflush (stdout);
+        checkCanvas (failures, s.uiFrameMs);
+    }
 
-        setApplicationReturnValue (failures.isEmpty() ? 0 : 1);
-        quit();
+    //==============================================================================
+    /** The canvas GUI in a window of its own (ADR-0005): the M3 spike, opened
+        by `--canvas` and by the smoke test. */
+    struct CanvasWindow : juce::DocumentWindow
+    {
+        CanvasWindow() : juce::DocumentWindow ("Backline (canvas)", juce::Colours::black, juce::DocumentWindow::allButtons)
+        {
+            view = new CanvasComponent();
+            view->setSize (1280, 800);
+            setContentOwned (view, true);
+            setUsingNativeTitleBar (true);
+            setResizable (true, false);
+            centreWithSize (getWidth(), getHeight());
+            setVisible (true);
+            view->grabKeyboardFocus();
+        }
+        void closeButtonPressed() override { setVisible (false); }
+        CanvasComponent* view = nullptr;
+    };
+    std::unique_ptr<CanvasWindow> canvasWindow;
+
+    struct Poll : juce::Timer
+    {
+        std::function<void()> fn;
+        void timerCallback() override { fn(); }
+    };
+    std::unique_ptr<Poll> canvasPoll;
+
+    static void saveImage (const juce::String& name, const juce::Image& img)
+    {
+        auto dir = juce::SystemStats::getEnvironmentVariable ("BL_SCREENSHOT_DIR", {});
+        if (dir.isEmpty() || ! img.isValid())
+            return;
+        juce::File folder (dir);
+        folder.createDirectory();
+        juce::FileOutputStream out (folder.getChildFile (name + ".png"));
+        out.setPosition (0);
+        out.truncate();
+        juce::PNGImageFormat png;
+        if (! (out.openedOk() && png.writeImageToStream (img, out)))
+            log_warn (toRust ("screenshot failed: " + name));
+    }
+
+    /** Smoke test, last step: the canvas draws real frames with OpenGL, JUCE
+        key events reach it (a typed command adds a track to its song), and a
+        frame reads back as a picture. Then report and quit. */
+    void checkCanvas (juce::StringArray failures, float arrangeFrameMs)
+    {
+        canvasWindow = std::make_unique<CanvasWindow>();
+        canvasPoll = std::make_unique<Poll>();
+        auto* view = canvasWindow->view;
+        const double t0 = juce::Time::getMillisecondCounterHiRes();
+        struct State { int stage = 0; double since = 0; juce::uint32 nodesBefore = 0; juce::uint64 frameMark = 0; };
+        auto st = std::make_shared<State>();
+        st->since = t0;
+
+        auto finish = [this, failures, arrangeFrameMs, view] (juce::StringArray extra) mutable
+        {
+            canvasPoll->stopTimer();
+            failures.addArray (extra);
+            const auto c = view->getStats();
+            const auto canvasLine = "canvas: " + juce::String ((juce::int64) c.frames) + " frames, mean "
+                                  + juce::String (c.meanCpuMs, 2) + " ms, worst " + juce::String (c.worstCpuMs, 2)
+                                  + " ms, " + juce::String ((int) c.triangles) + " triangles";
+            log_info (toRust (canvasLine));
+            std::fprintf (stdout, "%s\n", canvasLine.toRawUTF8());
+
+            auto summary = "smoke test: " + juce::String (failures.isEmpty() ? "PASS" : "FAIL " + failures.joinIntoString ("; "))
+                         + " (frame=" + juce::String (arrangeFrameMs, 2) + " ms)";
+            log_info (toRust (summary));
+            std::fprintf (stdout, "%s\n", summary.toRawUTF8());
+            std::fflush (stdout);
+            setApplicationReturnValue (failures.isEmpty() ? 0 : 1);
+            quit();
+        };
+
+        canvasPoll->fn = [this, view, st, finish] () mutable
+        {
+            const auto c = view->getStats();
+            const double now = juce::Time::getMillisecondCounterHiRes();
+            const bool late = now - st->since > 10000.0;
+
+            if (st->stage == 0) // a few real frames
+            {
+                if (c.glError.isNotEmpty())
+                    return finish ({ "canvas: " + c.glError });
+                if (late)
+                    return finish ({ "canvas: no frames in 10 s (no OpenGL 3.2 context?)" });
+                if (c.frames < 5)
+                    return;
+                st->nodesBefore = c.songNodes;
+                // Ctrl/Cmd+K opens the command bar. Focus moves on the next
+                // frame, as in egui anywhere, so each step waits for frames.
+                view->grabKeyboardFocus();
+                view->keyPressed (juce::KeyPress ('k', juce::ModifierKeys::commandModifier, 'k'));
+                st->stage = 10;
+                st->frameMark = c.frames;
+                st->since = now;
+            }
+            else if (st->stage == 10 || st->stage == 11) // type, then Enter, a few frames apart
+            {
+                if (late)
+                    return finish ({ "canvas: stopped drawing while typing" });
+                if (c.frames < st->frameMark + 3)
+                    return;
+                if (st->stage == 10)
+                    for (auto ch : juce::String ("track.add audio Smoke"))
+                        view->keyPressed (juce::KeyPress ((int) ch, {}, ch));
+                else
+                    view->keyPressed (juce::KeyPress (juce::KeyPress::returnKey));
+                st->stage = st->stage == 10 ? 11 : 1;
+                st->frameMark = c.frames;
+                st->since = now;
+            }
+            else if (st->stage == 1) // the command reached the GUI's song
+            {
+                if (c.songNodes == st->nodesBefore + 1)
+                {
+                    view->requestSnapshot();
+                    st->stage = 2;
+                    st->since = now;
+                }
+                else if (late)
+                    return finish ({ "canvas: typed command didn't reach the GUI (tracks "
+                                     + juce::String ((int) st->nodesBefore) + " -> " + juce::String ((int) c.songNodes) + ")" });
+            }
+            else if (st->stage == 2) // a frame reads back
+            {
+                auto img = view->takeSnapshot();
+                if (img.isValid())
+                {
+                    saveImage ("7-canvas", img);
+                    juce::StringArray extra;
+                    if (c.failedFrames > 0)
+                        extra.add ("canvas: " + juce::String (c.failedFrames) + " frames failed");
+                    return finish (extra);
+                }
+                if (late)
+                    return finish ({ "canvas: no frame read back in 10 s" });
+            }
+        };
+        canvasPoll->startTimer (50);
     }
 };
 
