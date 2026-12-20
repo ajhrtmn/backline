@@ -46,6 +46,9 @@ public:
 private:
     tracktion::Edit& edit;
     std::vector<tracktion::Track::Ptr> tracks;
+
+    /** Tracktion's aux busses are numbered 0–31; busses past that get no sends. */
+    static constexpr size_t maxAuxBusses = 32;
     size_t numClips = 0;
 };
 

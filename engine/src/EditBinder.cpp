@@ -16,6 +16,13 @@ std::unique_ptr<te::Edit> createBindableEdit (te::Engine& engine)
 
 EditBinder::EditBinder (te::Edit& e) : edit (e) {}
 
+static te::PluginList* pluginListFor (te::Track& t)
+{
+    if (auto at = dynamic_cast<te::AudioTrack*> (&t))  return &at->pluginList;
+    if (auto ft = dynamic_cast<te::FolderTrack*> (&t)) return &ft->pluginList;
+    return nullptr;
+}
+
 static te::VolumeAndPanPlugin* volumePluginFor (te::Track& t)
 {
     if (auto at = dynamic_cast<te::AudioTrack*> (&t))  return at->getVolumePlugin();
@@ -56,48 +63,121 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
     tracks.clear();
 
     auto nodes = project.nodes();
-    tracks.reserve (nodes.size());
+    const size_t count = nodes.size();
+    tracks.assign (count, nullptr);
 
-    // Last track inserted under each parent (-1 = top level), so siblings keep order.
-    std::map<int, te::Track*> lastChild;
+    auto kindOf = [&] (int i) { return std::string (nodes[(size_t) i].kind); };
 
-    for (size_t i = 0; i < nodes.size(); ++i)
+    // Where each node sits in the engine. Tracktion plays a track inside a
+    // submix folder into that folder only, and lets only top-level tracks
+    // output into another audio track. So the engine tree follows the sound,
+    // not the screen: a node routed to a summing stack goes inside that
+    // folder; a node routed to an aux bus goes to the top level and outputs
+    // into it. (The model refuses routes that loop.)
+    std::vector<int> engineParent (count, -1);
+    for (size_t i = 0; i < count; ++i)
     {
         const auto& n = nodes[i];
-        auto kind = std::string (n.kind);
-
-        te::Track* parent = n.parent >= 0 ? tracks[(size_t) n.parent].get() : nullptr;
-        te::Track* preceding = nullptr;
-
-        if (auto it = lastChild.find (n.parent); it != lastChild.end())
-            preceding = it->second;
-        else if (parent == nullptr)
-            preceding = te::getTopLevelTracks (edit).getLast(); // after Tracktion's global tracks
-
-        te::TrackInsertPoint ip (parent, preceding);
-        te::Track::Ptr track;
-
-        if (kind == "summing_stack")
-            track = edit.insertNewFolderTrack (ip, nullptr, true);
-        else if (kind == "folder_stack" || kind == "vca_track")
-            track = edit.insertNewFolderTrack (ip, nullptr, false);
+        if (n.output >= 0 && (size_t) n.output < count && n.output != (int) i)
+            engineParent[i] = kindOf (n.output) == "summing_stack" ? n.output : -1;
         else
-            track = edit.insertNewAudioTrack (ip, nullptr, true);
+            engineParent[i] = n.parent;
+    }
 
-        jassert (track != nullptr);
-        track->setName (juce::String (std::string (n.name)));
-
-        if (auto vp = volumePluginFor (*track))
+    // Place nodes once their engine parent exists; siblings keep song order.
+    std::map<int, te::Track*> lastChild;
+    std::vector<bool> placed (count, false);
+    for (size_t pass = 0, done = 0; done < count && pass <= count; ++pass)
+    {
+        for (size_t i = 0; i < count; ++i)
         {
-            vp->setVolumeDb ((float) n.fader_db);
-            vp->setPan ((float) n.pan);
+            const int p = engineParent[i];
+            if (placed[i] || (p >= 0 && ! placed[(size_t) p]))
+                continue;
+
+            const auto& n = nodes[i];
+            const auto kind = kindOf ((int) i);
+            te::Track* parent = p >= 0 ? tracks[(size_t) p].get() : nullptr;
+            te::Track* preceding = nullptr;
+            if (auto it = lastChild.find (p); it != lastChild.end())
+                preceding = it->second;
+            else if (parent == nullptr)
+                preceding = te::getTopLevelTracks (edit).getLast(); // after Tracktion's global tracks
+
+            te::TrackInsertPoint ip (parent, preceding);
+            te::Track::Ptr track;
+            if (kind == "summing_stack")
+                track = edit.insertNewFolderTrack (ip, nullptr, true);
+            else if (kind == "folder_stack" || kind == "vca_track")
+                track = edit.insertNewFolderTrack (ip, nullptr, false);
+            else
+                track = edit.insertNewAudioTrack (ip, nullptr, true);
+
+            jassert (track != nullptr);
+            track->setName (juce::String (std::string (n.name)));
+
+            if (auto vp = volumePluginFor (*track))
+            {
+                vp->setVolumeDb ((float) n.fader_db);
+                vp->setPan ((float) n.pan);
+            }
+            if (auto at = dynamic_cast<te::AudioTrack*> (track.get()))  { at->setMute (n.mute); at->setSolo (n.solo); }
+            if (auto ft = dynamic_cast<te::FolderTrack*> (track.get())) { ft->setMute (n.mute); ft->setSolo (n.solo); }
+
+            lastChild[p] = track.get();
+            tracks[i] = track;
+            placed[i] = true;
+            ++done;
         }
+    }
 
-        if (auto at = dynamic_cast<te::AudioTrack*> (track.get()))  { at->setMute (n.mute); at->setSolo (n.solo); }
-        if (auto ft = dynamic_cast<te::FolderTrack*> (track.get())) { ft->setMute (n.mute); ft->setSolo (n.solo); }
+    // Outputs into aux busses.
+    for (size_t i = 0; i < count; ++i)
+    {
+        const int o = nodes[i].output;
+        if (o < 0 || (size_t) o >= count || tracks[i] == nullptr)
+            continue;
+        if (auto bus = dynamic_cast<te::AudioTrack*> (tracks[(size_t) o].get()))
+            if (auto* out = te::getTrackOutput (*tracks[i]))
+                out->setOutputToTrack (bus);
+    }
 
-        lastChild[n.parent] = track.get();
-        tracks.push_back (track);
+    // Sends: an aux return on each bus that's sent to, an aux send on each
+    // sender, before the fader (pre) or after it (post).
+    std::map<int, int> busNumbers;
+    for (size_t i = 0; i < count; ++i)
+        for (const auto& snd : nodes[i].sends)
+            if (snd.to >= 0 && (size_t) snd.to < count && ! busNumbers.count (snd.to) && busNumbers.size() < maxAuxBusses)
+                busNumbers.emplace (snd.to, (int) busNumbers.size());
+
+    for (auto [node, bus] : busNumbers)
+        if (auto* list = pluginListFor (*tracks[(size_t) node]))
+            if (auto ret = edit.getPluginCache().createNewPlugin (te::AuxReturnPlugin::xmlTypeName, {}))
+            {
+                ret->state.setProperty (te::IDs::busNum, bus, nullptr);
+                list->insertPlugin (ret, 0, nullptr);
+            }
+
+    for (size_t i = 0; i < count; ++i)
+    {
+        auto* list = tracks[i] != nullptr ? pluginListFor (*tracks[i]) : nullptr;
+        if (list == nullptr)
+            continue;
+        for (const auto& snd : nodes[i].sends)
+        {
+            auto bus = busNumbers.find (snd.to);
+            if (bus == busNumbers.end())
+                continue;
+            auto p = edit.getPluginCache().createNewPlugin (te::AuxSendPlugin::xmlTypeName, {});
+            auto send = dynamic_cast<te::AuxSendPlugin*> (p.get());
+            if (send == nullptr)
+                continue;
+            send->state.setProperty (te::IDs::busNum, bus->second, nullptr);
+            send->setGainDb ((float) snd.level_db);
+            const int fader = volumePluginFor (*tracks[i]) != nullptr ? list->indexOf (volumePluginFor (*tracks[i])) : -1;
+            const int at = fader < 0 ? -1 : (snd.pre ? fader : fader + 1);
+            list->insertPlugin (p, at, nullptr);
+        }
     }
 
     // Clips: positions are in project samples.
@@ -188,6 +268,35 @@ static void describeTrack (te::Track& t, int depth, juce::String& out)
 
     if (muted) out << " M";
     if (solo)  out << " S";
+    if (auto* o = te::getTrackOutput (t))
+        if (auto dest = o->getDestinationTrack())
+            out << " -> \"" << dest->getName() << "\"";
+    // The plugin chain, only where routing put something in it (sends and
+    // returns, in order around the fader), so plain tracks read as before.
+    if (auto* list = pluginListFor (t))
+    {
+        juce::String chain;
+        bool routed = false;
+        for (auto p : *list)
+        {
+            if (auto snd = dynamic_cast<te::AuxSendPlugin*> (p))
+            {
+                chain << " send(bus " << snd->getBusNumber() << " " << fixed (snd->getGainDb(), 1) << "dB)";
+                routed = true;
+            }
+            else if (auto ret = dynamic_cast<te::AuxReturnPlugin*> (p))
+            {
+                chain << " return(bus " << ret->busNumber.get() << ")";
+                routed = true;
+            }
+            else if (dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr)
+            {
+                chain << " |fader|";
+            }
+        }
+        if (routed)
+            out << chain;
+    }
     out << "\n";
 
     if (auto at = dynamic_cast<te::AudioTrack*> (&t))

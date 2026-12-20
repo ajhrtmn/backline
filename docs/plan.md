@@ -471,6 +471,8 @@ backline/
 
 ## 4. Milestones (brief's M0–M9; spec items and tests folded in)
 
+Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): before, the screens it touches are walked and the fixes and decisions written in `docs/milestones/Mx-ux.md`; after, the result is checked against the design rules and fresh screenshots, and what's left goes in the report.
+
 | # | Build | Done when |
 |---|---|---|
 | **M0** | Repo, CMake + Cargo, Corrosion + `cxx` bridge, 4-target CI, tracing off the audio thread, crash reporter, metrics ring, test harness, ADR template, THIRD_PARTY.md, design tokens → C++. **Loro vs Automerge spike (ADR), judged also on fork, checkout and history size for Versions**, `bl-model` with nested scopes, `bl-assets`, one-way CRDT → Tracktion Edit binding | App launches on all 4 targets and shows a window in the Stripline style; a CRDT doc with nested scopes builds an identical Tracktion Edit (golden test); bridge round-trip test passes |

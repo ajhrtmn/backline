@@ -20,6 +20,7 @@ Backline is a free, open-source DAW: Logic's flow, Pro Tools' edit window, Ablet
 
 ## How to work
 - Follow the milestones in order. Each one ends with: CI green on all four targets, the app launches (`--smoke-test`), tests pass, CHANGELOG updated, `docs/milestones/Mx.md` written.
+- **A considered UX pass before and after every milestone.** Before: walk the screens the milestone touches (screenshots of the page and the app), and write what to fix or decide first in `docs/milestones/Mx-ux.md`. After: check what was built against `docs/design/backline-rules.md` and fresh screenshots, fix what you can, and put the rest in the milestone report.
 - Stop and report at the end of each milestone.
 - **Ubuntu (WSL) leads; Windows edits.** On AJ's PC every build, test, clippy, perf run and GUI preview runs in WSL Ubuntu through `scripts/wsl-check.sh` (`fast`, `full`, `web`, `app`, `watch`, `ui`, `test <cargo test args>`). Windows is for editing files, git and pushing. Smart App Control blocks unsigned build outputs there (test programs, `juceaide`, the app), and we never change security settings to get around it. WSL is capped at 3 C++ build jobs (`BL_JOBS`) to stay inside its memory.
 

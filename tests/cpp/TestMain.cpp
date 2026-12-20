@@ -46,6 +46,115 @@ struct HeadlessBehaviour : te::EngineBehaviour
     bool autoInitialiseDeviceManager() override { return false; }
 };
 
+
+/** A test plugin: delays by `delay` samples (and says so, so the engine
+    compensates), and can flip polarity. */
+class DelayInvertPlugin : public te::Plugin
+{
+public:
+    static const char* getPluginName() { return "BL test delay"; }
+    static inline const char* xmlTypeName = "bl_test_delay";
+
+    explicit DelayInvertPlugin (te::PluginCreationInfo info) : te::Plugin (info) {}
+    ~DelayInvertPlugin() override { notifyListenersOfDeletion(); }
+
+    juce::String getName() const override              { return getPluginName(); }
+    juce::String getPluginType() override               { return xmlTypeName; }
+    juce::String getSelectableDescription() override    { return getName(); }
+    int delaySamples() const                            { return (int) state.getProperty ("delay", 0); }
+    bool inverts() const                                { return (bool) state.getProperty ("invert", false); }
+    double getLatencySeconds() override                 { return rate > 0 ? delaySamples() / rate : 0.0; }
+
+    void initialise (const te::PluginInitialisationInfo& info) override
+    {
+        rate = info.sampleRate;
+        line.setSize (2, juce::jmax (1, delaySamples()));
+        line.clear();
+        pos = 0;
+    }
+    void deinitialise() override {}
+
+    void applyToBuffer (const te::PluginRenderContext& fc) override
+    {
+        if (fc.destBuffer == nullptr)
+            return;
+        const int d = delaySamples();
+        const float sign = inverts() ? -1.0f : 1.0f;
+        for (int ch = 0; ch < fc.destBuffer->getNumChannels(); ++ch)
+        {
+            auto* x = fc.destBuffer->getWritePointer (ch, fc.bufferStartSample);
+            auto* l = line.getWritePointer (juce::jmin (ch, 1));
+            int p = pos;
+            for (int i = 0; i < fc.bufferNumSamples; ++i)
+            {
+                float in = x[i];
+                if (d > 0)
+                {
+                    float out = l[p];
+                    l[p] = in;
+                    p = (p + 1) % d;
+                    in = out; // a line of d cells: exactly d samples late
+                }
+                x[i] = sign * in;
+            }
+            if (ch == fc.destBuffer->getNumChannels() - 1)
+                pos = p;
+        }
+    }
+
+private:
+    double rate = 0;
+    juce::AudioBuffer<float> line;
+    int pos = 0;
+};
+
+/** A mono test tone, written as a WAV file. */
+void writeTone (const juce::File& f, double rate, double hz, double seconds)
+{
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), rate, 1, 24, {}, 0));
+    juce::AudioBuffer<float> b (1, (int) (rate * seconds));
+    for (int i = 0; i < b.getNumSamples(); ++i)
+        b.setSample (0, i, 0.25f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * i / rate));
+    w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+
+/** Render the whole Edit offline and read it back. */
+juce::AudioBuffer<float> render (te::Edit& edit, double& millis)
+{
+    juce::TemporaryFile out (".wav");
+    const auto t0 = juce::Time::getMillisecondCounterHiRes();
+    te::Renderer::renderToFile (edit, out.getFile(), false);
+    millis = juce::Time::getMillisecondCounterHiRes() - t0;
+    juce::AudioFormatManager fm;
+    fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out.getFile()));
+    juce::AudioBuffer<float> b;
+    if (r != nullptr)
+    {
+        b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
+        r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
+    }
+    return b;
+}
+
+float peakOf (const juce::AudioBuffer<float>& b)
+{
+    float m = 0;
+    for (int c = 0; c < b.getNumChannels(); ++c)
+        m = juce::jmax (m, b.getMagnitude (c, 0, b.getNumSamples()));
+    return m;
+}
+
+int nodeIndex (const bl::Project& p, const char* name)
+{
+    auto nodes = p.nodes();
+    for (size_t i = 0; i < nodes.size(); ++i)
+        if (bl::toJuce (nodes[i].name) == name)
+            return (int) i;
+    return -1;
+}
+
 juce::File goldenDir()  { return juce::File (BL_GOLDEN_DIR); }
 
 void compareGolden (const juce::String& name, const juce::String& actual)
@@ -220,6 +329,90 @@ int main (int argc, char** argv)
         CHECK (bl::EditBinder::fadeCurve ("concave") == te::AudioFadeCurve::concave);
         CHECK (bl::EditBinder::fadeCurve ("") == te::AudioFadeCurve::convex);
         CHECK (bl::EditBinder::fadeCurve ("logarithmic?") == te::AudioFadeCurve::convex);
+    });
+
+    run ("M3 exit: a summing stack nulls against the same tracks routed to a bus", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        juce::TemporaryFile a (".wav"), b (".wav");
+        writeTone (a.getFile(), 48000, 440, 2.0);
+        writeTone (b.getFile(), 48000, 1370, 2.0);
+        auto resolve = [&] (const juce::String& id) { return id == "a" ? a.getFile() : b.getFile(); };
+
+        auto stacked = bl::project_new();
+        for (auto line : { "track.add stack Bus", "track.add audio A --in Bus", "track.add audio B --in Bus",
+                           "clip.add Bus/A a 0 96000", "clip.add Bus/B b 0 96000",
+                           "fader.set Bus/A -3", "pan.set Bus/B L40", "fader.set Bus -2" })
+            stacked->run_command (line, 0);
+        auto routed = bl::project_new();
+        for (auto line : { "track.add aux Bus", "track.add audio A", "track.add audio B",
+                           "clip.add A a 0 96000", "clip.add B b 0 96000",
+                           "track.output A Bus", "track.output B Bus",
+                           "fader.set A -3", "pan.set B L40", "fader.set Bus -2" })
+            routed->run_command (line, 0);
+
+        double msStack = 0, msBus = 0;
+        auto e1 = bl::createBindableEdit (engine);
+        bl::EditBinder b1 (*e1);
+        b1.rebuild (*stacked, resolve);
+        auto r1 = render (*e1, msStack);
+        auto e2 = bl::createBindableEdit (engine);
+        bl::EditBinder b2 (*e2);
+        b2.rebuild (*routed, resolve);
+        auto r2 = render (*e2, msBus);
+        std::cout << bl::EditBinder::describe (*e2);
+        CHECK (bl::EditBinder::describe (*e2).contains ("audio \"A\" vol=-3.0dB pan=0.00 -> \"Bus\""));
+
+        CHECK (r1.getNumSamples() > 48000 && r1.getNumSamples() == r2.getNumSamples());
+        CHECK (peakOf (r1) > 0.1f);
+        r1.addFrom (0, 0, r2, 0, 0, r1.getNumSamples(), -1.0f);
+        r1.addFrom (1, 0, r2, 1, 0, r1.getNumSamples(), -1.0f);
+        const float residue = peakOf (r1);
+        std::cout << "  stack vs bus residue " << juce::Decibels::gainToDecibels (residue, -200.0f)
+                  << " dB; render " << msStack << " ms (stack) / " << msBus << " ms (bus)\n";
+        CHECK (residue < 1.0e-4f); // -80 dB: 24-bit files, so only rounding is left
+    });
+
+    run ("M3 exit: paths with different latency stay phase-aligned (PDC)", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        engine.getPluginManager().createBuiltInType<DelayInvertPlugin>();
+        juce::TemporaryFile a (".wav");
+        writeTone (a.getFile(), 48000, 440, 2.0);
+        auto resolve = [&] (const juce::String&) { return a.getFile(); };
+
+        // The same tone twice: one copy delayed (and reported as latency) on
+        // its way to an aux bus, the other flipped in polarity inside a
+        // summing stack. If the engine lines them up, they cancel.
+        auto p = bl::project_new();
+        for (auto line : { "track.add aux Verb", "track.add stack Drums", "track.add audio Late", "track.add audio Flip --in Drums",
+                           "clip.add Late a 0 96000", "clip.add Drums/Flip a 0 96000", "track.output Late Verb" })
+            p->run_command (line, 0);
+        auto edit = bl::createBindableEdit (engine);
+        bl::EditBinder binder (*edit);
+        binder.rebuild (*p, resolve);
+
+        auto insert = [&] (int node, int delay, bool invert)
+        {
+            auto plugin = edit->getPluginCache().createNewPlugin (DelayInvertPlugin::xmlTypeName, {});
+            plugin->state.setProperty ("delay", delay, nullptr);
+            plugin->state.setProperty ("invert", invert, nullptr);
+            dynamic_cast<te::AudioTrack*> (binder.trackForNode ((size_t) node))->pluginList.insertPlugin (plugin, 0, nullptr);
+        };
+        insert (nodeIndex (*p, "Late"), 480, false);
+        insert (nodeIndex (*p, "Flip"), 0, true);
+
+        double ms = 0;
+        auto out = render (*edit, ms);
+        // Ignore the very start and end, where one path has started or stopped first.
+        const int from = 4800, len = out.getNumSamples() - 2 * from;
+        CHECK (len > 48000);
+        float residue = 0;
+        for (int c = 0; c < out.getNumChannels(); ++c)
+            residue = juce::jmax (residue, out.getMagnitude (c, from, len));
+        std::cout << "  mixed-latency residue " << juce::Decibels::gainToDecibels (residue, -200.0f)
+                  << " dB; render " << ms << " ms\n";
+        CHECK (residue < 1.0e-4f);
     });
 
     run ("session state survives a restart, tolerates bad files", []

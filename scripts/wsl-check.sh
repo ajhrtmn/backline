@@ -22,9 +22,13 @@ cd ~/backline
 # Linux copy. Builds stay in ~/backline/target, on the fast Linux disk.
 # third_party (Tracktion, JUCE, Corrosion) is copied once, then skipped: it's
 # big and only changes when a submodule is bumped (then delete it here and rerun).
-skip=()
-[ -d third_party/tracktion_engine/modules/juce/modules ] && skip=(--exclude=third_party)
-(cd "$WIN" && git ls-files -z --cached --others --exclude-standard | tar --null "${skip[@]}" -T - -cf -) | tar -xf -
+# Only files whose contents changed are copied, and they get the time of the
+# copy, not Windows' time: a build that ran while a file was being edited must
+# never look newer than the edit (cargo would think the old build is fresh).
+filter=(cat)
+[ -d third_party/tracktion_engine/modules/juce/modules ] && filter=(grep -zv '^third_party/')
+(cd "$WIN" && git ls-files -z --cached --others --exclude-standard) | "${filter[@]}" |
+  rsync -r --checksum --from0 --files-from=- "$WIN"/ ./
 echo "synced from $WIN ($(git -C "$WIN" rev-parse --short HEAD) + local changes)"
 
 mode=${1:-fast}

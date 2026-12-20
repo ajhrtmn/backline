@@ -20,6 +20,19 @@ mod ffi {
         mute: bool,
         solo: bool,
         armed: bool,
+        /// Summed to mono after its inserts.
+        mono: bool,
+        /// Index in `nodes()` of the bus it outputs to, or -1 for Main.
+        output: i32,
+        sends: Vec<BridgeSend>,
+    }
+
+    /// A send: `to` is the bus's index in `nodes()`.
+    #[derive(Debug, Clone)]
+    struct BridgeSend {
+        to: i32,
+        level_db: f64,
+        pre: bool,
     }
 
     /// Song-wide settings the engine follows (bl-model song.rs).
@@ -34,6 +47,7 @@ mod ffi {
         click: u32,
         click_level_db: f64,
         count_in_bars: u32,
+        master_mono: bool,
     }
 
     /// A clip; `node` is the index of its track in `nodes()`.
@@ -353,6 +367,9 @@ impl Project {
                 mute: n.mute,
                 solo: n.solo,
                 armed: n.armed,
+                mono: n.mono,
+                output: -1,
+                sends: Vec::new(),
             });
             for c in &n.clips {
                 clips.push(bridge_clip(me, c));
@@ -365,6 +382,37 @@ impl Project {
         let (mut nodes, mut clips) = (Vec::new(), Vec::new());
         for r in &s.roots {
             go(r, 0, -1, &mut nodes, &mut clips);
+        }
+        // Routing by index; a route to a bus that no longer exists is dropped.
+        let index: std::collections::HashMap<String, i32> = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.id.clone(), i as i32))
+            .collect();
+        let by_id: std::collections::HashMap<bl_model::NodeId, &bl_model::NodeSnapshot> =
+            s.walk().into_iter().map(|(_, n)| (n.id, n)).collect();
+        for n in nodes.iter_mut() {
+            let Some(m) =
+                n.id.parse::<bl_model::NodeId>()
+                    .ok()
+                    .and_then(|id| by_id.get(&id))
+            else {
+                continue;
+            };
+            if let bl_model::Output::Bus(b) = m.output {
+                n.output = index.get(&b.to_string()).copied().unwrap_or(-1);
+            }
+            n.sends = m
+                .sends
+                .iter()
+                .filter_map(|x| {
+                    Some(ffi::BridgeSend {
+                        to: *index.get(&x.to.to_string())?,
+                        level_db: x.level_db,
+                        pre: x.pre,
+                    })
+                })
+                .collect();
         }
         (nodes, clips)
     }
@@ -390,6 +438,7 @@ impl Project {
             },
             click_level_db: st.click_level_db,
             count_in_bars: st.count_in_bars as u32,
+            master_mono: st.master_mono,
         }
     }
 

@@ -1,0 +1,12 @@
+[package]
+name = "bl-meters"
+description = "Smart meters: peak with hold, true peak, RMS and loudness (LUFS momentary, short-term, integrated), safe on the audio thread"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+proptest.workspace = true

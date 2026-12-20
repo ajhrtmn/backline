@@ -573,6 +573,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "bl-meters"
+version = "0.0.1"
+dependencies = [
+ "proptest",
+]
+
+[[package]]
 name = "bl-metrics"
 version = "0.0.1"
 dependencies = [

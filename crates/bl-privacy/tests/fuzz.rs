@@ -4,6 +4,12 @@
 use bl_privacy::{redact_with, Identity};
 use proptest::prelude::*;
 
+/// `needle` in `hay`, not followed by another letter.
+fn has_word(hay: &str, needle: &str) -> bool {
+    hay.match_indices(needle)
+        .any(|(i, _)| !hay[i + needle.len()..].starts_with(|c: char| c.is_alphanumeric()))
+}
+
 proptest! {
     #[test]
     fn secrets_never_survive(
@@ -20,7 +26,8 @@ proptest! {
         prop_assert!(!r.to_ascii_lowercase().contains(&home.to_ascii_lowercase()), "{r}");
         prop_assert!(!r.contains(&email), "{r}");
         prop_assert!(!r.contains("RIG-01"), "{r}");
-        prop_assert!(!r.contains(&format!("by {user}")), "{r}");
+        // As a whole word: the stand-in "user" itself starts with "use".
+        prop_assert!(!has_word(&r, &format!("by {user}")), "{r}");
     }
 
     #[test]
