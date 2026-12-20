@@ -28,6 +28,8 @@ target_sources(Backline PRIVATE
     src/CanvasComponent.cpp)
 
 target_link_libraries(Backline PRIVATE backline_engine BacklineFonts)
+# JUCE and Tracktion headers compiled once, not in every .cpp.
+target_precompile_headers(Backline PRIVATE "${CMAKE_SOURCE_DIR}/engine/src/EnginePch.h")
 
 if(MSVC)
     target_compile_options(Backline PRIVATE /W4)

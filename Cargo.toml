@@ -36,5 +36,14 @@ bl-project = { path = "crates/bl-project" }
 bl-commands = { path = "crates/bl-commands" }
 bl-privacy = { path = "crates/bl-privacy" }
 
+# Debug builds keep line tables (backtraces and panics still point at the
+# line) but not full variable info: the bridge library shrinks several times
+# and links much faster. Use a debugger build (`debug = true`) when needed.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 debug = "line-tables-only"

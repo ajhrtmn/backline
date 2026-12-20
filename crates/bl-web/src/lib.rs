@@ -7,6 +7,8 @@
 //!
 //! [`Session`] holds the logic and is tested natively; `ffi` only moves bytes.
 
+// The page's exports; only the WebAssembly build (and tests) need them.
+#[cfg(any(target_arch = "wasm32", test))]
 mod ffi;
 mod view;
 
