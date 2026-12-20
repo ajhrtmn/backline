@@ -440,7 +440,7 @@ Outboard gear should be as easy to use as a plugin.
 - **Gear presets and the hardware page (M3).** One page lists your interface's ins and outs with names you give them ("Tube pre 1", "Plate in"), your outboard gear and its patch points, and remembers it across projects.
 - **External instruments (M4).** A MIDI track that plays a hardware synth and records its audio return, with latency compensation, like an external-instrument plugin.
 
-## 3. Repo layout (`C:\Sites\Backline-DAW`, git repo `backline`)
+## 3. Repo layout (git repo `backline`; on AJ's PC at `~/backline` in WSL Ubuntu)
 
 ```
 backline/
