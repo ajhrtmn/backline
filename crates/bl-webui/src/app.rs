@@ -28,7 +28,12 @@ pub struct App {
     /// The last command's answer, and whether it was refused.
     answer: Option<(String, bool)>,
     /// Fader levels while a drag is in progress, by node id.
-    dragging: std::collections::HashMap<String, f64>,
+    /// A fader drag in progress: the node, which fader widget owns it, and
+    /// the live level. Every fader for that node shows it; only the owner ends it.
+    dragging: std::collections::HashMap<String, (egui::Id, f64)>,
+    /// Where each fader was drawn this frame (node id, rect): for tests and
+    /// hit-testing from outside.
+    pub(crate) fader_hits: Vec<(String, egui::Rect)>,
     /// Set when the song changed and should be saved.
     pub dirty: bool,
     installed: bool,
@@ -91,6 +96,7 @@ impl App {
             history: Vec::new(),
             answer: None,
             dragging: Default::default(),
+            fader_hits: Vec::new(),
             dirty: false,
             installed: false,
             edit: EditState::default(),
@@ -208,6 +214,7 @@ impl App {
             self.theme.install(ctx);
             self.installed = true;
         }
+        self.fader_hits.clear();
         let mut commands: Vec<String> = Vec::new();
         let before = self.prefs();
         self.shortcuts(ctx, &mut commands);
@@ -975,13 +982,16 @@ impl App {
                             } else {
                                 n.fader_db
                             };
-                            let mut db = *self.dragging.get(&n.id).unwrap_or(&stored);
+                            let mut db = self.dragging.get(&n.id).map_or(stored, |d| d.1);
                             let height = (ui.available_height() - 60.0).clamp(140.0, 300.0);
                             let f = fader(ui, &t, id, &mut db, height);
+                            self.fader_hits.push((n.id.clone(), f.response.rect));
                             if f.response.dragged() {
-                                self.dragging.insert(n.id.clone(), db);
+                                self.dragging.insert(n.id.clone(), (id, db));
                             } else {
-                                self.dragging.remove(&n.id);
+                                if self.dragging.get(&n.id).is_some_and(|d| d.0 == id) {
+                                    self.dragging.remove(&n.id);
+                                }
                             }
                             if f.committed {
                                 let v = if db.is_finite() {
@@ -1091,12 +1101,15 @@ impl App {
                                     } else {
                                         n.fader_db
                                     };
-                                    let mut db = *self.dragging.get(&n.id).unwrap_or(&stored);
+                                    let mut db = self.dragging.get(&n.id).map_or(stored, |d| d.1);
                                     let f = fader(ui, &t, id, &mut db, height);
+                                    self.fader_hits.push((n.id.clone(), f.response.rect));
                                     if f.response.dragged() {
-                                        self.dragging.insert(n.id.clone(), db);
+                                        self.dragging.insert(n.id.clone(), (id, db));
                                     } else {
-                                        self.dragging.remove(&n.id);
+                                        if self.dragging.get(&n.id).is_some_and(|d| d.0 == id) {
+                                            self.dragging.remove(&n.id);
+                                        }
                                     }
                                     if f.committed {
                                         let v = if db.is_finite() {
@@ -1350,6 +1363,60 @@ mod tests {
         }
         frame(app, song, ctx, vec![press(to, false)]);
         frame(app, song, ctx, vec![]);
+    }
+
+    #[test]
+    fn the_selected_tracks_fader_moves_in_the_mixer_and_the_inspector() {
+        // Both faders show the selected track; dragging one must not be
+        // undone each frame by the other (they share the live level).
+        for inspector in [false, true] {
+            let mut song = Session::demo().unwrap();
+            let mut app = App::new(&song);
+            let ctx = egui::Context::default();
+            app.tab = View::Mixer;
+            let n = app
+                .view
+                .nodes
+                .iter()
+                .find(|n| !is_stack(n))
+                .unwrap()
+                .clone();
+            app.edit.selected_track = Some(n.id.clone());
+            frame(&mut app, &mut song, &ctx, vec![]);
+            frame(&mut app, &mut song, &ctx, vec![]);
+            let rects: Vec<egui::Rect> = app
+                .fader_hits
+                .iter()
+                .filter(|h| h.0 == n.id)
+                .map(|h| h.1)
+                .collect();
+            assert_eq!(
+                rects.len(),
+                2,
+                "mixer and inspector both show it: {:?}",
+                app.fader_hits
+            );
+            // The inspector is drawn first (it's on the left).
+            let r = if inspector { rects[0] } else { rects[1] };
+            let cap = egui::pos2(
+                r.right() - 8.0,
+                r.bottom() - 8.0 - (r.height() - 16.0) * crate::taper::db_to_pos(n.fader_db) as f32,
+            );
+            drag(&mut app, &mut song, &ctx, cap, cap - vec2(0.0, 80.0));
+            let after = app
+                .view
+                .nodes
+                .iter()
+                .find(|x| x.id == n.id)
+                .unwrap()
+                .fader_db;
+            assert!(
+                after > n.fader_db + 3.0,
+                "dragging the {} fader up 80 px raised it ({} -> {after} dB)",
+                if inspector { "inspector" } else { "mixer" },
+                n.fader_db
+            );
+        }
     }
 
     #[test]
