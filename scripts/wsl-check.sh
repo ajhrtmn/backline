@@ -66,7 +66,20 @@ if [ "$mode" = changed ]; then
   exit 0
 fi
 if [ "$mode" = ui ]; then
-  cargo run --release -q -p bl-webui --features window --bin backline-ui
+  # The launcher the Start menu shortcut runs: say each step, show cargo's
+  # own progress bar while it rebuilds, and keep the window open on errors.
+  step() { printf '\n\033[1;35m[%s/3]\033[0m \033[1m%s\033[0m\n' "$1" "$2"; }
+  hold() { [ -t 0 ] && read -r -p "$1 Press Enter to close. " _; exit 1; }
+  step 1 "Checking for changes in $ROOT"
+  if [ -n "$(git status --porcelain 2>/dev/null)" ]; then
+    echo "  uncommitted work found: this build includes it"
+  fi
+  echo "  last commit: $(git log -1 --format='%h %s' 2>/dev/null)"
+  step 2 "Building Backline (only what changed; a first build takes a few minutes)"
+  cargo build --release --color always -p bl-webui --features window --bin backline-ui \
+    || hold "The build failed (the errors are above)."
+  step 3 "Opening the window"
+  target/release/backline-ui || hold "Backline closed with an error."
   exit 0
 fi
 if [ "$mode" = watch ]; then
