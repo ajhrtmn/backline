@@ -29,6 +29,7 @@ rubato = "5.1"
 bl-model = { path = "crates/bl-model" }
 bl-edit = { path = "crates/bl-edit" }
 bl-meters = { path = "crates/bl-meters" }
+bl-dsp = { path = "crates/bl-dsp" }
 bl-canvas = { path = "crates/bl-canvas" }
 bl-assets = { path = "crates/bl-assets" }
 bl-metrics = { path = "crates/bl-metrics" }

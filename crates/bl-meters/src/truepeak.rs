@@ -6,11 +6,47 @@
 
 use crate::{clamp_setup, to_db};
 
-const PHASES: usize = 4;
-const TAPS: usize = 12; // per phase
+/// Oversampling factor and taps per phase of the true-peak interpolator.
+pub const PHASES: usize = 4;
+pub const TAPS: usize = 12; // per phase
 
 /// Samples handled per pass; longer blocks are split.
 const CHUNK: usize = 1024;
+
+/// The BS.1770 4× interpolator: `PHASES` phases of `TAPS` coefficients,
+/// oldest-sample tap first. Shared with anything that must agree with this
+/// meter about true peak (the limiter).
+pub fn interpolator() -> [[f32; TAPS]; PHASES] {
+    let n = PHASES * TAPS;
+    let mut proto = [0.0f64; PHASES * TAPS];
+    let centre = (n as f64 - 1.0) / 2.0;
+    for (k, c) in proto.iter_mut().enumerate() {
+        let t = (k as f64 - centre) / PHASES as f64;
+        let sinc = if t.abs() < 1e-12 {
+            1.0
+        } else {
+            (std::f64::consts::PI * t).sin() / (std::f64::consts::PI * t)
+        };
+        // Kaiser-like window (Blackman-Harris), for a clean stopband.
+        let w = {
+            let x = 2.0 * std::f64::consts::PI * k as f64 / (n as f64 - 1.0);
+            0.35875 - 0.48829 * x.cos() + 0.14128 * (2.0 * x).cos() - 0.01168 * (3.0 * x).cos()
+        };
+        *c = sinc * w;
+    }
+    let mut coef = [[0.0f32; TAPS]; PHASES];
+    for (p, phase) in coef.iter_mut().enumerate() {
+        // Each phase passes DC at unity.
+        let sum: f64 = (0..TAPS).map(|t| proto[t * PHASES + p]).sum();
+        let sum = if sum.abs() > 1e-12 { sum } else { 1.0 };
+        for (t, c) in phase.iter_mut().enumerate() {
+            *c = (proto[t * PHASES + p] / sum) as f32;
+        }
+        // Oldest sample first, to match the history window.
+        phase.reverse();
+    }
+    coef
+}
 
 pub struct TruePeak {
     channels: usize,
@@ -27,34 +63,7 @@ pub struct TruePeak {
 impl TruePeak {
     pub fn new(channels: usize) -> Self {
         let (_, channels) = clamp_setup(48_000.0, channels);
-        let n = PHASES * TAPS;
-        let mut proto = [0.0f64; PHASES * TAPS];
-        let centre = (n as f64 - 1.0) / 2.0;
-        for (k, c) in proto.iter_mut().enumerate() {
-            let t = (k as f64 - centre) / PHASES as f64;
-            let sinc = if t.abs() < 1e-12 {
-                1.0
-            } else {
-                (std::f64::consts::PI * t).sin() / (std::f64::consts::PI * t)
-            };
-            // Kaiser-like window (Blackman-Harris), for a clean stopband.
-            let w = {
-                let x = 2.0 * std::f64::consts::PI * k as f64 / (n as f64 - 1.0);
-                0.35875 - 0.48829 * x.cos() + 0.14128 * (2.0 * x).cos() - 0.01168 * (3.0 * x).cos()
-            };
-            *c = sinc * w;
-        }
-        let mut coef = [[0.0f32; TAPS]; PHASES];
-        for (p, phase) in coef.iter_mut().enumerate() {
-            // Each phase passes DC at unity.
-            let sum: f64 = (0..TAPS).map(|t| proto[t * PHASES + p]).sum();
-            let sum = if sum.abs() > 1e-12 { sum } else { 1.0 };
-            for (t, c) in phase.iter_mut().enumerate() {
-                *c = (proto[t * PHASES + p] / sum) as f32;
-            }
-            // Oldest sample first, to match the history window.
-            phase.reverse();
-        }
+        let coef = interpolator();
         TruePeak {
             channels,
             coef,

@@ -1,0 +1,13 @@
+[package]
+name = "bl-dsp"
+description = "Backline's own built-in plugins: tone and noise generators, utility, gate, compressor and true-peak limiter; safe on the audio thread"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bl-meters.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

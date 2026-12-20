@@ -1,0 +1,402 @@
+//! Backline's own built-in plugins (plan §2k): what they are, their
+//! parameters, and their DSP.
+//!
+//! Every processor is made for a rate and a largest block once (that may
+//! allocate), then [`Processor::process`] runs on the audio thread: no
+//! allocation, locks or panics. Parameters are plain values the caller sets
+//! between blocks; gain-like ones are smoothed inside so moves never click.
+//!
+//! The [`CATALOG`] is the one list the model (validation), the commands,
+//! the GUI (browser and controls) and the engine read.
+
+mod dynamics;
+mod gen;
+mod utility;
+
+pub use dynamics::{Compressor, Gate, Limiter};
+pub use gen::{Noise, Tone};
+pub use utility::Utility;
+
+/// How a parameter's travel maps to its value (the control law, plan §2p).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Law {
+    Linear,
+    /// Logarithmic: frequencies and times.
+    Log,
+    /// An on/off switch (0 or 1).
+    Switch,
+    /// One of the named choices (0, 1, 2…).
+    Choice(&'static [&'static str]),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ParamSpec {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub min: f32,
+    pub max: f32,
+    pub default: f32,
+    pub unit: &'static str,
+    pub law: Law,
+}
+
+impl ParamSpec {
+    /// A value forced into range (NaN becomes the default; switches and
+    /// choices snap to whole steps).
+    pub fn clamp(&self, v: f32) -> f32 {
+        if !v.is_finite() {
+            return self.default;
+        }
+        let v = v.clamp(self.min, self.max);
+        match self.law {
+            Law::Switch | Law::Choice(_) => v.round(),
+            _ => v,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PluginSpec {
+    /// Stored in songs: never change one once shipped.
+    pub kind: &'static str,
+    pub name: &'static str,
+    /// The browser's group.
+    pub group: &'static str,
+    pub summary: &'static str,
+    /// Makes sound of its own (replaces the input).
+    pub generator: bool,
+    pub params: &'static [ParamSpec],
+}
+
+impl PluginSpec {
+    pub fn param(&self, id: &str) -> Option<(usize, &'static ParamSpec)> {
+        self.params.iter().enumerate().find(|(_, p)| p.id == id)
+    }
+
+    pub fn defaults(&self) -> Vec<f32> {
+        self.params.iter().map(|p| p.default).collect()
+    }
+}
+
+const fn p(
+    id: &'static str,
+    name: &'static str,
+    min: f32,
+    max: f32,
+    default: f32,
+    unit: &'static str,
+    law: Law,
+) -> ParamSpec {
+    ParamSpec {
+        id,
+        name,
+        min,
+        max,
+        default,
+        unit,
+        law,
+    }
+}
+
+/// Nothing a generator makes starts louder than this (plan §2k).
+pub const GENERATOR_START_DBFS: f32 = -18.0;
+
+pub const CATALOG: &[PluginSpec] = &[
+    PluginSpec {
+        kind: "tone",
+        name: "Tone",
+        group: "Utility",
+        summary: "A sine at any frequency, or a log sweep, for levels, routing and calibration",
+        generator: true,
+        params: &[
+            p("on", "On", 0.0, 1.0, 1.0, "", Law::Switch),
+            p(
+                "level",
+                "Level",
+                -96.0,
+                0.0,
+                GENERATOR_START_DBFS,
+                "dBFS",
+                Law::Linear,
+            ),
+            p("freq", "Frequency", 20.0, 20_000.0, 1_000.0, "Hz", Law::Log),
+            p(
+                "shape",
+                "Shape",
+                0.0,
+                1.0,
+                0.0,
+                "",
+                Law::Choice(&["Sine", "Sweep"]),
+            ),
+            p("sweep", "Sweep time", 1.0, 60.0, 10.0, "s", Law::Log),
+        ],
+    },
+    PluginSpec {
+        kind: "noise",
+        name: "Noise",
+        group: "Utility",
+        summary: "White or pink noise for levels, routing and calibration",
+        generator: true,
+        params: &[
+            p("on", "On", 0.0, 1.0, 1.0, "", Law::Switch),
+            p(
+                "level",
+                "Level",
+                -96.0,
+                0.0,
+                GENERATOR_START_DBFS,
+                "dBFS",
+                Law::Linear,
+            ),
+            p(
+                "colour",
+                "Colour",
+                0.0,
+                1.0,
+                1.0,
+                "",
+                Law::Choice(&["White", "Pink"]),
+            ),
+        ],
+    },
+    PluginSpec {
+        kind: "utility",
+        name: "Utility",
+        group: "Utility",
+        summary: "Gain, polarity, width, channel swap, mid/side and a DC filter",
+        generator: false,
+        params: &[
+            p("gain", "Gain", -48.0, 24.0, 0.0, "dB", Law::Linear),
+            p("flip_l", "Polarity L", 0.0, 1.0, 0.0, "", Law::Switch),
+            p("flip_r", "Polarity R", 0.0, 1.0, 0.0, "", Law::Switch),
+            p("width", "Width", 0.0, 200.0, 100.0, "%", Law::Linear),
+            p("swap", "Swap L/R", 0.0, 1.0, 0.0, "", Law::Switch),
+            p(
+                "ms",
+                "Mid/side",
+                0.0,
+                2.0,
+                0.0,
+                "",
+                Law::Choice(&["Off", "Encode", "Decode"]),
+            ),
+            p("dc", "DC filter", 0.0, 1.0, 0.0, "", Law::Switch),
+        ],
+    },
+    PluginSpec {
+        kind: "gate",
+        name: "Gate",
+        group: "Dynamics",
+        summary: "Closes below a threshold; a sidechain high-pass keeps lows from opening it",
+        generator: false,
+        params: &[
+            p(
+                "threshold",
+                "Threshold",
+                -80.0,
+                0.0,
+                -45.0,
+                "dB",
+                Law::Linear,
+            ),
+            p("range", "Range", -80.0, 0.0, -60.0, "dB", Law::Linear),
+            p("attack", "Attack", 0.05, 50.0, 0.5, "ms", Law::Log),
+            p("hold", "Hold", 0.0, 500.0, 20.0, "ms", Law::Linear),
+            p("release", "Release", 5.0, 2_000.0, 120.0, "ms", Law::Log),
+            p(
+                "sc_hpf",
+                "Sidechain HPF",
+                20.0,
+                2_000.0,
+                20.0,
+                "Hz",
+                Law::Log,
+            ),
+        ],
+    },
+    PluginSpec {
+        kind: "compressor",
+        name: "Compressor",
+        group: "Dynamics",
+        summary: "Feed-forward, soft knee, auto make-up",
+        generator: false,
+        params: &[
+            p(
+                "threshold",
+                "Threshold",
+                -60.0,
+                0.0,
+                -18.0,
+                "dB",
+                Law::Linear,
+            ),
+            p("ratio", "Ratio", 1.0, 20.0, 4.0, ":1", Law::Log),
+            p("knee", "Knee", 0.0, 24.0, 6.0, "dB", Law::Linear),
+            p("attack", "Attack", 0.1, 100.0, 10.0, "ms", Law::Log),
+            p("release", "Release", 10.0, 2_000.0, 120.0, "ms", Law::Log),
+            p("makeup", "Make-up", -12.0, 24.0, 0.0, "dB", Law::Linear),
+            p("auto", "Auto make-up", 0.0, 1.0, 1.0, "", Law::Switch),
+        ],
+    },
+    PluginSpec {
+        kind: "limiter",
+        name: "Limiter",
+        group: "Dynamics",
+        summary: "True-peak brickwall with look-ahead; the ceiling is in dBTP",
+        generator: false,
+        params: &[
+            p("ceiling", "Ceiling", -12.0, 0.0, -1.0, "dBTP", Law::Linear),
+            p("gain", "Input gain", 0.0, 24.0, 0.0, "dB", Law::Linear),
+            p("release", "Release", 1.0, 1_000.0, 60.0, "ms", Law::Log),
+        ],
+    },
+];
+
+pub fn spec(kind: &str) -> Option<&'static PluginSpec> {
+    CATALOG.iter().find(|s| s.kind == kind)
+}
+
+/// Rates and block sizes every processor accepts (others are clamped).
+pub const RATE_MIN: f64 = 8_000.0;
+pub const RATE_MAX: f64 = 768_000.0;
+pub const MAX_BLOCK: usize = 1 << 16;
+
+pub(crate) fn clamp_rate(rate: f64) -> f32 {
+    (if rate.is_finite() { rate } else { 48_000.0 }).clamp(RATE_MIN, RATE_MAX) as f32
+}
+
+pub(crate) fn db_to_gain(db: f32) -> f32 {
+    10f32.powf(db / 20.0)
+}
+
+/// One-pole smoothing coefficient for a time constant in milliseconds.
+pub(crate) fn coef(ms: f32, rate: f32) -> f32 {
+    if ms <= 0.0 {
+        0.0
+    } else {
+        (-1.0 / (ms * 0.001 * rate)).exp()
+    }
+}
+
+/// A built-in plugin, ready to run.
+pub trait Processor: Send {
+    /// Set parameter `index` (from its [`PluginSpec`]); out-of-range values
+    /// are clamped and unknown indexes ignored.
+    fn set(&mut self, index: usize, value: f32);
+    /// Process up to [`MAX_BLOCK`] frames in place: one (mono) or two
+    /// channels of equal length. Audio thread.
+    fn process(&mut self, channels: &mut [&mut [f32]]);
+    /// Samples of delay this adds (the engine compensates).
+    fn latency(&self) -> usize {
+        0
+    }
+    /// Gain reduction now, in dB (0 or negative), for the GR meter.
+    fn reduction_db(&self) -> f32 {
+        0.0
+    }
+    /// Forget state (meters, envelopes, delay lines): a transport jump.
+    fn reset(&mut self);
+}
+
+/// Make the processor for `kind` at `rate` Hz, with its defaults set.
+pub fn make(kind: &str, rate: f64) -> Option<Box<dyn Processor>> {
+    let s = spec(kind)?;
+    let mut p: Box<dyn Processor> = match kind {
+        "tone" => Box::new(Tone::new(rate)),
+        "noise" => Box::new(Noise::new(rate)),
+        "utility" => Box::new(Utility::new(rate)),
+        "gate" => Box::new(Gate::new(rate)),
+        "compressor" => Box::new(Compressor::new(rate)),
+        "limiter" => Box::new(Limiter::new(rate)),
+        _ => return None,
+    };
+    for (i, d) in s.defaults().into_iter().enumerate() {
+        p.set(i, d);
+    }
+    Some(p)
+}
+
+/// A parameter value, clamped by the spec of `kind`'s parameter `index`.
+pub(crate) fn clamped(kind: &str, index: usize, v: f32) -> f32 {
+    spec(kind)
+        .and_then(|s| s.params.get(index))
+        .map_or(0.0, |p| p.clamp(v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_catalog_is_sound() {
+        let mut kinds = std::collections::HashSet::new();
+        for s in CATALOG {
+            assert!(kinds.insert(s.kind), "duplicate kind {}", s.kind);
+            let mut ids = std::collections::HashSet::new();
+            for p in s.params {
+                assert!(ids.insert(p.id), "{}: duplicate param {}", s.kind, p.id);
+                assert!(
+                    p.min < p.max && (p.min..=p.max).contains(&p.default),
+                    "{}.{}",
+                    s.kind,
+                    p.id
+                );
+                if let Law::Log = p.law {
+                    assert!(
+                        p.min > 0.0,
+                        "{}.{}: log needs a positive range",
+                        s.kind,
+                        p.id
+                    );
+                }
+                if let Law::Choice(c) = p.law {
+                    assert_eq!(c.len() as f32 - 1.0, p.max, "{}.{}", s.kind, p.id);
+                }
+            }
+            assert!(make(s.kind, 48_000.0).is_some(), "{} can be made", s.kind);
+            if s.generator {
+                let (_, l) = s.param("level").unwrap();
+                assert!(l.default <= GENERATOR_START_DBFS, "{} starts quiet", s.kind);
+            }
+        }
+        assert!(make("nope", 48_000.0).is_none());
+    }
+
+    /// Hostile everything: odd rates, NaN params, NaN audio, huge and empty
+    /// blocks, mono and stereo. Nothing panics and output stays finite.
+    #[test]
+    fn every_processor_survives_hostile_input() {
+        let mut buf_l = vec![0.0f32; MAX_BLOCK];
+        let mut buf_r = vec![0.0f32; MAX_BLOCK];
+        for s in CATALOG {
+            for rate in [f64::NAN, 0.0, 1.0, 44_100.0, 1e12] {
+                let mut p = make(s.kind, rate).unwrap();
+                for i in 0..s.params.len() + 2 {
+                    for v in [f32::NAN, f32::INFINITY, -1e30, 1e30, 0.5] {
+                        p.set(i, v);
+                    }
+                }
+                for (n, fill) in [
+                    (0usize, 0.0f32),
+                    (1, f32::NAN),
+                    (64, 1e30),
+                    (MAX_BLOCK, 0.7),
+                ] {
+                    for (i, x) in buf_l[..n].iter_mut().enumerate() {
+                        *x = if i % 3 == 0 { fill } else { -fill };
+                    }
+                    buf_r[..n].copy_from_slice(&buf_l[..n]);
+                    p.process(&mut [&mut buf_l[..n], &mut buf_r[..n]]);
+                    p.process(&mut [&mut buf_l[..n]]);
+                    assert!(
+                        buf_l[..n].iter().chain(&buf_r[..n]).all(|x| x.is_finite()),
+                        "{} at {rate}: finite out",
+                        s.kind
+                    );
+                }
+                p.reset();
+            }
+        }
+    }
+}
