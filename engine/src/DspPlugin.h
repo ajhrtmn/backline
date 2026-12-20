@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// DspPlugin: one of Backline's own built-in plugins (bl-dsp, Rust) on a
+// track or bus. The binder sets its kind and values; the audio thread runs
+// the Rust processor in place. Its delay is reported, so the engine lines
+// everything up (PDC).
+#pragma once
+
+#include "BacklineEngine.h"
+
+namespace bl
+{
+
+class DspPlugin : public tracktion::Plugin
+{
+public:
+    static const char* getPluginName() { return "Built-in"; }
+    static inline const char* xmlTypeName = "bl_dsp";
+
+    explicit DspPlugin (tracktion::PluginCreationInfo info) : tracktion::Plugin (info) {}
+    ~DspPlugin() override { notifyListenersOfDeletion(); }
+
+    /** What to run and its values (catalogue order). Message thread, before
+        the plugin joins a track; values may change later with setValue. */
+    void setup (const juce::String& kind, std::vector<float> values);
+    void setValue (size_t index, float value);
+    juce::String getKind() const { return kind; }
+    /** Gain reduction now (dB, 0 or below), for a GR meter. */
+    float getReductionDb() const { return dsp ? (*dsp)->reduction_db() : 0.0f; }
+
+    juce::String getName() const override           { return displayName; }
+    juce::String getPluginType() override            { return xmlTypeName; }
+    juce::String getSelectableDescription() override { return getName(); }
+    bool canBeAddedToClip() override                 { return false; }
+    bool needsConstantBufferSize() override          { return false; }
+    double getLatencySeconds() override;
+
+    void initialise (const tracktion::PluginInitialisationInfo&) override;
+    void deinitialise() override {}
+    void reset() override;
+    void applyToBuffer (const tracktion::PluginRenderContext&) override;
+
+private:
+    juce::String kind, displayName { getPluginName() };
+    std::vector<float> values;
+    std::optional<rust::Box<Dsp>> dsp;
+    double rate = 0;
+};
+
+} // namespace bl

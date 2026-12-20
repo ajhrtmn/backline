@@ -1,0 +1,154 @@
+//! Backline's built-in plugins (bl-dsp) for the engine. The engine makes
+//! one `Dsp` per insert, sets values from the message thread, and runs it
+//! on the audio thread; neither side ever waits for the other.
+
+use std::cell::UnsafeCell;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+pub struct Dsp {
+    /// Touched only by the audio thread (rt_process), after creation.
+    proc: UnsafeCell<Box<dyn bl_dsp::Processor>>,
+    values: Box<[AtomicU32]>,
+    dirty: AtomicBool,
+    reset: AtomicBool,
+    reduction: AtomicU32,
+    latency: u32,
+}
+
+// SAFETY: `proc` is only used from rt_process / rt_reset (the audio thread,
+// one at a time, as the engine guarantees for a plugin); everything the
+// other threads touch is atomic.
+unsafe impl Sync for Dsp {}
+unsafe impl Send for Dsp {}
+
+/// Longest block taken at once (longer ones are split).
+const BLOCK: usize = bl_dsp::MAX_BLOCK;
+
+pub fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>, String> {
+    let spec = bl_dsp::spec(kind).ok_or_else(|| format!("no built-in plugin \"{kind}\""))?;
+    let proc = bl_dsp::make(kind, rate).ok_or_else(|| format!("couldn't make \"{kind}\""))?;
+    let latency = proc.latency().min(u32::MAX as usize) as u32;
+    Ok(Box::new(Dsp {
+        proc: UnsafeCell::new(proc),
+        values: spec
+            .params
+            .iter()
+            .map(|p| AtomicU32::new(p.default.to_bits()))
+            .collect(),
+        dirty: AtomicBool::new(true),
+        reset: AtomicBool::new(false),
+        reduction: AtomicU32::new(0f32.to_bits()),
+        latency,
+    }))
+}
+
+impl Dsp {
+    pub fn param_count(&self) -> u32 {
+        self.values.len() as u32
+    }
+
+    /// Any thread: the audio thread picks it up at its next block.
+    pub fn set_param(&self, index: u32, value: f32) {
+        if let Some(v) = self.values.get(index as usize) {
+            v.store(value.to_bits(), Ordering::Relaxed);
+            self.dirty.store(true, Ordering::Release);
+        }
+    }
+
+    pub fn latency_samples(&self) -> u32 {
+        self.latency
+    }
+
+    /// Gain reduction now, dB (≤ 0), for a GR meter.
+    pub fn reduction_db(&self) -> f32 {
+        f32::from_bits(self.reduction.load(Ordering::Relaxed))
+    }
+
+    /// Forget envelopes and delay lines at the next block (a transport jump).
+    pub fn reset_soon(&self) {
+        self.reset.store(true, Ordering::Relaxed);
+    }
+
+    /// # Safety
+    /// Audio thread only, never two at once. `left` (and `right` unless
+    /// null) point at `frames` writable samples for the call.
+    pub unsafe fn rt_process(&self, left: *mut f32, right: *mut f32, frames: u32) {
+        if left.is_null() || frames == 0 {
+            return;
+        }
+        // SAFETY: only the audio thread gets here (see the type's note).
+        let p = unsafe { &mut *self.proc.get() };
+        if self.dirty.swap(false, Ordering::Acquire) {
+            for (i, v) in self.values.iter().enumerate() {
+                p.set(i, f32::from_bits(v.load(Ordering::Relaxed)));
+            }
+        }
+        if self.reset.swap(false, Ordering::Relaxed) {
+            p.reset();
+        }
+        let n = frames as usize;
+        let mut done = 0;
+        while done < n {
+            let len = (n - done).min(BLOCK);
+            // SAFETY: the caller promises `frames` samples behind each pointer.
+            unsafe {
+                let l = std::slice::from_raw_parts_mut(left.add(done), len);
+                if right.is_null() || right == left {
+                    p.process(&mut [l]);
+                } else {
+                    let r = std::slice::from_raw_parts_mut(right.add(done), len);
+                    p.process(&mut [l, r]);
+                }
+            }
+            done += len;
+        }
+        self.reduction
+            .store(p.reduction_db().to_bits(), Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_dsp_runs_and_takes_values_from_another_thread() {
+        let d = dsp_new("utility", 48_000.0).unwrap();
+        assert!(dsp_new("nope", 48_000.0).is_err());
+        d.set_param(0, -6.0);
+        d.set_param(99, 1.0); // ignored
+        let mut l = vec![1.0f32; 48_000];
+        let mut r = vec![1.0f32; 48_000];
+        unsafe { d.rt_process(l.as_mut_ptr(), r.as_mut_ptr(), 48_000) };
+        assert!((l[47_999] - 0.501).abs() < 0.002 && (r[47_999] - 0.501).abs() < 0.002);
+        unsafe { d.rt_process(std::ptr::null_mut(), r.as_mut_ptr(), 8) };
+        let lim = dsp_new("limiter", 48_000.0).unwrap();
+        assert!(lim.latency_samples() > 0);
+        let gen = dsp_new("tone", 48_000.0).unwrap();
+        let mut m = vec![0.0f32; 4_800];
+        unsafe { gen.rt_process(m.as_mut_ptr(), std::ptr::null_mut(), 4_800) };
+        assert!(
+            m.iter().any(|v| v.abs() > 0.01),
+            "a generator on a mono buffer"
+        );
+    }
+
+    #[test]
+    fn values_and_audio_cross_threads() {
+        let d = std::sync::Arc::new(*dsp_new("compressor", 48_000.0).unwrap());
+        let a = {
+            let d = d.clone();
+            std::thread::spawn(move || {
+                let mut x = vec![0.5f32; 256];
+                for _ in 0..2000 {
+                    unsafe { d.rt_process(x.as_mut_ptr(), std::ptr::null_mut(), 256) };
+                }
+            })
+        };
+        for i in 0..2000 {
+            d.set_param((i % 7) as u32, i as f32);
+            let _ = d.reduction_db();
+        }
+        a.join().unwrap();
+    }
+}

@@ -539,6 +539,7 @@ dependencies = [
  "bl-assets",
  "bl-canvas",
  "bl-commands",
+ "bl-dsp",
  "bl-meters",
  "bl-metrics",
  "bl-model",
@@ -568,6 +569,7 @@ name = "bl-commands"
 version = "0.0.1"
 dependencies = [
  "bl-assets",
+ "bl-dsp",
  "bl-edit",
  "bl-model",
  "bl-privacy",
@@ -648,6 +650,7 @@ name = "bl-web"
 version = "0.0.1"
 dependencies = [
  "bl-commands",
+ "bl-dsp",
  "bl-model",
  "bl-privacy",
  "serde",

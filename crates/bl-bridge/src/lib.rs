@@ -25,6 +25,17 @@ mod ffi {
         /// Index in `nodes()` of the bus it outputs to, or -1 for Main.
         output: i32,
         sends: Vec<BridgeSend>,
+        /// Plugins before the fader, in order.
+        inserts: Vec<BridgeInsert>,
+    }
+
+    /// An insert: a built-in kind (bl-dsp) and its values in the
+    /// catalogue's parameter order (empty for kinds Backline doesn't know).
+    #[derive(Debug, Clone)]
+    struct BridgeInsert {
+        kind: String,
+        bypass: bool,
+        values: Vec<f32>,
     }
 
     /// A send: `to` is the bus's index in `nodes()`.
@@ -273,6 +284,18 @@ mod ffi {
         fn set_master_meter(self: &mut Canvas, reading: &MeterReading);
         fn clear_meters(self: &mut Canvas);
 
+        // Built-in plugins (bl-dsp): one per insert.
+        type Dsp;
+        fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>>;
+        fn param_count(self: &Dsp) -> u32;
+        /// Any thread; the audio thread applies it at its next block.
+        fn set_param(self: &Dsp, index: u32, value: f32);
+        fn latency_samples(self: &Dsp) -> u32;
+        fn reduction_db(self: &Dsp) -> f32;
+        fn reset_soon(self: &Dsp);
+        /// Audio thread: process in place. `right` may be null (mono).
+        unsafe fn rt_process(self: &Dsp, left: *mut f32, right: *mut f32, frames: u32);
+
         // Smart meters: one slot per track and one for the master.
         type MeterBank;
         fn meter_bank_new(slots: u32) -> Box<MeterBank>;
@@ -323,10 +346,12 @@ mod ffi {
 
 mod canvas;
 
+mod dsp;
 mod meters;
 
 use canvas::{canvas_new, Canvas, CanvasPainter};
-use ffi::{BridgeClip, BridgeNode, BridgeSettings, BridgeVersion, MetricsSnapshot};
+use dsp::{dsp_new, Dsp};
+use ffi::{BridgeClip, BridgeInsert, BridgeNode, BridgeSettings, BridgeVersion, MetricsSnapshot};
 use meters::{meter_bank_new, MeterBank};
 
 /// Errors crossing the bridge become C++ exceptions (`rust::Error`) carrying this text.
@@ -491,6 +516,20 @@ impl Project {
                 mono: n.mono,
                 output: -1,
                 sends: Vec::new(),
+                inserts: n
+                    .inserts
+                    .iter()
+                    .map(|i| BridgeInsert {
+                        kind: i.kind.clone(),
+                        bypass: i.bypass,
+                        values: bl_dsp::spec(&i.kind).map_or_else(Vec::new, |s| {
+                            s.params
+                                .iter()
+                                .map(|p| p.clamp(i.param(p.id).map_or(p.default, |v| v as f32)))
+                                .collect()
+                        }),
+                    })
+                    .collect(),
             });
             for c in &n.clips {
                 clips.push(bridge_clip(me, c));

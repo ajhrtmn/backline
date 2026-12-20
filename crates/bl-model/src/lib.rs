@@ -20,12 +20,14 @@ use serde::{Deserialize, Serialize};
 
 mod cache;
 mod clips;
+mod inserts;
 mod routing;
 mod song;
 mod versions;
 pub use clips::{
     crossfades, db_to_gain, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, MAX_GAIN_POINTS,
 };
+pub use inserts::{Insert, MAX_INSERTS};
 pub use routing::{is_bus, Input, Output, Send, MAX_SENDS};
 pub use song::{ClickMode, Key, Meter, SongSettings};
 pub use versions::Version;
@@ -173,6 +175,9 @@ pub struct NodeSnapshot {
     pub input: Input,
     pub output: Output,
     pub sends: Vec<Send>,
+    /// Plugins before the fader, in order.
+    #[serde(default)]
+    pub inserts: Vec<Insert>,
     pub clips: Vec<Clip>,
     pub children: Vec<NodeSnapshot>,
 }
@@ -581,6 +586,7 @@ fn node_snapshot(
         input: routing::read_input(&m, kind),
         output: routing::read_output(&m),
         sends: routing::read_sends(&m),
+        inserts: inserts::read_inserts(&m),
         clips,
         children,
     })

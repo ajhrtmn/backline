@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "BuiltInPlugins.h"
+#include "DspPlugin.h"
 #include "MeterPlugin.h"
 #include "MonoPlugin.h"
 
@@ -10,6 +11,7 @@ void registerBuiltInPlugins (tracktion::Engine& engine)
 {
     engine.getPluginManager().createBuiltInType<MonoPlugin>();
     engine.getPluginManager().createBuiltInType<MeterPlugin>();
+    engine.getPluginManager().createBuiltInType<DspPlugin>();
 }
 
 } // namespace bl

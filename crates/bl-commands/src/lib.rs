@@ -21,6 +21,7 @@
 
 mod args;
 mod edit;
+mod inserts;
 mod log;
 mod lookup;
 mod media;

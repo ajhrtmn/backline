@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EditBinder.h"
+#include "DspPlugin.h"
 #include "MonoPlugin.h"
 
 namespace te = tracktion;
@@ -145,8 +146,20 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
             {
                 vp->setVolumeDb ((float) n.fader_db);
                 vp->setPan ((float) n.pan);
-                // Mono before the fader, so the pan knob places the mono sound.
-                // (Left out if this engine never registered Backline's plugins.)
+                // Inserts before the fader, in order, then mono, so the pan
+                // knob places the mono sound. Plain folders carry no audio of
+                // their own and get none. (Left out if this engine never
+                // registered Backline's plugins.)
+                if (auto* list = kind == "folder_stack" || kind == "vca_track" ? nullptr : pluginListFor (*track))
+                    for (const auto& ins : n.inserts)
+                        if (auto p = edit.getPluginCache().createNewPlugin (DspPlugin::xmlTypeName, {}))
+                            if (auto* d = dynamic_cast<DspPlugin*> (p.get()))
+                            {
+                                d->setup (juce::String (std::string (ins.kind)),
+                                          std::vector<float> (ins.values.begin(), ins.values.end()));
+                                list->insertPlugin (p, list->indexOf (vp), nullptr);
+                                d->setEnabled (! ins.bypass);
+                            }
                 if (n.mono)
                     if (auto* list = pluginListFor (*track))
                         if (auto mono = edit.getPluginCache().createNewPlugin (MonoPlugin::xmlTypeName, {}))
@@ -368,6 +381,11 @@ static void describeTrack (te::Track& t, int depth, juce::String& out)
             else if (dynamic_cast<MonoPlugin*> (p) != nullptr)
             {
                 chain << " mono";
+                shown = true;
+            }
+            else if (auto d = dynamic_cast<DspPlugin*> (p))
+            {
+                chain << " " << d->getKind() << (d->isEnabled() ? "" : "(bypassed)");
                 shown = true;
             }
             else if (dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr)

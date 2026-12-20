@@ -440,6 +440,50 @@ int main (int argc, char** argv)
         CHECK (std::abs ((master.true_peak_max_db - quieter.true_peak_max_db) - 6.0) < 0.3);
     });
 
+    run ("built-in inserts change the sound, bypass, and generate", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile a (".wav");
+        writeTone (a.getFile(), 48000, 1000, 2.0); // -12 dBFS peak
+        auto p = bl::project_new();
+        for (auto line : { "track.add audio Tone", "track.add audio Gen", "clip.add Tone a 0 96000",
+                           "insert.add Tone utility", "insert.set Tone 1 gain -6",
+                           "insert.add Tone limiter", "insert.set Tone 2 gain 18", "insert.set Tone 2 ceiling -3",
+                           "insert.add Gen tone", "insert.set Gen 1 level -20" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        auto resolve = [&] (const juce::String&) { return a.getFile(); };
+        b.rebuild (*p, resolve);
+        const auto described = bl::EditBinder::describe (*e);
+        CHECK (described.contains ("utility limiter |fader|"));
+        double ms = 0;
+        render (*e, ms);
+        const int tone = nodeIndex (*p, "Tone"), gen = nodeIndex (*p, "Gen");
+        auto r = b.meterForNode ((size_t) tone);
+        auto g = b.meterForNode ((size_t) gen);
+        std::cout << "  inserts: -12 tone, -6 dB then +18 into a -3 ceiling: " << r.peak_hold_db
+                  << " dB; generator at -20: " << g.peak_hold_db << " dB\n";
+        CHECK (r.peak_hold_db < -3.0 && r.peak_hold_db > -4.5);
+        CHECK (g.peak_hold_db > -21.0 && g.peak_hold_db < -19.0);
+
+        // Bypass the limiter: just the utility's -6 dB, so -18 at the meter.
+        p->run_command ("insert.bypass Tone 2 on", 0);
+        b.rebuild (*p, resolve);
+        CHECK (bl::EditBinder::describe (*e).contains ("limiter(bypassed)"));
+        render (*e, ms);
+        r = b.meterForNode ((size_t) tone);
+        std::cout << "  limiter bypassed: " << r.peak_hold_db << " dB\n";
+        CHECK (std::abs (r.peak_hold_db + 18.0) < 0.5);
+
+        // Plain folder stacks get no inserts (Tracktion would make them sum).
+        p->run_command ("track.add folder Box", 0);
+        p->run_command ("insert.add Box utility", 0);
+        b.rebuild (*p, resolve);
+        CHECK (! bl::EditBinder::describe (*e).contains ("folder \"Box\" utility"));
+    });
+
     run ("M3 exit: a summing stack nulls against the same tracks routed to a bus", []
     {
         te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };

@@ -45,7 +45,81 @@ pub struct NodeView {
     pub output: Option<String>,
     pub output_name: String,
     pub sends: Vec<SendView>,
+    pub inserts: Vec<InsertView>,
     pub clips: Vec<ClipView>,
+}
+
+/// One insert slot: the plugin, whether it's bypassed, and its settings
+/// with their ranges (empty when Backline doesn't know the plugin).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InsertView {
+    pub kind: String,
+    /// As shown ("Compressor"); the kind itself when unknown.
+    pub name: String,
+    pub known: bool,
+    pub generator: bool,
+    pub bypass: bool,
+    pub params: Vec<ParamView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ParamView {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub value: f64,
+    pub min: f64,
+    pub max: f64,
+    pub default: f64,
+    pub unit: &'static str,
+    /// linear | log | switch | choice
+    pub law: &'static str,
+    pub choices: &'static [&'static str],
+}
+
+impl InsertView {
+    pub fn of(ins: &bl_model::Insert) -> Self {
+        match bl_dsp::spec(&ins.kind) {
+            Some(spec) => InsertView {
+                kind: ins.kind.clone(),
+                name: spec.name.to_owned(),
+                known: true,
+                generator: spec.generator,
+                bypass: ins.bypass,
+                params: spec
+                    .params
+                    .iter()
+                    .map(|p| {
+                        let (law, choices) = match p.law {
+                            bl_dsp::Law::Linear => ("linear", &[][..]),
+                            bl_dsp::Law::Log => ("log", &[][..]),
+                            bl_dsp::Law::Switch => ("switch", &[][..]),
+                            bl_dsp::Law::Choice(c) => ("choice", c),
+                        };
+                        let stored = ins.param(p.id).map_or(p.default, |v| p.clamp(v as f32));
+                        ParamView {
+                            id: p.id,
+                            name: p.name,
+                            value: stored as f64,
+                            min: p.min as f64,
+                            max: p.max as f64,
+                            default: p.default as f64,
+                            unit: p.unit,
+                            law,
+                            choices,
+                        }
+                    })
+                    .collect(),
+            },
+            None => InsertView {
+                kind: ins.kind.clone(),
+                name: ins.kind.clone(),
+                known: false,
+                generator: false,
+                bypass: ins.bypass,
+                params: Vec::new(),
+            },
+        }
+    }
 }
 
 /// One send: to which bus, how loud, and before or after the fader.
@@ -157,6 +231,7 @@ impl SongView {
                         pre: s.pre,
                     })
                     .collect(),
+                inserts: n.inserts.iter().map(InsertView::of).collect(),
                 clips: n.clips.iter().map(ClipView::of).collect(),
             });
         }

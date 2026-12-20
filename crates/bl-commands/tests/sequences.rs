@@ -121,6 +121,11 @@ fn command() -> impl Strategy<Value = String> {
         1 => name().prop_map(|n| format!("track.output {} main", quote(&n))),
         2 => (name(), name(), prop::sample::select(vec!["", " -12", " 99", " -inf", " nan", " 0 --pre"])).prop_map(|(n, b, l)| format!("send.set {} {}{l}", quote(&n), quote(&b))),
         1 => (name(), name()).prop_map(|(n, b)| format!("send.remove {} {}", quote(&n), quote(&b))),
+        3 => (name(), prop::sample::select(vec!["compressor", "Limiter", "tone", "noise", "utility", "gate", "fuzzbox", ""]), prop::sample::select(vec!["", " 1", " 3", " 13", " 0", " x"])).prop_map(|(n, k, at)| format!("insert.add {} {}{at}", quote(&n), quote(k))),
+        1 => (name(), prop::sample::select(vec!["1", "2", "12", "0", "x"])).prop_map(|(n, i)| format!("insert.remove {} {i}", quote(&n))),
+        1 => (name(), prop::sample::select(vec!["1 2", "2 1", "1 12", "5 0"])).prop_map(|(n, m)| format!("insert.move {} {m}", quote(&n))),
+        1 => (name(), prop::sample::select(vec!["1", "1 on", "2 off", "9 maybe"])).prop_map(|(n, b)| format!("insert.bypass {} {b}", quote(&n))),
+        2 => (name(), prop::sample::select(vec!["1 ratio 8", "1 threshold -999", "1 colour pink", "1 on off", "2 level nan", "1 nope 1", "1 shape sweep", "1 ceiling 1e30"])).prop_map(|(n, x)| format!("insert.set {} {x}", quote(&n))),
         1 => prop::sample::select(vec!["master.mono", "master.mono on", "master.mono off", "master.mono sideways", "master.fader -6", "master.fader -inf", "master.fader NaN", "master.fader 1e308"]).prop_map(String::from),
         2 => (name(), name()).prop_map(|(a, b)| format!("track.rename {} {}", quote(&a), quote(&b))),
         2 => (name(), proptest::option::of(name()), proptest::option::of(0usize..6))
@@ -168,6 +173,21 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
         prop_assert!(depth < limits::MAX_DEPTH);
         prop_assert!((limits::FADER_MIN_DB..=limits::FADER_MAX_DB).contains(&n.fader_db));
         prop_assert!((-1.0..=1.0).contains(&n.pan));
+        prop_assert!(n.inserts.len() <= bl_model::MAX_INSERTS);
+        for ins in &n.inserts {
+            // Every built-in setting stays in its range.
+            if let Some(spec) = bl_dsp::spec(&ins.kind) {
+                for (k, v) in &ins.params {
+                    if let Some((_, p)) = spec.param(k) {
+                        prop_assert!(
+                            (p.min as f64..=p.max as f64).contains(v),
+                            "{}.{k} = {v}",
+                            ins.kind
+                        );
+                    }
+                }
+            }
+        }
         prop_assert!(n.name.chars().count() <= limits::NAME_MAX_CHARS);
         prop_assert!(n.kind.is_scope() || n.children.is_empty());
         prop_assert!(!n.armed || n.kind.holds_clips(), "a stack is armed");
