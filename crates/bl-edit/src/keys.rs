@@ -1,0 +1,429 @@
+//! Keymaps: Backline's own (the DAW spec's table), a Pro Tools-style one and a
+//! Logic-style one, for people whose hands already know those. Only the key
+//! bindings are borrowed, as conventions; nothing else of either app.
+//!
+//! **Single-key mode** (on by default) lets plain letters run commands. Off,
+//! only keys with Ctrl/Cmd, the function keys, Space and the arrows do, so
+//! typing into the song can't set anything off.
+
+use crate::modes::EditMode;
+use crate::zones::Tool;
+
+/// Everything a key can do in the edit window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Action {
+    PlayStop,
+    Record,
+    Undo,
+    Redo,
+    Split,
+    Join,
+    Duplicate,
+    Delete,
+    NudgeLeft,
+    NudgeRight,
+    CycleTool,
+    CycleMode,
+    SetTool(Tool),
+    SetMode(EditMode),
+    ZoomIn,
+    ZoomOut,
+    ZoomToSelection,
+    ZoomToFit,
+    DefaultFades,
+    FadeIn,
+    FadeOut,
+    TrimStartToCursor,
+    TrimEndToCursor,
+    Solo,
+    Mute,
+    GridFiner,
+    GridCoarser,
+    CheatSheet,
+    ToggleSingleKey,
+}
+
+impl Action {
+    /// What the cheat sheet says.
+    pub fn describe(self) -> String {
+        match self {
+            Action::PlayStop => "Play / stop".into(),
+            Action::Record => "Record".into(),
+            Action::Undo => "Undo".into(),
+            Action::Redo => "Redo".into(),
+            Action::Split => "Split at the playhead".into(),
+            Action::Join => "Join clips".into(),
+            Action::Duplicate => "Duplicate selection to the right".into(),
+            Action::Delete => "Delete selection".into(),
+            Action::NudgeLeft => "Nudge left by the grid".into(),
+            Action::NudgeRight => "Nudge right by the grid".into(),
+            Action::CycleTool => "Next edit tool".into(),
+            Action::CycleMode => "Next edit mode".into(),
+            Action::SetTool(t) => format!("{} tool", capital(t.as_str())),
+            Action::SetMode(m) => format!("{} mode", capital(m.as_str())),
+            Action::ZoomIn => "Zoom in".into(),
+            Action::ZoomOut => "Zoom out".into(),
+            Action::ZoomToSelection => "Zoom to selection".into(),
+            Action::ZoomToFit => "Zoom to fit the song".into(),
+            Action::DefaultFades => "Default fades on the selection".into(),
+            Action::FadeIn => "Fade in to the cursor".into(),
+            Action::FadeOut => "Fade out from the cursor".into(),
+            Action::TrimStartToCursor => "Trim start to the cursor".into(),
+            Action::TrimEndToCursor => "Trim end to the cursor".into(),
+            Action::Solo => "Solo selected tracks".into(),
+            Action::Mute => "Mute selected tracks".into(),
+            Action::GridFiner => "Finer grid".into(),
+            Action::GridCoarser => "Coarser grid".into(),
+            Action::CheatSheet => "Show these keys".into(),
+            Action::ToggleSingleKey => "Single-key mode on / off".into(),
+        }
+    }
+}
+
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
+}
+
+/// A key with its modifiers. `key` is a name: a letter ("A"), a digit, "F1",
+/// "Space", "Left", "Right", "Up", "Down", "Delete", "Backspace", "Minus",
+/// "Plus", "Comma", "Period", "Semicolon", "Slash", "Question", "Escape", "Tab".
+/// `cmd` is Ctrl on Windows and Linux, Cmd on a Mac.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Chord {
+    pub key: &'static str,
+    pub cmd: bool,
+    pub shift: bool,
+    pub alt: bool,
+}
+
+impl Chord {
+    pub const fn key(key: &'static str) -> Chord {
+        Chord {
+            key,
+            cmd: false,
+            shift: false,
+            alt: false,
+        }
+    }
+    pub const fn cmd(key: &'static str) -> Chord {
+        Chord {
+            key,
+            cmd: true,
+            shift: false,
+            alt: false,
+        }
+    }
+    pub const fn shift(key: &'static str) -> Chord {
+        Chord {
+            key,
+            cmd: false,
+            shift: true,
+            alt: false,
+        }
+    }
+    pub const fn cmd_shift(key: &'static str) -> Chord {
+        Chord {
+            key,
+            cmd: true,
+            shift: true,
+            alt: false,
+        }
+    }
+    pub const fn alt(key: &'static str) -> Chord {
+        Chord {
+            key,
+            cmd: false,
+            shift: false,
+            alt: true,
+        }
+    }
+
+    /// Plain letters, digits and punctuation: off in single-key mode's off state.
+    pub fn is_single_key(&self) -> bool {
+        !self.cmd
+            && !self.alt
+            && !matches!(
+                self.key,
+                "Space"
+                    | "Left"
+                    | "Right"
+                    | "Up"
+                    | "Down"
+                    | "Delete"
+                    | "Backspace"
+                    | "Escape"
+                    | "Tab"
+            )
+            && !(self.key.starts_with('F')
+                && self.key.len() > 1
+                && self.key[1..].chars().all(|c| c.is_ascii_digit()))
+    }
+
+    /// "Ctrl+Shift+Z" (or "Cmd+…" on a Mac).
+    pub fn label(&self, mac: bool) -> String {
+        let mut s = String::new();
+        if self.cmd {
+            s += if mac { "Cmd+" } else { "Ctrl+" };
+        }
+        if self.alt {
+            s += if mac { "Option+" } else { "Alt+" };
+        }
+        if self.shift {
+            s += "Shift+";
+        }
+        s += self.key;
+        s
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Preset {
+    #[default]
+    Backline,
+    ProToolsStyle,
+    LogicStyle,
+}
+
+impl Preset {
+    pub const ALL: [Preset; 3] = [Preset::Backline, Preset::ProToolsStyle, Preset::LogicStyle];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Preset::Backline => "backline",
+            Preset::ProToolsStyle => "pro-tools-style",
+            Preset::LogicStyle => "logic-style",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Preset> {
+        let s = s.trim().to_ascii_lowercase();
+        Preset::ALL
+            .into_iter()
+            .find(|p| p.as_str() == s)
+            .or(match s.as_str() {
+                "pt" | "protools" | "pro-tools" | "pro tools" => Some(Preset::ProToolsStyle),
+                "logic" => Some(Preset::LogicStyle),
+                "default" => Some(Preset::Backline),
+                _ => None,
+            })
+    }
+}
+
+/// Keys every preset shares.
+const COMMON: &[(Chord, Action)] = &[
+    (Chord::key("Space"), Action::PlayStop),
+    (Chord::cmd("Z"), Action::Undo),
+    (Chord::cmd_shift("Z"), Action::Redo),
+    (Chord::key("Delete"), Action::Delete),
+    (Chord::key("Backspace"), Action::Delete),
+    (Chord::shift("Question"), Action::CheatSheet),
+    (Chord::key("Question"), Action::CheatSheet),
+    (Chord::cmd("Plus"), Action::ZoomIn),
+    (Chord::cmd("Minus"), Action::ZoomOut),
+    (Chord::alt("K"), Action::ToggleSingleKey),
+];
+
+/// The DAW spec's table.
+const BACKLINE: &[(Chord, Action)] = &[
+    (Chord::key("R"), Action::Record),
+    (Chord::key("D"), Action::Duplicate),
+    (Chord::key("S"), Action::Solo),
+    (Chord::key("M"), Action::Mute),
+    (Chord::key("F"), Action::DefaultFades),
+    (Chord::key("X"), Action::Split),
+    (Chord::key("J"), Action::Join),
+    (Chord::key("T"), Action::CycleTool),
+    (Chord::key("E"), Action::CycleMode),
+    (Chord::key("Z"), Action::ZoomToSelection),
+    (Chord::shift("Z"), Action::ZoomToFit),
+    (Chord::key("A"), Action::NudgeLeft),
+    (Chord::key("Q"), Action::NudgeRight),
+    (Chord::key("Comma"), Action::GridCoarser),
+    (Chord::key("Period"), Action::GridFiner),
+];
+
+/// Pro Tools-style: function keys pick modes and tools; letters edit at the cursor.
+const PRO_TOOLS_STYLE: &[(Chord, Action)] = &[
+    (Chord::key("F1"), Action::SetMode(EditMode::Shuffle)),
+    (Chord::key("F2"), Action::SetMode(EditMode::Slip)),
+    (Chord::key("F3"), Action::SetMode(EditMode::Spot)),
+    (Chord::key("F4"), Action::SetMode(EditMode::Grid)),
+    (Chord::key("F6"), Action::SetTool(Tool::Trim)),
+    (Chord::key("F7"), Action::SetTool(Tool::Select)),
+    (Chord::key("F8"), Action::SetTool(Tool::Gain)),
+    (Chord::key("F10"), Action::SetTool(Tool::Pencil)),
+    (Chord::key("B"), Action::Split),
+    (Chord::key("A"), Action::TrimStartToCursor),
+    (Chord::key("S"), Action::TrimEndToCursor),
+    (Chord::key("D"), Action::FadeIn),
+    (Chord::key("G"), Action::FadeOut),
+    (Chord::key("F"), Action::DefaultFades),
+    (Chord::key("T"), Action::ZoomIn),
+    (Chord::key("R"), Action::ZoomOut),
+    (Chord::key("Minus"), Action::NudgeLeft),
+    (Chord::key("Plus"), Action::NudgeRight),
+    (Chord::cmd("D"), Action::Duplicate),
+    (Chord::cmd("E"), Action::Split),
+    (Chord::shift("M"), Action::Mute),
+    (Chord::shift("S"), Action::Solo),
+    (Chord::cmd("Space"), Action::Record),
+];
+
+/// Logic-style: Cmd shortcuts for edits, letters for views and the transport.
+const LOGIC_STYLE: &[(Chord, Action)] = &[
+    (Chord::key("R"), Action::Record),
+    (Chord::cmd("T"), Action::Split),
+    (Chord::cmd("J"), Action::Join),
+    (Chord::cmd("R"), Action::Duplicate),
+    (Chord::key("T"), Action::CycleTool),
+    (Chord::key("S"), Action::Solo),
+    (Chord::key("M"), Action::Mute),
+    (Chord::key("Z"), Action::ZoomToSelection),
+    (Chord::alt("Left"), Action::NudgeLeft),
+    (Chord::alt("Right"), Action::NudgeRight),
+    (Chord::cmd("Left"), Action::ZoomOut),
+    (Chord::cmd("Right"), Action::ZoomIn),
+    (Chord::cmd("Up"), Action::ZoomOut),
+    (Chord::cmd("Down"), Action::ZoomIn),
+    (Chord::key("E"), Action::CycleMode),
+];
+
+/// A keymap: a preset plus single-key mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Keymap {
+    pub preset: Preset,
+    pub single_key: bool,
+}
+
+impl Default for Keymap {
+    fn default() -> Self {
+        Keymap {
+            preset: Preset::Backline,
+            single_key: true,
+        }
+    }
+}
+
+impl Keymap {
+    fn table(&self) -> impl Iterator<Item = &'static (Chord, Action)> {
+        let own: &'static [(Chord, Action)] = match self.preset {
+            Preset::Backline => BACKLINE,
+            Preset::ProToolsStyle => PRO_TOOLS_STYLE,
+            Preset::LogicStyle => LOGIC_STYLE,
+        };
+        own.iter().chain(COMMON.iter())
+    }
+
+    /// What a key press does, if anything. Single keys are skipped when
+    /// single-key mode is off (except the toggle itself and the cheat sheet).
+    pub fn action(&self, chord: Chord) -> Option<Action> {
+        let found = self.table().find(|(c, _)| {
+            c.key.eq_ignore_ascii_case(chord.key)
+                && c.cmd == chord.cmd
+                && c.shift == chord.shift
+                && c.alt == chord.alt
+        })?;
+        if !self.single_key && chord.is_single_key() && found.1 != Action::CheatSheet {
+            return None;
+        }
+        Some(found.1)
+    }
+
+    /// The cheat sheet (`?`): every key in this keymap, the preset's own first.
+    pub fn cheat_sheet(&self, mac: bool) -> Vec<(String, String)> {
+        self.table()
+            .filter(|(c, _)| self.single_key || !c.is_single_key())
+            .map(|(c, a)| (c.label(mac), a.describe()))
+            .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn no_key_does_two_things_in_one_preset() {
+        for preset in Preset::ALL {
+            let mut seen = HashSet::new();
+            for (c, a) in (Keymap {
+                preset,
+                single_key: true,
+            })
+            .table()
+            {
+                assert!(
+                    seen.insert(*c),
+                    "{} is bound twice in {} ({a:?})",
+                    c.label(false),
+                    preset.as_str()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_spec_table_is_in_the_backline_preset() {
+        let k = Keymap::default();
+        assert_eq!(k.action(Chord::key("x")), Some(Action::Split));
+        assert_eq!(k.action(Chord::key("A")), Some(Action::NudgeLeft));
+        assert_eq!(k.action(Chord::key("Q")), Some(Action::NudgeRight));
+        assert_eq!(k.action(Chord::key("T")), Some(Action::CycleTool));
+        assert_eq!(k.action(Chord::key("E")), Some(Action::CycleMode));
+        assert_eq!(k.action(Chord::shift("Z")), Some(Action::ZoomToFit));
+        assert_eq!(k.action(Chord::cmd_shift("Z")), Some(Action::Redo));
+        assert_eq!(k.action(Chord::key("Y")), None);
+    }
+
+    #[test]
+    fn single_key_mode_off_keeps_letters_quiet() {
+        let k = Keymap {
+            single_key: false,
+            ..Default::default()
+        };
+        assert_eq!(k.action(Chord::key("X")), None);
+        assert_eq!(k.action(Chord::key("Space")), Some(Action::PlayStop));
+        assert_eq!(k.action(Chord::cmd("Z")), Some(Action::Undo));
+        assert_eq!(k.action(Chord::alt("K")), Some(Action::ToggleSingleKey));
+        assert_eq!(k.action(Chord::key("Question")), Some(Action::CheatSheet));
+        let pt = Keymap {
+            preset: Preset::ProToolsStyle,
+            single_key: false,
+        };
+        assert_eq!(
+            pt.action(Chord::key("F1")),
+            Some(Action::SetMode(EditMode::Shuffle)),
+            "function keys still work"
+        );
+        assert!(k.cheat_sheet(false).iter().all(|(key, _)| key != "X"));
+    }
+
+    #[test]
+    fn presets_differ_where_they_should() {
+        let pt = Keymap {
+            preset: Preset::ProToolsStyle,
+            single_key: true,
+        };
+        let logic = Keymap {
+            preset: Preset::LogicStyle,
+            single_key: true,
+        };
+        assert_eq!(pt.action(Chord::key("B")), Some(Action::Split));
+        assert_eq!(logic.action(Chord::cmd("T")), Some(Action::Split));
+        assert_eq!(logic.action(Chord::alt("Left")), Some(Action::NudgeLeft));
+        for p in Preset::ALL {
+            assert_eq!(Preset::parse(p.as_str()), Some(p));
+            assert!(!(Keymap {
+                preset: p,
+                single_key: true
+            })
+            .cheat_sheet(true)
+            .is_empty());
+        }
+        assert_eq!(Chord::cmd_shift("Z").label(true), "Cmd+Shift+Z");
+    }
+}

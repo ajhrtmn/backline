@@ -73,10 +73,10 @@ fn big_project() -> Project {
 #[test]
 #[ignore = "performance budget: run in release"]
 fn a_thousand_track_session_builds_reads_saves_and_loads_in_budget() {
-    let p = timed("build 1,024 tracks + 10,240 clips", 1_500, big_project);
-    // The GUI rebuilds a snapshot after every edit. At this size it's over one
-    // 60 Hz frame; incremental snapshots are planned (see docs/testing.md).
-    let s = timed("snapshot (every GUI refresh)", 60, || p.snapshot());
+    let mut p = timed("build 1,024 tracks + 10,240 clips", 1_500, big_project);
+    // The first snapshot reads every clip; later ones re-read only the clip
+    // lists that changed (bl-model's cache.rs).
+    let s = timed("first snapshot (reads everything)", 60, || p.snapshot());
     assert_eq!(s.walk().len(), 32 + 1_024);
     let bytes = timed("save to bytes", 250, || p.save().unwrap());
     println!("  song size: {} KiB", bytes.len() / 1024);
@@ -88,10 +88,19 @@ fn a_thousand_track_session_builds_reads_saves_and_loads_in_budget() {
         (q, first)
     });
     assert_eq!(first, s);
-    assert_eq!(
-        timed("snapshot after load (decoded)", 60, || q.snapshot()),
-        s
-    );
+    assert_eq!(q.snapshot(), s);
+    // The GUI rebuilds a snapshot after every edit: that must fit well inside
+    // a 60 Hz frame.
+    let track = s.roots[7].children[9].id;
+    let clip = s.roots[7].children[9].clips[3].id.clone();
+    p.move_clip(&clip, 5_000_000, None).unwrap();
+    let after = timed("snapshot after one clip edit", 8, || p.snapshot());
+    assert!(after.roots[7].children[9]
+        .clips
+        .iter()
+        .any(|c| c.start == 5_000_000));
+    p.set_fader_db(track, -6.0).unwrap();
+    timed("snapshot after one fader move", 8, || p.snapshot());
 }
 
 #[test]

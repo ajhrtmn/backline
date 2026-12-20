@@ -564,6 +564,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "bl-edit"
+version = "0.0.1"
+dependencies = [
+ "bl-model",
+ "proptest",
+]
+
+[[package]]
 name = "bl-metrics"
 version = "0.0.1"
 dependencies = [

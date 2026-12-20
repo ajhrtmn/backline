@@ -1,0 +1,13 @@
+[package]
+name = "bl-edit"
+description = "The edit window's rules: smart tool zones, grid, edit modes, nudge, zoom, waveform peaks, keymaps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bl-model.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

@@ -1,0 +1,25 @@
+//! The edit window's rules, with no drawing in them, so the web page, the
+//! native window, the desktop app and the commands all edit the same way.
+//!
+//! | Module | What it decides |
+//! |---|---|
+//! | [`timeline`] | Where a sample is on screen, and zoom from a whole song to single samples |
+//! | [`peaks`] | A waveform's overview at any zoom, in the same time at every zoom |
+//! | [`grid`] | Bars, beats and note divisions from the tempo and meter; snapping |
+//! | [`zones`] | What the smart tool does where the pointer is (fade, trim, gain, select, move) |
+//! | [`modes`] | Slip, grid, shuffle and spot: an edit as a checked plan, applied as one undo step |
+//! | [`keys`] | Three keymaps (Backline, Pro Tools-style, Logic-style) and single-key mode |
+
+pub mod grid;
+pub mod keys;
+pub mod modes;
+pub mod peaks;
+pub mod timeline;
+pub mod zones;
+
+pub use grid::{Division, Grid};
+pub use keys::{Action, Chord, Keymap, Preset};
+pub use modes::{EditMode, Plan};
+pub use peaks::Peaks;
+pub use timeline::Timeline;
+pub use zones::{Tool, Zone};

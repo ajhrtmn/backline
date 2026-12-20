@@ -18,6 +18,7 @@ use loro::{
 };
 use serde::{Deserialize, Serialize};
 
+mod cache;
 mod clips;
 mod song;
 mod versions;
@@ -199,6 +200,7 @@ impl ProjectSnapshot {
 pub struct Project {
     doc: LoroDoc,
     undo: UndoManager,
+    cache: cache::ClipCache,
 }
 
 impl Project {
@@ -221,7 +223,8 @@ impl Project {
     fn wrap(doc: LoroDoc) -> Self {
         let mut undo = UndoManager::new(&doc);
         undo.set_max_undo_steps(10_000);
-        Project { doc, undo }
+        let cache = cache::ClipCache::new(&doc);
+        Project { doc, undo, cache }
     }
 
     /// Load from bytes saved by [`Project::save`].
@@ -462,9 +465,27 @@ impl Project {
         Ok(self.undo.redo()?)
     }
 
+    /// Run several edits as one undo step (a shuffle edit moves many clips).
+    /// If any of them fails, the ones already made are taken back and the
+    /// song is as it was.
+    pub fn together<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let before = self.doc.oplog_frontiers();
+        self.undo.group_start()?;
+        let out = f(self);
+        self.doc.commit();
+        self.undo.group_end();
+        if out.is_err() && self.doc.oplog_frontiers() != before {
+            self.undo.undo()?;
+        }
+        out
+    }
+
     /// The current state as plain data.
     pub fn snapshot(&self) -> ProjectSnapshot {
-        snapshot_of(&self.doc)
+        // Commit first: Loro reports changes on commit, and the cache relies on that.
+        self.doc.commit();
+        self.cache.refresh();
+        snapshot_with(&self.doc, &|l| self.cache.clips(l))
     }
 
     pub(crate) fn doc(&self) -> &LoroDoc {
@@ -473,13 +494,20 @@ impl Project {
 }
 
 fn snapshot_of(doc: &LoroDoc) -> ProjectSnapshot {
+    snapshot_with(doc, &clips::read_clips)
+}
+
+/// How a snapshot gets a track's clips: read fresh, or from the cache.
+type ReadClips<'a> = dyn Fn(&LoroList) -> Vec<Clip> + 'a;
+
+fn snapshot_with(doc: &LoroDoc, read: &ReadClips) -> ProjectSnapshot {
     let song = doc.get_map("song");
     let tree = doc.get_tree("scopes");
     let roots = tree
         .children(TreeParentId::Root)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|id| node_snapshot(&tree, id, 0))
+        .filter_map(|id| node_snapshot(&tree, id, 0, read))
         .collect();
     ProjectSnapshot {
         title: limits::name(&get_str(&song, "title").unwrap_or_default()),
@@ -493,21 +521,26 @@ fn snapshot_of(doc: &LoroDoc) -> ProjectSnapshot {
 // Values are clamped and nesting is capped as they're read, so whatever is in
 // the file (a damaged or hostile project) the app only ever sees sane data and
 // the recursion here and in every consumer stays bounded.
-fn node_snapshot(tree: &LoroTree, id: TreeID, depth: usize) -> Option<NodeSnapshot> {
+fn node_snapshot(
+    tree: &LoroTree,
+    id: TreeID,
+    depth: usize,
+    read: &ReadClips,
+) -> Option<NodeSnapshot> {
     if depth >= limits::MAX_DEPTH {
         return None;
     }
     let m = tree.get_meta(id).ok()?;
     let kind = get_str(&m, "kind").and_then(|s| NodeKind::parse(&s))?;
     let clips = match m.get("clips") {
-        Some(ValueOrContainer::Container(loro::Container::List(l))) => clips::read_clips(&l),
+        Some(ValueOrContainer::Container(loro::Container::List(l))) => read(&l),
         _ => Vec::new(),
     };
     let children = tree
         .children(TreeParentId::Node(id))
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|c| node_snapshot(tree, c, depth + 1))
+        .filter_map(|c| node_snapshot(tree, c, depth + 1, read))
         .collect();
     Some(NodeSnapshot {
         id: id.into(),

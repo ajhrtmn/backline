@@ -250,3 +250,79 @@ fn bad_values_are_refused_or_clamped() {
         limits::NAME_MAX_CHARS
     );
 }
+
+/// The snapshot keeps clip lists between calls (`cache.rs`); after every kind
+/// of change it must equal a fresh read of the document.
+#[test]
+fn cached_snapshots_match_a_fresh_read_after_every_kind_of_change() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let a = p.add_node(None, NodeKind::AudioTrack, "A").unwrap();
+    let b = p.add_node(None, NodeKind::AudioTrack, "B").unwrap();
+    let fresh = |p: &Project| snapshot_of(&p.doc);
+    let check = |p: &Project, what: &str| assert_eq!(p.snapshot(), fresh(p), "after {what}");
+    let c1 = p
+        .add_clip(
+            a,
+            &Clip {
+                asset: "x".into(),
+                start: 0,
+                length: 100,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    check(&p, "adding a clip");
+    let c2 = p
+        .add_clip(
+            b,
+            &Clip {
+                asset: "y".into(),
+                start: 50,
+                length: 100,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    check(&p, "adding to another track");
+    p.set_fade(&c1, Edge::Start, 10, FadeShape::SCurve).unwrap();
+    check(&p, "a field change");
+    p.move_clip(&c1, 500, Some(b)).unwrap();
+    check(&p, "a move between tracks");
+    let right = p.split_clip(&c2, 100).unwrap();
+    check(&p, "a split");
+    p.delete_clip(&right).unwrap();
+    check(&p, "a delete");
+    p.undo().unwrap();
+    check(&p, "undo");
+    p.redo().unwrap();
+    check(&p, "redo");
+    let v = p.save_version("one", 1).unwrap();
+    p.set_clip_gain(&c1, -6.0).unwrap();
+    check(&p, "gain");
+    p.restore_version(&v.id, 2).unwrap();
+    check(&p, "restoring a version");
+
+    // Someone else's change arriving.
+    let mut other = Project::load(&p.save().unwrap(), Some(9)).unwrap();
+    other.trim_clip(&c1, Edge::End, 550).unwrap();
+    p.import(&other.export_updates().unwrap()).unwrap();
+    check(&p, "importing another peer's edit");
+    assert_eq!(p.clip(&c1).unwrap().1.length, 50);
+
+    p.delete_node(b).unwrap();
+    check(&p, "deleting a track");
+    p.together(|p| {
+        let c = p.add_clip(
+            a,
+            &Clip {
+                asset: "z".into(),
+                start: 0,
+                length: 5,
+                ..Default::default()
+            },
+        )?;
+        p.set_clip_gain(&c, 3.0)
+    })
+    .unwrap();
+    check(&p, "a grouped edit");
+}

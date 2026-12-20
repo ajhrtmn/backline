@@ -13,6 +13,7 @@
 #           localhost reloads itself) and the same GUI as a native window,
 #           which opens on the Windows desktop through WSLg
 #     ui    just open the native window once
+#     test  cargo test with the rest of the arguments, e.g. `test -p bl-edit`
 set -euo pipefail
 WIN=${BACKLINE_WIN:-/mnt/c/Sites/Backline-DAW}
 cd ~/backline
@@ -27,6 +28,11 @@ skip=()
 echo "synced from $WIN ($(git -C "$WIN" rev-parse --short HEAD) + local changes)"
 
 mode=${1:-fast}
+if [ "$mode" = test ]; then
+  shift
+  cargo test "$@"
+  exit $?
+fi
 if [ "$mode" = ui ]; then
   cargo run --release -q -p bl-webui --bin backline-ui
   exit 0

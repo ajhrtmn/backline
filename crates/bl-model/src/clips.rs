@@ -1066,3 +1066,57 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod together_tests {
+    use super::*;
+    use crate::NodeKind;
+
+    #[test]
+    fn several_edits_undo_as_one_and_a_failure_changes_nothing() {
+        let mut p = Project::new(Some(1)).unwrap();
+        let t = p.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
+        let a = p
+            .add_clip(
+                t,
+                &Clip {
+                    asset: "a".into(),
+                    start: 0,
+                    length: 10,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let b = p
+            .add_clip(
+                t,
+                &Clip {
+                    asset: "b".into(),
+                    start: 10,
+                    length: 10,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let start = p.snapshot();
+        p.together(|p| {
+            p.move_clip(&a, 100, None)?;
+            p.move_clip(&b, 200, None)
+        })
+        .unwrap();
+        assert_eq!(p.clip(&b).unwrap().1.start, 200);
+        assert!(p.undo().unwrap());
+        assert_eq!(p.snapshot(), start, "one undo takes back both moves");
+
+        let r = p.together(|p| {
+            p.move_clip(&a, 100, None)?;
+            p.move_clip(&b, -5, None)
+        });
+        assert!(r.is_err());
+        assert_eq!(
+            p.snapshot(),
+            start,
+            "a failed group leaves the song as it was"
+        );
+    }
+}

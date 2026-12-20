@@ -58,9 +58,15 @@ The nightly job uploads those files as an artifact and opens an issue.
 
 ## Known gaps
 
-- Snapshots of very large sessions (1,000+ tracks) take 15–40 ms, more than a
-  60 Hz frame, and the GUI rebuilds one after each edit. Incremental snapshots
-  are planned before M3's mixer work.
+- `Project::together` takes back a group of edits when one fails, but Loro
+  can't clear just the redo stack, so Redo straight after such a failure would
+  bring the partial edit back. Callers (`bl-edit`) check a whole plan before
+  applying any of it, so this is a last resort, not a path users reach.
+- A snapshot after one edit on a 1,024-track, 10,240-clip song takes 4–5 ms:
+  clip lists are cached and only re-read when Loro reports them changed
+  (`bl-model/src/cache.rs`). The rest of the tree (names, faders) is still read
+  in full each time, about 2–3 ms at that size; caching it too can wait until
+  the mixer (M3) shows it's needed.
 - Converting a file to the project's rate holds it in memory; files over
   2 GiB of samples are refused until streaming conversion lands with M2's
   decoders.
