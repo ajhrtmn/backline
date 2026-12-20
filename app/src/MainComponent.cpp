@@ -37,7 +37,7 @@ void MainComponent::paint (juce::Graphics& g)
 
     bar.reduce (Theme::space (3), 0);
     g.setFont (Theme::display (Theme::size (5)));
-    g.setColour (Theme::colour (color::brass));
+    g.setColour (Theme::colour (color::accent));
     g.drawText ("BACKLINE", bar.removeFromLeft (160), juce::Justification::centredLeft);
 
     g.setFont (Theme::ui (Theme::size (3), true));

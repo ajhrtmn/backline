@@ -1,0 +1,17 @@
+//! Backline's web GUI. The whole page is one canvas drawn with egui over the
+//! shared core (bl-web); every click and drag runs a command, so it is logged,
+//! undoable and the same thing the CLI and desktop app would do.
+//!
+//! Layout: transport bar on top, the Tracks or Mixer view in the middle, the
+//! command bar at the bottom. Design rules: docs/design/backline-rules.md.
+
+pub mod app;
+pub mod fader;
+pub mod taper;
+pub mod theme;
+mod toggle;
+
+pub use app::App;
+
+#[cfg(target_arch = "wasm32")]
+mod web;

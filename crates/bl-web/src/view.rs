@@ -4,17 +4,25 @@
 use bl_model::Project;
 use serde::Serialize;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SongView {
     pub title: String,
     pub tempo_bpm: f64,
     pub sample_rate: u32,
+    /// "4/4"
+    pub meter: String,
+    /// "" when no key is set
+    pub key: String,
+    /// off | recording | always
+    pub click: &'static str,
+    pub click_level_db: f64,
+    pub count_in_bars: u8,
     pub nodes: Vec<NodeView>,
     pub versions: Vec<VersionView>,
     pub stream_safe: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct NodeView {
     pub id: String,
     pub kind: &'static str,
@@ -25,11 +33,12 @@ pub struct NodeView {
     pub pan: f64,
     pub mute: bool,
     pub solo: bool,
+    pub armed: bool,
     /// (start, length) in project samples.
     pub clips: Vec<(i64, i64)>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct VersionView {
     pub id: String,
     pub name: String,
@@ -54,6 +63,7 @@ impl SongView {
                 pan: n.pan,
                 mute: n.mute,
                 solo: n.solo,
+                armed: n.armed,
                 clips: n.clips.iter().map(|c| (c.start, c.length)).collect(),
             });
         }
@@ -61,6 +71,11 @@ impl SongView {
             title: bl_privacy::redact(&snap.title),
             tempo_bpm: snap.tempo_bpm,
             sample_rate: snap.sample_rate,
+            meter: snap.settings.meter.to_string(),
+            key: snap.settings.key.map(|k| k.to_string()).unwrap_or_default(),
+            click: snap.settings.click.as_str(),
+            click_level_db: snap.settings.click_level_db,
+            count_in_bars: snap.settings.count_in_bars,
             nodes,
             versions: p
                 .versions()

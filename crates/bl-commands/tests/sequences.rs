@@ -68,6 +68,12 @@ fn command() -> impl Strategy<Value = String> {
         1 => name().prop_map(|n| format!("song.title {}", quote(&n))),
         1 => name().prop_map(|n| format!("version.save {}", quote(&n))),
         1 => name().prop_map(|n| format!("version.restore {}", quote(&n))),
+        1 => prop::sample::select(vec!["4/4", "6/8", "7/8", "0/4", "33/4", "4/3", "x"]).prop_map(|m| format!("song.meter {m}")),
+        1 => prop::sample::select(vec!["E minor", "Bb", "F#m", "none", "H", "C dorian", ""]).prop_map(|k| format!("song.key {}", quote(k))),
+        1 => prop::sample::select(vec!["off", "recording", "always", "loud"]).prop_map(|c| format!("click {c}")),
+        1 => number().prop_map(|v| format!("click.level {}", quote(&v))),
+        1 => prop::sample::select(vec!["0", "1", "2", "3", "5", "-1", "1.5", "x"]).prop_map(|n| format!("countin {n}")),
+        2 => (name(), prop::sample::select(vec!["", " on", " off"])).prop_map(|(n, s)| format!("arm {}{s}", quote(&n))),
         2 => Just("undo".to_string()),
         1 => Just("redo".to_string()),
         1 => prop::sample::select(vec!["tracks", "info", "help", "version.list", "help fader", "save", "assets.check"]).prop_map(String::from),
@@ -79,12 +85,19 @@ fn command() -> impl Strategy<Value = String> {
 
 fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
     prop_assert!((limits::TEMPO_MIN..=limits::TEMPO_MAX).contains(&s.tempo_bpm));
+    let st = &s.settings;
+    prop_assert!(
+        (1..=32).contains(&st.meter.beats) && [1, 2, 4, 8, 16, 32].contains(&st.meter.unit)
+    );
+    prop_assert!(st.key.is_none_or(|k| k.tonic < 12));
+    prop_assert!((-60.0..=6.0).contains(&st.click_level_db) && st.count_in_bars <= 2);
     for (depth, n) in s.walk() {
         prop_assert!(depth < limits::MAX_DEPTH);
         prop_assert!((limits::FADER_MIN_DB..=limits::FADER_MAX_DB).contains(&n.fader_db));
         prop_assert!((-1.0..=1.0).contains(&n.pan));
         prop_assert!(n.name.chars().count() <= limits::NAME_MAX_CHARS);
         prop_assert!(n.kind.is_scope() || n.children.is_empty());
+        prop_assert!(!n.armed || n.kind.holds_clips(), "a stack is armed");
     }
     Ok(())
 }

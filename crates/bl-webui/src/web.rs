@@ -1,0 +1,56 @@
+//! The browser shell: start egui on the page's canvas, keep the song in
+//! localStorage, and stamp commands with the browser clock.
+
+use crate::App;
+use base64::Engine as _;
+use bl_web::Session;
+use wasm_bindgen::prelude::*;
+
+const KEY: &str = "backline.song.v2";
+
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok()?
+}
+
+fn load() -> Session {
+    let saved = storage()
+        .and_then(|s| s.get_item(KEY).ok().flatten())
+        .and_then(|b64| base64::engine::general_purpose::STANDARD.decode(b64).ok())
+        .and_then(|bytes| Session::load(&bytes).ok());
+    saved
+        .or_else(|| Session::demo().ok())
+        .unwrap_or_else(|| Session::empty().expect("an empty song opens"))
+}
+
+struct Shell(App);
+
+impl eframe::App for Shell {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.0.ui(ui, js_sys::Date::now() as i64);
+        if std::mem::take(&mut self.0.dirty) {
+            if let (Some(s), Ok(bytes)) = (storage(), self.0.session.save()) {
+                let _ = s.set_item(
+                    KEY,
+                    &base64::engine::general_purpose::STANDARD.encode(bytes),
+                );
+            }
+        }
+    }
+}
+
+/// Called by the page: draw Backline on the canvas with this id.
+#[wasm_bindgen]
+pub async fn start(canvas_id: String) -> Result<(), JsValue> {
+    let canvas = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.get_element_by_id(&canvas_id))
+        .ok_or_else(|| JsValue::from_str("no canvas"))?
+        .dyn_into::<web_sys::HtmlCanvasElement>()?;
+    eframe::WebRunner::new()
+        .start(
+            canvas,
+            eframe::WebOptions::default(),
+            Box::new(|_cc| Ok(Box::new(Shell(App::new(load()))))),
+        )
+        .await
+}

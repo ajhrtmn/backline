@@ -14,7 +14,7 @@ CommandBar::CommandBar()
     input.setColour (juce::TextEditor::backgroundColourId, Theme::colour (color::bg));
     input.setColour (juce::TextEditor::textColourId, Theme::colour (color::text));
     input.setColour (juce::TextEditor::outlineColourId, Theme::colour (color::line));
-    input.setColour (juce::TextEditor::focusedOutlineColourId, Theme::colour (color::brass));
+    input.setColour (juce::TextEditor::focusedOutlineColourId, Theme::colour (color::accent));
     input.setEscapeAndReturnKeysConsumed (true);
     input.addListener (this);
     input.addKeyListener (this); // Up/Down for history, before the editor moves the caret

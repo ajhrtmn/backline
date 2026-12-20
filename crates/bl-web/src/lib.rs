@@ -59,9 +59,14 @@ impl Session {
             .map_err(|e| e.to_string())
     }
 
-    /// Everything the page draws, as JSON.
+    /// Everything the page draws.
+    pub fn view(&self) -> SongView {
+        SongView::of(&self.project)
+    }
+
+    /// The same, as JSON (for the plain-JavaScript loader and tests).
     pub fn view_json(&self) -> String {
-        serde_json::to_string(&SongView::of(&self.project)).unwrap_or_else(|_| "{}".into())
+        serde_json::to_string(&self.view()).unwrap_or_else(|_| "{}".into())
     }
 
     pub fn log_text(&self) -> String {

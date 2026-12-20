@@ -19,6 +19,21 @@ mod ffi {
         pan: f64,
         mute: bool,
         solo: bool,
+        armed: bool,
+    }
+
+    /// Song-wide settings the engine follows (bl-model song.rs).
+    #[derive(Debug, Clone)]
+    struct BridgeSettings {
+        tempo_bpm: f64,
+        meter_beats: u32,
+        meter_unit: u32,
+        /// "" when no key is set, else e.g. "F# minor".
+        key: String,
+        /// 0 = off, 1 = while recording, 2 = always.
+        click: u32,
+        click_level_db: f64,
+        count_in_bars: u32,
     }
 
     /// A clip; `node` is the index of its track in `nodes()`.
@@ -63,6 +78,7 @@ mod ffi {
         fn nodes(self: &Project) -> Vec<BridgeNode>;
         fn clips(self: &Project) -> Vec<BridgeClip>;
         fn snapshot_json(self: &Project) -> String;
+        fn settings(self: &Project) -> BridgeSettings;
         fn set_fader_db(self: &mut Project, node_id: &str, db: f64) -> Result<()>;
         fn undo(self: &mut Project) -> Result<bool>;
         fn redo(self: &mut Project) -> Result<bool>;
@@ -171,7 +187,7 @@ mod ffi {
     }
 }
 
-use ffi::{BridgeClip, BridgeNode, BridgeVersion, MetricsSnapshot};
+use ffi::{BridgeClip, BridgeNode, BridgeSettings, BridgeVersion, MetricsSnapshot};
 
 /// Errors crossing the bridge become C++ exceptions (`rust::Error`) carrying this text.
 type BridgeResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -315,6 +331,7 @@ impl Project {
                 pan: n.pan,
                 mute: n.mute,
                 solo: n.solo,
+                armed: n.armed,
             });
             for c in &n.clips {
                 clips.push(BridgeClip {
@@ -344,6 +361,24 @@ impl Project {
     fn clips(&self) -> Vec<BridgeClip> {
         self.flatten().1
     }
+    fn settings(&self) -> BridgeSettings {
+        let s = self.model().snapshot();
+        let st = s.settings;
+        BridgeSettings {
+            tempo_bpm: s.tempo_bpm,
+            meter_beats: st.meter.beats as u32,
+            meter_unit: st.meter.unit as u32,
+            key: st.key.map(|k| k.to_string()).unwrap_or_default(),
+            click: match st.click {
+                bl_model::ClickMode::Off => 0,
+                bl_model::ClickMode::Recording => 1,
+                bl_model::ClickMode::Always => 2,
+            },
+            click_level_db: st.click_level_db,
+            count_in_bars: st.count_in_bars as u32,
+        }
+    }
+
     fn snapshot_json(&self) -> String {
         serde_json_string(&self.model().snapshot())
     }
@@ -818,6 +853,47 @@ mod tests {
         q.close_session().unwrap();
         assert!(!q.is_on_disk());
         assert!(!project_open_at(path).unwrap().previous_session_unclean());
+    }
+
+    #[test]
+    fn settings_and_arming_reach_the_engine_side() {
+        let mut p = project_new().unwrap();
+        let s = p.settings();
+        assert_eq!(
+            (
+                s.tempo_bpm,
+                s.meter_beats,
+                s.meter_unit,
+                s.click,
+                s.count_in_bars
+            ),
+            (120.0, 4, 4, 1, 1)
+        );
+        assert_eq!(s.key, "");
+        for line in [
+            "track.add audio Vox",
+            "song.meter 7/8",
+            "song.key Bbm",
+            "click always",
+            "countin 2",
+            "tempo 96",
+            "arm Vox",
+        ] {
+            p.run_command(line, 0).unwrap();
+        }
+        let s = p.settings();
+        assert_eq!(
+            (
+                s.tempo_bpm,
+                s.meter_beats,
+                s.meter_unit,
+                s.click,
+                s.count_in_bars
+            ),
+            (96.0, 7, 8, 2, 2)
+        );
+        assert_eq!(s.key, "Bb minor");
+        assert!(p.nodes()[0].armed);
     }
 
     #[test]

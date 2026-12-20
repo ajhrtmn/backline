@@ -23,8 +23,30 @@ static te::VolumeAndPanPlugin* volumePluginFor (te::Track& t)
     return nullptr;
 }
 
+/** Tempo, meter, metronome and count-in from the song (bl-model song.rs). */
+static void applySettings (te::Edit& edit, const BridgeSettings& s)
+{
+    if (auto* tempo = edit.tempoSequence.getTempo (0))
+        tempo->setBpm (s.tempo_bpm);
+    if (auto* sig = edit.tempoSequence.getTimeSig (0))
+    {
+        sig->numerator = (int) s.meter_beats;
+        sig->denominator = (int) s.meter_unit;
+    }
+    edit.clickTrackEnabled = s.click != 0;
+    edit.clickTrackRecordingOnly = s.click == 1;
+    edit.clickTrackEmphasiseBars = true;
+    // Tracktion plays the click between -14 and 0 dB; quieter settings sound at -14 for now.
+    edit.setClickTrackVolume (juce::Decibels::decibelsToGain ((float) s.click_level_db));
+    edit.setCountInMode (s.count_in_bars == 0 ? te::Edit::CountIn::none
+                       : s.count_in_bars == 1 ? te::Edit::CountIn::oneBar
+                                              : te::Edit::CountIn::twoBar);
+}
+
 void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
 {
+    applySettings (edit, project.settings());
+
     // Remove the tracks we own (audio and folder tracks); keep Tracktion's
     // global tracks (tempo, markers, chords, arranger, master).
     for (auto t : te::getTopLevelTracks (edit))
@@ -167,6 +189,12 @@ static void describeTrack (te::Track& t, int depth, juce::String& out)
 juce::String EditBinder::describe (te::Edit& edit)
 {
     juce::String out;
+    auto* tempo = edit.tempoSequence.getTempo (0);
+    auto* sig = edit.tempoSequence.getTimeSig (0);
+    out << "song " << (tempo != nullptr ? juce::String (tempo->getBpm(), 1) : "?") << " BPM "
+        << (sig != nullptr ? juce::String (sig->numerator.get()) + "/" + juce::String (sig->denominator.get()) : "?")
+        << ", click " << (! edit.clickTrackEnabled ? "off" : edit.clickTrackRecordingOnly ? "recording" : "always")
+        << ", count-in " << edit.getNumCountInBeats() << " beats\n";
     for (auto t : te::getTopLevelTracks (edit))
         describeTrack (*t, 0, out);
     return out;

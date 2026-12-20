@@ -6,6 +6,8 @@ add_library(backline_engine STATIC
     src/BacklineEngine.h
     src/EditBinder.h
     src/EditBinder.cpp
+    src/Recorder.h
+    src/Recorder.cpp
     src/RealtimeGuard.h
     src/RealtimeGuard.cpp
     src/CrashReporter.h
@@ -61,6 +63,11 @@ set_target_properties(backline_engine PROPERTIES
 
 if(APPLE)
     target_compile_options(backline_engine PRIVATE -fno-aligned-allocation)
+endif()
+# GCC 14+ rejects a template in Tracktion's bundled nanorange that is never
+# instantiated; older GCC, Clang and MSVC accept it.
+if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 14)
+    target_compile_options(backline_engine PRIVATE -Wno-template-body)
 endif()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     target_link_libraries(backline_engine PUBLIC atomic)

@@ -9,7 +9,8 @@
 //! - `scopes` (tree): one node per track or stack; the node's metadata map holds
 //!   its properties, and tracks hold a `clips` list of clip maps.
 //! - `versions` (map): version id → { name, frontiers, created_ms, author }.
-//! - `song` (map): tempo, sample rate, title.
+//! - `song` (map): tempo, sample rate, title, and the settings in `song.rs`
+//!   (meter, key, metronome, count-in).
 
 use loro::{
     ExportMode, Frontiers, LoroDoc, LoroList, LoroMap, LoroTree, LoroValue, TreeID, TreeParentId,
@@ -17,7 +18,9 @@ use loro::{
 };
 use serde::{Deserialize, Serialize};
 
+mod song;
 mod versions;
+pub use song::{ClickMode, Key, Meter, SongSettings};
 pub use versions::Version;
 
 #[derive(Debug, thiserror::Error)]
@@ -149,6 +152,8 @@ pub struct NodeSnapshot {
     pub pan: f64,
     pub mute: bool,
     pub solo: bool,
+    /// Armed to record (tracks only).
+    pub armed: bool,
     pub clips: Vec<Clip>,
     pub children: Vec<NodeSnapshot>,
 }
@@ -159,6 +164,7 @@ pub struct ProjectSnapshot {
     pub title: String,
     pub sample_rate: u32,
     pub tempo_bpm: f64,
+    pub settings: SongSettings,
     pub roots: Vec<NodeSnapshot>,
 }
 
@@ -406,6 +412,17 @@ impl Project {
         Ok(())
     }
 
+    /// Arm a track to record. Stacks can't be armed.
+    pub fn set_armed(&mut self, id: NodeId, on: bool) -> Result<()> {
+        let k = self.kind(id)?;
+        if !k.holds_clips() {
+            return Err(ModelError::NotATrack(id, k));
+        }
+        self.meta(id)?.insert("armed", on)?;
+        self.doc.commit();
+        Ok(())
+    }
+
     pub fn add_clip(&mut self, track: NodeId, clip: &Clip) -> Result<()> {
         let k = self.kind(track)?;
         if !k.holds_clips() {
@@ -486,6 +503,7 @@ fn snapshot_of(doc: &LoroDoc) -> ProjectSnapshot {
         title: limits::name(&get_str(&song, "title").unwrap_or_default()),
         sample_rate: limits::sample_rate(get_f64(&song, "sample_rate").unwrap_or(48_000.0)),
         tempo_bpm: limits::tempo(get_f64(&song, "tempo_bpm").unwrap_or(120.0)),
+        settings: song::read(&song),
         roots,
     }
 }
@@ -520,6 +538,7 @@ fn node_snapshot(tree: &LoroTree, id: TreeID, depth: usize) -> Option<NodeSnapsh
         pan: limits::pan(get_f64(&m, "pan").unwrap_or(0.0)),
         mute: get_bool(&m, "mute").unwrap_or(false),
         solo: get_bool(&m, "solo").unwrap_or(false),
+        armed: kind.holds_clips() && get_bool(&m, "armed").unwrap_or(false),
         clips,
         children,
     })

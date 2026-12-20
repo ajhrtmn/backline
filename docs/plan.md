@@ -309,6 +309,10 @@ AJ streams himself making music and building Backline. Both should look good on 
 
 ## 2j. Web first, for reviewing and testing
 
+**Canvas, Dec 19, 2026.** The web page is now one canvas drawn with egui from Rust (crate `bl-webui`), with AccessKit for screen readers; the DOM page stays as `classic.html` until the canvas one covers it. Rules: [backline-rules.md](design/backline-rules.md).
+
+**Later: light 3D.** egui can hand a panel to custom WebGL/GPU drawing, so a small engine such as `three-d` can draw inside one view without changing the rest. Use it only where depth tells you something (a spectrogram waterfall, a stereo-field view); faders, meters and readouts stay flat and exact (PRI-01).
+
 GUI ideas are reviewed in a browser first, so AJ can see and try them on any
 machine without building or running anything native (and without Smart App
 Control in the way). The desktop app (JUCE + Tracktion) stays the real

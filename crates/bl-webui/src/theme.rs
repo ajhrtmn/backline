@@ -1,0 +1,207 @@
+//! The look, from design/tokens.json (never literal values in view code),
+//! applied to egui: colours, type, spacing, corner radii and the three
+//! typefaces.
+
+use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke};
+use std::sync::Arc;
+
+/// Colours and sizes the views draw with.
+#[derive(Debug, Clone)]
+pub struct Theme {
+    pub bg: Color32,
+    pub panel: Color32,
+    pub raise: Color32,
+    pub line: Color32,
+    pub text: Color32,
+    pub muted: Color32,
+    pub signal: Color32,
+    pub clip: Color32,
+    pub solo: Color32,
+    pub frozen: Color32,
+    pub accent_deep: Color32,
+    pub accent_dim: Color32,
+    pub accent: Color32,
+    pub accent_bright: Color32,
+    /// Track colours (the design system's band colours).
+    pub tracks: Vec<Color32>,
+    pub sizes: Vec<f32>,
+    pub space: Vec<f32>,
+    pub radius: u8,
+    /// Fader cap width and height.
+    pub cap: [f32; 2],
+    /// Fader rail (slot) width.
+    pub slot: f32,
+}
+
+const TOKENS: &str = include_str!("../../../design/tokens.json");
+
+fn hex(s: &str) -> Color32 {
+    let v = u32::from_str_radix(s.trim_start_matches('#'), 16).unwrap_or(0xff00ff);
+    Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
+}
+
+impl Theme {
+    pub fn from_tokens() -> Self {
+        let t: serde_json::Value =
+            serde_json::from_str(TOKENS).expect("design/tokens.json is valid JSON");
+        let c = |k: &str| hex(t["color"][k].as_str().unwrap_or("#ff00ff"));
+        let nums = |k: &str| -> Vec<f32> {
+            t[k].as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_f64())
+                        .map(|v| v as f32)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let tracks = t["band"]
+            .as_object()
+            .map(|m| m.values().filter_map(|v| v.as_str()).map(hex).collect())
+            .unwrap_or_else(|| vec![c("accent")]);
+        Theme {
+            bg: c("bg"),
+            panel: c("panel"),
+            raise: c("raise"),
+            line: c("line"),
+            text: c("text"),
+            muted: c("muted"),
+            signal: c("signal"),
+            clip: c("clip"),
+            solo: c("solo"),
+            frozen: c("frozen"),
+            accent_deep: c("accentDeep"),
+            accent_dim: c("accentDim"),
+            accent: c("accent"),
+            accent_bright: c("accentBright"),
+            tracks,
+            sizes: t["type"]["sizes"]
+                .as_array()
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|v| v.as_f64())
+                        .map(|v| v as f32)
+                        .collect()
+                })
+                .unwrap_or_default(),
+            cap: [
+                t["size"]["faderCap"][0].as_f64().unwrap_or(36.0) as f32,
+                t["size"]["faderCap"][1].as_f64().unwrap_or(22.0) as f32,
+            ],
+            slot: t["stroke"]["faderSlot"].as_f64().unwrap_or(4.0) as f32,
+            space: nums("space"),
+            radius: t["radius"]["control"].as_u64().unwrap_or(6) as u8,
+        }
+    }
+
+    /// Type size by token index (0 = smallest).
+    pub fn size(&self, i: usize) -> f32 {
+        self.sizes.get(i).copied().unwrap_or(13.0)
+    }
+
+    pub fn gap(&self, i: usize) -> f32 {
+        self.space.get(i).copied().unwrap_or(8.0)
+    }
+
+    pub fn track_colour(&self, index: usize) -> Color32 {
+        self.tracks[index % self.tracks.len().max(1)]
+    }
+
+    /// Apply colours, spacing and fonts to egui.
+    pub fn install(&self, ctx: &egui::Context) {
+        ctx.set_fonts(fonts());
+        let mut v = egui::Visuals::dark();
+        v.panel_fill = self.panel;
+        v.window_fill = self.panel;
+        v.extreme_bg_color = self.bg;
+        v.faint_bg_color = self.raise;
+        v.override_text_color = Some(self.text);
+        v.hyperlink_color = self.accent;
+        v.selection.bg_fill = self.accent_deep;
+        v.selection.stroke = Stroke::new(1.0, self.accent_bright);
+        v.window_stroke = Stroke::new(1.0, self.line);
+        let r = CornerRadius::same(self.radius);
+        for (w, fill, stroke) in [
+            (&mut v.widgets.noninteractive, self.panel, self.line),
+            (&mut v.widgets.inactive, self.raise, self.line),
+            (&mut v.widgets.hovered, self.raise, self.muted),
+            (&mut v.widgets.active, self.accent_deep, self.accent),
+            (&mut v.widgets.open, self.raise, self.accent_dim),
+        ] {
+            w.bg_fill = fill;
+            w.weak_bg_fill = fill;
+            w.bg_stroke = Stroke::new(1.0, stroke);
+            w.corner_radius = r;
+        }
+        v.widgets.noninteractive.fg_stroke = Stroke::new(1.0, self.text);
+        v.widgets.inactive.fg_stroke = Stroke::new(1.0, self.text);
+        v.widgets.hovered.fg_stroke = Stroke::new(1.0, self.text);
+        v.widgets.active.fg_stroke = Stroke::new(1.0, self.accent_bright);
+        ctx.set_visuals(v);
+        ctx.all_styles_mut(|s| {
+            s.spacing.item_spacing = egui::vec2(self.gap(1), self.gap(0));
+            s.spacing.button_padding = egui::vec2(self.gap(1), self.gap(0) * 0.75);
+            s.visuals.widgets.noninteractive.bg_stroke.color = self.line;
+            use egui::{FontId, TextStyle};
+            s.text_styles = [
+                (
+                    TextStyle::Small,
+                    FontId::new(self.size(0), FontFamily::Proportional),
+                ),
+                (
+                    TextStyle::Body,
+                    FontId::new(self.size(3), FontFamily::Proportional),
+                ),
+                (
+                    TextStyle::Button,
+                    FontId::new(self.size(3), FontFamily::Proportional),
+                ),
+                (
+                    TextStyle::Monospace,
+                    FontId::new(self.size(2), FontFamily::Monospace),
+                ),
+                (TextStyle::Heading, FontId::new(self.size(5), display())),
+            ]
+            .into();
+        });
+    }
+}
+
+/// The display face (the wordmark and headings).
+pub fn display() -> FontFamily {
+    FontFamily::Name("display".into())
+}
+
+fn fonts() -> FontDefinitions {
+    let mut f = FontDefinitions::default();
+    let add = |f: &mut FontDefinitions, name: &str, bytes: &'static [u8]| {
+        f.font_data
+            .insert(name.into(), Arc::new(FontData::from_static(bytes)));
+    };
+    add(
+        &mut f,
+        "inter",
+        include_bytes!("../../../design/fonts/inter-400.ttf"),
+    );
+    add(
+        &mut f,
+        "mono",
+        include_bytes!("../../../design/fonts/jetbrains-mono-400.ttf"),
+    );
+    add(
+        &mut f,
+        "cinzel",
+        include_bytes!("../../../design/fonts/cinzel-600.ttf"),
+    );
+    f.families
+        .entry(FontFamily::Proportional)
+        .or_default()
+        .insert(0, "inter".into());
+    f.families
+        .entry(FontFamily::Monospace)
+        .or_default()
+        .insert(0, "mono".into());
+    f.families
+        .insert(display(), vec!["cinzel".into(), "inter".into()]);
+    f
+}

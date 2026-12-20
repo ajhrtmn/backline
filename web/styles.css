@@ -9,7 +9,7 @@
 :root {
   --bg: #111315; --panel: #15181a; --raise: #1b1f21; --line: #262b2e;
   --text: #e6e8e6; --muted: #9aa3a0; --signal: #4fd18b; --clip: #e86a6a;
-  --solo: #d9d36a; --brass: #b8954f; --frozen: #5aa9e6;
+  --solo: #d9d36a; --accentDeep: #3b1240; --accentDim: #7e2a8a; --accent: #e879f9; --accentBright: #f5b8ff; --frozen: #5aa9e6;
   --size-0: 10px; --size-1: 11px; --size-2: 12px; --size-3: 13px; --size-4: 15px; --size-5: 18px;
   --space-0: 4px; --space-1: 8px; --space-2: 12px; --space-3: 16px; --space-4: 24px;
   --radius-control: 6px; --radius-tile: 14px 4px 14px 4px;
@@ -30,10 +30,10 @@ button {
   padding: var(--space-0) var(--space-2); cursor: pointer;
 }
 button:hover { border-color: var(--muted); }
-button[aria-pressed="true"] { border-color: var(--brass); color: var(--brass); }
+button[aria-pressed="true"] { background: var(--accentDeep); border-color: var(--accentDim); color: var(--accentBright); }
 button.ghost { background: transparent; }
 input { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-control); padding: var(--space-0) var(--space-1); }
-input:focus-visible, button:focus-visible { outline: 2px solid var(--brass); outline-offset: 1px; }
+input:focus-visible, button:focus-visible { outline: 2px solid var(--accentBright); outline-offset: 1px; }
 
 /* top bar */
 .topbar {
@@ -41,7 +41,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--brass); out
   height: 48px; padding: 0 var(--space-3);
   background: var(--panel); border-bottom: 1px solid var(--line);
 }
-.wordmark { font: 600 var(--size-5) Cinzel, serif; color: var(--brass); letter-spacing: 0.08em; }
+.wordmark { font: 600 var(--size-5) Cinzel, serif; color: var(--accentBright); letter-spacing: 0.08em; }
 .title { font-weight: 600; }
 .info { color: var(--muted); font: var(--size-1) "JetBrains Mono", monospace; margin-left: auto; }
 .badge { background: var(--signal); color: var(--bg); font-weight: 600; font-size: var(--size-0); padding: 3px var(--space-1); border-radius: var(--radius-control); }
@@ -50,7 +50,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--brass); out
 /* command bar */
 .cmdbar { background: var(--panel); border-bottom: 1px solid var(--line); padding: var(--space-1) var(--space-3); }
 .cmdbar input { width: 100%; font: var(--size-3) "JetBrains Mono", monospace; padding: var(--space-1); }
-.cmdbar input:focus { border-color: var(--brass); outline: none; }
+.cmdbar input:focus { border-color: var(--accent); outline: none; }
 .answer { color: var(--muted); font-size: var(--size-1); min-height: 1.4em; padding-top: var(--space-0); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
 .answer.error { color: var(--clip); }
 
@@ -71,7 +71,20 @@ body[data-view="dev"] .workspace { display: none; }
 .toggle { padding: 2px 0; font-weight: 600; font-size: var(--size-1); }
 .toggle.mute[aria-pressed="true"] { color: var(--bg); background: var(--frozen); border-color: var(--frozen); }
 .toggle.solo[aria-pressed="true"] { color: var(--bg); background: var(--solo); border-color: var(--solo); }
-.fader { width: 100%; accent-color: var(--brass); }
+/* Fader: a dim rail, a mid-tone fill up to the value, and the brightest knob. */
+.fader { width: 100%; appearance: none; background: transparent; height: 20px; --fill: 50%; }
+.fader::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 3px;
+  background: linear-gradient(to right, var(--accentDim) var(--fill), var(--accentDeep) var(--fill));
+}
+.fader::-moz-range-track { height: 6px; border-radius: 3px; background: var(--accentDeep); }
+.fader::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accentDim); }
+.fader::-webkit-slider-thumb {
+  appearance: none; width: 14px; height: 14px; margin-top: -4px; border-radius: 50%;
+  background: var(--accentBright); box-shadow: 0 0 0 2px var(--bg), 0 0 8px color-mix(in srgb, var(--accent) 60%, transparent);
+}
+.fader::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--accentBright); box-shadow: 0 0 0 2px var(--bg); }
+.fader:hover::-webkit-slider-thumb { background: #fff; }
 .db { font: var(--size-1) "JetBrains Mono", monospace; color: var(--muted); text-align: right; }
 .lane { position: relative; height: 28px; background: var(--bg); border-radius: var(--radius-control); overflow: hidden; }
 .clip { position: absolute; top: 3px; bottom: 3px; background: var(--raise); border: 1px solid var(--signal); border-radius: var(--radius-tile); }
@@ -100,7 +113,7 @@ body[data-view="dev"] .workspace { display: none; }
 .region { border-radius: var(--radius-control); padding: var(--space-1) var(--space-2); display: flex; flex-direction: column; gap: 2px; overflow: hidden; }
 .region.built { background: var(--raise); border: 1px solid var(--line); }
 .region.planned { border: 1px dashed var(--muted); color: var(--muted); }
-.region .tag { font: var(--size-0) "JetBrains Mono", monospace; color: var(--brass); }
+.region .tag { font: var(--size-0) "JetBrains Mono", monospace; color: var(--accent); }
 .region.planned .tag { color: var(--muted); }
 .region small { color: var(--muted); }
 .mini { list-style: none; padding: 0; margin: var(--space-1) 0 0; font-size: var(--size-1); }
@@ -120,7 +133,7 @@ body[data-view="dev"] .workspace { display: none; }
   padding: 4px var(--space-3); font: var(--size-3) "JetBrains Mono", monospace; transition: opacity 1.5s;
 }
 .action.fade { opacity: 0; }
-.action kbd { background: var(--raise); color: var(--brass); border-radius: var(--radius-control); padding: 1px var(--space-1); font: 600 var(--size-1) Inter, sans-serif; }
+.action kbd { background: var(--raise); color: var(--accent); border-radius: var(--radius-control); padding: 1px var(--space-1); font: 600 var(--size-1) Inter, sans-serif; }
 
 .fatal { position: fixed; inset: 30% 20% auto; background: var(--panel); border: 1px solid var(--clip); padding: var(--space-4); border-radius: 10px; }
 
@@ -131,3 +144,23 @@ body[data-view="dev"] .workspace { display: none; }
   .lane { display: none; }
   .topbar { flex-wrap: wrap; height: auto; padding: var(--space-1) var(--space-3); }
 }
+
+/* ---------------------------------------------------------------- mixer
+   Channel strips. Depth comes from one hue: the rail is the deepest shade,
+   the fill up to the level is the mid shade, the cap is the brightest, so
+   the thing you grab always stands out. */
+body[data-view="mixer"] .workspace { display: none; }
+.mixer { overflow: auto; padding: var(--space-3); }
+.mixer-strips { display: flex; gap: var(--space-1); align-items: stretch; min-height: 460px; }
+.ch {
+  width: 84px; flex: none; display: grid; grid-template-rows: auto 1fr auto auto; gap: var(--space-1);
+  background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-tile); padding: var(--space-1) 6px;
+}
+.ch.stack { background: var(--raise); }
+.ch-buttons { display: flex; gap: 4px; justify-content: center; }
+.ch-buttons .toggle { width: 28px; }
+.ch-fader { display: block; width: 100%; min-height: 320px; cursor: ns-resize; touch-action: none; border-radius: 6px; }
+.ch-fader:focus-visible { outline: 2px solid var(--accentBright); outline-offset: 2px; }
+.ch-db { text-align: center; font: var(--size-1) "JetBrains Mono", monospace; color: var(--accentBright); background: var(--bg); border-radius: 4px; padding: 2px 0; }
+.ch-name { text-align: center; font-size: var(--size-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ch.stack .ch-name { font-weight: 600; }

@@ -1,3 +1,4 @@
+song 120.0 BPM 4/4, click recording, count-in 4 beats
 submix "Drums" vol=0.0dB pan=0.00
   audio "Kick In" vol=0.0dB pan=0.00
   audio "Snare Top" vol=0.0dB pan=0.00

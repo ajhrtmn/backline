@@ -1,0 +1,35 @@
+[package]
+name = "bl-webui"
+description = "Backline's web GUI: the whole page drawn on one canvas with egui, over the shared core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+bl-web = { path = "../bl-web" }
+bl-privacy.workspace = true
+serde_json.workspace = true
+egui = { version = "0.38", default-features = false }
+
+# The browser shell only exists on the web; natively the crate is just
+# logic (taper, theme) for tests.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "web_screen_reader"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["HtmlCanvasElement", "Window", "Document", "Storage", "Element"] }
+base64 = "0.22"
+
+# The same GUI as a native window (Linux under WSLg, macOS, Windows): the
+# `backline-ui` binary. Same code as the page; only the shell differs.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { version = "0.38", default-features = false, features = ["glow", "wayland", "x11", "accesskit"] }
+
+[[bin]]
+name = "backline-ui"
+path = "src/bin/backline-ui.rs"

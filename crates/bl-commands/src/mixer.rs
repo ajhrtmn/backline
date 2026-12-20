@@ -7,7 +7,7 @@ use crate::{Args, Outcome, Result};
 use bl_model::limits;
 
 /// "on", "off", or nothing to flip it.
-fn switch(a: &Args, i: usize, current: bool) -> Result<bool> {
+pub(crate) fn switch(a: &Args, i: usize, current: bool) -> Result<bool> {
     match a.get(i).map(str::to_ascii_lowercase).as_deref() {
         None => Ok(!current),
         Some("on" | "yes" | "true" | "1") => Ok(true),

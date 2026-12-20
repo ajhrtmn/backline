@@ -15,12 +15,17 @@ if [ "$have" != "$want" ]; then
   exit 1
 fi
 
-cargo build --release --target wasm32-unknown-unknown -p bl-web
+cargo build --release --target wasm32-unknown-unknown -p bl-web -p bl-webui
 out=dist/web
 rm -rf "$out" && mkdir -p "$out/fonts"
 wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name backline_core \
   target/wasm32-unknown-unknown/release/bl_web.wasm
+# The canvas GUI (egui): index.html. The DOM page stays as classic.html.
+wasm-bindgen --target web --no-typescript --out-dir "$out" --out-name backline_ui \
+  target/wasm32-unknown-unknown/release/bl_webui.wasm
 cp web/*.html web/*.js web/*.css "$out/"
 cp design/tokens.json "$out/"
+# A page served from localhost polls this and reloads when it changes.
+date +%s%N > "$out/build.txt"
 cp design/fonts/*.ttf design/fonts/LICENSE-*.txt "$out/fonts/"
-echo "built $out ($(du -sh "$out" | cut -f1)); core $(du -h "$out/backline_core_bg.wasm" | cut -f1)"
+echo "built $out ($(du -sh "$out" | cut -f1)); core $(du -h "$out/backline_core_bg.wasm" | cut -f1), ui $(du -h "$out/backline_ui_bg.wasm" | cut -f1)"

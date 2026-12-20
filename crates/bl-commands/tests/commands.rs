@@ -207,3 +207,47 @@ fn files_through_a_project_folder() {
         .contains("--at should"));
     ok(&mut b, "save");
 }
+
+#[test]
+fn getting_ready_to_record() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add stack Drums");
+    ok(&mut p, "track.add audio Kick --in Drums");
+    assert_eq!(ok(&mut p, "song.meter 6/8"), "meter 6/8");
+    assert_eq!(ok(&mut p, "song.key E minor"), "key E minor");
+    assert_eq!(ok(&mut p, "key \"F#m\""), "key F# minor");
+    assert_eq!(ok(&mut p, "click always"), "click always on");
+    assert_eq!(ok(&mut p, "click.level -12"), "click level -12.0 dB");
+    assert_eq!(ok(&mut p, "countin 2"), "count in 2 bars");
+    assert_eq!(ok(&mut p, "arm Kick"), "\"Drums/Kick\" armed");
+    assert!(ok(&mut p, "tracks").contains("[R]"));
+    let info = ok(&mut p, "info");
+    assert!(
+        info.contains("6/8") && info.contains("F# minor") && info.contains("count-in 2"),
+        "{info}"
+    );
+
+    // Mistakes say what's wrong and change nothing.
+    for line in [
+        "song.meter 4/3",
+        "song.meter 0/4",
+        "song.key H",
+        "click loud",
+        "countin 5",
+        "countin 1.5",
+        "countin -1",
+        "arm Drums",
+        "arm Nobody",
+    ] {
+        let e = err(&mut p, line).to_string();
+        assert!(!e.is_empty(), "{line}");
+    }
+    let s = p.snapshot();
+    assert_eq!(s.settings.count_in_bars, 2);
+    assert!(!s.roots[0].armed, "stacks can't be armed");
+
+    ok(&mut p, "song.key none");
+    assert_eq!(p.snapshot().settings.key, None);
+    ok(&mut p, "undo");
+    assert!(p.snapshot().settings.key.is_some());
+}

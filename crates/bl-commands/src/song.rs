@@ -21,11 +21,21 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 Some(b) => format!("\nfolder: {}", bl_privacy::display_path(b.root())),
                 None => "\nnot saved to a folder yet".into(),
             };
+            let st = s.settings;
+            let key = st.key.map(|k| format!(" · {k}")).unwrap_or_default();
+            let click = match st.click {
+                bl_model::ClickMode::Off => "click off",
+                bl_model::ClickMode::Recording => "click while recording",
+                bl_model::ClickMode::Always => "click always",
+            };
             Ok(Outcome::said(format!(
-                "\"{}\" · {} Hz · {} BPM\n{} tracks and stacks, {clips} clips, {versions} Versions{place}",
+                "\"{}\" · {} Hz · {} BPM · {}{key}\n{click} ({:+.1} dB), count-in {} bar(s)\n{} tracks and stacks, {clips} clips, {versions} Versions{place}",
                 s.title,
                 s.sample_rate,
                 s.tempo_bpm,
+                st.meter,
+                st.click_level_db,
+                st.count_in_bars,
                 all.len()
             )))
         },
@@ -44,11 +54,14 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let mut out = String::new();
             for (_, n) in with_paths(&s) {
                 let d = depth.get(&n.id).copied().unwrap_or(0);
-                let flags = match (n.mute, n.solo) {
-                    (true, true) => " [M S]",
-                    (true, false) => " [M]",
-                    (false, true) => " [S]",
-                    _ => "",
+                let flags: Vec<&str> = [(n.armed, "R"), (n.mute, "M"), (n.solo, "S")]
+                    .into_iter()
+                    .filter_map(|(on, f)| on.then_some(f))
+                    .collect();
+                let flags = if flags.is_empty() {
+                    String::new()
+                } else {
+                    format!(" [{}]", flags.join(" "))
                 };
                 let clips = if n.kind.holds_clips() {
                     format!(", {} clips", n.clips.len())

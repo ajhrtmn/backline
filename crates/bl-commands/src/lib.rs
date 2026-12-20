@@ -24,6 +24,7 @@ mod log;
 mod lookup;
 mod media;
 mod mixer;
+mod recording;
 mod registry;
 mod song;
 mod syntax;

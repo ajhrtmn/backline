@@ -100,7 +100,7 @@ void ArrangeView::paint (juce::Graphics& g)
     auto x = xForSeconds (playheadSeconds);
     if (x >= headerWidth)
     {
-        g.setColour (Theme::colour (color::brass));
+        g.setColour (Theme::colour (color::accent));
         g.fillRect (juce::Rectangle<float> ((float) x - 0.5f, 0.0f, 1.5f, (float) getHeight()));
         juce::Path cap;
         cap.addTriangle ((float) x - 5.0f, 0.0f, (float) x + 5.0f, 0.0f, (float) x, 7.0f);

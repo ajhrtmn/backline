@@ -1,64 +1,42 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Backline (web)</title>
-<link rel="stylesheet" href="styles.css">
-<script type="module" src="app.js"></script>
+<title>Backline</title>
+<style>
+  /* The whole page is one canvas drawn by egui (crates/bl-webui). */
+  html, body { margin: 0; height: 100%; background: #111315; overflow: hidden; }
+  canvas { display: block; width: 100%; height: 100%; outline: none; }
+  #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #9AA3A0; font: 13px system-ui, sans-serif; }
+</style>
 </head>
-<body data-view="use">
-<header class="topbar">
-  <span class="wordmark">BACKLINE</span>
-  <span id="title" class="title"></span>
-  <span id="info" class="info"></span>
-  <span id="badge" class="badge" hidden>STREAM SAFE</span>
-  <nav class="tabs" aria-label="View">
-    <button data-tab="use" aria-pressed="true">Use</button>
-    <button data-tab="dev" aria-pressed="false">Dev view</button>
-  </nav>
-  <button id="menu-stream" class="ghost" title="Ctrl+Alt+S">Stream-safe</button>
-  <button id="menu-actions" class="ghost">Show actions</button>
-  <button id="menu-cmd" class="ghost">Commands</button>
-</header>
-
-<div id="cmdbar" class="cmdbar" hidden>
-  <input id="cmd" autocomplete="off" spellcheck="false"
-         placeholder='Type a command, e.g. track.add audio "Lead Vox"  ·  help  ·  Esc to close'>
-  <div id="cmd-answer" class="answer"></div>
-</div>
-
-<main class="workspace">
-  <section class="tracks" aria-label="Tracks">
-    <div class="tracks-head">
-      <button id="add-audio">+ Audio track</button>
-      <button id="add-stack">+ Stack</button>
-      <span class="spacer"></span>
-      <button id="undo" title="Ctrl+Z">Undo</button>
-      <button id="redo" title="Ctrl+Shift+Z">Redo</button>
-    </div>
-    <ol id="rows" class="rows"></ol>
-  </section>
-
-  <aside class="side">
-    <section class="panel">
-      <h2>Versions</h2>
-      <form id="version-form"><input id="version-name" placeholder="Name this moment"><button>Save</button></form>
-      <ol id="versions" class="versions"></ol>
-    </section>
-    <section class="panel log-panel">
-      <h2>Command log</h2>
-      <pre id="log" class="log"></pre>
-    </section>
-  </aside>
-
-</main>
-
-<!-- Dev view: the desktop app's layout in concept, drawn from the same song,
-     with what's built and what's planned (docs/plan.md). -->
-<section id="dev" class="dev" hidden></section>
-
-<div id="overlay" class="overlay" aria-live="polite"></div>
-<div id="fatal" class="fatal" hidden></div>
+<body>
+<canvas id="backline"></canvas>
+<p id="loading">Loading Backline…</p>
+<noscript>Backline needs JavaScript and WebAssembly. The <a href="classic.html">classic page</a> needs JavaScript too.</noscript>
+<script type="module">
+  import init, { start } from "./backline_ui.js";
+  try {
+    await init();
+    await start("backline");
+    document.getElementById("loading").remove();
+  } catch (e) {
+    document.getElementById("loading").textContent = "Backline could not start: " + e;
+  }
+</script>
+<script>
+  // Dev only: reload when scripts/wsl-check.sh watch lands a new build.
+  if (["localhost", "127.0.0.1"].includes(location.hostname)) {
+    let seen;
+    setInterval(async () => {
+      try {
+        const b = (await (await fetch("build.txt", { cache: "no-store" })).text()).trim();
+        if (seen && b && b !== seen) location.reload();
+        if (b) seen = b;
+      } catch {}
+    }, 1000);
+  }
+</script>
 </body>
 </html>

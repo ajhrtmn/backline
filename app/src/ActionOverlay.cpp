@@ -66,7 +66,7 @@ void ActionOverlay::paint (juce::Graphics& g)
             auto k = inner.removeFromRight (keysW).withTrimmedLeft (Theme::space (2)).toFloat().reduced (0, 5);
             g.setColour (Theme::colour (color::raise).withAlpha (alpha));
             g.fillRoundedRectangle (k, radius::control);
-            g.setColour (Theme::colour (color::brass).withAlpha (alpha));
+            g.setColour (Theme::colour (color::accent).withAlpha (alpha));
             g.setFont (fontKeys);
             g.drawText (it->keys, k, juce::Justification::centred);
         }
