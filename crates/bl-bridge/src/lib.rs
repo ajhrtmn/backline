@@ -45,6 +45,11 @@ mod ffi {
         length: i64,
         offset: i64,
         gain_db: f64,
+        /// Fade lengths (samples) and shapes: linear, convex, concave or s-curve.
+        fade_in: i64,
+        fade_in_shape: String,
+        fade_out: i64,
+        fade_out_shape: String,
     }
 
     /// A named point in the song's history.
@@ -206,6 +211,22 @@ enum Session {
     Disk(bl_project::ProjectBundle),
 }
 
+/// A model clip as the engine takes it.
+fn bridge_clip(node: u32, c: &bl_model::Clip) -> ffi::BridgeClip {
+    ffi::BridgeClip {
+        node,
+        asset: c.asset.clone(),
+        start: c.start,
+        length: c.length,
+        offset: c.offset,
+        gain_db: c.gain_db,
+        fade_in: c.fade_in.length,
+        fade_in_shape: c.fade_in.shape.as_str().into(),
+        fade_out: c.fade_out.length,
+        fade_out_shape: c.fade_out.shape.as_str().into(),
+    }
+}
+
 impl Project {
     fn memory(p: bl_model::Project) -> Box<Project> {
         Box::new(Project {
@@ -334,14 +355,7 @@ impl Project {
                 armed: n.armed,
             });
             for c in &n.clips {
-                clips.push(BridgeClip {
-                    node: me,
-                    asset: c.asset.clone(),
-                    start: c.start,
-                    length: c.length,
-                    offset: c.offset,
-                    gain_db: c.gain_db,
-                });
+                clips.push(bridge_clip(me, c));
             }
             for ch in &n.children {
                 go(ch, depth + 1, me as i32, nodes, clips);
@@ -534,14 +548,7 @@ impl Project {
         };
         let imported = b.import_audio(path, track, start)?;
         let c = imported.clip;
-        Ok(BridgeClip {
-            node: index,
-            asset: c.asset,
-            start: c.start,
-            length: c.length,
-            offset: c.offset,
-            gain_db: c.gain_db,
-        })
+        Ok(bridge_clip(index, &c))
     }
 
     fn add_recorded_take(
@@ -562,14 +569,7 @@ impl Project {
             return Err("save the project to a folder before recording".into());
         };
         let c = b.add_recorded_take(path, track, start, date, time)?.clip;
-        Ok(BridgeClip {
-            node: index,
-            asset: c.asset,
-            start: c.start,
-            length: c.length,
-            offset: c.offset,
-            gain_db: c.gain_db,
-        })
+        Ok(bridge_clip(index, &c))
     }
 
     fn playable_path(&self, asset_id: &str) -> BridgeResult<String> {

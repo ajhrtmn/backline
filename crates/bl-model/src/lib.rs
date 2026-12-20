@@ -20,11 +20,13 @@ use serde::{Deserialize, Serialize};
 
 mod cache;
 mod clips;
+mod routing;
 mod song;
 mod versions;
 pub use clips::{
     crossfades, db_to_gain, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, MAX_GAIN_POINTS,
 };
+pub use routing::{is_bus, Input, Output, Send, MAX_SENDS};
 pub use song::{ClickMode, Key, Meter, SongSettings};
 pub use versions::Version;
 
@@ -167,6 +169,10 @@ pub struct NodeSnapshot {
     pub mono: bool,
     /// Armed to record (tracks only).
     pub armed: bool,
+    /// Where it listens (tracks), where it goes, and its sends.
+    pub input: Input,
+    pub output: Output,
+    pub sends: Vec<Send>,
     pub clips: Vec<Clip>,
     pub children: Vec<NodeSnapshot>,
 }
@@ -183,6 +189,11 @@ pub struct ProjectSnapshot {
 
 impl ProjectSnapshot {
     /// Depth-first walk: (depth, node).
+    /// The node with this id, anywhere in the tree.
+    pub fn find(&self, id: NodeId) -> Option<&NodeSnapshot> {
+        self.walk().into_iter().map(|(_, n)| n).find(|n| n.id == id)
+    }
+
     pub fn walk(&self) -> Vec<(usize, &NodeSnapshot)> {
         fn go<'a>(n: &'a NodeSnapshot, d: usize, out: &mut Vec<(usize, &'a NodeSnapshot)>) {
             out.push((d, n));
@@ -561,6 +572,9 @@ fn node_snapshot(
         solo: get_bool(&m, "solo").unwrap_or(false),
         mono: get_bool(&m, "mono").unwrap_or(false),
         armed: kind.holds_clips() && get_bool(&m, "armed").unwrap_or(false),
+        input: routing::read_input(&m, kind),
+        output: routing::read_output(&m),
+        sends: routing::read_sends(&m),
         clips,
         children,
     })

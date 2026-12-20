@@ -126,9 +126,23 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
         if (auto clip = at->insertWaveClip (it->second.getFileNameWithoutExtension(), it->second, pos, false))
         {
             clip->setGainDB ((float) c.gain_db);
+            // Fades: the same four curves the model draws and tests (bl-model clips.rs).
+            clip->setFadeInType (fadeCurve (c.fade_in_shape));
+            clip->setFadeOutType (fadeCurve (c.fade_out_shape));
+            clip->setFadeIn (te::TimeDuration::fromSeconds ((double) std::max<int64_t> (0, c.fade_in) / rate));
+            clip->setFadeOut (te::TimeDuration::fromSeconds ((double) std::max<int64_t> (0, c.fade_out) / rate));
             ++numClips;
         }
     }
+}
+
+te::AudioFadeCurve::Type EditBinder::fadeCurve (const rust::String& shape)
+{
+    const auto s = toJuce (shape);
+    if (s == "linear")  return te::AudioFadeCurve::linear;
+    if (s == "concave") return te::AudioFadeCurve::concave;
+    if (s == "s-curve") return te::AudioFadeCurve::sCurve;
+    return te::AudioFadeCurve::convex; // the model's default, and anything unknown
 }
 
 te::Track* EditBinder::trackForNode (size_t index) const

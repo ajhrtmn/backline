@@ -1,0 +1,390 @@
+//! Where each track's sound comes from and goes: its input, its output and
+//! its sends (Logic-style: one click each in the inspector).
+//!
+//! Stored in the node's meta map:
+//! - `input`: `"none"`, `"3"` (mono input 3) or `"1-2"` (a stereo pair).
+//! - `output`: `"main"` or the id of a bus (a summing stack or an aux track).
+//! - `sends`: a list of maps `{to, level_db, pre}`.
+//!
+//! Anything missing or damaged reads as the default; a route that would feed
+//! a bus back into itself is refused when it's made. The audio follows these
+//! with the mixer (M3).
+
+use crate::{
+    get_bool, get_f64, get_str, ModelError, NodeId, NodeKind, Project, ProjectSnapshot, Result,
+};
+use loro::{LoroList, LoroMap, ValueOrContainer};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+
+/// The highest input channel number (interfaces with more are rare).
+pub const MAX_INPUT: u16 = 256;
+/// Sends per track or bus.
+pub const MAX_SENDS: usize = 8;
+pub const SEND_MIN_DB: f64 = -96.0;
+pub const SEND_MAX_DB: f64 = 6.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Input {
+    #[default]
+    None,
+    /// One input channel (1-based).
+    Mono(u16),
+    /// A stereo pair starting at this channel (1-2, 3-4, …).
+    Stereo(u16),
+}
+
+impl Input {
+    /// `none`, `3`, `in 3`, `1-2`, `in 1-2`.
+    pub fn parse(s: &str) -> Option<Input> {
+        let s = s.trim().to_ascii_lowercase();
+        let s = s.strip_prefix("in").map(str::trim).unwrap_or(&s);
+        if s == "none" || s == "off" || s == "no input" {
+            return Some(Input::None);
+        }
+        let ok = |n: u16| (1..=MAX_INPUT).contains(&n);
+        if let Some((a, b)) = s.split_once('-') {
+            let (a, b) = (a.trim().parse::<u16>().ok()?, b.trim().parse::<u16>().ok()?);
+            return (ok(a) && b == a + 1).then_some(Input::Stereo(a));
+        }
+        let n = s.parse::<u16>().ok()?;
+        ok(n).then_some(Input::Mono(n))
+    }
+
+    pub fn as_stored(self) -> String {
+        match self {
+            Input::None => "none".into(),
+            Input::Mono(n) => n.to_string(),
+            Input::Stereo(n) => format!("{}-{}", n, n + 1),
+        }
+    }
+}
+
+impl fmt::Display for Input {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Input::None => f.write_str("No input"),
+            Input::Mono(n) => write!(f, "In {n}"),
+            Input::Stereo(n) => write!(f, "In {}-{}", n, n + 1),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Output {
+    #[default]
+    Main,
+    Bus(NodeId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Send {
+    pub to: NodeId,
+    pub level_db: f64,
+    /// Taken before the fader (for headphone mixes) instead of after it.
+    pub pre: bool,
+}
+
+/// What a node may be routed into.
+pub fn is_bus(kind: NodeKind) -> bool {
+    matches!(kind, NodeKind::SummingStack | NodeKind::AuxTrack)
+}
+
+fn send_db(v: f64) -> f64 {
+    if v.is_finite() {
+        v.clamp(SEND_MIN_DB, SEND_MAX_DB)
+    } else {
+        0.0
+    }
+}
+
+pub(crate) fn read_input(m: &LoroMap, kind: NodeKind) -> Input {
+    match get_str(m, "input") {
+        Some(s) => Input::parse(&s).unwrap_or_default(),
+        // New audio tracks listen to input 1, as in most DAWs.
+        None if kind == NodeKind::AudioTrack => Input::Mono(1),
+        None => Input::None,
+    }
+}
+
+pub(crate) fn read_output(m: &LoroMap) -> Output {
+    get_str(m, "output")
+        .filter(|s| s != "main")
+        .and_then(|s| s.parse::<NodeId>().ok())
+        .map_or(Output::Main, Output::Bus)
+}
+
+pub(crate) fn read_sends(m: &LoroMap) -> Vec<Send> {
+    let Some(ValueOrContainer::Container(loro::Container::List(l))) = m.get("sends") else {
+        return Vec::new();
+    };
+    let mut out: Vec<Send> = Vec::new();
+    for i in 0..l.len().min(MAX_SENDS * 4) {
+        let Some(ValueOrContainer::Container(loro::Container::Map(s))) = l.get(i) else {
+            continue;
+        };
+        let Some(to) = get_str(&s, "to").and_then(|t| t.parse::<NodeId>().ok()) else {
+            continue;
+        };
+        if out.iter().any(|o| o.to == to) || out.len() >= MAX_SENDS {
+            continue;
+        }
+        out.push(Send {
+            to,
+            level_db: send_db(get_f64(&s, "level_db").unwrap_or(0.0)),
+            pre: get_bool(&s, "pre").unwrap_or(false),
+        });
+    }
+    out
+}
+
+/// Every place `from`'s sound goes: its output (or the summing stack it sits
+/// in), and its sends.
+fn feeds(snap: &ProjectSnapshot, from: NodeId) -> Vec<NodeId> {
+    let mut parent_bus = None;
+    let mut found = None;
+    let mut stack: Vec<(NodeId, NodeKind)> = Vec::new();
+    for (depth, n) in snap.walk() {
+        stack.truncate(depth);
+        if n.id == from {
+            parent_bus = stack
+                .iter()
+                .rev()
+                .find(|(_, k)| *k == NodeKind::SummingStack)
+                .map(|(id, _)| *id);
+            found = Some(n.clone());
+        }
+        stack.push((n.id, n.kind));
+    }
+    let Some(n) = found else { return Vec::new() };
+    let mut out: Vec<NodeId> = n.sends.iter().map(|s| s.to).collect();
+    match n.output {
+        Output::Bus(b) => out.push(b),
+        Output::Main => out.extend(parent_bus),
+    }
+    out
+}
+
+/// True if sound leaving `from` could arrive back at `to`'s input path, i.e.
+/// routing `to` into `from` would make a loop.
+fn reaches(snap: &ProjectSnapshot, from: NodeId, to: NodeId) -> bool {
+    let mut seen = std::collections::HashSet::new();
+    let mut todo = vec![from];
+    while let Some(n) = todo.pop() {
+        if n == to {
+            return true;
+        }
+        if seen.insert(n) && seen.len() < 100_000 {
+            todo.extend(feeds(snap, n));
+        }
+    }
+    false
+}
+
+impl Project {
+    fn check_route(&self, from: NodeId, bus: NodeId) -> Result<()> {
+        if from == bus {
+            return Err(ModelError::Invalid("a track can't feed itself".into()));
+        }
+        let k = self.kind(bus)?;
+        if !is_bus(k) {
+            return Err(ModelError::Invalid(format!(
+                "only busses (summing stacks and aux tracks) take a route, not a {}",
+                k.as_str().replace('_', " ")
+            )));
+        }
+        let snap = self.snapshot();
+        // The bus's own sound must never come back to `from`.
+        if reaches(&snap, bus, from) {
+            return Err(ModelError::Invalid(
+                "that would feed the bus back into itself".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Set where a track listens. Stacks and busses have no input.
+    pub fn set_input(&mut self, id: NodeId, input: Input) -> Result<()> {
+        let k = self.kind(id)?;
+        if !k.holds_clips() && input != Input::None {
+            return Err(ModelError::NotATrack(id, k));
+        }
+        self.meta(id)?.insert("input", input.as_stored())?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    /// Send a node's output to the main bus or to a bus.
+    pub fn set_output(&mut self, id: NodeId, out: Output) -> Result<()> {
+        let m = self.meta(id)?;
+        match out {
+            Output::Main => m.insert("output", "main")?,
+            Output::Bus(b) => {
+                self.check_route(id, b)?;
+                m.insert("output", b.to_string())?
+            }
+        }
+        self.doc.commit();
+        Ok(())
+    }
+
+    /// Add a send to a bus, or change the one that's there.
+    pub fn set_send(&mut self, id: NodeId, to: NodeId, level_db: f64, pre: bool) -> Result<()> {
+        if !level_db.is_finite() {
+            return Err(ModelError::Invalid("a send level needs a number".into()));
+        }
+        let m = self.meta(id)?;
+        let existing = read_sends(&m);
+        if !existing.iter().any(|s| s.to == to) {
+            if existing.len() >= MAX_SENDS {
+                return Err(ModelError::Invalid(format!(
+                    "a track has at most {MAX_SENDS} sends"
+                )));
+            }
+            self.check_route(id, to)?;
+        }
+        let mut sends = existing;
+        match sends.iter_mut().find(|s| s.to == to) {
+            Some(s) => {
+                s.level_db = send_db(level_db);
+                s.pre = pre;
+            }
+            None => sends.push(Send {
+                to,
+                level_db: send_db(level_db),
+                pre,
+            }),
+        }
+        write_sends(&m, &sends)?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    /// Take a send away. Removing one that isn't there is an error.
+    pub fn remove_send(&mut self, id: NodeId, to: NodeId) -> Result<()> {
+        let m = self.meta(id)?;
+        let mut sends = read_sends(&m);
+        let before = sends.len();
+        sends.retain(|s| s.to != to);
+        if sends.len() == before {
+            return Err(ModelError::Invalid("there's no send to that bus".into()));
+        }
+        write_sends(&m, &sends)?;
+        self.doc.commit();
+        Ok(())
+    }
+}
+
+fn write_sends(m: &LoroMap, sends: &[Send]) -> Result<()> {
+    let l = m.insert_container("sends", LoroList::new())?;
+    for s in sends {
+        let e = l.push_container(LoroMap::new())?;
+        e.insert("to", s.to.to_string())?;
+        e.insert("level_db", s.level_db)?;
+        e.insert("pre", s.pre)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inputs_read_like_a_patchbay() {
+        assert_eq!(Input::parse("3"), Some(Input::Mono(3)));
+        assert_eq!(Input::parse("In 1-2"), Some(Input::Stereo(1)));
+        assert_eq!(Input::parse("none"), Some(Input::None));
+        for bad in ["0", "1-3", "2-1", "257", "-1", "", "in", "1-2-3", "x"] {
+            assert_eq!(Input::parse(bad), None, "{bad}");
+        }
+        for i in [Input::None, Input::Mono(7), Input::Stereo(3)] {
+            assert_eq!(Input::parse(&i.as_stored()), Some(i));
+        }
+        assert_eq!(Input::Stereo(3).to_string(), "In 3-4");
+    }
+
+    #[test]
+    fn routes_go_to_busses_and_never_loop() {
+        let mut p = Project::new(Some(1)).unwrap();
+        let drums = p.add_node(None, NodeKind::SummingStack, "Drums").unwrap();
+        let kick = p
+            .add_node(Some(drums), NodeKind::AudioTrack, "Kick")
+            .unwrap();
+        let verb = p.add_node(None, NodeKind::AuxTrack, "Verb").unwrap();
+        let delay = p.add_node(None, NodeKind::AuxTrack, "Delay").unwrap();
+        let vox = p.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
+
+        assert_eq!(
+            p.snapshot().find(kick).unwrap().input,
+            Input::Mono(1),
+            "audio tracks start on input 1"
+        );
+        p.set_input(vox, Input::Stereo(3)).unwrap();
+        assert!(
+            p.set_input(drums, Input::Mono(1)).is_err(),
+            "stacks have no input"
+        );
+
+        p.set_send(vox, verb, -12.0, false).unwrap();
+        p.set_send(vox, verb, -6.0, true).unwrap();
+        let s = p.snapshot().find(vox).unwrap().sends.clone();
+        assert_eq!(
+            s,
+            vec![Send {
+                to: verb,
+                level_db: -6.0,
+                pre: true
+            }],
+            "a second send to the same bus changes it"
+        );
+        p.set_send(verb, delay, 0.0, false).unwrap();
+        assert!(
+            p.set_send(delay, verb, 0.0, false).is_err(),
+            "verb → delay → verb loops"
+        );
+        assert!(p.set_output(delay, Output::Bus(verb)).is_err());
+        assert!(p.set_send(vox, vox, 0.0, false).is_err());
+        assert!(
+            p.set_send(vox, kick, 0.0, false).is_err(),
+            "only busses take sends"
+        );
+        // The stack's own sound can't go back into one of its tracks' busses that feed it.
+        p.set_output(verb, Output::Bus(drums)).unwrap();
+        assert!(
+            p.set_send(drums, verb, 0.0, false).is_err(),
+            "drums → verb → drums loops"
+        );
+        assert!(p.set_output(drums, Output::Bus(drums)).is_err());
+
+        p.set_send(vox, delay, 99.0, false).unwrap();
+        assert_eq!(
+            p.snapshot().find(vox).unwrap().sends[1].level_db,
+            SEND_MAX_DB
+        );
+        p.remove_send(vox, verb).unwrap();
+        assert!(p.remove_send(vox, verb).is_err());
+        assert!(p.set_send(vox, delay, f64::NAN, false).is_err());
+
+        // Survives a save and load, and a deleted bus just leaves a dangling id behind.
+        let q = Project::load(&p.save().unwrap(), Some(2)).unwrap();
+        assert_eq!(q.snapshot().find(vox).unwrap().sends.len(), 1);
+        assert_eq!(q.snapshot().find(vox).unwrap().input, Input::Stereo(3));
+    }
+
+    #[test]
+    fn sends_are_capped() {
+        let mut p = Project::new(Some(1)).unwrap();
+        let t = p.add_node(None, NodeKind::AudioTrack, "T").unwrap();
+        let busses: Vec<_> = (0..=MAX_SENDS)
+            .map(|i| {
+                p.add_node(None, NodeKind::AuxTrack, &format!("B{i}"))
+                    .unwrap()
+            })
+            .collect();
+        for b in &busses[..MAX_SENDS] {
+            p.set_send(t, *b, 0.0, false).unwrap();
+        }
+        assert!(p.set_send(t, busses[MAX_SENDS], 0.0, false).is_err());
+    }
+}

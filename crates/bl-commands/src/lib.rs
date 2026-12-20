@@ -27,6 +27,7 @@ mod media;
 mod mixer;
 mod recording;
 mod registry;
+mod routing;
 mod song;
 mod syntax;
 mod time;

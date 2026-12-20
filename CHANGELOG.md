@@ -65,3 +65,21 @@
 - `scripts/wsl-check.sh`: `app` builds and tests the C++ app in Ubuntu; `watch` rebuilds the page and the native window on every save, and the page reloads itself; `ui` opens the window.
 - Plugins: File ▸ Plugins… scans VST3 (and AU on macOS) in a separate process, so a plugin that crashes while being scanned is skipped instead of taking Backline down; the list is kept between runs. CLAP isn't scanned yet: JUCE 8 and Tracktion 3.2 can't host it.
 - ASIO on Windows: Steinberg's ASIO SDK 2.3.5 under its GPLv3 option (sources in `third_party/asiosdk`); ASIO drivers show up in File ▸ Audio Settings. The smoke test checks ASIO is offered on Windows.
+
+## M2 — Edit window (in progress)
+
+- Clips (`bl-model`): stable ids, fades with four shapes (linear, convex, concave, S-curve, matching Tracktion), clip gain and a gain line (Catmull-Rom, never overshoots), crossfades from overlaps (flat within 0.1 dB with the right shape), and move, trim, split, delete, fade and gain as one undo step each. Audio clips stay on audio tracks, MIDI on instrument tracks.
+- Faster snapshots: each track's clips read in one pass, and a cache that only rereads what changed (snapshot after one edit: about 5 ms on a large song).
+- `bl-edit` (new): timeline and zoom down to single samples, a waveform peak pyramid, grid divisions with triplets, nudge, smart-tool zones (fade, trim, loop, gain, select, move) tested at every width from 1 to 100,000 px, edit modes (slip, grid, shuffle, spot) as checked plans, and three keymaps (Backline, Pro Tools-style, Logic-style) with single-key mode and a cheat sheet. Zoom draws 32 tracks in 3 ms per frame.
+- Commands: `clip.add`, `clip.list`, `clip.move`, `clip.trim`, `clip.split`, `clip.delete` (all with `--mode` and `--grid`), `clip.nudge`, `clip.duplicate`, `clip.fade`, `clip.gain`, `clip.line`, `mono`, `master.mono`. All in the fuzzer.
+- Edit window in the canvas GUI: clips with fades and gain lines, drags that run commands, pointer shapes per zone, Ctrl+wheel zoom, keys from the chosen keymap, the edit cursor. Per-track heights (drag a header's edge; snaps to standard heights), Alt+F fits tracks to the window, Alt+Shift+F keeps them fitted, Alt+0 resets.
+- Layout (BL-MON-01..04): monochrome with colour only for meaning; inspector (inserts, sends, channel) and plugin browser on the left, loops and lyrics on the right, the master pinned under the tracks. Every pane and section folds; narrow windows fold the side panes and wrap the transport; pane choices are kept.
+- One knob for every rotary setting (BL-KNB-01..03), with balance, stereo, dual and binaural pan drawings.
+- Mono/stereo switch on every track and on the master.
+- Routing, Logic-style: input, output and sends are one click each in the inspector (`track.input`, `track.output`, `send.set` with `--pre`, `send.remove`); "New bus" makes an aux track and routes to it; loops are refused. Audio follows with the M3 mixer.
+- Stacks fold in the edit window like Logic's (Alt-click folds or opens all; kept between sessions); summing stacks are marked as busses.
+- Engine: clip fades (length and shape) reach Tracktion with clip gain, checked by a C++ test on a real Edit (69 checks).
+- CI: the Intel Mac's perf slack is 10×; ASIO SDK typedef fix for JUCE 8 on Windows.
+- Ubuntu (WSL) leads: builds, tests and perf run there; `wsl-check.sh test` runs any cargo test.
+- Plan: §2l (smart meters, gain-match, presets and templates, plugin management, start browser) and §2m (tempo-following clips, stretch, looping, normalize, freeze, bounce in place, pre/post-fader meters, mono, knob, busses in the track view, track heights, view engine, drawing out clicks) and §2n (routing, hardware inserts, sends to hardware, reamping, printed vs monitor-only input effects, external instruments).
+

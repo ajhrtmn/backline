@@ -407,3 +407,41 @@ fn edit_modes_from_the_command_line() {
     }
     assert_eq!(p.snapshot(), before, "refused edits change nothing");
 }
+
+#[test]
+fn routing_by_typing() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add audio Vox");
+    ok(&mut p, "track.add aux Verb");
+    ok(&mut p, "track.add stack Drums");
+    ok(&mut p, "track.add audio Kick --in Drums");
+    assert!(ok(&mut p, "track.input Vox 3-4").contains("In 3-4"));
+    assert!(ok(&mut p, "input Kick none").contains("No input"));
+    assert!(err(&mut p, "track.input Vox 2-4")
+        .to_string()
+        .contains("pair"));
+    assert!(!err(&mut p, "track.input Drums 1").to_string().is_empty());
+    assert!(ok(&mut p, "send.set Vox Verb -12").contains("-12.0 dB"));
+    assert!(ok(&mut p, "send Vox Verb -6dB --pre").contains("before the fader"));
+    assert!(err(&mut p, "send.set Verb Verb")
+        .to_string()
+        .contains("itself"));
+    assert!(err(&mut p, "send.set Vox Kick").to_string().contains("bus"));
+    assert!(err(&mut p, "send.set Vox Verb loud")
+        .to_string()
+        .contains("dB"));
+    assert!(ok(&mut p, "track.output Verb Drums").contains("Drums"));
+    assert!(err(&mut p, "send.set Drums Verb")
+        .to_string()
+        .contains("back into itself"));
+    ok(&mut p, "track.output Verb main");
+    ok(&mut p, "send.remove Vox Verb");
+    assert!(err(&mut p, "send.remove Vox Verb")
+        .to_string()
+        .contains("no send"));
+    // Undo puts a send back.
+    ok(&mut p, "undo");
+    let vox = p.snapshot().roots[0].clone();
+    assert_eq!(vox.sends.len(), 1);
+    assert_eq!(vox.input, bl_model::Input::Stereo(3));
+}

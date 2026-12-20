@@ -36,7 +36,24 @@ pub struct NodeView {
     pub solo: bool,
     pub mono: bool,
     pub armed: bool,
+    /// A bus: a summing stack or an aux track (sends and outputs can go here).
+    pub is_bus: bool,
+    /// Where it listens, as shown ("In 1-2", "No input").
+    pub input: String,
+    /// Where it goes: None for Main, or the bus id; `output_name` as shown.
+    pub output: Option<String>,
+    pub output_name: String,
+    pub sends: Vec<SendView>,
     pub clips: Vec<ClipView>,
+}
+
+/// One send: to which bus, how loud, and before or after the fader.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SendView {
+    pub to: String,
+    pub name: String,
+    pub level_db: f64,
+    pub pre: bool,
 }
 
 /// One clip, positions in project samples.
@@ -87,6 +104,17 @@ pub struct VersionView {
 impl SongView {
     pub fn of(p: &Project) -> Self {
         let snap = p.snapshot();
+        let names: std::collections::HashMap<bl_model::NodeId, String> = snap
+            .walk()
+            .into_iter()
+            .map(|(_, n)| (n.id, bl_privacy::redact(&n.name)))
+            .collect();
+        let name_of = |id: &bl_model::NodeId| {
+            names
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| "(deleted bus)".into())
+        };
         let mut nodes = Vec::new();
         let mut stack: Vec<String> = Vec::new();
         for (depth, n) in snap.walk() {
@@ -104,6 +132,30 @@ impl SongView {
                 solo: n.solo,
                 mono: n.mono,
                 armed: n.armed,
+                is_bus: bl_model::is_bus(n.kind),
+                input: if n.kind.holds_clips() {
+                    n.input.to_string()
+                } else {
+                    String::new()
+                },
+                output: match n.output {
+                    bl_model::Output::Main => None,
+                    bl_model::Output::Bus(b) => Some(b.to_string()),
+                },
+                output_name: match n.output {
+                    bl_model::Output::Main => "Main".into(),
+                    bl_model::Output::Bus(b) => name_of(&b),
+                },
+                sends: n
+                    .sends
+                    .iter()
+                    .map(|s| SendView {
+                        to: s.to.to_string(),
+                        name: name_of(&s.to),
+                        level_db: s.level_db,
+                        pre: s.pre,
+                    })
+                    .collect(),
                 clips: n.clips.iter().map(ClipView::of).collect(),
             });
         }

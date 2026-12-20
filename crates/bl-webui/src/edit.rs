@@ -72,6 +72,30 @@ pub fn fit_height(space: f32, taken: f32, count: usize) -> f32 {
     ((space - taken) / count as f32).clamp(ROW_MIN, ROW_MAX)
 }
 
+/// The rows to show, as indexes into `nodes` (given in tree order as
+/// (id, depth)): everything under a folded stack is hidden; the stack's own
+/// row stays (for a summing stack, that's its bus lane).
+pub fn visible_rows(
+    nodes: &[(&str, usize)],
+    folded: &std::collections::HashSet<String>,
+) -> Vec<usize> {
+    let mut out = Vec::with_capacity(nodes.len());
+    let mut hide_below: Option<usize> = None;
+    for (i, &(id, depth)) in nodes.iter().enumerate() {
+        if let Some(d) = hide_below {
+            if depth > d {
+                continue;
+            }
+            hide_below = None;
+        }
+        out.push(i);
+        if folded.contains(id) {
+            hide_below = Some(depth);
+        }
+    }
+    out
+}
+
 /// The edit window's own state (not part of the song).
 pub struct EditState {
     pub timeline: Timeline,
@@ -85,6 +109,8 @@ pub struct EditState {
     pub heights: std::collections::HashMap<String, f32>,
     /// Keep the rows filling the window as it resizes.
     pub keep_fitting: bool,
+    /// Stacks folded away (by id), Logic-style; kept between sessions.
+    pub folded: std::collections::HashSet<String>,
     /// How far the rows are scrolled down, in points.
     pub scroll_y: f32,
     /// The selected clip's id, and the selected track's id.
@@ -114,6 +140,7 @@ impl Default for EditState {
             row_height: 56.0,
             heights: Default::default(),
             keep_fitting: false,
+            folded: Default::default(),
             scroll_y: 0.0,
             selected_clip: None,
             selected_track: None,
@@ -1097,6 +1124,39 @@ fn add_point(hit: &ClipHit, p: Pos2, tl: &Timeline, left: f32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn folded_stacks_hide_only_their_own_tracks() {
+        // Drums [Kick, Snare, Cymbals [Hat, OH]], Guitars [L], Vox
+        let nodes = [
+            ("drums", 0),
+            ("kick", 1),
+            ("snare", 1),
+            ("cym", 1),
+            ("hat", 2),
+            ("oh", 2),
+            ("gtr", 0),
+            ("l", 1),
+            ("vox", 0),
+        ];
+        let set = |ids: &[&str]| ids.iter().map(|s| s.to_string()).collect();
+        assert_eq!(visible_rows(&nodes, &set(&[])).len(), 9);
+        assert_eq!(
+            visible_rows(&nodes, &set(&["cym"])),
+            vec![0, 1, 2, 3, 6, 7, 8]
+        );
+        assert_eq!(visible_rows(&nodes, &set(&["drums"])), vec![0, 6, 7, 8]);
+        assert_eq!(
+            visible_rows(&nodes, &set(&["drums", "cym", "gtr"])),
+            vec![0, 6, 8]
+        );
+        assert_eq!(
+            visible_rows(&nodes, &set(&["vox", "gone"])).len(),
+            9,
+            "folding a track or a missing id hides nothing"
+        );
+        assert!(visible_rows(&[], &set(&["x"])).is_empty());
+    }
 
     #[test]
     fn heights_snap_and_fit() {

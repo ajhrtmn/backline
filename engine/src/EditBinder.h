@@ -34,6 +34,9 @@ public:
     /** The Tracktion track for row `index` of Project::nodes(), or nullptr. */
     tracktion::Track* trackForNode (size_t index) const;
 
+    /** The Tracktion fade curve for a model fade shape name (convex when unknown). */
+    static tracktion::AudioFadeCurve::Type fadeCurve (const rust::String& shape);
+
     size_t getNumBoundTracks() const noexcept   { return tracks.size(); }
 
     /** A plain-text description of the Edit's track tree, used by golden tests

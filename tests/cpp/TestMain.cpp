@@ -179,6 +179,49 @@ int main (int argc, char** argv)
         CHECK (bl::EditBinder::describe (*edit) == first);
     });
 
+    run ("binder: clip fades and gain reach the engine", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        auto edit = bl::createBindableEdit (engine);
+        bl::EditBinder binder (*edit);
+
+        auto p = bl::project_demo();
+        const double rate = (double) p->sample_rate();
+        p->run_command ("clip.fade \"Kick In#1\" in 4800 --shape linear", 0);
+        p->run_command ("clip.fade \"Kick In#1\" out 9600 --shape s-curve", 0);
+        p->run_command ("clip.gain \"Kick In#1\" -4", 0);
+
+        // Thirty seconds of silence stands in for every asset.
+        juce::TemporaryFile wav (".wav");
+        {
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::AudioFormatWriter> w (format.createWriterFor (
+                new juce::FileOutputStream (wav.getFile()), rate, 1, 16, {}, 0));
+            CHECK (w != nullptr);
+            juce::AudioBuffer<float> silence (1, (int) rate);
+            silence.clear();
+            for (int s = 0; s < 30; ++s)
+                w->writeFromAudioSampleBuffer (silence, 0, silence.getNumSamples());
+        }
+        binder.rebuild (*p, [&] (const juce::String&) { return wav.getFile(); });
+        CHECK (binder.getNumBoundClips() > 0);
+
+        auto kick = dynamic_cast<te::AudioTrack*> (binder.trackForNode (1));
+        CHECK (kick != nullptr && kick->getClips().size() >= 1);
+        auto clip = dynamic_cast<te::AudioClipBase*> (kick->getClips().getFirst());
+        CHECK (clip != nullptr);
+        CHECK (std::abs (clip->getFadeIn().inSeconds() - 4800.0 / rate) < 1.0e-6);
+        CHECK (std::abs (clip->getFadeOut().inSeconds() - 9600.0 / rate) < 1.0e-6);
+        CHECK (clip->getFadeInType() == te::AudioFadeCurve::linear);
+        CHECK (clip->getFadeOutType() == te::AudioFadeCurve::sCurve);
+        CHECK (std::abs (clip->getGainDB() + 4.0f) < 1.0e-4f);
+
+        CHECK (bl::EditBinder::fadeCurve ("convex") == te::AudioFadeCurve::convex);
+        CHECK (bl::EditBinder::fadeCurve ("concave") == te::AudioFadeCurve::concave);
+        CHECK (bl::EditBinder::fadeCurve ("") == te::AudioFadeCurve::convex);
+        CHECK (bl::EditBinder::fadeCurve ("logarithmic?") == te::AudioFadeCurve::convex);
+    });
+
     run ("session state survives a restart, tolerates bad files", []
     {
         bl::SessionState s;

@@ -132,6 +132,11 @@ impl App {
             e.division.as_str()
         ) + &format!("keep_fitting={}\n", e.keep_fitting)
             + &{
+                let mut f: Vec<_> = e.folded.iter().map(String::as_str).collect();
+                f.sort();
+                format!("folded={}\n", f.join(","))
+            }
+            + &{
                 let mut hs: Vec<_> = e.heights.iter().collect();
                 hs.sort_by(|a, b| a.0.cmp(b.0));
                 hs.iter()
@@ -153,6 +158,15 @@ impl App {
                 ("command", Some(b)) => self.panes.command = b,
                 ("single_key", Some(b)) => self.edit.keymap.single_key = b,
                 ("keep_fitting", Some(b)) => self.edit.keep_fitting = b,
+                ("folded", _) => {
+                    self.edit.folded = v
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty() && id.len() <= 64)
+                        .take(edit::MAX_HEIGHTS)
+                        .map(String::from)
+                        .collect();
+                }
                 (k, _) if k.starts_with("height.") => {
                     let id = &k["height.".len()..];
                     if let Ok(h) = v.trim().parse::<f32>() {
@@ -446,7 +460,13 @@ impl App {
         let master =
             Rect::from_min_max(egui::pos2(area.left(), area.bottom() - master_h), area.max);
         let area = Rect::from_min_max(area.min, egui::pos2(area.right(), master.top() - 1.0));
-        let ids: Vec<&str> = view.nodes.iter().map(|n| n.id.as_str()).collect();
+        let tree: Vec<(&str, usize)> = view
+            .nodes
+            .iter()
+            .map(|n| (n.id.as_str(), n.depth))
+            .collect();
+        let shown = edit::visible_rows(&tree, &self.edit.folded);
+        let ids: Vec<&str> = shown.iter().map(|&i| view.nodes[i].id.as_str()).collect();
         if self.edit.keep_fitting || std::mem::take(&mut self.fit_now) {
             self.edit.fit_rows(&ids, area.height() - edit::RULER);
         }
@@ -460,8 +480,8 @@ impl App {
         let mut y = top;
         let rows: Vec<(usize, Rect)> = heights
             .iter()
-            .enumerate()
-            .map(|(i, h)| {
+            .zip(&shown)
+            .map(|(h, &i)| {
                 let r =
                     Rect::from_min_max(egui::pos2(area.left(), y), egui::pos2(area.right(), y + h));
                 y += h;
@@ -560,10 +580,55 @@ impl App {
                     self.edit.selected_track = Some(n.id.clone());
                 }
                 let inner = header.shrink2(vec2(6.0, 0.0));
-                let inner = Rect::from_min_max(
-                    inner.min + vec2(4.0 + n.depth as f32 * 12.0, 0.0),
-                    inner.max,
-                );
+                let indent = 4.0 + n.depth as f32 * 12.0;
+                // Stacks fold like Logic's: the triangle folds this one,
+                // Alt-click folds or opens every stack.
+                let stack = n.kind.ends_with("_stack");
+                if stack {
+                    let folded = self.edit.folded.contains(&n.id);
+                    let tri = Rect::from_center_size(
+                        egui::pos2(inner.left() + indent + 4.0, header.top() + 20.0_f32.min(header.height() / 2.0)),
+                        vec2(14.0, 14.0),
+                    );
+                    let tr = ui
+                        .interact(tri, ui.scope_id().with(("fold", &n.id)), Sense::click())
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("Fold or open this stack; Alt-click for every stack");
+                    ui.painter().text(
+                        tri.center(),
+                        Align2::CENTER_CENTER,
+                        if folded { "▶" } else { "▼" },
+                        FontId::proportional(t.size(0)),
+                        if tr.hovered() { t.text } else { t.muted },
+                    );
+                    if tr.clicked() {
+                        let alt = ui.input(|i| i.modifiers.alt);
+                        if alt {
+                            let stacks = view.nodes.iter().filter(|m| m.kind.ends_with("_stack")).map(|m| m.id.clone());
+                            if folded {
+                                self.edit.folded.clear();
+                            } else {
+                                self.edit.folded.extend(stacks);
+                            }
+                        } else if folded {
+                            self.edit.folded.remove(&n.id);
+                        } else {
+                            self.edit.folded.insert(n.id.clone());
+                        }
+                    }
+                }
+                let indent = if stack { indent + 14.0 } else { indent };
+                let inner = Rect::from_min_max(inner.min + vec2(indent, 0.0), inner.max);
+                // A summing stack is a bus: its children mix into its strip.
+                if n.kind == "summing_stack" {
+                    ui.painter().text(
+                        egui::pos2(inner.left(), header.bottom() - 4.0),
+                        Align2::LEFT_BOTTOM,
+                        "BUS",
+                        FontId::monospace(t.size(0) - 2.0),
+                        t.muted,
+                    );
+                }
                 ui.scope_builder(
                     egui::UiBuilder::new().max_rect(Rect::from_center_size(
                         egui::pos2(
@@ -664,6 +729,185 @@ impl App {
         });
     }
 
+    /// Busses this node may feed: every bus but itself (the model refuses loops).
+    fn busses_for(&self, n: &NodeView) -> Vec<(String, String, String)> {
+        self.view
+            .nodes
+            .iter()
+            .filter(|b| b.is_bus && b.id != n.id)
+            .map(|b| (b.id.clone(), b.name.clone(), b.path.clone()))
+            .collect()
+    }
+
+    /// A name for a new aux bus that isn't taken yet.
+    fn new_bus_name(&self) -> String {
+        (1..)
+            .map(|i| format!("Bus {i}"))
+            .find(|name| !self.view.nodes.iter().any(|n| &n.name == name))
+            .unwrap_or_else(|| "Bus".into())
+    }
+
+    /// Logic-style input: one click, a list of inputs and pairs.
+    fn input_picker(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
+        let t = self.theme.clone();
+        ui.label(RichText::new("INPUT").size(t.size(0) - 1.0).color(t.muted));
+        if is_stack(n) || n.input.is_empty() {
+            ui.label(RichText::new("—").monospace().color(t.muted));
+            return;
+        }
+        ui.menu_button(RichText::new(&n.input).monospace().color(t.accent), |ui| {
+            egui::ScrollArea::vertical()
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    let mut pick = |ui: &mut egui::Ui, label: String, arg: String| {
+                        if ui.selectable_label(n.input == label, &label).clicked() {
+                            out.push(format!("track.input {} {arg}", quote(&n.path)));
+                            ui.close();
+                        }
+                    };
+                    pick(ui, "No input".into(), "none".into());
+                    ui.separator();
+                    ui.label(RichText::new("Mono").size(t.size(0)).color(t.muted));
+                    for i in 1..=16 {
+                        pick(ui, format!("In {i}"), i.to_string());
+                    }
+                    ui.separator();
+                    ui.label(RichText::new("Stereo").size(t.size(0)).color(t.muted));
+                    for i in (1..=15).step_by(2) {
+                        pick(
+                            ui,
+                            format!("In {}-{}", i, i + 1),
+                            format!("{}-{}", i, i + 1),
+                        );
+                    }
+                });
+            ui.label(
+                RichText::new("Your interface's own channel names arrive with the mixer (M3).")
+                    .size(t.size(0))
+                    .color(t.muted),
+            );
+        });
+    }
+
+    /// Logic-style output: Main, or any bus.
+    fn output_picker(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
+        let t = self.theme.clone();
+        ui.label(RichText::new("OUTPUT").size(t.size(0) - 1.0).color(t.muted));
+        let busses = self.busses_for(n);
+        let new_bus = self.new_bus_name();
+        ui.menu_button(
+            RichText::new(&n.output_name).monospace().color(t.accent),
+            |ui| {
+                if ui.selectable_label(n.output.is_none(), "Main").clicked() {
+                    out.push(format!("track.output {} main", quote(&n.path)));
+                    ui.close();
+                }
+                ui.separator();
+                for (id, name, path) in &busses {
+                    if ui
+                        .selectable_label(n.output.as_deref() == Some(id.as_str()), name)
+                        .clicked()
+                    {
+                        out.push(format!("track.output {} {}", quote(&n.path), quote(path)));
+                        ui.close();
+                    }
+                }
+                if ui.button(format!("+ New bus ({new_bus})")).clicked() {
+                    out.push(format!("track.add aux {}", quote(&new_bus)));
+                    out.push(format!(
+                        "track.output {} {}",
+                        quote(&n.path),
+                        quote(&new_bus)
+                    ));
+                    ui.close();
+                }
+            },
+        );
+    }
+
+    /// Sends: each with a level knob, pre/post, and a way to remove it; then
+    /// one click to add a send to any bus, or to a new one.
+    fn sends(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
+        let t = self.theme.clone();
+        for s in &n.sends {
+            ui.horizontal(|ui| {
+                let mut v = s.level_db;
+                let spec = Spec {
+                    min: -60.0,
+                    max: 6.0,
+                    default: 0.0,
+                    look: Look::Plain,
+                    name: &format!("send to {}", s.name),
+                };
+                let k = knob(
+                    ui,
+                    &t,
+                    ui.scope_id().with(("send", &n.id, &s.to)),
+                    &mut v,
+                    &spec,
+                    30.0,
+                );
+                let pre = if s.pre { " --pre" } else { "" };
+                if k.committed {
+                    out.push(format!("send.set {} {} {v:.1}{pre}", quote(&n.path), s.to));
+                }
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(&s.name).color(t.text));
+                    ui.horizontal(|ui| {
+                        // Pre or post the fader, by word (BL-ENC-01).
+                        let label = if s.pre { "PRE" } else { "POST" };
+                        if ui
+                            .selectable_label(s.pre, label)
+                            .on_hover_text("Take the send before or after the fader")
+                            .clicked()
+                        {
+                            let flip = if s.pre { "" } else { " --pre" };
+                            out.push(format!(
+                                "send.set {} {} {:.1}{flip}",
+                                quote(&n.path),
+                                s.to,
+                                s.level_db
+                            ));
+                        }
+                        if ui
+                            .small_button("×")
+                            .on_hover_text("Remove this send")
+                            .clicked()
+                        {
+                            out.push(format!("send.remove {} {}", quote(&n.path), s.to));
+                        }
+                    });
+                });
+            });
+        }
+        if n.sends.len() >= bl_model::MAX_SENDS {
+            return;
+        }
+        let busses = self.busses_for(n);
+        let new_bus = self.new_bus_name();
+        ui.menu_button(RichText::new("+ Send").color(t.muted), |ui| {
+            for (id, name, path) in &busses {
+                let taken = n.sends.iter().any(|s| &s.to == id);
+                if ui.add_enabled(!taken, egui::Button::new(name)).clicked() {
+                    out.push(format!("send.set {} {} -12", quote(&n.path), quote(path)));
+                    ui.close();
+                }
+            }
+            if !busses.is_empty() {
+                ui.separator();
+            }
+            if ui.button(format!("+ New bus ({new_bus})")).clicked() {
+                out.push(format!("track.add aux {}", quote(&new_bus)));
+                out.push(format!(
+                    "send.set {} {} -12",
+                    quote(&n.path),
+                    quote(&new_bus)
+                ));
+                ui.close();
+            }
+        });
+    }
+
     /// Mono or stereo: a symbol and a word, not colour alone (BL-ENC-01).
     fn mono_switch(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
         let label = if n.mono { "● Mono" } else { "●● Stereo" };
@@ -717,11 +961,7 @@ impl App {
                             .color(t.muted),
                     );
                 });
-                section(ui, &t, "SENDS").show(ui, |ui| {
-                    for slot in ["A", "B"] {
-                        slot_row(ui, &t, slot, "empty");
-                    }
-                });
+                section(ui, &t, "SENDS").show(ui, |ui| self.sends(ui, &n, out));
                 section(ui, &t, "CHANNEL").show(ui, |ui| {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
@@ -756,8 +996,8 @@ impl App {
                             self.pan_knob(ui, &n, 44.0, out);
                             self.mono_switch(ui, &n, out);
                             ui.add_space(t.gap(1));
-                            readout(ui, &t, "INPUT", if is_stack(&n) { "—" } else { "In 1" });
-                            readout(ui, &t, "OUTPUT", "Main");
+                            self.input_picker(ui, &n, out);
+                            self.output_picker(ui, &n, out);
                         });
                     });
                 });
@@ -1240,6 +1480,26 @@ mod tests {
         assert_eq!(other.panes, app.panes);
         assert_eq!(other.edit.row_height, 120.0);
         assert_eq!(other.edit.keymap.preset, bl_edit::Preset::LogicStyle);
+        // Folded stacks: Drums folded hides its five tracks' clips from the edit window.
+        let drums = app.view.nodes[0].id.clone();
+        app.panes = Panes::default();
+        frame(&mut app, &ctx, vec![]);
+        let open = app.edit.hits.len();
+        app.edit.folded.insert(drums.clone());
+        frame(&mut app, &ctx, vec![]);
+        assert!(
+            app.edit
+                .hits
+                .iter()
+                .all(|h| !app.view.nodes[1..6].iter().any(|n| n.id == h.track)),
+            "folded tracks take no clicks"
+        );
+        assert!(app.edit.hits.len() <= open);
+        let mut again = App::new(Session::demo().unwrap());
+        again.apply_prefs(&app.prefs());
+        assert!(again.edit.folded.contains(&drums));
+        again.apply_prefs("folded=,,\u{0},");
+        assert!(again.edit.folded.iter().all(|id| !id.is_empty()));
         other.apply_prefs(
             "row_height=NaN\nrow_height=1e30\nleft=maybe\nkeys=nope\n=\n\u{0}\ngrid=1/7",
         );
