@@ -430,6 +430,14 @@ int main (int argc, char** argv)
         CHECK (master.true_peak_max_db > -20.0 && master.true_peak_max_db < -6.0);
         CHECK (! b.meterForNode (99).live);
         CHECK (! bl::EditBinder::describe (*e).contains ("Meter")); // taps stay out of the golden description
+
+        // The master fader comes before the master's meter: -6 dB reads 6 dB lower.
+        p->run_command ("master.fader -6", 0);
+        b.rebuild (*p, [&] (const juce::String&) { return a.getFile(); });
+        render (*e, ms);
+        const auto quieter = b.masterMeter();
+        std::cout << "  master at -6 dB: true peak max " << quieter.true_peak_max_db << " dBTP\n";
+        CHECK (std::abs ((master.true_peak_max_db - quieter.true_peak_max_db) - 6.0) < 0.3);
     });
 
     run ("M3 exit: a summing stack nulls against the same tracks routed to a bus", []

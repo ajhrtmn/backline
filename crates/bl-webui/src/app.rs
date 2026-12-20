@@ -4,7 +4,7 @@
 //! command bar at the bottom (plan §2j, Dec 20, 2026).
 
 use crate::edit::{self, EditState};
-use crate::fader::fader;
+use crate::fader::fader_with;
 use crate::knob::{knob, Look, PanMode, Spec};
 use crate::meter::{meter, Reading, Readout};
 use crate::taper::{db_text, round_db};
@@ -40,6 +40,10 @@ pub struct App {
     master_meter: Option<Reading>,
     /// Which smart reading the strips' readouts show.
     pub readout: Readout,
+    /// Which mixer sections are open (I/O, inserts, sends).
+    pub mix_sections: MixSections,
+    /// The strip the mixer last scrolled to, so it follows the selection.
+    mix_followed: Option<String>,
     /// The user asked to reset every meter; the shell takes it.
     pub reset_meters: bool,
     /// Set when the song changed and should be saved.
@@ -60,7 +64,8 @@ pub struct App {
     /// How each track's pan knob pans and looks (by node id).
     pan_modes: std::collections::HashMap<String, PanMode>,
     /// Pan levels while a knob is being turned, by node id.
-    turning: std::collections::HashMap<String, f64>,
+    /// A pan turn in progress: node, owning knob, live value (as `dragging`).
+    turning: std::collections::HashMap<String, (egui::Id, f64)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -93,6 +98,59 @@ enum Right {
 }
 
 impl App {
+    /// A fader with its meter, for a node (`key` its id) or the master
+    /// (`key` [`MASTER`]). `set` is the command the new level is appended
+    /// to. Returns the level shown (live while dragging).
+    #[allow(clippy::too_many_arguments)]
+    fn level_fader(
+        &mut self,
+        ui: &mut egui::Ui,
+        key: &str,
+        salt: &str,
+        stored_db: f64,
+        set: &str,
+        height: f32,
+        labels: bool,
+        out: &mut Vec<String>,
+    ) -> f64 {
+        let t = self.theme.clone();
+        let id = ui.scope_id().with((salt, key));
+        let stored = if stored_db <= -144.0 {
+            f64::NEG_INFINITY
+        } else {
+            stored_db
+        };
+        let mut db = self.dragging.get(key).map_or(stored, |d| d.1);
+        let reading = if key == MASTER {
+            self.master_meter
+        } else {
+            self.meters.get(key).copied()
+        };
+        let f = ui
+            .horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let f = fader_with(ui, &t, id, &mut db, height, labels);
+                meter(ui, &t, height, reading.as_ref());
+                f
+            })
+            .inner;
+        self.fader_hits.push((key.to_owned(), f.response.rect));
+        if f.response.dragged() {
+            self.dragging.insert(key.to_owned(), (id, db));
+        } else if self.dragging.get(key).is_some_and(|d| d.0 == id) {
+            self.dragging.remove(key);
+        }
+        if f.committed {
+            let v = if db.is_finite() {
+                format!("{}", round_db(db))
+            } else {
+                "-inf".into()
+            };
+            out.push(format!("{set} {v}"));
+        }
+        db
+    }
+
     /// Give the GUI a node's latest meter reading (by node id).
     pub fn set_meter(&mut self, node_id: &str, r: Reading) {
         if let Some(m) = self.meters.get_mut(node_id) {
@@ -120,7 +178,11 @@ impl App {
     /// resets every meter's peaks and loudness.
     fn readout_button(&mut self, ui: &mut egui::Ui, node_id: &str) {
         let t = &self.theme;
-        let r = self.meters.get(node_id);
+        let r = if node_id == MASTER {
+            self.master_meter.as_ref()
+        } else {
+            self.meters.get(node_id)
+        };
         let colour = if r.is_some_and(|r| r.clipped()) {
             t.clip
         } else {
@@ -165,6 +227,8 @@ impl App {
             master_meter: None,
             readout: Readout::default(),
             reset_meters: false,
+            mix_sections: MixSections::default(),
+            mix_followed: None,
             dirty: false,
             installed: false,
             edit: EditState::default(),
@@ -676,7 +740,7 @@ impl App {
                     ui.painter().text(
                         tri.center(),
                         Align2::CENTER_CENTER,
-                        if folded { "▶" } else { "▼" },
+                        if folded { "▸" } else { "▾" },
                         FontId::proportional(t.size(0)),
                         if tr.hovered() { t.text } else { t.muted },
                     );
@@ -747,17 +811,42 @@ impl App {
                 FontId::proportional(t.size(2)),
                 t.text,
             );
-            g.text(
-                egui::pos2(lanes_left + 8.0, master.center().y),
-                Align2::LEFT_CENTER,
-                if self.view.master_mono {
-                    "● mono check on · automation lanes arrive with the mixer (M3)"
-                } else {
-                    "automation lanes arrive with the mixer (M3)"
-                },
-                FontId::proportional(t.size(0)),
-                t.muted,
+            // The master's volume lane (UX fix 13): its level drawn as a line
+            // on the fader's scale. Editing automation arrives in M6.
+            let lane = Rect::from_min_max(
+                egui::pos2(lanes_left, master.top() + 4.0),
+                egui::pos2(master.right() - 4.0, master.bottom() - 4.0),
             );
+            if lane.width() > 20.0 && lane.height() > 6.0 {
+                let db = self.view.master_fader_db;
+                let pos = crate::taper::db_to_pos(if db <= -144.0 { f64::NEG_INFINITY } else { db })
+                    as f32;
+                let y = lane.bottom() - pos * lane.height();
+                let zero = lane.bottom() - crate::taper::db_to_pos(0.0) as f32 * lane.height();
+                g.line_segment(
+                    [
+                        egui::pos2(lane.left(), zero),
+                        egui::pos2(lane.right(), zero),
+                    ],
+                    Stroke::new(1.0, t.line),
+                );
+                g.line_segment(
+                    [egui::pos2(lane.left(), y), egui::pos2(lane.right(), y)],
+                    Stroke::new(2.0, t.accent),
+                );
+                let mono = if self.view.master_mono {
+                    " · ● mono check on"
+                } else {
+                    ""
+                };
+                g.text(
+                    egui::pos2(lane.left() + 8.0, y - 3.0),
+                    Align2::LEFT_BOTTOM,
+                    format!("Volume {} dB{mono}", db_text(db)),
+                    FontId::proportional(t.size(0)),
+                    t.muted,
+                );
+            }
         }
         if let Some(note) = self.note.as_ref().or(self.edit.note.as_ref()) {
             ui.painter().text(
@@ -774,7 +863,7 @@ impl App {
     fn pan_knob(&mut self, ui: &mut egui::Ui, n: &NodeView, size: f32, out: &mut Vec<String>) {
         let t = self.theme.clone();
         let mode = self.pan_modes.get(&n.id).copied().unwrap_or_default();
-        let mut v = *self.turning.get(&n.id).unwrap_or(&n.pan);
+        let mut v = self.turning.get(&n.id).map_or(n.pan, |d| d.1);
         let spec = Spec {
             min: -1.0,
             max: 1.0,
@@ -785,8 +874,8 @@ impl App {
         let id = ui.scope_id().with(("pan", &n.id));
         let k = knob(ui, &t, id, &mut v, &spec, size);
         if k.response.dragged() {
-            self.turning.insert(n.id.clone(), v);
-        } else {
+            self.turning.insert(n.id.clone(), (id, v));
+        } else if self.turning.get(&n.id).is_some_and(|d| d.0 == id) {
             self.turning.remove(&n.id);
         }
         if k.committed {
@@ -1042,40 +1131,27 @@ impl App {
                 });
                 section(ui, &t, "SENDS").show(ui, |ui| self.sends(ui, &n, out));
                 section(ui, &t, "CHANNEL").show(ui, |ui| {
+                    // Input and output first, as in a channel strip (UX fix 12).
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| self.input_picker(ui, &n, out));
+                        ui.add_space(t.gap(2));
+                        ui.vertical(|ui| self.output_picker(ui, &n, out));
+                    });
+                    ui.add_space(t.gap(1));
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
-                            let id = ui.scope_id().with(("inspector-fader", &n.id));
-                            let stored = if n.fader_db <= -144.0 {
-                                f64::NEG_INFINITY
-                            } else {
-                                n.fader_db
-                            };
-                            let mut db = self.dragging.get(&n.id).map_or(stored, |d| d.1);
                             let height = (ui.available_height() - 60.0).clamp(140.0, 300.0);
-                            let reading = self.meters.get(&n.id).copied();
-                            let f = ui
-                                .horizontal(|ui| {
-                                    let f = fader(ui, &t, id, &mut db, height);
-                                    meter(ui, &t, height, reading.as_ref());
-                                    f
-                                })
-                                .inner;
-                            self.fader_hits.push((n.id.clone(), f.response.rect));
-                            if f.response.dragged() {
-                                self.dragging.insert(n.id.clone(), (id, db));
-                            } else {
-                                if self.dragging.get(&n.id).is_some_and(|d| d.0 == id) {
-                                    self.dragging.remove(&n.id);
-                                }
-                            }
-                            if f.committed {
-                                let v = if db.is_finite() {
-                                    format!("{}", round_db(db))
-                                } else {
-                                    "-inf".into()
-                                };
-                                out.push(format!("fader.set {} {v}", quote(&n.path)));
-                            }
+                            let set = format!("fader.set {}", quote(&n.path));
+                            let db = self.level_fader(
+                                ui,
+                                &n.id,
+                                "inspector-fader",
+                                n.fader_db,
+                                &set,
+                                height,
+                                true,
+                                out,
+                            );
                             ui.label(RichText::new(db_text(db)).monospace().color(t.accent));
                             self.readout_button(ui, &n.id);
                         });
@@ -1085,9 +1161,6 @@ impl App {
                             ui.label(RichText::new("PAN").size(t.size(0) - 1.0).color(t.muted));
                             self.pan_knob(ui, &n, 44.0, out);
                             self.mono_switch(ui, &n, out);
-                            ui.add_space(t.gap(1));
-                            self.input_picker(ui, &n, out);
-                            self.output_picker(ui, &n, out);
                         });
                     });
                 });
@@ -1151,73 +1224,447 @@ impl App {
         }
     }
 
+    /// The mix window (UX fixes 2-10): strips scroll sideways with the
+    /// master pinned on the right; each strip runs input, inserts, sends,
+    /// output, pan, mono, R/M/S, fader and meter, readouts, name. Sections
+    /// fold, and fold by themselves when the window is short, so the fader
+    /// keeps its long throw.
     fn mixer(&mut self, ui: &mut egui::Ui, out: &mut Vec<String>) {
         let t = self.theme.clone();
         let nodes = self.view.nodes.clone();
-        let height = (ui.available_height() - 110.0).clamp(220.0, 520.0);
-        egui::ScrollArea::horizontal()
-            .auto_shrink(false)
-            .show(ui, |ui| {
-                ui.horizontal_top(|ui| {
-                    for (i, n) in nodes.iter().enumerate() {
+
+        // Toolbar: which sections show, and the meters' readout.
+        let short = ui.available_height() < 620.0;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new("SHOW").size(t.size(0) - 1.0).color(t.muted));
+            let m = &mut self.mix_sections;
+            for (on, name, tip) in [
+                (&mut m.io, "I/O", "Inputs and outputs"),
+                (&mut m.inserts, "Inserts", "Insert slots"),
+                (&mut m.sends, "Sends", "Sends to busses"),
+            ] {
+                if ui.selectable_label(*on, name).on_hover_text(tip).clicked() {
+                    *on = !*on;
+                }
+            }
+            if short && (m.inserts || m.sends) {
+                ui.label(
+                    RichText::new("short window: inserts and sends folded")
+                        .size(t.size(0))
+                        .color(t.muted),
+                );
+            }
+            ui.separator();
+            ui.label(
+                RichText::new(format!("Readout: {}", self.readout.name()))
+                    .size(t.size(0))
+                    .color(t.muted),
+            );
+            if ui
+                .button("Reset meters")
+                .on_hover_text("Forget peaks, holds and integrated loudness")
+                .clicked()
+            {
+                self.reset_meters = true;
+            }
+        });
+        let sec = MixSections {
+            io: self.mix_sections.io,
+            inserts: self.mix_sections.inserts && !short,
+            sends: self.mix_sections.sends && !short,
+        };
+
+        // Fixed section heights, so every strip's fader lines up.
+        let row = t.size(1) + 8.0;
+        let top = if sec.io { 2.0 * row + 6.0 } else { 0.0 }
+            + if sec.inserts {
+                5.0 * (row - 2.0) + 18.0
+            } else {
+                0.0
+            }
+            + if sec.sends {
+                3.0 * (row - 2.0) + 18.0
+            } else {
+                0.0
+            };
+        // Output (with I/O), pan with its readout, mono, R/M/S.
+        let controls = if sec.io { 2.0 * row } else { 0.0 } + 40.0 + 16.0 + 2.0 * row + 10.0;
+        // Level, readout, chip, name, BUS, frame margins.
+        let below = 4.0 * row + 3.0 + 30.0;
+        let height = (ui.available_height() - top - controls - below - 12.0).clamp(120.0, 900.0);
+
+        let tree: Vec<(&str, usize)> = nodes.iter().map(|n| (n.id.as_str(), n.depth)).collect();
+        let shown = edit::visible_rows(&tree, &self.edit.folded);
+        // Each node's nearest stack, for the bracket over its strip.
+        let mut parents: Vec<Option<usize>> = vec![None; nodes.len()];
+        let mut open: Vec<usize> = Vec::new();
+        for (i, n) in nodes.iter().enumerate() {
+            while open.last().is_some_and(|&p| nodes[p].depth >= n.depth) {
+                open.pop();
+            }
+            parents[i] = open.last().copied();
+            if is_stack(n) {
+                open.push(i);
+            }
+        }
+
+        let selected = self.edit.selected_track.clone();
+        let follow = selected.is_some() && self.mix_followed != selected;
+        let full = ui.available_rect_before_wrap();
+        let master_w = 156.0;
+        let strips_rect = Rect::from_min_max(
+            full.min,
+            egui::pos2(full.right() - master_w - 6.0, full.bottom()),
+        );
+        let master_rect =
+            Rect::from_min_max(egui::pos2(full.right() - master_w, full.top()), full.max);
+        ui.allocate_rect(full, Sense::hover());
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(strips_rect), |ui| {
+            ui.set_clip_rect(strips_rect.intersect(ui.clip_rect()));
+            // Only the strips in view are laid out: a 300-track session costs
+            // what the window shows, not what the song holds.
+            let pad = 12.0; // the frame's inner margins
+            let gap = 6.0;
+            let width = |k: usize| if k == 0 { 104.0 } else { 86.0 } + pad;
+            let mut xs = Vec::with_capacity(shown.len());
+            let mut x = 0.0f32;
+            for k in 0..shown.len() {
+                xs.push(x);
+                x += width(k) + gap;
+            }
+            let total = x;
+            egui::ScrollArea::horizontal()
+                .id_salt("mix-strips")
+                .auto_shrink(false)
+                .show_viewport(ui, |ui, view| {
+                    let h = ui.available_height().max(view.height());
+                    let (content, _) = ui.allocate_exact_size(vec2(total, h), Sense::hover());
+                    let origin = content.min;
+                    for (k, &i) in shown.iter().enumerate() {
+                        let n = &nodes[i];
+                        let is_sel = selected.as_deref() == Some(n.id.as_str());
+                        // Room above for the stack bracket.
+                        let slot =
+                            Rect::from_min_size(origin + vec2(xs[k], 6.0), vec2(width(k), h - 6.0));
+                        if is_sel && follow {
+                            ui.scroll_to_rect(slot, None);
+                        }
+                        if xs[k] + width(k) < view.left() || xs[k] > view.right() {
+                            continue;
+                        }
                         let colour = t.track_colour(i);
-                        egui::Frame::new()
-                            .fill(if is_stack(n) { t.raise } else { t.panel })
-                            .stroke(Stroke::new(1.0, t.line))
-                            .corner_radius(CornerRadius::same(t.radius))
-                            .inner_margin(6.0)
-                            .show(ui, |ui| {
-                                ui.set_width(84.0);
-                                ui.vertical_centered(|ui| {
-                                    ui.horizontal(|ui| self.rms(ui, n, out));
-                                    self.pan_knob(ui, n, 34.0, out);
-                                    let id = ui.scope_id().with(("fader", &n.id));
-                                    let stored = if n.fader_db <= -144.0 {
-                                        f64::NEG_INFINITY
-                                    } else {
-                                        n.fader_db
-                                    };
-                                    let mut db = self.dragging.get(&n.id).map_or(stored, |d| d.1);
-                                    let reading = self.meters.get(&n.id).copied();
-                                    let f = ui
-                                        .horizontal(|ui| {
-                                            let f = fader(ui, &t, id, &mut db, height);
-                                            meter(ui, &t, height, reading.as_ref());
-                                            f
-                                        })
-                                        .inner;
-                                    self.fader_hits.push((n.id.clone(), f.response.rect));
-                                    if f.response.dragged() {
-                                        self.dragging.insert(n.id.clone(), (id, db));
-                                    } else {
-                                        if self.dragging.get(&n.id).is_some_and(|d| d.0 == id) {
-                                            self.dragging.remove(&n.id);
-                                        }
-                                    }
-                                    if f.committed {
-                                        let v = if db.is_finite() {
-                                            format!("{}", round_db(db))
-                                        } else {
-                                            "-inf".into()
-                                        };
-                                        out.push(format!("fader.set {} {v}", quote(&n.path)));
-                                    }
-                                    ui.label(
-                                        RichText::new(db_text(db)).monospace().color(t.accent),
-                                    );
-                                    self.readout_button(ui, &n.id);
-                                    let (chip, _) =
-                                        ui.allocate_exact_size(vec2(72.0, 3.0), Sense::hover());
-                                    ui.painter()
-                                        .rect_filled(chip, CornerRadius::same(1), colour);
-                                    let name = RichText::new(&n.name).size(t.size(1));
-                                    ui.label(if is_stack(n) { name.strong() } else { name })
-                                        .on_hover_text(&n.path);
-                                });
-                            });
+                        let frame = ui
+                            .scope_builder(egui::UiBuilder::new().max_rect(slot), |ui| {
+                                egui::Frame::new()
+                                    .fill(if is_stack(n) { t.raise } else { t.panel })
+                                    .stroke(Stroke::new(
+                                        1.0,
+                                        if is_sel { t.accent } else { t.line },
+                                    ))
+                                    .corner_radius(CornerRadius::same(t.radius))
+                                    .inner_margin(egui::Margin {
+                                        left: 7,
+                                        right: 5,
+                                        top: 6,
+                                        bottom: 6,
+                                    })
+                                    .show(ui, |ui| {
+                                        ui.set_width(width(k) - pad);
+                                        ui.vertical_centered(|ui| {
+                                            self.strip(
+                                                ui,
+                                                n,
+                                                &sec,
+                                                top,
+                                                controls,
+                                                height,
+                                                k == 0,
+                                                colour,
+                                                out,
+                                            );
+                                        });
+                                    })
+                            })
+                            .inner;
+                        let r = frame.response.rect;
+                        // Selected: the accent rail used in the track headers (UX fix 7).
+                        if is_sel {
+                            ui.painter().rect_filled(
+                                Rect::from_min_max(r.min, egui::pos2(r.left() + 3.0, r.bottom())),
+                                CornerRadius::same(1),
+                                t.accent,
+                            );
+                        }
+                        // In a stack: a bracket in the stack's colour (UX fix 6).
+                        if let Some(p) = parents[i] {
+                            ui.painter().rect_filled(
+                                Rect::from_min_max(
+                                    r.min + vec2(3.0, -4.0),
+                                    egui::pos2(r.right() - 3.0, r.top() - 1.0),
+                                ),
+                                CornerRadius::same(1),
+                                t.track_colour(p),
+                            );
+                        }
+                        if frame.response.interact(Sense::click()).clicked() {
+                            self.edit.selected_track = Some(n.id.clone());
+                        }
                     }
                 });
-            });
+        });
+        if follow {
+            self.mix_followed = selected;
+        }
+
+        // The master, pinned on the right (UX fix 4).
+        ui.scope_builder(egui::UiBuilder::new().max_rect(master_rect), |ui| {
+            egui::Frame::new()
+                .fill(t.raise)
+                .stroke(Stroke::new(1.0, t.line))
+                .corner_radius(CornerRadius::same(t.radius))
+                .inner_margin(6.0)
+                .show(ui, |ui| {
+                    ui.set_width(master_w - 12.0);
+                    ui.vertical_centered(|ui| self.master_strip(ui, top, controls, height, out));
+                });
+        });
+    }
+
+    /// One mixer strip, top to bottom (UX fix 5).
+    #[allow(clippy::too_many_arguments)]
+    fn strip(
+        &mut self,
+        ui: &mut egui::Ui,
+        n: &NodeView,
+        sec: &MixSections,
+        top: f32,
+        controls: f32,
+        height: f32,
+        labels: bool,
+        colour: Color32,
+        out: &mut Vec<String>,
+    ) {
+        let t = self.theme.clone();
+        let w = ui.available_width();
+        let small = |s: &str| RichText::new(s).size(t.size(0) - 1.0).color(t.muted);
+        ui.allocate_ui_with_layout(
+            vec2(w, top),
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                ui.set_min_height(top);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                if sec.io {
+                    self.input_picker(ui, n, out);
+                }
+                if sec.inserts {
+                    ui.label(small("INSERTS"));
+                    for slot in 1..=5 {
+                        micro_slot(ui, &t, slot, None);
+                    }
+                }
+                if sec.sends {
+                    ui.label(small("SENDS"));
+                    for s in n.sends.iter().take(3) {
+                        let pre = if s.pre { "pre" } else { "" };
+                        ui.label(
+                            RichText::new(format!("{} {:+.0}{pre}", s.name, s.level_db))
+                                .size(t.size(0))
+                                .color(t.text),
+                        )
+                        .on_hover_text(format!(
+                            "send to {}: {:+.1} dB {}",
+                            s.name,
+                            s.level_db,
+                            if s.pre { "pre-fader" } else { "post-fader" }
+                        ));
+                    }
+                    if n.sends.len() > 3 {
+                        ui.label(small(&format!("+{} more", n.sends.len() - 3)));
+                    }
+                }
+            },
+        );
+        ui.allocate_ui_with_layout(
+            vec2(w, controls),
+            egui::Layout::top_down(egui::Align::Center),
+            |ui| {
+                ui.set_min_height(controls);
+                ui.spacing_mut().item_spacing.y = 2.0;
+                if sec.io {
+                    self.output_picker(ui, n, out);
+                }
+                self.pan_knob(ui, n, 40.0, out);
+                self.mono_switch(ui, n, out);
+                ui.horizontal(|ui| self.rms(ui, n, out));
+            },
+        );
+        let set = format!("fader.set {}", quote(&n.path));
+        let db = self.level_fader(
+            ui,
+            &n.id,
+            "strip-fader",
+            n.fader_db,
+            &set,
+            height,
+            labels,
+            out,
+        );
+        ui.label(RichText::new(db_text(db)).monospace().color(t.accent));
+        self.readout_button(ui, &n.id);
+        let (chip, _) =
+            ui.allocate_exact_size(vec2(ui.available_width() - 8.0, 3.0), Sense::hover());
+        ui.painter()
+            .rect_filled(chip, CornerRadius::same(1), colour);
+        ui.horizontal(|ui| {
+            if is_stack(n) {
+                let folded = self.edit.folded.contains(&n.id);
+                if ui
+                    .small_button(if folded { "▸" } else { "▾" })
+                    .on_hover_text(if folded {
+                        "Show this stack's strips"
+                    } else {
+                        "Fold this stack's strips"
+                    })
+                    .clicked()
+                {
+                    if folded {
+                        self.edit.folded.remove(&n.id);
+                    } else {
+                        self.edit.folded.insert(n.id.clone());
+                    }
+                    self.prefs_dirty = true;
+                }
+            }
+            let name = RichText::new(&n.name).size(t.size(1));
+            ui.add(egui::Label::new(if is_stack(n) { name.strong() } else { name }).truncate())
+                .on_hover_text(&n.path);
+        });
+        if n.is_bus {
+            ui.label(
+                RichText::new("BUS")
+                    .monospace()
+                    .size(t.size(0) - 2.0)
+                    .color(t.muted),
+            );
+        }
+    }
+
+    /// The master strip: loudness panel, mono check, fader and meter.
+    fn master_strip(
+        &mut self,
+        ui: &mut egui::Ui,
+        top: f32,
+        controls: f32,
+        height: f32,
+        out: &mut Vec<String>,
+    ) {
+        let t = self.theme.clone();
+        let r = self.master_meter;
+        let w = ui.available_width();
+        ui.allocate_ui_with_layout(
+            vec2(w, top + controls),
+            egui::Layout::top_down(egui::Align::Min),
+            |ui| {
+                ui.set_min_height(top + controls);
+                ui.set_max_height(top + controls);
+                ui.spacing_mut().item_spacing.y = 1.0;
+                ui.label(
+                    RichText::new("LOUDNESS")
+                        .size(t.size(0) - 1.0)
+                        .color(t.muted),
+                );
+                let lufs = |v: Option<f64>| match v {
+                    Some(v) if v.is_finite() && v > -90.0 => format!("{v:>6.1}"),
+                    _ => "   -inf".into(),
+                };
+                let rows = [
+                    (
+                        "M",
+                        lufs(r.map(|r| r.momentary_lufs)),
+                        "LUFS",
+                        "momentary, 400 ms",
+                    ),
+                    (
+                        "S",
+                        lufs(r.map(|r| r.short_term_lufs)),
+                        "LUFS",
+                        "short-term, 3 s",
+                    ),
+                    (
+                        "I",
+                        lufs(r.map(|r| r.integrated_lufs)),
+                        "LUFS",
+                        "integrated since reset",
+                    ),
+                    (
+                        "LRA",
+                        r.map_or("    --".into(), |r| format!("{:>6.1}", r.range_lu)),
+                        "LU",
+                        "loudness range",
+                    ),
+                    (
+                        "TP",
+                        lufs(r.map(|r| r.true_peak_max_db)),
+                        "dBTP",
+                        "highest true peak since reset",
+                    ),
+                ];
+                for (tag, v, unit, tip) in rows {
+                    let hot = tag == "TP" && r.is_some_and(|r| r.true_peak_max_db > -1.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(format!("{tag:<3}"))
+                                .monospace()
+                                .size(t.size(0))
+                                .color(t.muted),
+                        );
+                        // Over -1 dBTP: the colour and a word (BL-ENC-01).
+                        ui.label(RichText::new(v).monospace().color(if hot {
+                            t.clip
+                        } else {
+                            t.text
+                        }));
+                        ui.label(
+                            RichText::new(if hot { "OVER" } else { unit })
+                                .size(t.size(0) - 1.0)
+                                .color(if hot { t.clip } else { t.muted }),
+                        );
+                    })
+                    .response
+                    .on_hover_text(tip);
+                }
+                if ui
+                    .small_button("Reset")
+                    .on_hover_text("Forget peaks, holds and integrated loudness")
+                    .clicked()
+                {
+                    self.reset_meters = true;
+                }
+                ui.add_space(t.gap(1));
+                let mono = self.view.master_mono;
+                if ui
+                    .selectable_label(mono, if mono { "● Mono" } else { "●● Stereo" })
+                    .on_hover_text("Sum the master to mono to check how the mix holds up")
+                    .clicked()
+                {
+                    out.push(format!("master.mono {}", if mono { "off" } else { "on" }));
+                }
+            },
+        );
+        let db = self.level_fader(
+            ui,
+            MASTER,
+            "master-fader",
+            self.view.master_fader_db,
+            "master.fader",
+            height,
+            true,
+            out,
+        );
+        ui.label(RichText::new(db_text(db)).monospace().color(t.accent));
+        self.readout_button(ui, MASTER);
+        ui.label(RichText::new("Master").strong().size(t.size(1)));
     }
 
     /// R (tracks only), M and S buttons for one row or strip.
@@ -1273,6 +1720,59 @@ fn section(_ui: &egui::Ui, t: &Theme, title: &str) -> egui::CollapsingHeader<'st
 }
 
 /// A plugin or send slot: a grey row with its number.
+/// The key the master's fader and meter go by (no node id looks like it).
+pub(crate) const MASTER: &str = "\u{0}master";
+
+/// Which mixer sections are open.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MixSections {
+    pub io: bool,
+    pub inserts: bool,
+    pub sends: bool,
+}
+
+impl Default for MixSections {
+    fn default() -> Self {
+        MixSections {
+            io: true,
+            inserts: true,
+            sends: true,
+        }
+    }
+}
+
+/// One insert slot on a strip: number and plugin name, or an empty dash.
+fn micro_slot(ui: &mut egui::Ui, t: &Theme, slot: usize, what: Option<&str>) {
+    let h = t.size(1) + 4.0;
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width() - 4.0, h), Sense::hover());
+    let g = ui.painter();
+    g.rect(
+        r,
+        CornerRadius::same(2),
+        t.bg,
+        Stroke::new(1.0, t.line),
+        egui::StrokeKind::Inside,
+    );
+    g.text(
+        r.left_center() + vec2(4.0, 0.0),
+        Align2::LEFT_CENTER,
+        format!("{slot}"),
+        FontId::monospace(t.size(0) - 2.0),
+        t.muted,
+    );
+    g.text(
+        r.left_center() + vec2(14.0, 0.0),
+        Align2::LEFT_CENTER,
+        what.unwrap_or("—"),
+        FontId::proportional(t.size(0)),
+        if what.is_some() { t.text } else { t.muted },
+    );
+    resp.on_hover_text(what.map_or_else(
+        || format!("Insert {slot}: empty (plugins arrive later in M3)"),
+        |w| format!("Insert {slot}: {w}"),
+    ));
+}
+
 fn slot_row(ui: &mut egui::Ui, t: &Theme, number: &str, what: &str) {
     egui::Frame::new()
         .fill(t.panel)
@@ -1501,6 +2001,63 @@ mod tests {
                 n.fader_db
             );
         }
+    }
+
+    #[test]
+    fn the_master_strip_sets_the_master_fader() {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        app.tab = View::Mixer;
+        frame(&mut app, &mut song, &ctx, vec![]);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        let r = app
+            .fader_hits
+            .iter()
+            .find(|h| h.0 == MASTER)
+            .expect("the master strip has a fader")
+            .1;
+        let cap = egui::pos2(
+            r.right() - 8.0,
+            r.bottom() - 8.0 - (r.height() - 16.0) * crate::taper::db_to_pos(0.0) as f32,
+        );
+        drag(&mut app, &mut song, &ctx, cap, cap + vec2(0.0, 60.0));
+        assert!(
+            app.view.master_fader_db < -3.0,
+            "dragged down: {}",
+            app.view.master_fader_db
+        );
+    }
+
+    #[test]
+    fn the_mixer_survives_many_strips_and_any_window() {
+        let mut song = Session::empty().unwrap();
+        let mut app = App::new(&song);
+        for i in 0..300 {
+            app.run(&mut song, &format!("track.add audio T{i}"), 0);
+        }
+        app.tab = View::Mixer;
+        let ctx = egui::Context::default();
+        for (w, h) in [
+            (1280.0, 800.0),
+            (320.0, 200.0),
+            (4000.0, 2400.0),
+            (1.0, 1.0),
+        ] {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(w, h))),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.ui(ui, 0, &mut song));
+            out.textures_delta.clear();
+        }
+        // Folding every section and resetting meters is just state.
+        app.mix_sections = MixSections {
+            io: false,
+            inserts: false,
+            sends: false,
+        };
+        frame(&mut app, &mut song, &ctx, vec![]);
     }
 
     #[test]

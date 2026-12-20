@@ -352,6 +352,12 @@ impl Project {
         }
         let p = self.parent_ref(parent)?;
         let tree = self.tree();
+        if tree.get_nodes(false).len() >= limits::MAX_NODES {
+            return Err(ModelError::Invalid(format!(
+                "a song holds at most {} tracks and stacks",
+                limits::MAX_NODES
+            )));
+        }
         let id = tree.create(p)?;
         let m = tree.get_meta(id)?;
         m.insert("kind", kind.as_str())?;

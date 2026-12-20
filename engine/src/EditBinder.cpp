@@ -50,12 +50,26 @@ static void applySettings (te::Edit& edit, const BridgeSettings& s)
                        : s.count_in_bars == 1 ? te::Edit::CountIn::oneBar
                                               : te::Edit::CountIn::twoBar);
 
-    // Master mono: last on the master, after everything else. The master
-    // survives rebuilds, so take away the one from last time first.
+    // The master's own chain, in order: its inserts, the master fader, the
+    // mono check, then the meter (added by rebuild). Tracktion's master
+    // volume comes after the whole list, which would put the fader after the
+    // meter, so it stays at 0 dB and the fader is a volume plugin of ours.
+    // The master survives rebuilds: take away last time's first.
+    static const juce::Identifier ours ("blMasterFader");
     auto& master = edit.getMasterPluginList();
     for (auto p : master.getPlugins())
-        if (dynamic_cast<MonoPlugin*> (p) != nullptr)
+        if (dynamic_cast<MonoPlugin*> (p) != nullptr || p->state.getProperty (ours, false))
             p->deleteFromParent();
+    if (auto vol = edit.getMasterVolumePlugin())
+        vol->setVolumeDb (0.0f);
+    if (auto p = edit.getPluginCache().createNewPlugin (te::VolumeAndPanPlugin::xmlTypeName, {}))
+        if (auto* vp = dynamic_cast<te::VolumeAndPanPlugin*> (p.get()))
+        {
+            vp->state.setProperty (ours, true, nullptr);
+            vp->setVolumeDb ((float) juce::jmax (-100.0, s.master_fader_db)); // its floor is -100 dB
+            vp->setPan (0.0f);
+            master.insertPlugin (p, -1, nullptr);
+        }
     if (s.master_mono)
         if (auto mono = edit.getPluginCache().createNewPlugin (MonoPlugin::xmlTypeName, {}))
             master.insertPlugin (mono, -1, nullptr);

@@ -187,6 +187,8 @@ pub struct SongSettings {
     pub count_in_bars: u8,
     /// The master bus summed to mono: a quick mono-compatibility check.
     pub master_mono: bool,
+    /// The master fader, dB (-144 is silence).
+    pub master_fader_db: f64,
 }
 
 impl Default for SongSettings {
@@ -198,6 +200,7 @@ impl Default for SongSettings {
             click_level_db: -6.0,
             count_in_bars: 1,
             master_mono: false,
+            master_fader_db: 0.0,
         }
     }
 }
@@ -236,6 +239,9 @@ pub(crate) fn read(song: &LoroMap) -> SongSettings {
             .map(|v| v.clamp(0.0, COUNT_IN_MAX_BARS as f64) as u8)
             .unwrap_or(d.count_in_bars),
         master_mono: crate::get_bool(song, "master_mono").unwrap_or(false),
+        master_fader_db: int("master_fader_db")
+            .map(crate::limits::fader_db)
+            .unwrap_or(d.master_fader_db),
     }
 }
 
@@ -294,6 +300,17 @@ impl Project {
         }
         let db = db.clamp(CLICK_LEVEL_MIN_DB, CLICK_LEVEL_MAX_DB);
         self.song_change(|s| Ok(s.insert("click_level_db", db).map(|_| ())?))
+    }
+
+    /// Set the master fader (clamped to the fader's range).
+    pub fn set_master_fader_db(&mut self, db: f64) -> Result<()> {
+        if !db.is_finite() {
+            return Err(ModelError::Invalid(format!(
+                "master level {db} is not a number"
+            )));
+        }
+        let db = crate::limits::fader_db(db);
+        self.song_change(|s| Ok(s.insert("master_fader_db", db).map(|_| ())?))
     }
 
     /// Sum the master bus to mono (or back to stereo).

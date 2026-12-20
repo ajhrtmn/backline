@@ -48,6 +48,7 @@ mod ffi {
         click_level_db: f64,
         count_in_bars: u32,
         master_mono: bool,
+        master_fader_db: f64,
     }
 
     /// A clip; `node` is the index of its track in `nodes()`.
@@ -559,6 +560,7 @@ impl Project {
             click_level_db: st.click_level_db,
             count_in_bars: st.count_in_bars as u32,
             master_mono: st.master_mono,
+            master_fader_db: st.master_fader_db,
         }
     }
 

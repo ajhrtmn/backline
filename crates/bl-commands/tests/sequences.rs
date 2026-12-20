@@ -121,7 +121,7 @@ fn command() -> impl Strategy<Value = String> {
         1 => name().prop_map(|n| format!("track.output {} main", quote(&n))),
         2 => (name(), name(), prop::sample::select(vec!["", " -12", " 99", " -inf", " nan", " 0 --pre"])).prop_map(|(n, b, l)| format!("send.set {} {}{l}", quote(&n), quote(&b))),
         1 => (name(), name()).prop_map(|(n, b)| format!("send.remove {} {}", quote(&n), quote(&b))),
-        1 => prop::sample::select(vec!["master.mono", "master.mono on", "master.mono off", "master.mono sideways"]).prop_map(String::from),
+        1 => prop::sample::select(vec!["master.mono", "master.mono on", "master.mono off", "master.mono sideways", "master.fader -6", "master.fader -inf", "master.fader NaN", "master.fader 1e308"]).prop_map(String::from),
         2 => (name(), name()).prop_map(|(a, b)| format!("track.rename {} {}", quote(&a), quote(&b))),
         2 => (name(), proptest::option::of(name()), proptest::option::of(0usize..6))
             .prop_map(|(n, into, at)| {

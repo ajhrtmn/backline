@@ -17,8 +17,21 @@ pub struct FaderOutput {
 
 /// `db` is updated while dragging. `height` is the fader's travel area.
 pub fn fader(ui: &mut Ui, theme: &Theme, id: egui::Id, db: &mut f64, height: f32) -> FaderOutput {
+    fader_with(ui, theme, id, db, height, true)
+}
+
+/// A fader whose scale has ticks only (`labels` false): strips after the
+/// first leave the numbers to it and the master, which gives the meter room.
+pub fn fader_with(
+    ui: &mut Ui,
+    theme: &Theme,
+    id: egui::Id,
+    db: &mut f64,
+    height: f32,
+    labels: bool,
+) -> FaderOutput {
     let [cap_w, cap_h] = theme.cap;
-    let width = cap_w + 34.0;
+    let width = cap_w + if labels { 34.0 } else { 14.0 };
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
     let response = response.on_hover_cursor(egui::CursorIcon::ResizeVertical);
     let top = rect.top() + cap_h / 2.0;
@@ -117,7 +130,7 @@ pub fn fader(ui: &mut Ui, theme: &Theme, id: egui::Id, db: &mut f64, height: f32
             } else {
                 format!("{m}")
             };
-            if (y - last_label).abs() < 9.0 {
+            if !labels || (y - last_label).abs() < 9.0 {
                 continue;
             }
             last_label = y;

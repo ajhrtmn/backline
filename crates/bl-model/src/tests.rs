@@ -326,3 +326,15 @@ fn cached_snapshots_match_a_fresh_read_after_every_kind_of_change() {
     .unwrap();
     check(&p, "a grouped edit");
 }
+
+#[test]
+fn a_song_stops_at_the_track_ceiling() {
+    let mut p = Project::new(Some(1)).unwrap();
+    for i in 0..limits::MAX_NODES {
+        p.add_node(None, NodeKind::AudioTrack, &format!("T{i}"))
+            .unwrap();
+    }
+    let e = p.add_node(None, NodeKind::AudioTrack, "one too many");
+    assert!(e.is_err(), "the ceiling holds");
+    assert_eq!(p.snapshot().roots.len(), limits::MAX_NODES);
+}

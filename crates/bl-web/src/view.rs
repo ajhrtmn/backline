@@ -18,6 +18,7 @@ pub struct SongView {
     pub click_level_db: f64,
     pub count_in_bars: u8,
     pub master_mono: bool,
+    pub master_fader_db: f64,
     pub nodes: Vec<NodeView>,
     pub versions: Vec<VersionView>,
     pub stream_safe: bool,
@@ -169,6 +170,7 @@ impl SongView {
             click_level_db: snap.settings.click_level_db,
             count_in_bars: snap.settings.count_in_bars,
             master_mono: snap.settings.master_mono,
+            master_fader_db: snap.settings.master_fader_db,
             nodes,
             versions: p
                 .versions()

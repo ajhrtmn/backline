@@ -131,6 +131,24 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "master.fader",
+        aliases: &["master.level"],
+        usage: "master.fader <dB>",
+        summary: "Set the master fader in dB (-144 to +12; \"-inf\" for silence).",
+        positional: (1, 1),
+        flags: &[],
+        run: |ws, a, _| {
+            let db = if a.at(0).eq_ignore_ascii_case("-inf") {
+                limits::FADER_MIN_DB
+            } else {
+                a.number(0, "the level")?
+            };
+            ws.project_mut().set_master_fader_db(db)?;
+            let got = ws.project().settings().master_fader_db;
+            Ok(Outcome::changed(format!("master fader {got:+.1} dB")))
+        },
+    },
+    CommandSpec {
         name: "master.mono",
         aliases: &["monocheck"],
         usage: "master.mono [on|off]",

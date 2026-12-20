@@ -551,6 +551,43 @@ frequency axis does:
 - Every lane uses its parameter's control law for its vertical axis and
   shows the value under the pointer in the parameter's own units.
 
+## 2q. Track and insert limits that fit the machine (Dec 20, 2026, AJ)
+
+"We can cap insert and track counts as reasonable, maybe dynamically based
+on processing power and RAM."
+
+- **Hard caps (fixed, every machine):** 4000 tracks and stacks per song
+  (in bl-model since M3; under the meter bank's 4096 slots), 32 levels of
+  nesting, 8 sends per track, and **12 inserts per strip** (M3). Hard caps
+  keep a hostile or runaway project openable; they are refused when set
+  and clamped when read.
+- **Less is more, by default (AJ, Dec 20):** "more than 12 plugins on any
+  one thing is wack, and more than 120–200 tracks is absurd, but
+  understandable for video." So:
+  - Strips show 5 insert slots and grow to the 12-slot cap only as you
+    fill them. Past 8 on one strip, the strip's insert list shows a quiet
+    hint: try a stack, a bus or a bounce.
+  - Big track counts stay allowed up to the hard cap (film and video
+    work), but past 200 a one-time notice suggests stacks, folding and
+    bouncing, and templates start small.
+  - Neither one is ever a refusal below the hard cap.
+- **Soft limits (scaled, warn, never refuse):** at startup Backline
+  measures the machine once (cores, RAM, a short DSP benchmark on the
+  audio thread's priority) and stores a budget: how many tracks, inserts
+  and voices it can play at the current buffer size with headroom. The
+  budget is a preference you can override.
+  - Going past it shows a calm notice ("this song is near what this
+    computer can play live: freeze, bounce or raise the buffer"), with
+    those actions as buttons, not a refusal.
+  - The live DSP load (already measured per block) adjusts the estimate
+    while you work; a song that fits stops warning.
+  - Plugins with heavy, known costs (a convolution reverb, a large sampler)
+    count more than a gain plugin, using the per-plugin time the engine
+    measures.
+- **The GUI never scales with song size:** the mixer lays out only the
+  strips in view (300 strips: 0.4 ms a frame, M3) and the edit window
+  only the visible rows.
+
 ## 3. Repo layout (git repo `backline`; on AJ's PC at `~/backline` in WSL Ubuntu)
 
 ```

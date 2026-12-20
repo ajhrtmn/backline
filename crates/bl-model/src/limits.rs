@@ -3,6 +3,10 @@
 
 /// Deepest nesting of stacks (top level is depth 0).
 pub const MAX_DEPTH: usize = 32;
+/// Most tracks and stacks one song may hold. A hard ceiling so a hostile
+/// or runaway project stays openable; the machine-scaled soft limit (plan
+/// §2q) warns well before it. Kept under the meter bank's 4096 slots.
+pub const MAX_NODES: usize = 4000;
 pub const FADER_MIN_DB: f64 = -144.0;
 pub const FADER_MAX_DB: f64 = 12.0;
 pub const CLIP_GAIN_MAX_DB: f64 = 48.0;
