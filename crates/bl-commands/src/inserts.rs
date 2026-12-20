@@ -8,6 +8,7 @@ use crate::registry::CommandSpec;
 use crate::{Args, Outcome, Result};
 use bl_dsp::{PluginSpec, CATALOG};
 use bl_model::MAX_INSERTS;
+use bl_model::{Insert, Project, ProjectSnapshot, Strip};
 
 /// A built-in plugin by kind or name, any case ("Compressor", "tone").
 fn plugin(a: &Args, i: usize) -> Result<&'static PluginSpec> {
@@ -22,6 +23,30 @@ fn plugin(a: &Args, i: usize) -> Result<&'static PluginSpec> {
                 names.join(", ")
             ))
         })
+}
+
+/// Whose inserts a command works on: a track or bus, or the master (the
+/// word `master`).
+pub(crate) struct Target {
+    pub strip: Strip,
+    pub path: String,
+    pub inserts: Vec<Insert>,
+}
+
+pub(crate) fn target(p: &Project, s: &ProjectSnapshot, what: &str) -> Result<Target> {
+    if what.trim().eq_ignore_ascii_case("master") {
+        return Ok(Target {
+            strip: Strip::Master,
+            path: "master".into(),
+            inserts: p.master_inserts(),
+        });
+    }
+    let n = node(s, what)?;
+    Ok(Target {
+        strip: Strip::Node(n.id),
+        path: path_of(s, n.id),
+        inserts: n.inserts.clone(),
+    })
 }
 
 /// A 1-based slot number, as 0-based.
@@ -43,13 +68,13 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "insert.add",
         aliases: &["insert", "plugin.add"],
-        usage: "insert.add <track> <plugin> [slot]",
+        usage: "insert.add <track|master> <plugin> [slot]",
         summary: "Put a plugin on a track or bus, last or in a slot (see `plugins`).",
         positional: (2, 3),
         flags: &[],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
-            let n = node(&s, a.at(0))?;
+            let n = target(ws.project(), &s, a.at(0))?;
             let p = plugin(a, 1)?;
             let at = if a.count() > 2 {
                 Some(slot(a, 2)?)
@@ -61,10 +86,12 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 .iter()
                 .map(|q| (q.id.to_owned(), q.default as f64))
                 .collect();
-            let got = ws.project_mut().add_insert(n.id, at, p.kind, &defaults)?;
+            let got = ws
+                .project_mut()
+                .add_insert(n.strip, at, p.kind, &defaults)?;
             Ok(Outcome::changed(format!(
                 "\"{}\" insert {}: {}",
-                path_of(&s, n.id),
+                n.path,
                 got + 1,
                 p.name
             )))
@@ -73,18 +100,18 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "insert.remove",
         aliases: &["plugin.remove"],
-        usage: "insert.remove <track> <slot>",
+        usage: "insert.remove <track|master> <slot>",
         summary: "Take a plugin off a track or bus.",
         positional: (2, 2),
         flags: &[],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
-            let n = node(&s, a.at(0))?;
+            let n = target(ws.project(), &s, a.at(0))?;
             let i = slot(a, 1)?;
-            let gone = ws.project_mut().remove_insert(n.id, i)?;
+            let gone = ws.project_mut().remove_insert(n.strip, i)?;
             Ok(Outcome::changed(format!(
                 "\"{}\" insert {} ({}) removed",
-                path_of(&s, n.id),
+                n.path,
                 i + 1,
                 bl_dsp::spec(&gone.kind).map_or(gone.kind.as_str(), |p| p.name)
             )))
@@ -93,18 +120,18 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "insert.move",
         aliases: &[],
-        usage: "insert.move <track> <from slot> <to slot>",
+        usage: "insert.move <track|master> <from slot> <to slot>",
         summary: "Move a plugin to another slot on the same track.",
         positional: (3, 3),
         flags: &[],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
-            let n = node(&s, a.at(0))?;
+            let n = target(ws.project(), &s, a.at(0))?;
             let (from, to) = (slot(a, 1)?, slot(a, 2)?);
-            ws.project_mut().move_insert(n.id, from, to)?;
+            ws.project_mut().move_insert(n.strip, from, to)?;
             Ok(Outcome::changed(format!(
                 "\"{}\" insert {} moved to {}",
-                path_of(&s, n.id),
+                n.path,
                 from + 1,
                 to + 1
             )))
@@ -113,13 +140,13 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "insert.bypass",
         aliases: &["bypass"],
-        usage: "insert.bypass <track> <slot> [on|off]",
+        usage: "insert.bypass <track|master> <slot> [on|off]",
         summary: "Bypass a plugin (or bring it back); with no on/off it flips.",
         positional: (2, 3),
         flags: &[],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
-            let n = node(&s, a.at(0))?;
+            let n = target(ws.project(), &s, a.at(0))?;
             let i = slot(a, 1)?;
             let now = n
                 .inserts
@@ -127,10 +154,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 .map(|x| x.bypass)
                 .ok_or_else(|| a.wrong(format!("there's no insert in slot {}", i + 1)))?;
             let on = switch(a, 2, now)?;
-            ws.project_mut().set_insert_bypass(n.id, i, on)?;
+            ws.project_mut().set_insert_bypass(n.strip, i, on)?;
             Ok(Outcome::changed(format!(
                 "\"{}\" insert {} {}",
-                path_of(&s, n.id),
+                n.path,
                 i + 1,
                 if on { "bypassed" } else { "active" }
             )))
@@ -139,13 +166,13 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "insert.match",
         aliases: &["gainmatch"],
-        usage: "insert.match <track> <slot> [on|off]",
+        usage: "insert.match <track|master> <slot> [on|off]",
         summary: "Auto gain-match a plugin, so bypassing it compares at equal loudness.",
         positional: (2, 3),
         flags: &[],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
-            let n = node(&s, a.at(0))?;
+            let n = target(ws.project(), &s, a.at(0))?;
             let i = slot(a, 1)?;
             let now = n
                 .inserts
@@ -154,10 +181,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 .ok_or_else(|| a.wrong(format!("there's no insert in slot {}", i + 1)))?;
             let on = switch(a, 2, now)?;
             ws.project_mut()
-                .set_insert_matching(n.id, i, Some(on), None)?;
+                .set_insert_matching(n.strip, i, Some(on), None)?;
             Ok(Outcome::changed(format!(
                 "\"{}\" insert {} gain match {}",
-                path_of(&s, n.id),
+                n.path,
                 i + 1,
                 if on { "on" } else { "off" }
             )))
@@ -166,13 +193,13 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "insert.delta",
         aliases: &["delta"],
-        usage: "insert.delta <track> <slot> [on|off]",
+        usage: "insert.delta <track|master> <slot> [on|off]",
         summary: "Delta listen: hear only what a plugin changes.",
         positional: (2, 3),
         flags: &[],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
-            let n = node(&s, a.at(0))?;
+            let n = target(ws.project(), &s, a.at(0))?;
             let i = slot(a, 1)?;
             let now = n
                 .inserts
@@ -181,10 +208,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 .ok_or_else(|| a.wrong(format!("there's no insert in slot {}", i + 1)))?;
             let on = switch(a, 2, now)?;
             ws.project_mut()
-                .set_insert_matching(n.id, i, None, Some(on))?;
+                .set_insert_matching(n.strip, i, None, Some(on))?;
             Ok(Outcome::changed(format!(
                 "\"{}\" insert {} delta listen {}",
-                path_of(&s, n.id),
+                n.path,
                 i + 1,
                 if on { "on" } else { "off" }
             )))
@@ -193,18 +220,18 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "strip.match",
         aliases: &[],
-        usage: "strip.match <track> <on|off>",
+        usage: "strip.match <track|master> <on|off>",
         summary: "Gain-match every plugin on a track or bus.",
         positional: (2, 2),
         flags: &[],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
-            let n = node(&s, a.at(0))?;
+            let n = target(ws.project(), &s, a.at(0))?;
             let on = switch(a, 1, false)?;
-            let count = ws.project_mut().set_strip_matching(n.id, on)?;
+            let count = ws.project_mut().set_strip_matching(n.strip, on)?;
             Ok(Outcome::changed(format!(
                 "\"{}\" gain match {} on {count} plugin{}",
-                path_of(&s, n.id),
+                n.path,
                 if on { "on" } else { "off" },
                 if count == 1 { "" } else { "s" }
             )))
@@ -213,13 +240,13 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "insert.set",
         aliases: &["plugin.set"],
-        usage: "insert.set <track> <slot> <setting> <value>",
+        usage: "insert.set <track|master> <slot> <setting> <value>",
         summary: "Change one setting of a plugin (by id or name, e.g. ratio 4).",
         positional: (4, 4),
         flags: &[],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
-            let n = node(&s, a.at(0))?;
+            let n = target(ws.project(), &s, a.at(0))?;
             let i = slot(a, 1)?;
             let ins = n
                 .inserts
@@ -262,7 +289,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             };
             let got = p.clamp(v);
             ws.project_mut()
-                .set_insert_param(n.id, i, p.id, got as f64)?;
+                .set_insert_param(n.strip, i, p.id, got as f64)?;
             let shown = match p.law {
                 bl_dsp::Law::Choice(names) => {
                     names.get(got as usize).copied().unwrap_or("?").to_owned()
@@ -273,7 +300,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let note = if got != v { " (as far as it goes)" } else { "" };
             Ok(Outcome::changed(format!(
                 "\"{}\" {} {}: {shown}{note}",
-                path_of(&s, n.id),
+                n.path,
                 spec.name,
                 p.name.to_lowercase()
             )))

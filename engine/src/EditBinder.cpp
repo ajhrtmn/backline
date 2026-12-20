@@ -33,6 +33,49 @@ static te::VolumeAndPanPlugin* volumePluginFor (te::Track& t)
 }
 
 /** Tempo, meter, metronome and count-in from the song (bl-model song.rs). */
+/** The plugin for one insert, or null when this engine can't make it. */
+static tracktion::Plugin::Ptr makeInsert (tracktion::Edit& edit, const BridgeInsert& ins)
+{
+    auto& cache = edit.getPluginCache();
+    switch (ins.host)
+    {
+        case 0: // Backline's own
+            if (auto p = cache.createNewPlugin (DspPlugin::xmlTypeName, {}))
+                if (auto* d = dynamic_cast<DspPlugin*> (p.get()))
+                {
+                    d->setup (juce::String (std::string (ins.kind)),
+                              std::vector<float> (ins.values.begin(), ins.values.end()));
+                    d->setMatching (ins.gain_match, ins.delta);
+                    return p;
+                }
+            return {};
+        case 1: // one of the engine's effects: settings by state property
+        {
+            auto p = cache.createNewPlugin (juce::String (std::string (ins.host_name)), {});
+            if (p == nullptr)
+                return {};
+            // Through the plugin's own restore, so its parameters (not just
+            // its stored values) pick the settings up.
+            juce::ValueTree v (tracktion::IDs::PLUGIN);
+            for (size_t k = 0; k < ins.ids.size() && k < ins.values.size(); ++k)
+                v.setProperty (juce::Identifier (juce::String (std::string (ins.ids[k]))),
+                               (double) ins.values[k], nullptr);
+            p->restorePluginStateFromValueTree (v);
+            return p;
+        }
+        case 2: // an installed plugin (Stripline), when a scan has found it
+        {
+            const auto want = juce::String (std::string (ins.host_name));
+            for (const auto& d : edit.engine.getPluginManager().knownPluginList.getTypes())
+                if (d.name.equalsIgnoreCase (want) && ! d.isInstrument)
+                    return cache.createNewPlugin (tracktion::ExternalPlugin::xmlTypeName, d);
+            return {}; // not installed here: the slot stays, the sound passes
+        }
+        default:
+            return {};
+    }
+}
+
 static void applySettings (te::Edit& edit, const BridgeSettings& s)
 {
     if (auto* tempo = edit.tempoSequence.getTempo (0))
@@ -61,6 +104,13 @@ static void applySettings (te::Edit& edit, const BridgeSettings& s)
     for (auto p : master.getPlugins())
         if (dynamic_cast<MonoPlugin*> (p) != nullptr || p->state.getProperty (ours, false))
             p->deleteFromParent();
+    for (const auto& ins : s.master_inserts)
+        if (auto p = makeInsert (edit, ins))
+        {
+            p->state.setProperty (ours, true, nullptr);
+            master.insertPlugin (p, -1, nullptr);
+            p->setEnabled (! ins.bypass);
+        }
     if (auto vol = edit.getMasterVolumePlugin())
         vol->setVolumeDb (0.0f);
     if (auto p = edit.getPluginCache().createNewPlugin (te::VolumeAndPanPlugin::xmlTypeName, {}))
@@ -154,7 +204,7 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
                 if (auto* list = kind == "folder_stack" || kind == "vca_track" ? nullptr : pluginListFor (*track))
                     for (const auto& ins : n.inserts)
                     {
-                        auto made = makeInsert (ins);
+                        auto made = makeInsert (edit, ins);
                         if (made != nullptr)
                         {
                             list->insertPlugin (made, list->indexOf (vp), nullptr);
@@ -308,48 +358,6 @@ MeterReading EditBinder::meterForNode (size_t index) const
 MeterReading EditBinder::masterMeter() const
 {
     return meters != nullptr ? meters->bank->reading ((uint32_t) tracks.size()) : meter_bank_new (0)->reading (0);
-}
-
-tracktion::Plugin::Ptr EditBinder::makeInsert (const BridgeInsert& ins)
-{
-    auto& cache = edit.getPluginCache();
-    switch (ins.host)
-    {
-        case 0: // Backline's own
-            if (auto p = cache.createNewPlugin (DspPlugin::xmlTypeName, {}))
-                if (auto* d = dynamic_cast<DspPlugin*> (p.get()))
-                {
-                    d->setup (juce::String (std::string (ins.kind)),
-                              std::vector<float> (ins.values.begin(), ins.values.end()));
-                    d->setMatching (ins.gain_match, ins.delta);
-                    return p;
-                }
-            return {};
-        case 1: // one of the engine's effects: settings by state property
-        {
-            auto p = cache.createNewPlugin (juce::String (std::string (ins.host_name)), {});
-            if (p == nullptr)
-                return {};
-            // Through the plugin's own restore, so its parameters (not just
-            // its stored values) pick the settings up.
-            juce::ValueTree v (tracktion::IDs::PLUGIN);
-            for (size_t k = 0; k < ins.ids.size() && k < ins.values.size(); ++k)
-                v.setProperty (juce::Identifier (juce::String (std::string (ins.ids[k]))),
-                               (double) ins.values[k], nullptr);
-            p->restorePluginStateFromValueTree (v);
-            return p;
-        }
-        case 2: // an installed plugin (Stripline), when a scan has found it
-        {
-            const auto want = juce::String (std::string (ins.host_name));
-            for (const auto& d : edit.engine.getPluginManager().knownPluginList.getTypes())
-                if (d.name.equalsIgnoreCase (want) && ! d.isInstrument)
-                    return cache.createNewPlugin (tracktion::ExternalPlugin::xmlTypeName, d);
-            return {}; // not installed here: the slot stays, the sound passes
-        }
-        default:
-            return {};
-    }
 }
 
 float EditBinder::reductionFor (size_t index, size_t slot) const

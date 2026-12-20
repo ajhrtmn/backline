@@ -18,6 +18,8 @@ pub use gen::{Noise, Tone};
 pub use utility::Utility;
 
 mod gainmatch;
+mod multiband;
+pub use multiband::Multiband;
 mod hosted;
 pub use gainmatch::GainMatch;
 
@@ -273,6 +275,61 @@ pub const CATALOG: &[PluginSpec] = &[
             p("release", "Release", 1.0, 1_000.0, 60.0, "ms", Law::Log),
         ],
     },
+    PluginSpec {
+        kind: "multiband",
+        name: "Multiband",
+        group: "Dynamics",
+        summary: "Three bands, each pulled down when loud and lifted when quiet: dense and loud",
+        generator: false,
+        host: Host::Backline,
+        params: &[
+            p("depth", "Depth", 0.0, 100.0, 100.0, "%", Law::Linear),
+            p("time", "Time", 0.1, 10.0, 1.0, "x", Law::Log),
+            p(
+                "down_threshold",
+                "Down threshold",
+                -60.0,
+                0.0,
+                -30.0,
+                "dB",
+                Law::Linear,
+            ),
+            p("down_ratio", "Down ratio", 1.0, 50.0, 10.0, ":1", Law::Log),
+            p(
+                "up_threshold",
+                "Up threshold",
+                -80.0,
+                0.0,
+                -40.0,
+                "dB",
+                Law::Linear,
+            ),
+            p("up_ratio", "Up ratio", 1.0, 10.0, 3.0, ":1", Law::Log),
+            p("up_max", "Most lift", 0.0, 36.0, 24.0, "dB", Law::Linear),
+            p("low_gain", "Low", -24.0, 24.0, 0.0, "dB", Law::Linear),
+            p("mid_gain", "Mid", -24.0, 24.0, 0.0, "dB", Law::Linear),
+            p("high_gain", "High", -24.0, 24.0, 0.0, "dB", Law::Linear),
+            p(
+                "xover_low",
+                "Low split",
+                40.0,
+                1_000.0,
+                88.0,
+                "Hz",
+                Law::Log,
+            ),
+            p(
+                "xover_high",
+                "High split",
+                1_000.0,
+                16_000.0,
+                2_500.0,
+                "Hz",
+                Law::Log,
+            ),
+            p("output", "Output", -24.0, 24.0, 0.0, "dB", Law::Linear),
+        ],
+    },
     hosted::EQ,
     hosted::REVERB,
     hosted::DELAY,
@@ -338,6 +395,7 @@ pub fn make(kind: &str, rate: f64) -> Option<Box<dyn Processor>> {
         "gate" => Box::new(Gate::new(rate)),
         "compressor" => Box::new(Compressor::new(rate)),
         "limiter" => Box::new(Limiter::new(rate)),
+        "multiband" => Box::new(Multiband::new(rate)),
         _ => return None,
     };
     for (i, d) in s.defaults().into_iter().enumerate() {

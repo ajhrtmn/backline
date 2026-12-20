@@ -19,6 +19,10 @@ pub struct SongView {
     pub count_in_bars: u8,
     pub master_mono: bool,
     pub master_fader_db: f64,
+    /// The master's inserts, before its fader.
+    pub master_inserts: Vec<InsertView>,
+    /// The master's loudness target, integrated LUFS.
+    pub loudness_target: f64,
     pub nodes: Vec<NodeView>,
     pub versions: Vec<VersionView>,
     pub stream_safe: bool,
@@ -252,6 +256,8 @@ impl SongView {
             count_in_bars: snap.settings.count_in_bars,
             master_mono: snap.settings.master_mono,
             master_fader_db: snap.settings.master_fader_db,
+            master_inserts: p.master_inserts().iter().map(InsertView::of).collect(),
+            loudness_target: snap.settings.loudness_target,
             nodes,
             versions: p
                 .versions()

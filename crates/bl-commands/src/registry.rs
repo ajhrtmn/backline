@@ -34,6 +34,7 @@ pub fn all_commands() -> impl Iterator<Item = &'static CommandSpec> {
         crate::edit::SPECS,
         crate::routing::SPECS,
         crate::inserts::SPECS,
+        crate::strips::SPECS,
     ]
     .into_iter()
     .flatten()

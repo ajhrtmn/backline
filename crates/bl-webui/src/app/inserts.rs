@@ -4,7 +4,7 @@
 //! each setting's control law (plan §2p), with its gain-reduction readout.
 //! Every change is a command (`insert.*`), never a direct edit.
 
-use super::{quote, App};
+use super::{quote, App, MASTER};
 use crate::knob::{law_knob, Look, Travel};
 use crate::law::{value_text, ControlLaw, Shape};
 use crate::theme::Theme;
@@ -49,6 +49,30 @@ impl App {
             v.resize(slot + 1, 0.0);
         }
         v[slot] = db.clamp(-144.0, 0.0);
+    }
+
+    /// The master as a strip the insert slots and inspector can show.
+    pub(super) fn master_node(&self) -> NodeView {
+        NodeView {
+            id: MASTER.into(),
+            kind: "master",
+            name: "Master".into(),
+            path: "master".into(),
+            depth: 0,
+            fader_db: self.view.master_fader_db,
+            pan: 0.0,
+            mute: false,
+            solo: false,
+            mono: self.view.master_mono,
+            armed: false,
+            is_bus: false,
+            input: String::new(),
+            output: None,
+            output_name: String::new(),
+            sends: Vec::new(),
+            inserts: self.view.master_inserts.clone(),
+            clips: Vec::new(),
+        }
     }
 
     fn reduction(&self, node_id: &str, slot: usize) -> Option<f32> {
@@ -537,6 +561,26 @@ mod tests {
             draw(&mut app, &mut song, &ctx);
             app.run(&mut song, &format!("insert.remove {p} {slot}"), 0);
         }
+    }
+
+    #[test]
+    fn the_master_strip_and_inspector_show_master_inserts() {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        app.run(&mut song, "strip.apply master master", 0);
+        app.run(&mut song, "insert.add master multiband", 0);
+        assert_eq!(app.view.master_inserts.len(), 2);
+        assert!(app.view.master_inserts[0].bypass);
+        app.edit.selected_track = Some(MASTER.into());
+        app.open_insert = Some((MASTER.into(), 1));
+        for tab in [View::Tracks, View::Mixer] {
+            app.tab = tab;
+            draw(&mut app, &mut song, &ctx);
+        }
+        assert_eq!(app.inspected().map(|n| n.id), Some(MASTER.to_string()));
+        app.run(&mut song, "master.target -16", 0);
+        assert_eq!(app.view.loudness_target, -16.0);
     }
 
     #[test]

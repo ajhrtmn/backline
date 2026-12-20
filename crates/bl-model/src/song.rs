@@ -189,7 +189,13 @@ pub struct SongSettings {
     pub master_mono: bool,
     /// The master fader, dB (-144 is silence).
     pub master_fader_db: f64,
+    /// The loudness the master aims for, integrated LUFS (plan §2l).
+    pub loudness_target: f64,
 }
+
+/// The loudness target's range, LUFS.
+pub const LOUDNESS_TARGET_MIN: f64 = -36.0;
+pub const LOUDNESS_TARGET_MAX: f64 = -5.0;
 
 impl Default for SongSettings {
     fn default() -> Self {
@@ -201,6 +207,7 @@ impl Default for SongSettings {
             count_in_bars: 1,
             master_mono: false,
             master_fader_db: 0.0,
+            loudness_target: -14.0,
         }
     }
 }
@@ -242,6 +249,9 @@ pub(crate) fn read(song: &LoroMap) -> SongSettings {
         master_fader_db: int("master_fader_db")
             .map(crate::limits::fader_db)
             .unwrap_or(d.master_fader_db),
+        loudness_target: int("loudness_target")
+            .map(|v| v.clamp(LOUDNESS_TARGET_MIN, LOUDNESS_TARGET_MAX))
+            .unwrap_or(d.loudness_target),
     }
 }
 
@@ -311,6 +321,67 @@ impl Project {
         }
         let db = crate::limits::fader_db(db);
         self.song_change(|s| Ok(s.insert("master_fader_db", db).map(|_| ())?))
+    }
+
+    /// The master's loudness target, integrated LUFS (clamped).
+    pub fn set_loudness_target(&mut self, lufs: f64) -> Result<()> {
+        if !lufs.is_finite() {
+            return Err(ModelError::Invalid(format!(
+                "a loudness target is a number of LUFS, not {lufs}"
+            )));
+        }
+        let v = lufs.clamp(LOUDNESS_TARGET_MIN, LOUDNESS_TARGET_MAX);
+        self.song_change(|s| Ok(s.insert("loudness_target", v).map(|_| ())?))
+    }
+
+    /// The strip preset new tracks of `kind` start with, if any.
+    pub fn strip_default(&self, kind: &str) -> Option<String> {
+        let m = self.doc().get_map("song");
+        let Some(loro::ValueOrContainer::Container(loro::Container::Map(d))) =
+            m.get("strip_defaults")
+        else {
+            return None;
+        };
+        crate::get_str(&d, kind)
+            .map(|s| {
+                s.chars()
+                    .take(crate::inserts::MAX_ID_CHARS)
+                    .collect::<String>()
+            })
+            .filter(|s| !s.trim().is_empty())
+    }
+
+    /// Set (or, with `None`, clear) the strip preset for new tracks of `kind`.
+    pub fn set_strip_default(&mut self, kind: &str, preset: Option<&str>) -> Result<()> {
+        let kind: String = kind
+            .trim()
+            .chars()
+            .take(crate::inserts::MAX_ID_CHARS)
+            .collect();
+        if kind.is_empty() {
+            return Err(ModelError::Invalid(
+                "a default strip needs a kind of track".into(),
+            ));
+        }
+        let preset: Option<String> = preset
+            .map(|p| {
+                p.trim()
+                    .chars()
+                    .take(crate::inserts::MAX_ID_CHARS)
+                    .collect()
+            })
+            .filter(|p: &String| !p.is_empty());
+        self.song_change(|s| {
+            let d = match s.get("strip_defaults") {
+                Some(loro::ValueOrContainer::Container(loro::Container::Map(d))) => d,
+                _ => s.insert_container("strip_defaults", LoroMap::new())?,
+            };
+            match preset {
+                Some(p) => d.insert(&kind, p.as_str())?,
+                None => d.delete(&kind)?,
+            }
+            Ok(())
+        })
     }
 
     /// Sum the master bus to mono (or back to stereo).

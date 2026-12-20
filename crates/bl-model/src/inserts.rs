@@ -43,8 +43,28 @@ fn short(s: &str) -> String {
     s.chars().take(MAX_ID_CHARS).collect()
 }
 
+/// Whose inserts: a track or bus, or the master.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Strip {
+    Node(NodeId),
+    Master,
+}
+
+impl From<NodeId> for Strip {
+    fn from(id: NodeId) -> Self {
+        Strip::Node(id)
+    }
+}
+
+/// The master's inserts live in the song map under this key.
+const MASTER_KEY: &str = "master_inserts";
+
 pub(crate) fn read_inserts(m: &LoroMap) -> Vec<Insert> {
-    let Some(ValueOrContainer::Container(loro::Container::List(l))) = m.get("inserts") else {
+    read_inserts_at(m, "inserts")
+}
+
+fn read_inserts_at(m: &LoroMap, key: &str) -> Vec<Insert> {
+    let Some(ValueOrContainer::Container(loro::Container::List(l))) = m.get(key) else {
         return Vec::new();
     };
     let mut out = Vec::new();
@@ -90,8 +110,8 @@ pub(crate) fn read_inserts(m: &LoroMap) -> Vec<Insert> {
     out
 }
 
-fn write_inserts(m: &LoroMap, inserts: &[Insert]) -> Result<()> {
-    let l = m.insert_container("inserts", LoroList::new())?;
+fn write_inserts(m: &LoroMap, key: &str, inserts: &[Insert]) -> Result<()> {
+    let l = m.insert_container(key, LoroList::new())?;
     for ins in inserts {
         let e = l.push_container(LoroMap::new())?;
         e.insert("kind", ins.kind.as_str())?;
@@ -117,22 +137,56 @@ fn bad(msg: impl Into<String>) -> ModelError {
 impl Project {
     fn edit_inserts<T>(
         &mut self,
-        id: NodeId,
+        strip: impl Into<Strip>,
         f: impl FnOnce(&mut Vec<Insert>) -> Result<T>,
     ) -> Result<T> {
-        let m = self.meta(id)?;
-        let mut list = read_inserts(&m);
+        let (m, key) = match strip.into() {
+            Strip::Node(id) => (self.meta(id)?, "inserts"),
+            Strip::Master => (self.doc.get_map("song"), MASTER_KEY),
+        };
+        let mut list = read_inserts_at(&m, key);
         let out = f(&mut list)?;
-        write_inserts(&m, &list)?;
+        write_inserts(&m, key, &list)?;
         self.doc.commit();
         Ok(out)
+    }
+
+    /// The master's inserts, in order (before its fader).
+    pub fn master_inserts(&self) -> Vec<Insert> {
+        read_inserts_at(&self.doc.get_map("song"), MASTER_KEY)
+    }
+
+    /// Replace a strip's whole insert list (a preset), capped.
+    pub fn set_inserts(&mut self, strip: impl Into<Strip>, inserts: &[Insert]) -> Result<()> {
+        if inserts.len() > MAX_INSERTS {
+            return Err(bad(format!("a track has at most {MAX_INSERTS} inserts")));
+        }
+        if inserts.iter().any(|i| {
+            i.kind.trim().is_empty()
+                || i.params.len() > MAX_PARAMS
+                || i.params.iter().any(|(k, v)| k.is_empty() || !v.is_finite())
+        }) {
+            return Err(bad("plugin settings need names and numbers"));
+        }
+        let list: Vec<Insert> = inserts
+            .iter()
+            .map(|i| Insert {
+                kind: short(i.kind.trim()),
+                params: i.params.iter().map(|(k, v)| (short(k), *v)).collect(),
+                ..i.clone()
+            })
+            .collect();
+        self.edit_inserts(strip, |l| {
+            *l = list;
+            Ok(())
+        })
     }
 
     /// Add an insert at `index` (0-based; `None` = after the last). Returns
     /// where it went.
     pub fn add_insert(
         &mut self,
-        id: NodeId,
+        strip: impl Into<Strip>,
         index: Option<usize>,
         kind: &str,
         params: &[(String, f64)],
@@ -144,7 +198,7 @@ impl Project {
         if params.len() > MAX_PARAMS || params.iter().any(|(k, v)| k.is_empty() || !v.is_finite()) {
             return Err(bad("plugin settings need names and numbers"));
         }
-        self.edit_inserts(id, |list| {
+        self.edit_inserts(strip, |list| {
             if list.len() >= MAX_INSERTS {
                 return Err(bad(format!("a track has at most {MAX_INSERTS} inserts")));
             }
@@ -167,8 +221,8 @@ impl Project {
         })
     }
 
-    pub fn remove_insert(&mut self, id: NodeId, index: usize) -> Result<Insert> {
-        self.edit_inserts(id, |list| {
+    pub fn remove_insert(&mut self, strip: impl Into<Strip>, index: usize) -> Result<Insert> {
+        self.edit_inserts(strip, |list| {
             if index >= list.len() {
                 return Err(bad(format!("there's no insert in slot {}", index + 1)));
             }
@@ -178,8 +232,8 @@ impl Project {
 
     /// Move the insert at `from` to `to` (both 0-based; `to` past the end
     /// means last).
-    pub fn move_insert(&mut self, id: NodeId, from: usize, to: usize) -> Result<()> {
-        self.edit_inserts(id, |list| {
+    pub fn move_insert(&mut self, strip: impl Into<Strip>, from: usize, to: usize) -> Result<()> {
+        self.edit_inserts(strip, |list| {
             if from >= list.len() {
                 return Err(bad(format!("there's no insert in slot {}", from + 1)));
             }
@@ -190,8 +244,13 @@ impl Project {
         })
     }
 
-    pub fn set_insert_bypass(&mut self, id: NodeId, index: usize, bypass: bool) -> Result<()> {
-        self.edit_inserts(id, |list| {
+    pub fn set_insert_bypass(
+        &mut self,
+        strip: impl Into<Strip>,
+        index: usize,
+        bypass: bool,
+    ) -> Result<()> {
+        self.edit_inserts(strip, |list| {
             let ins = list
                 .get_mut(index)
                 .ok_or_else(|| bad(format!("there's no insert in slot {}", index + 1)))?;
@@ -203,12 +262,12 @@ impl Project {
     /// Gain-match and delta listen for one insert (`None` leaves it).
     pub fn set_insert_matching(
         &mut self,
-        id: NodeId,
+        strip: impl Into<Strip>,
         index: usize,
         gain_match: Option<bool>,
         delta: Option<bool>,
     ) -> Result<()> {
-        self.edit_inserts(id, |list| {
+        self.edit_inserts(strip, |list| {
             let ins = list
                 .get_mut(index)
                 .ok_or_else(|| bad(format!("there's no insert in slot {}", index + 1)))?;
@@ -223,8 +282,8 @@ impl Project {
     }
 
     /// Gain-match on or off for every insert on a strip.
-    pub fn set_strip_matching(&mut self, id: NodeId, on: bool) -> Result<usize> {
-        self.edit_inserts(id, |list| {
+    pub fn set_strip_matching(&mut self, strip: impl Into<Strip>, on: bool) -> Result<usize> {
+        self.edit_inserts(strip, |list| {
             for ins in list.iter_mut() {
                 ins.gain_match = on;
             }
@@ -235,7 +294,7 @@ impl Project {
     /// Set one parameter (the caller has checked the range).
     pub fn set_insert_param(
         &mut self,
-        id: NodeId,
+        strip: impl Into<Strip>,
         index: usize,
         param: &str,
         value: f64,
@@ -243,7 +302,7 @@ impl Project {
         if param.is_empty() || !value.is_finite() {
             return Err(bad("a setting needs a name and a number"));
         }
-        self.edit_inserts(id, |list| {
+        self.edit_inserts(strip, |list| {
             let ins = list
                 .get_mut(index)
                 .ok_or_else(|| bad(format!("there's no insert in slot {}", index + 1)))?;
@@ -307,6 +366,71 @@ mod tests {
         assert!(pr.remove_insert(t, 5).is_err());
         assert!(pr.set_insert_param(t, 0, "x", f64::NAN).is_err());
         assert!(pr.add_insert(t, None, "  ", &[]).is_err());
+    }
+
+    #[test]
+    fn the_master_has_its_own_inserts_and_presets_replace_a_list() {
+        use super::{Insert, Strip};
+        let mut pr = Project::new(Some(1)).unwrap();
+        let t = pr.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
+        pr.add_insert(Strip::Master, None, "limiter", &[p("ceiling", -1.0)])
+            .unwrap();
+        pr.set_insert_bypass(Strip::Master, 0, true).unwrap();
+        assert!(pr.snapshot().roots[0].inserts.is_empty(), "not on tracks");
+        let back = Project::load(&pr.save().unwrap(), Some(2)).unwrap();
+        let m = back.master_inserts();
+        assert_eq!(
+            (m.len(), m[0].kind.as_str(), m[0].bypass),
+            (1, "limiter", true)
+        );
+        let preset = vec![
+            Insert {
+                kind: "gate".into(),
+                bypass: false,
+                gain_match: true,
+                delta: false,
+                params: vec![],
+            },
+            Insert {
+                kind: "compressor".into(),
+                bypass: false,
+                gain_match: false,
+                delta: false,
+                params: vec![p("ratio", 3.0)],
+            },
+        ];
+        pr.set_inserts(t, &preset).unwrap();
+        assert_eq!(pr.snapshot().roots[0].inserts, preset);
+        let too_many = vec![preset[0].clone(); super::MAX_INSERTS + 1];
+        assert!(pr.set_inserts(t, &too_many).is_err());
+        let mut nan = preset.clone();
+        nan[1].params[0].1 = f64::NAN;
+        assert!(pr.set_inserts(Strip::Master, &nan).is_err());
+        assert_eq!(
+            pr.master_inserts().len(),
+            1,
+            "a refused preset changes nothing"
+        );
+    }
+
+    #[test]
+    fn loudness_targets_and_strip_defaults_are_kept_and_clamped() {
+        let mut pr = Project::new(Some(1)).unwrap();
+        assert_eq!(pr.settings().loudness_target, -14.0);
+        pr.set_loudness_target(-60.0).unwrap();
+        assert_eq!(
+            pr.settings().loudness_target,
+            crate::song::LOUDNESS_TARGET_MIN
+        );
+        assert!(pr.set_loudness_target(f64::NAN).is_err());
+        pr.set_strip_default("audio", Some("vocal")).unwrap();
+        let back = Project::load(&pr.save().unwrap(), Some(2)).unwrap();
+        assert_eq!(back.strip_default("audio").as_deref(), Some("vocal"));
+        pr.set_strip_default("audio", None).unwrap();
+        assert_eq!(pr.strip_default("audio"), None);
+        assert!(pr.set_strip_default("  ", Some("x")).is_err());
+        pr.set_strip_default(&"k".repeat(10_000), Some(&"p".repeat(10_000)))
+            .unwrap();
     }
 
     #[test]

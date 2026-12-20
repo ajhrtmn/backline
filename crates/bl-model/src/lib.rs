@@ -27,9 +27,9 @@ mod versions;
 pub use clips::{
     crossfades, db_to_gain, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, MAX_GAIN_POINTS,
 };
-pub use inserts::{Insert, MAX_INSERTS};
+pub use inserts::{Insert, Strip, MAX_INSERTS};
 pub use routing::{is_bus, Input, Output, Send, MAX_SENDS};
-pub use song::{ClickMode, Key, Meter, SongSettings};
+pub use song::{ClickMode, Key, Meter, SongSettings, LOUDNESS_TARGET_MAX, LOUDNESS_TARGET_MIN};
 pub use versions::Version;
 
 #[derive(Debug, thiserror::Error)]

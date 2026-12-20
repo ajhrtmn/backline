@@ -30,6 +30,7 @@ mod recording;
 mod registry;
 mod routing;
 mod song;
+mod strips;
 mod syntax;
 mod time;
 mod tracks;

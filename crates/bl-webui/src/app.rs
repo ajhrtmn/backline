@@ -1104,6 +1104,9 @@ impl App {
     /// The selected track, or the first track when none is selected.
     fn inspected(&self) -> Option<NodeView> {
         let id = self.edit.selected_track.as_ref();
+        if id.is_some_and(|id| id == MASTER) {
+            return Some(self.master_node());
+        }
         id.and_then(|id| self.view.nodes.iter().find(|n| &n.id == id))
             .or_else(|| self.view.nodes.iter().find(|n| !is_stack(n)))
             .cloned()
@@ -1129,6 +1132,10 @@ impl App {
                 ui.label(RichText::new(&n.path).size(t.size(0)).color(t.muted));
                 ui.add_space(t.gap(1));
                 section(ui, &t, "INSERTS").show(ui, |ui| self.inspector_inserts(ui, &n, out));
+                if n.id == MASTER {
+                    // The master's fader, mono and loudness live on its strip.
+                    return;
+                }
                 section(ui, &t, "SENDS").show(ui, |ui| self.sends(ui, &n, out));
                 section(ui, &t, "CHANNEL").show(ui, |ui| {
                     // Input and output first, as in a channel strip (UX fix 12).
@@ -1201,7 +1208,7 @@ impl App {
         match self.right {
             Right::Loops => {
                 ui.add(egui::TextEdit::singleline(&mut search).hint_text("Search loops"));
-                for group in ["Your folders", "Logic's loop library", "Backline sounds"] {
+                for group in ["Your folders", "Loop libraries on this computer", "Backline sounds"] {
                     egui::CollapsingHeader::new(group)
                         .default_open(false)
                         .show(ui, |ui| {
@@ -1637,6 +1644,19 @@ impl App {
                     .response
                     .on_hover_text(tip);
                 }
+                // The target, and how far integrated loudness is from it.
+                let target = self.view.loudness_target;
+                let off = r
+                    .map(|r| r.integrated_lufs)
+                    .filter(|v| v.is_finite() && *v > -90.0)
+                    .map_or(String::new(), |v| format!(" {:+.1}", v - target));
+                ui.label(
+                    RichText::new(format!("TGT {target:.0} LUFS{off}"))
+                        .monospace()
+                        .size(t.size(0))
+                        .color(t.muted),
+                )
+                .on_hover_text("Loudness target (master.target); the number after it is how far integrated loudness is from it");
                 if ui
                     .small_button("Reset")
                     .on_hover_text("Forget peaks, holds and integrated loudness")
@@ -1653,6 +1673,9 @@ impl App {
                 {
                     out.push(format!("master.mono {}", if mono { "off" } else { "on" }));
                 }
+                let m = self.master_node();
+                ui.label(RichText::new("INSERTS").size(t.size(0) - 1.0).color(t.muted));
+                self.strip_inserts(ui, &m, inserts::slots_for(&m).min(FIRST_MASTER_SLOTS), out);
             },
         );
         let db = self.level_fader(
@@ -1725,6 +1748,9 @@ fn section(_ui: &egui::Ui, t: &Theme, title: &str) -> egui::CollapsingHeader<'st
 /// A plugin or send slot: a grey row with its number.
 /// The key the master's fader and meter go by (no node id looks like it).
 pub(crate) const MASTER: &str = "\u{0}master";
+
+/// Master insert slots shown on its strip (the inspector shows them all).
+const FIRST_MASTER_SLOTS: usize = 4;
 
 /// Which mixer sections are open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -53,11 +53,13 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             })?;
             let p = parent(ws, a)?;
             let id = ws.project_mut().add_node(p, k, a.at(1))?;
+            let strip = crate::strips::apply_default(ws.project_mut(), id, k)?;
             let s = ws.project().snapshot();
             Ok(Outcome::changed(format!(
-                "added {} \"{}\" (id {id})",
+                "added {} \"{}\" (id {id}){}",
                 k.as_str().replace('_', " "),
-                path_of(&s, id)
+                path_of(&s, id),
+                strip.map_or(String::new(), |p| format!(" with the {p} strip"))
             )))
         },
     },

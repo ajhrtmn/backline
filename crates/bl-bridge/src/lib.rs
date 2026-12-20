@@ -69,6 +69,8 @@ mod ffi {
         count_in_bars: u32,
         master_mono: bool,
         master_fader_db: f64,
+        /// The master's inserts, before its fader.
+        master_inserts: Vec<BridgeInsert>,
     }
 
     /// A clip; `node` is the index of its track in `nodes()`.
@@ -361,6 +363,7 @@ mod canvas;
 
 mod dsp;
 mod meters;
+mod xfade;
 
 use canvas::{canvas_new, Canvas, CanvasPainter};
 use dsp::{dsp_new, Dsp};
@@ -397,6 +400,36 @@ fn bridge_clip(node: u32, c: &bl_model::Clip) -> ffi::BridgeClip {
         fade_in_shape: c.fade_in.shape.as_str().into(),
         fade_out: c.fade_out.length,
         fade_out_shape: c.fade_out.shape.as_str().into(),
+    }
+}
+
+/// An insert as the engine needs it: its host, settings in catalogue
+/// order (clamped), and their ids.
+fn bridge_insert(i: &bl_model::Insert) -> BridgeInsert {
+    BridgeInsert {
+        kind: i.kind.clone(),
+        bypass: i.bypass,
+        values: bl_dsp::spec(&i.kind).map_or_else(Vec::new, |s| {
+            s.params
+                .iter()
+                .map(|p| p.clamp(i.param(p.id).map_or(p.default, |v| v as f32)))
+                .collect()
+        }),
+        host: match bl_dsp::spec(&i.kind).map(|s| s.host) {
+            Some(bl_dsp::Host::Backline) => 0,
+            Some(bl_dsp::Host::Engine(_)) => 1,
+            Some(bl_dsp::Host::External(_)) => 2,
+            None => 3,
+        },
+        host_name: match bl_dsp::spec(&i.kind).map(|s| s.host) {
+            Some(bl_dsp::Host::Engine(n) | bl_dsp::Host::External(n)) => n.to_owned(),
+            _ => String::new(),
+        },
+        ids: bl_dsp::spec(&i.kind).map_or_else(Vec::new, |s| {
+            s.params.iter().map(|p| p.id.to_owned()).collect()
+        }),
+        gain_match: i.gain_match,
+        delta: i.delta,
     }
 }
 
@@ -529,41 +562,9 @@ impl Project {
                 mono: n.mono,
                 output: -1,
                 sends: Vec::new(),
-                inserts: n
-                    .inserts
-                    .iter()
-                    .map(|i| BridgeInsert {
-                        kind: i.kind.clone(),
-                        bypass: i.bypass,
-                        values: bl_dsp::spec(&i.kind).map_or_else(Vec::new, |s| {
-                            s.params
-                                .iter()
-                                .map(|p| p.clamp(i.param(p.id).map_or(p.default, |v| v as f32)))
-                                .collect()
-                        }),
-                        host: match bl_dsp::spec(&i.kind).map(|s| s.host) {
-                            Some(bl_dsp::Host::Backline) => 0,
-                            Some(bl_dsp::Host::Engine(_)) => 1,
-                            Some(bl_dsp::Host::External(_)) => 2,
-                            None => 3,
-                        },
-                        host_name: match bl_dsp::spec(&i.kind).map(|s| s.host) {
-                            Some(bl_dsp::Host::Engine(n) | bl_dsp::Host::External(n)) => {
-                                n.to_owned()
-                            }
-                            _ => String::new(),
-                        },
-                        ids: bl_dsp::spec(&i.kind).map_or_else(Vec::new, |s| {
-                            s.params.iter().map(|p| p.id.to_owned()).collect()
-                        }),
-                        gain_match: i.gain_match,
-                        delta: i.delta,
-                    })
-                    .collect(),
+                inserts: n.inserts.iter().map(bridge_insert).collect(),
             });
-            for c in &n.clips {
-                clips.push(bridge_clip(me, c));
-            }
+            clips.extend(xfade::engine_clips(me, &n.clips));
             for ch in &n.children {
                 go(ch, depth + 1, me as i32, nodes, clips);
             }
@@ -628,6 +629,12 @@ impl Project {
             },
             click_level_db: st.click_level_db,
             count_in_bars: st.count_in_bars as u32,
+            master_inserts: self
+                .model()
+                .master_inserts()
+                .iter()
+                .map(bridge_insert)
+                .collect(),
             master_mono: st.master_mono,
             master_fader_db: st.master_fader_db,
         }

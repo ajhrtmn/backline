@@ -307,7 +307,7 @@ const PLAN = [
   { area: "arrange", name: "Arrange", state: "built", when: "M1", note: "tracks, stacks, clips; drag-in audio" },
   { area: "inspector", name: "Inspector", state: "planned", when: "M2", note: "selected track or clip: gain, fades, pitch, stretch" },
   { area: "mixer", name: "Mixer", state: "planned", when: "M3", note: "§2d: strips, sends, VCAs, snapshots, delta listen" },
-  { area: "library", name: "Sound library", state: "planned", when: "M5", note: "§2g: Logic's loops + any folder, previews in key and tempo" },
+  { area: "library", name: "Sound library", state: "planned", when: "M5", note: "§2g: installed loop libraries + any folder, previews in key and tempo" },
   { area: "diag", name: "Diagnostics", state: "built", when: "M0", note: "audio load, dropouts, the live log" },
 ];
 

@@ -547,6 +547,78 @@ int main (int argc, char** argv)
         CHECK (delta.rms_db < -40.0);
     });
 
+    run ("the master's inserts play before its fader; a bypassed one passes", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile a (".wav");
+        writeTone (a.getFile(), 48000, 1000, 2.0); // -12 dBFS peak
+        auto p = bl::project_new();
+        for (auto line : { "track.add audio Tone", "clip.add Tone a 0 96000",
+                           "strip.apply master master", "insert.add master utility", "insert.set master 2 gain 6" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        auto resolve = [&] (const juce::String&) { return a.getFile(); };
+        b.rebuild (*p, resolve);
+        double ms = 0;
+        render (*e, ms);
+        auto m = b.masterMeter();
+        std::cout << "  master: limiter bypassed, +6 dB utility: " << m.peak_hold_db << " dB\n";
+        CHECK (std::abs (m.peak_hold_db + 6.0) < 0.3);
+        // Bring the limiter back with a -9 dBTP ceiling: it now holds the peak.
+        p->run_command ("insert.set master 1 ceiling -9", 0);
+        p->run_command ("insert.bypass master 1 off", 0);
+        p->run_command ("insert.move master 2 1", 0); // utility first, then the limiter
+        b.rebuild (*p, resolve);
+        b.resetMeters();
+        render (*e, ms);
+        m = b.masterMeter();
+        std::cout << "  master: +6 dB into a -9 dBTP limiter: " << m.true_peak_max_db << " dBTP\n";
+        CHECK (m.true_peak_max_db < -8.7);
+        // Rebuilding again doesn't pile up master plugins.
+        b.rebuild (*p, resolve);
+        b.rebuild (*p, resolve);
+        CHECK (e->getMasterPluginList().size() <= 6);
+    });
+
+    run ("M3: overlapping clips crossfade; equal gain over the same audio nulls against one clip", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile a (".wav");
+        writeTone (a.getFile(), 48000, 440, 3.0);
+        auto resolve = [&] (const juce::String&) { return a.getFile(); };
+        // One track plays the whole file; the other plays it as two clips
+        // overlapping by half a second, the later one with an equal-gain
+        // (linear) fade-in, which sets the crossfade's shape. Polarity
+        // flipped on the first: the sum must be silence.
+        auto p = bl::project_new();
+        for (auto line : { "track.add audio Whole", "clip.add Whole a 0 144000",
+                           "track.add audio Pieces", "clip.add Pieces a 0 72000",
+                           "track.add audio Spare" })
+            p->run_command (line, 0);
+        // The second piece: starts at 1.0 s, reads the file from 1.0 s.
+        p->run_command ("clip.add Pieces a 48000 96000 --offset 48000", 0);
+        bool faded = true;
+        try { p->run_command ("clip.fade Pieces#2 in 24000 --shape linear", 0); } catch (...) { faded = false; }
+        CHECK (faded);
+        p->run_command ("insert.add Whole utility", 0);
+        p->run_command ("insert.set Whole 1 flip_l on", 0);
+        p->run_command ("insert.set Whole 1 flip_r on", 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        b.rebuild (*p, resolve);
+        double ms = 0;
+        render (*e, ms);
+        const auto m = b.masterMeter();
+        const auto piecesMeter = b.meterForNode ((size_t) nodeIndex (*p, "Pieces"));
+        std::cout << "  pieces alone peak " << piecesMeter.peak_hold_db
+                  << " dB; whole minus pieces: " << m.peak_hold_db << " dB\n";
+        CHECK (piecesMeter.peak_hold_db < -11.0); // no +6 dB bump where they overlap
+        CHECK (m.peak_hold_db < -60.0);
+    });
+
     run ("M3 exit: a summing stack nulls against the same tracks routed to a bus", []
     {
         te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };

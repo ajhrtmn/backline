@@ -60,8 +60,6 @@ private:
     std::vector<tracktion::Track::Ptr> tracks;
     /** Each row's insert plugins by slot (null where none was made). */
     std::vector<std::vector<tracktion::Plugin::Ptr>> inserts;
-    /** The plugin for one insert, or null when this engine can't make it. */
-    tracktion::Plugin::Ptr makeInsert (const BridgeInsert&);
     /** Slots 0..n-1 are the nodes, slot n the master. Shared with the meter
         plugins, so one still playing after a rebuild meters safely. */
     std::shared_ptr<MeterTap> meters;
