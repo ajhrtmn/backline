@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EditBinder.h"
+#include "MonoPlugin.h"
 
 namespace te = tracktion;
 
@@ -48,6 +49,16 @@ static void applySettings (te::Edit& edit, const BridgeSettings& s)
     edit.setCountInMode (s.count_in_bars == 0 ? te::Edit::CountIn::none
                        : s.count_in_bars == 1 ? te::Edit::CountIn::oneBar
                                               : te::Edit::CountIn::twoBar);
+
+    // Master mono: last on the master, after everything else. The master
+    // survives rebuilds, so take away the one from last time first.
+    auto& master = edit.getMasterPluginList();
+    for (auto p : master.getPlugins())
+        if (dynamic_cast<MonoPlugin*> (p) != nullptr)
+            p->deleteFromParent();
+    if (s.master_mono)
+        if (auto mono = edit.getPluginCache().createNewPlugin (MonoPlugin::xmlTypeName, {}))
+            master.insertPlugin (mono, -1, nullptr);
 }
 
 void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
@@ -120,6 +131,12 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
             {
                 vp->setVolumeDb ((float) n.fader_db);
                 vp->setPan ((float) n.pan);
+                // Mono before the fader, so the pan knob places the mono sound.
+                // (Left out if this engine never registered Backline's plugins.)
+                if (n.mono)
+                    if (auto* list = pluginListFor (*track))
+                        if (auto mono = edit.getPluginCache().createNewPlugin (MonoPlugin::xmlTypeName, {}))
+                            list->insertPlugin (mono, list->indexOf (vp), nullptr);
             }
             if (auto at = dynamic_cast<te::AudioTrack*> (track.get()))  { at->setMute (n.mute); at->setSolo (n.solo); }
             if (auto ft = dynamic_cast<te::FolderTrack*> (track.get())) { ft->setMute (n.mute); ft->setSolo (n.solo); }
@@ -271,30 +288,35 @@ static void describeTrack (te::Track& t, int depth, juce::String& out)
     if (auto* o = te::getTrackOutput (t))
         if (auto dest = o->getDestinationTrack())
             out << " -> \"" << dest->getName() << "\"";
-    // The plugin chain, only where routing put something in it (sends and
-    // returns, in order around the fader), so plain tracks read as before.
+    // The plugin chain, only where the binder put something in it (sends,
+    // returns, mono, in order around the fader), so plain tracks read as before.
     if (auto* list = pluginListFor (t))
     {
         juce::String chain;
-        bool routed = false;
+        bool shown = false;
         for (auto p : *list)
         {
             if (auto snd = dynamic_cast<te::AuxSendPlugin*> (p))
             {
                 chain << " send(bus " << snd->getBusNumber() << " " << fixed (snd->getGainDb(), 1) << "dB)";
-                routed = true;
+                shown = true;
             }
             else if (auto ret = dynamic_cast<te::AuxReturnPlugin*> (p))
             {
                 chain << " return(bus " << ret->busNumber.get() << ")";
-                routed = true;
+                shown = true;
+            }
+            else if (dynamic_cast<MonoPlugin*> (p) != nullptr)
+            {
+                chain << " mono";
+                shown = true;
             }
             else if (dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr)
             {
                 chain << " |fader|";
             }
         }
-        if (routed)
+        if (shown)
             out << chain;
     }
     out << "\n";
@@ -318,6 +340,9 @@ juce::String EditBinder::describe (te::Edit& edit)
         << (sig != nullptr ? juce::String (sig->numerator.get()) + "/" + juce::String (sig->denominator.get()) : "?")
         << ", click " << (! edit.clickTrackEnabled ? "off" : edit.clickTrackRecordingOnly ? "recording" : "always")
         << ", count-in " << edit.getNumCountInBeats() << " beats\n";
+    for (auto p : edit.getMasterPluginList().getPlugins())
+        if (dynamic_cast<MonoPlugin*> (p) != nullptr)
+            out << "master mono\n";
     for (auto t : te::getTopLevelTracks (edit))
         describeTrack (*t, 0, out);
     return out;

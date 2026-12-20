@@ -9,6 +9,7 @@
 //                                      the diagnostics, then quit (0 = pass). CI.
 
 #include "BacklineLookAndFeel.h"
+#include "BuiltInPlugins.h"
 #include "CrashReporter.h"
 #include "EditBinder.h"
 #include "MainComponent.h"
@@ -111,6 +112,7 @@ public:
 
         engine = smokeTest ? std::make_unique<te::Engine> ("Backline", nullptr, std::make_unique<HeadlessBehaviour>())
                            : std::make_unique<te::Engine> ("Backline", nullptr, std::make_unique<BacklineBehaviour>());
+        registerBuiltInPlugins (*engine);
 
         edit = createBindableEdit (*engine);
         binder = std::make_unique<EditBinder> (*edit);

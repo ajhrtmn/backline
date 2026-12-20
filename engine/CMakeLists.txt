@@ -6,6 +6,10 @@ add_library(backline_engine STATIC
     src/BacklineEngine.h
     src/EditBinder.h
     src/EditBinder.cpp
+    src/MonoPlugin.h
+    src/MonoPlugin.cpp
+    src/BuiltInPlugins.h
+    src/BuiltInPlugins.cpp
     src/Recorder.h
     src/Recorder.cpp
     src/RealtimeGuard.h

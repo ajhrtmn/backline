@@ -7,7 +7,9 @@ of truth).
 
 | File | What it does |
 |---|---|
-| `EditBinder` | Document → Tracktion Edit (tracks, stacks, clips, levels); resolves assets to playable files |
+| `EditBinder` | Document → Tracktion Edit (tracks, stacks, clips, levels, outputs, sends, mono); resolves assets to playable files |
+| `MonoPlugin` | The mono switch: L and R become their average on both sides |
+| `BuiltInPlugins` | Registers Backline's own plugins with an Engine (call once after making it) |
 | `RealtimeGuard` | Debug builds trap allocation on the audio thread (`ScopedNoAlloc`) |
 | `CrashReporter` | Writes a local crash report; nothing is sent anywhere |
 | `SessionState` | Where you were (song, playhead, zoom, scroll, open panels) for warm restarts |

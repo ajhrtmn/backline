@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "BacklineEngine.h"
+#include "BuiltInPlugins.h"
 #include "CrashReporter.h"
 #include "EditBinder.h"
 #include "RealtimeGuard.h"
@@ -117,6 +118,28 @@ void writeTone (const juce::File& f, double rate, double hz, double seconds)
     for (int i = 0; i < b.getNumSamples(); ++i)
         b.setSample (0, i, 0.25f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * i / rate));
     w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+
+/** A stereo test tone with sound on the left only, written as a WAV file. */
+void writeLeftOnly (const juce::File& f, double rate, double hz, double seconds)
+{
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), rate, 2, 24, {}, 0));
+    juce::AudioBuffer<float> b (2, (int) (rate * seconds));
+    b.clear();
+    for (int i = 0; i < b.getNumSamples(); ++i)
+        b.setSample (0, i, 0.25f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * i / rate));
+    w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+}
+
+/** The biggest difference between left and right. */
+float sideOf (const juce::AudioBuffer<float>& b)
+{
+    float m = 0;
+    if (b.getNumChannels() >= 2)
+        for (int i = 0; i < b.getNumSamples(); ++i)
+            m = juce::jmax (m, std::abs (b.getSample (0, i) - b.getSample (1, i)));
+    return m;
 }
 
 /** Render the whole Edit offline and read it back. */
@@ -267,6 +290,7 @@ int main (int argc, char** argv)
     run ("binder: demo project builds the expected Tracktion edit (golden)", []
     {
         te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
         auto edit = bl::createBindableEdit (engine);
         bl::EditBinder binder (*edit);
 
@@ -291,6 +315,7 @@ int main (int argc, char** argv)
     run ("binder: clip fades and gain reach the engine", []
     {
         te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
         auto edit = bl::createBindableEdit (engine);
         bl::EditBinder binder (*edit);
 
@@ -331,9 +356,56 @@ int main (int argc, char** argv)
         CHECK (bl::EditBinder::fadeCurve ("logarithmic?") == te::AudioFadeCurve::convex);
     });
 
+    run ("mono on a track and on the master sums left and right", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile a (".wav");
+        writeLeftOnly (a.getFile(), 48000, 440, 1.0);
+        auto resolve = [&] (const juce::String&) { return a.getFile(); };
+        auto p = bl::project_new();
+        for (auto line : { "track.add audio A", "clip.add A a 0 48000" })
+            p->run_command (line, 0);
+
+        auto renderNow = [&] (juce::String& described)
+        {
+            auto e = bl::createBindableEdit (engine);
+            bl::EditBinder b (*e);
+            b.rebuild (*p, resolve);
+            described = bl::EditBinder::describe (*e);
+            double ms = 0;
+            return render (*e, ms);
+        };
+        juce::String d;
+        auto stereo = renderNow (d);
+        CHECK (sideOf (stereo) > 0.1f); // left only: plainly not mono
+        CHECK (! d.contains ("mono"));
+
+        p->run_command ("mono A on", 0);
+        auto trackMono = renderNow (d);
+        CHECK (sideOf (trackMono) < 1.0e-6f);
+        CHECK (peakOf (trackMono) > 0.05f);
+        CHECK (d.contains (" mono |fader|")); // before the fader, so pan still places it
+
+        // Pan the mono track hard left: the master mono puts it back in the middle.
+        p->run_command ("pan.set A -1", 0);
+        auto panned = renderNow (d);
+        CHECK (sideOf (panned) > 0.05f);
+        p->run_command ("master.mono on", 0);
+        auto masterMono = renderNow (d);
+        CHECK (sideOf (masterMono) < 1.0e-6f);
+        CHECK (d.contains ("master mono\n"));
+
+        // Off again: the master's mono goes away on the next rebuild.
+        p->run_command ("master.mono off", 0);
+        renderNow (d);
+        CHECK (! d.contains ("master mono"));
+    });
+
     run ("M3 exit: a summing stack nulls against the same tracks routed to a bus", []
     {
         te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile a (".wav"), b (".wav");
         writeTone (a.getFile(), 48000, 440, 2.0);
         writeTone (b.getFile(), 48000, 1370, 2.0);
@@ -376,6 +448,7 @@ int main (int argc, char** argv)
     run ("M3 exit: paths with different latency stay phase-aligned (PDC)", []
     {
         te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
         engine.getPluginManager().createBuiltInType<DelayInvertPlugin>();
         juce::TemporaryFile a (".wav");
         writeTone (a.getFile(), 48000, 440, 2.0);
