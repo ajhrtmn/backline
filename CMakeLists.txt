@@ -38,7 +38,20 @@ corrosion_import_crate(MANIFEST_PATH Cargo.toml CRATES bl-bridge CRATE_TYPES sta
 corrosion_set_env_vars(bl_bridge "BL_CXX_HEADER_DIR=${BL_CXX_HEADER_DIR}")
 
 # ---------------------------------------------------------------- JUCE + Tracktion
+# JUCE builds its juceaide helper in a separate CMake run that inherits the
+# compiler launcher (sccache on Windows CI) but not our embedded (/Z7) debug
+# info. MSVC's shared /Zi PDB under sccache fails there with C1041, so the
+# helper is compiled without the launcher. JUCE's modules are compiled into
+# our own targets, which keep it.
+if(MSVC)
+    set(CMAKE_C_COMPILER_LAUNCHER "")
+    set(CMAKE_CXX_COMPILER_LAUNCHER "")
+endif()
 add_subdirectory(third_party/tracktion_engine/modules/juce EXCLUDE_FROM_ALL)
+if(MSVC)
+    unset(CMAKE_C_COMPILER_LAUNCHER)
+    unset(CMAKE_CXX_COMPILER_LAUNCHER)
+endif()
 add_subdirectory(third_party/tracktion_engine/modules EXCLUDE_FROM_ALL)
 
 # ---------------------------------------------------------------- design tokens
