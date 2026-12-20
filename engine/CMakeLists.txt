@@ -8,6 +8,8 @@ add_library(backline_engine STATIC
     src/EditBinder.cpp
     src/MonoPlugin.h
     src/MonoPlugin.cpp
+    src/MeterPlugin.h
+    src/MeterPlugin.cpp
     src/BuiltInPlugins.h
     src/BuiltInPlugins.cpp
     src/Recorder.h

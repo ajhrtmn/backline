@@ -539,6 +539,7 @@ dependencies = [
  "bl-assets",
  "bl-canvas",
  "bl-commands",
+ "bl-meters",
  "bl-metrics",
  "bl-model",
  "bl-privacy",

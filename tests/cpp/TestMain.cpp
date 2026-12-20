@@ -402,6 +402,36 @@ int main (int argc, char** argv)
         CHECK (! d.contains ("master mono"));
     });
 
+    run ("smart meters read a track and the master after a render", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile a (".wav");
+        writeTone (a.getFile(), 48000, 1000, 2.0); // 0.25 peak: -12 dBFS
+        auto p = bl::project_new();
+        for (auto line : { "track.add audio Tone", "track.add audio Silent", "clip.add Tone a 0 96000" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        CHECK (! b.meterForNode (0).live);
+        b.rebuild (*p, [&] (const juce::String&) { return a.getFile(); });
+        double ms = 0;
+        render (*e, ms);
+
+        const auto tone = b.meterForNode ((size_t) nodeIndex (*p, "Tone"));
+        const auto silent = b.meterForNode ((size_t) nodeIndex (*p, "Silent"));
+        const auto master = b.masterMeter();
+        std::cout << "  meters: tone peak " << tone.peak_db << " dB, " << tone.momentary_lufs << " LUFS; master true peak max "
+                  << master.true_peak_max_db << " dBTP, integrated " << master.integrated_lufs << " LUFS\n";
+        CHECK (tone.live && master.live);
+        CHECK (tone.peak_hold_db > -20.0 && tone.peak_hold_db < -6.0); // -12 dBFS less the centre pan law
+        CHECK (tone.integrated_lufs > -30.0 && tone.integrated_lufs < -10.0);
+        CHECK (silent.peak_hold_db < -100.0);
+        CHECK (master.true_peak_max_db > -20.0 && master.true_peak_max_db < -6.0);
+        CHECK (! b.meterForNode (99).live);
+        CHECK (! bl::EditBinder::describe (*e).contains ("Meter")); // taps stay out of the golden description
+    });
+
     run ("M3 exit: a summing stack nulls against the same tracks routed to a bus", []
     {
         te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };

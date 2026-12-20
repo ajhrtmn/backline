@@ -8,6 +8,7 @@ of truth).
 | File | What it does |
 |---|---|
 | `EditBinder` | Document → Tracktion Edit (tracks, stacks, clips, levels, outputs, sends, mono); resolves assets to playable files |
+| `MeterPlugin` | The smart-meter tap (last on each track and the master): feeds a slot of a Rust `MeterBank` on the audio thread |
 | `MonoPlugin` | The mono switch: L and R become their average on both sides |
 | `BuiltInPlugins` | Registers Backline's own plugins with an Engine (call once after making it) |
 | `RealtimeGuard` | Debug builds trap allocation on the audio thread (`ScopedNoAlloc`) |

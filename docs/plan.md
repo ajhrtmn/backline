@@ -460,6 +460,27 @@ Outboard gear should be as easy to use as a plugin.
 - **Gear presets and the hardware page (M3).** One page lists your interface's ins and outs with names you give them ("Tube pre 1", "Plate in"), your outboard gear and its patch points, and remembers it across projects.
 - **External instruments (M4).** A MIDI track that plays a hardware synth and records its audio return, with latency compensation, like an external-instrument plugin.
 
+## 2o. Cycle, punch and takes (Dec 20, 2026, AJ)
+
+"Logic style loop cycling but more pro tools flavor punching and takes."
+
+- **Cycle (Logic-style, M6).** A cycle region in the ruler: drag to set it,
+  click to toggle it, and drag it along to move it. Playback loops it with no
+  gap. With recording on, each pass becomes a take. Cycle and the edit
+  selection are separate, and a key copies one to the other.
+- **Punch (Pro Tools-flavoured, M6).** Punch in/out points with pre-roll and
+  post-roll in bars or seconds. **Punch on the fly**: while playing an armed
+  track, a key starts and stops writing to disk with no gap, since input is
+  always captured and only the kept part is written. Punch points snap to the
+  grid and are drawn in the ruler with their own colour and shape.
+- **Takes and playlists (Pro Tools-flavoured, M6).** Each track has
+  playlists. Recording over a clip or cycling makes new takes on the track's
+  takes list, not hidden layers. The takes view shows them stacked under the
+  track. Comp by selecting a range on a take and pressing a key (or clicking
+  it) to promote it to the main playlist. Comps stay editable, take names
+  keep the pass number, and nothing is ever deleted by recording.
+  Generic names only ("cycle", "punch", "takes", "playlists").
+
 ## 3. Repo layout (git repo `backline`; on AJ's PC at `~/backline` in WSL Ubuntu)
 
 ```

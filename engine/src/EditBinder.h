@@ -3,6 +3,7 @@
 #pragma once
 
 #include "BacklineEngine.h"
+#include "MeterPlugin.h"
 
 namespace bl
 {
@@ -39,6 +40,14 @@ public:
 
     size_t getNumBoundTracks() const noexcept   { return tracks.size(); }
 
+    /** The smart meter for row `index` of Project::nodes() (post-fader), and
+        the master's. `live` is false until audio has run through it, or when
+        this engine never registered Backline's plugins. */
+    MeterReading meterForNode (size_t index) const;
+    MeterReading masterMeter() const;
+    /** Forget peaks, holds and integrated loudness on every meter. */
+    void resetMeters();
+
     /** A plain-text description of the Edit's track tree, used by golden tests
         and the project inspector. */
     static juce::String describe (tracktion::Edit&);
@@ -46,6 +55,9 @@ public:
 private:
     tracktion::Edit& edit;
     std::vector<tracktion::Track::Ptr> tracks;
+    /** Slots 0..n-1 are the nodes, slot n the master. Shared with the meter
+        plugins, so one still playing after a rebuild meters safely. */
+    std::shared_ptr<MeterTap> meters;
 
     /** Tracktion's aux busses are numbered 0–31; busses past that get no sends. */
     static constexpr size_t maxAuxBusses = 32;

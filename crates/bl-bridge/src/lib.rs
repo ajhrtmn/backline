@@ -116,6 +116,22 @@ mod ffi {
         song_changed: bool,
     }
 
+    /// One meter's latest values (bl-meters), dB / LUFS / LU. `live` is false
+    /// until the meter has measured something.
+    #[derive(Debug, Clone, Copy)]
+    struct MeterReading {
+        live: bool,
+        peak_db: f64,
+        peak_hold_db: f64,
+        rms_db: f64,
+        true_peak_db: f64,
+        true_peak_max_db: f64,
+        momentary_lufs: f64,
+        short_term_lufs: f64,
+        integrated_lufs: f64,
+        range_lu: f64,
+    }
+
     #[derive(Debug, Clone, Copy)]
     struct MetricsSnapshot {
         xruns: u64,
@@ -249,6 +265,24 @@ mod ffi {
         /// Paint the newest frame: milliseconds taken, or -1 if none.
         fn paint(self: &mut CanvasPainter) -> f32;
 
+        // Smart meters: one slot per track and one for the master.
+        type MeterBank;
+        fn meter_bank_new(slots: u32) -> Box<MeterBank>;
+        fn slot_count(self: &MeterBank) -> u32;
+        /// Set a slot up (allocates): when the audio for it is prepared.
+        fn prepare_slot(self: &MeterBank, slot: u32, rate: f64, channels: u32, true_peak: bool);
+        /// Audio thread: measure one block. `right` may be null (mono).
+        unsafe fn rt_meter(
+            self: &MeterBank,
+            slot: u32,
+            left: *const f32,
+            right: *const f32,
+            frames: u32,
+        );
+        fn reading(self: &MeterBank, slot: u32) -> MeterReading;
+        /// Forget peaks, holds and integrated loudness (at the next block).
+        fn reset_all(self: &MeterBank);
+
         // Logging and metrics (any thread except audio).
         fn init_logging(dir: &str) -> Result<()>;
         fn log_info(msg: &str);
@@ -281,8 +315,11 @@ mod ffi {
 
 mod canvas;
 
+mod meters;
+
 use canvas::{canvas_new, Canvas, CanvasPainter};
 use ffi::{BridgeClip, BridgeNode, BridgeSettings, BridgeVersion, MetricsSnapshot};
+use meters::{meter_bank_new, MeterBank};
 
 /// Errors crossing the bridge become C++ exceptions (`rust::Error`) carrying this text.
 type BridgeResult<T> = Result<T, Box<dyn std::error::Error>>;

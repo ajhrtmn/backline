@@ -12,10 +12,12 @@
 //! when it's made, and then never allocates, locks or panics: [`Meter::process`]
 //! is safe on the audio thread. Readings come out as plain numbers for the GUI.
 
+pub mod bank;
 pub mod level;
 pub mod loudness;
 pub mod truepeak;
 
+pub use bank::MeterBank;
 pub use level::Level;
 pub use loudness::Loudness;
 pub use truepeak::TruePeak;

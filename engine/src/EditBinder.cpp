@@ -197,6 +197,33 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
         }
     }
 
+    // Smart meters: one tap last on every track (post-fader) and the master.
+    meters = std::make_shared<MeterTap> ((uint32_t) count + 1);
+    auto addMeter = [&] (te::PluginList& list, uint32_t slot, bool truePeak)
+    {
+        if (auto p = edit.getPluginCache().createNewPlugin (MeterPlugin::xmlTypeName, {}))
+            if (auto m = dynamic_cast<MeterPlugin*> (p.get()))
+            {
+                m->setTap (meters, slot, truePeak);
+                list.insertPlugin (p, -1, nullptr);
+            }
+    };
+    for (size_t i = 0; i < count; ++i)
+    {
+        // A plain folder carries no audio of its own, and Tracktion would
+        // treat a folder with any plugin as a summing one: no tap there.
+        auto ft = dynamic_cast<te::FolderTrack*> (tracks[i].get());
+        if (tracks[i] == nullptr || (ft != nullptr && ! ft->isSubmixFolder()))
+            continue;
+        if (auto* list = pluginListFor (*tracks[i]))
+            addMeter (*list, (uint32_t) i, false);
+    }
+    auto& master = edit.getMasterPluginList();
+    for (auto p : master.getPlugins())
+        if (dynamic_cast<MeterPlugin*> (p) != nullptr)
+            p->deleteFromParent();
+    addMeter (master, (uint32_t) count, true); // the master always shows true peak
+
     // Clips: positions are in project samples.
     numClips = 0;
     if (! resolve)
@@ -240,6 +267,24 @@ te::AudioFadeCurve::Type EditBinder::fadeCurve (const rust::String& shape)
     if (s == "concave") return te::AudioFadeCurve::concave;
     if (s == "s-curve") return te::AudioFadeCurve::sCurve;
     return te::AudioFadeCurve::convex; // the model's default, and anything unknown
+}
+
+MeterReading EditBinder::meterForNode (size_t index) const
+{
+    if (meters == nullptr || index >= tracks.size())
+        return meter_bank_new (0)->reading (0);
+    return meters->bank->reading ((uint32_t) index);
+}
+
+MeterReading EditBinder::masterMeter() const
+{
+    return meters != nullptr ? meters->bank->reading ((uint32_t) tracks.size()) : meter_bank_new (0)->reading (0);
+}
+
+void EditBinder::resetMeters()
+{
+    if (meters != nullptr)
+        meters->bank->reset_all();
 }
 
 te::Track* EditBinder::trackForNode (size_t index) const
