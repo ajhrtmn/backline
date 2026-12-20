@@ -155,7 +155,7 @@ public:
         }
 
         if (commandLine.contains ("--canvas"))
-            canvasWindow = std::make_unique<CanvasWindow>();
+            canvasWindow = std::make_unique<CanvasWindow> (*project, [this] { rebind(); });
 
         offerPendingCrashReports();
 
@@ -727,6 +727,8 @@ private:
         });
         if (mainComponent != nullptr)
             mainComponent->setProject (*project);
+        if (canvasWindow != nullptr)
+            canvasWindow->view->setProject (*project);
     }
 
     void undo() { mainComponent->showAction ("undo", shortcut ("Z")); try { if (project->undo()) rebind(); } catch (const std::exception& e) { showError ("Undo failed", e); } }
@@ -1134,9 +1136,11 @@ private:
         by `--canvas` and by the smoke test. */
     struct CanvasWindow : juce::DocumentWindow
     {
-        CanvasWindow() : juce::DocumentWindow ("Backline (canvas)", juce::Colours::black, juce::DocumentWindow::allButtons)
+        CanvasWindow (Project& project, std::function<void()> songChanged)
+            : juce::DocumentWindow ("Backline (canvas)", juce::Colours::black, juce::DocumentWindow::allButtons)
         {
-            view = new CanvasComponent();
+            view = new CanvasComponent (project);
+            view->onSongChanged = std::move (songChanged);
             view->setSize (1280, 800);
             setContentOwned (view, true);
             setUsingNativeTitleBar (true);
@@ -1177,7 +1181,7 @@ private:
         frame reads back as a picture. Then report and quit. */
     void checkCanvas (juce::StringArray failures, float arrangeFrameMs)
     {
-        canvasWindow = std::make_unique<CanvasWindow>();
+        canvasWindow = std::make_unique<CanvasWindow> (*project, [this] { rebind(); });
         canvasPoll = std::make_unique<Poll>();
         auto* view = canvasWindow->view;
         const double t0 = juce::Time::getMillisecondCounterHiRes();
@@ -1190,9 +1194,11 @@ private:
             canvasPoll->stopTimer();
             failures.addArray (extra);
             const auto c = view->getStats();
-            const auto canvasLine = "canvas: " + juce::String ((juce::int64) c.frames) + " frames, mean "
-                                  + juce::String (c.meanCpuMs, 2) + " ms, worst " + juce::String (c.worstCpuMs, 2)
-                                  + " ms, " + juce::String ((int) c.triangles) + " triangles";
+            const auto canvasLine = "canvas: " + juce::String ((juce::int64) c.frames) + " frames laid out (mean "
+                                  + juce::String (c.meanLayoutMs, 2) + " ms, worst " + juce::String (c.worstLayoutMs, 2)
+                                  + "), " + juce::String ((juce::int64) c.painted) + " painted (mean "
+                                  + juce::String (c.meanPaintMs, 2) + " ms, worst " + juce::String (c.worstPaintMs, 2)
+                                  + "), " + juce::String ((int) c.triangles) + " triangles";
             log_info (toRust (canvasLine));
             std::fprintf (stdout, "%s\n", canvasLine.toRawUTF8());
 
@@ -1217,7 +1223,7 @@ private:
                     return finish ({ "canvas: " + c.glError });
                 if (late)
                     return finish ({ "canvas: no frames in 10 s (no OpenGL 3.2 context?)" });
-                if (c.frames < 5)
+                if (c.painted < 3)
                     return;
                 st->nodesBefore = c.songNodes;
                 // Ctrl/Cmd+K opens the command bar. Focus moves on the next
@@ -1232,7 +1238,7 @@ private:
             {
                 if (late)
                     return finish ({ "canvas: stopped drawing while typing" });
-                if (c.frames < st->frameMark + 3)
+                if (c.frames < st->frameMark + 1 || now - st->since < 200.0)
                     return;
                 if (st->stage == 10)
                     for (auto ch : juce::String ("track.add audio Smoke"))
@@ -1247,6 +1253,11 @@ private:
             {
                 if (c.songNodes == st->nodesBefore + 1)
                 {
+                    // The same project the engine plays: the binder has it too.
+                    if (project->nodes().size() != (size_t) c.songNodes || binder->getNumBoundTracks() != project->nodes().size())
+                        return finish ({ "canvas: the new track didn't reach the project and engine ("
+                                         + juce::String ((int) project->nodes().size()) + " nodes, "
+                                         + juce::String ((int) binder->getNumBoundTracks()) + " bound)" });
                     view->requestSnapshot();
                     st->stage = 2;
                     st->since = now;

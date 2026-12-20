@@ -23,18 +23,18 @@ fn load() -> Session {
         .unwrap_or_else(|| Session::empty().expect("an empty song opens"))
 }
 
-struct Shell(App);
+struct Shell(App, Session);
 
 impl eframe::App for Shell {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        self.0.ui(ui, js_sys::Date::now() as i64);
+        self.0.ui(ui, js_sys::Date::now() as i64, &mut self.1);
         if std::mem::take(&mut self.0.prefs_dirty) {
             if let Some(s) = storage() {
                 let _ = s.set_item(PREFS, &self.0.prefs());
             }
         }
         if std::mem::take(&mut self.0.dirty) {
-            if let (Some(s), Ok(bytes)) = (storage(), self.0.session.save()) {
+            if let (Some(s), Ok(bytes)) = (storage(), self.1.save()) {
                 let _ = s.set_item(
                     KEY,
                     &base64::engine::general_purpose::STANDARD.encode(bytes),
@@ -57,11 +57,12 @@ pub async fn start(canvas_id: String) -> Result<(), JsValue> {
             canvas,
             eframe::WebOptions::default(),
             Box::new(|_cc| {
-                let mut app = App::new(load());
+                let song = load();
+                let mut app = App::new(&song);
                 if let Some(p) = storage().and_then(|s| s.get_item(PREFS).ok().flatten()) {
                     app.apply_prefs(&p);
                 }
-                Ok(Box::new(Shell(app)))
+                Ok(Box::new(Shell(app, song)))
             }),
         )
         .await

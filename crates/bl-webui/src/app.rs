@@ -9,7 +9,7 @@ use crate::knob::{knob, Look, PanMode, Spec};
 use crate::taper::{db_text, round_db};
 use crate::theme::{display, Theme};
 use crate::toggle::{toggle, Kind};
-use bl_web::{NodeView, Session, SongView};
+use bl_web::{NodeView, Song, SongView};
 use egui::Rect;
 use egui::{vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke};
 
@@ -20,7 +20,6 @@ pub enum View {
 }
 
 pub struct App {
-    pub session: Session,
     pub view: SongView,
     pub tab: View,
     theme: Theme,
@@ -81,10 +80,10 @@ enum Right {
 }
 
 impl App {
-    pub fn new(session: Session) -> Self {
-        let view = session.view();
+    /// A GUI for `song`; each frame gets the song again (see [`App::ui`]).
+    pub fn new(song: &dyn Song) -> Self {
+        let view = song.view();
         App {
-            session,
             view,
             tab: View::Tracks,
             theme: Theme::from_tokens(),
@@ -107,11 +106,11 @@ impl App {
     }
 
     /// Run one command line (from a click, a drag or the command bar).
-    pub fn run(&mut self, line: &str, now_ms: i64) {
-        match self.session.run(line, now_ms) {
+    pub fn run(&mut self, song: &mut dyn Song, line: &str, now_ms: i64) {
+        match song.run(line, now_ms) {
             Ok(msg) => {
                 self.answer = Some((msg, false));
-                self.view = self.session.view();
+                self.view = song.view();
                 self.dirty = true;
             }
             Err(e) => self.answer = Some((e, true)),
@@ -197,8 +196,13 @@ impl App {
         }
     }
 
-    /// Draw one frame. `now_ms` stamps any command the frame runs.
-    pub fn ui(&mut self, root: &mut egui::Ui, now_ms: i64) {
+    /// The song changed outside the GUI (recording, the CLI, undo in the app).
+    pub fn refresh(&mut self, song: &dyn Song) {
+        self.view = song.view();
+    }
+
+    /// Draw one frame of `song`. `now_ms` stamps any command the frame runs.
+    pub fn ui(&mut self, root: &mut egui::Ui, now_ms: i64, song: &mut dyn Song) {
         let ctx = &root.ctx().clone();
         if !self.installed {
             self.theme.install(ctx);
@@ -262,7 +266,7 @@ impl App {
         }
 
         for c in commands {
-            self.run(&c, now_ms);
+            self.run(song, &c, now_ms);
         }
     }
 
@@ -1227,8 +1231,9 @@ fn quote(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bl_web::Session;
 
-    fn frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) {
+    fn frame(app: &mut App, song: &mut Session, ctx: &egui::Context, events: Vec<egui::Event>) {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
                 egui::Pos2::ZERO,
@@ -1237,18 +1242,19 @@ mod tests {
             events,
             ..Default::default()
         };
-        let mut out = ctx.run_ui(input, |ui| app.ui(ui, 0));
+        let mut out = ctx.run_ui(input, |ui| app.ui(ui, 0, song));
         assert!(!out.shapes.is_empty(), "the frame drew something");
         out.textures_delta.clear();
     }
 
     #[test]
     fn draws_both_views_and_runs_commands() {
-        let mut app = App::new(Session::demo().unwrap());
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
         let ctx = egui::Context::default();
-        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &mut song, &ctx, vec![]);
         app.tab = View::Mixer;
-        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &mut song, &ctx, vec![]);
         let i = app
             .view
             .nodes
@@ -1256,7 +1262,7 @@ mod tests {
             .position(|n| !is_stack(n))
             .expect("the demo has a track");
         let path = app.view.nodes[i].path.clone();
-        app.run(&format!("arm {} on", quote(&path)), 0);
+        app.run(&mut song, &format!("arm {} on", quote(&path)), 0);
         assert!(app.view.nodes[i].armed, "{:?}", app.answer);
         let stack = app
             .view
@@ -1265,27 +1271,29 @@ mod tests {
             .position(is_stack)
             .expect("the demo has a stack");
         app.run(
+            &mut song,
             &format!("arm {} on", quote(&app.view.nodes[stack].path.clone())),
             0,
         );
         assert!(app.answer.as_ref().unwrap().1, "stacks cannot be armed");
-        app.run("click always", 0);
+        app.run(&mut song, "click always", 0);
         assert_eq!(app.view.click, "always");
-        app.run("not a command", 0);
+        app.run(&mut song, "not a command", 0);
         assert!(
             app.answer.as_ref().unwrap().1,
             "refused commands are shown as refused"
         );
-        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &mut song, &ctx, vec![]);
     }
 
     #[test]
     fn hostile_track_names_quote_safely() {
         assert_eq!(quote(r#"a "b" \c"#), r#""a \"b\" \\c""#);
-        let mut app = App::new(Session::empty().unwrap());
-        app.run(r#"track.add audio "we\"ird \\ name""#, 0);
+        let mut song = Session::empty().unwrap();
+        let mut app = App::new(&song);
+        app.run(&mut song, r#"track.add audio "we\"ird \\ name""#, 0);
         let p = app.view.nodes[0].path.clone();
-        app.run(&format!("mute {} on", quote(&p)), 0);
+        app.run(&mut song, &format!("mute {} on", quote(&p)), 0);
         assert!(app.view.nodes[0].mute, "{:?}", app.answer);
     }
 
@@ -1327,20 +1335,27 @@ mod tests {
     }
 
     /// Drag from `from` to `to` over several frames, as a hand would.
-    fn drag(app: &mut App, ctx: &egui::Context, from: egui::Pos2, to: egui::Pos2) {
-        frame(app, ctx, vec![egui::Event::PointerMoved(from)]);
-        frame(app, ctx, vec![press(from, true)]);
+    fn drag(
+        app: &mut App,
+        song: &mut Session,
+        ctx: &egui::Context,
+        from: egui::Pos2,
+        to: egui::Pos2,
+    ) {
+        frame(app, song, ctx, vec![egui::Event::PointerMoved(from)]);
+        frame(app, song, ctx, vec![press(from, true)]);
         for k in 1..=4 {
             let p = from + (to - from) * (k as f32 / 4.0);
-            frame(app, ctx, vec![egui::Event::PointerMoved(p)]);
+            frame(app, song, ctx, vec![egui::Event::PointerMoved(p)]);
         }
-        frame(app, ctx, vec![press(to, false)]);
-        frame(app, ctx, vec![]);
+        frame(app, song, ctx, vec![press(to, false)]);
+        frame(app, song, ctx, vec![]);
     }
 
     #[test]
     fn dragging_clips_moves_and_trims_them() {
-        let mut app = App::new(Session::demo().unwrap());
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
         let ctx = egui::Context::default();
         // The whole width for the edit window, and short rows, so clips are big enough to grab.
         app.panes = Panes {
@@ -1349,8 +1364,8 @@ mod tests {
             command: true,
         };
         app.edit.row_height = 44.0;
-        frame(&mut app, &ctx, vec![]);
-        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        frame(&mut app, &mut song, &ctx, vec![]);
         let hit = app
             .edit
             .hits
@@ -1371,7 +1386,7 @@ mod tests {
         let spp = app.edit.timeline.samples_per_px;
         // Bottom half, away from the edges: move.
         let from = egui::pos2(hit.rect.center().x, hit.rect.bottom() - 6.0);
-        drag(&mut app, &ctx, from, from + vec2(40.0, 0.0));
+        drag(&mut app, &mut song, &ctx, from, from + vec2(40.0, 0.0));
         let moved = clip_now(&app, &hit.clip.id).expect("still there");
         let expected = hit.clip.start as f64 + 40.0 * spp;
         assert!(
@@ -1383,7 +1398,7 @@ mod tests {
         assert_eq!(moved.length, hit.clip.length, "a move keeps the length");
 
         // Right edge, lower part: trim the end back.
-        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &mut song, &ctx, vec![]);
         let hit = app
             .edit
             .hits
@@ -1392,7 +1407,7 @@ mod tests {
             .cloned()
             .unwrap();
         let edge = egui::pos2(hit.rect.right() - 2.0, hit.rect.bottom() - 6.0);
-        drag(&mut app, &ctx, edge, edge - vec2(30.0, 0.0));
+        drag(&mut app, &mut song, &ctx, edge, edge - vec2(30.0, 0.0));
         let trimmed = clip_now(&app, &hit.clip.id).unwrap();
         assert_eq!(
             trimmed.start, moved.start,
@@ -1400,15 +1415,16 @@ mod tests {
         );
         assert!(trimmed.length < moved.length, "{:?}", app.answer);
         // One undo per gesture.
-        app.run("undo", 0);
+        app.run(&mut song, "undo", 0);
         assert_eq!(clip_now(&app, &hit.clip.id).unwrap().length, moved.length);
     }
 
     #[test]
     fn keys_edit_the_selected_clip() {
-        let mut app = App::new(Session::demo().unwrap());
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
         let ctx = egui::Context::default();
-        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &mut song, &ctx, vec![]);
         let c = app
             .view
             .nodes
@@ -1421,7 +1437,7 @@ mod tests {
         let before = count(&app);
         app.edit.selected_clip = Some(c.id.clone());
         app.edit.cursor = c.start + c.length / 2;
-        frame(&mut app, &ctx, vec![key(egui::Key::X)]);
+        frame(&mut app, &mut song, &ctx, vec![key(egui::Key::X)]);
         assert_eq!(
             count(&app),
             before + 1,
@@ -1430,12 +1446,13 @@ mod tests {
         );
         // Single-key mode off: letters do nothing.
         app.edit.keymap.single_key = false;
-        frame(&mut app, &ctx, vec![key(egui::Key::X)]);
+        frame(&mut app, &mut song, &ctx, vec![key(egui::Key::X)]);
         assert_eq!(count(&app), before + 1);
         app.edit.keymap.single_key = true;
         // T cycles the tool, E the mode; ? opens the keys.
         frame(
             &mut app,
+            &mut song,
             &ctx,
             vec![
                 key(egui::Key::T),
@@ -1446,11 +1463,11 @@ mod tests {
         assert_eq!(app.edit.tool, bl_edit::Tool::Trim);
         assert_eq!(app.edit.mode, bl_edit::EditMode::Grid);
         assert!(app.edit.cheat_sheet);
-        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &mut song, &ctx, vec![]);
         // Q nudges right by the grid.
         app.edit.selected_clip = Some(c.id.clone());
         let was = clip_now(&app, &c.id).unwrap().start;
-        frame(&mut app, &ctx, vec![key(egui::Key::Q)]);
+        frame(&mut app, &mut song, &ctx, vec![key(egui::Key::Q)]);
         assert!(
             clip_now(&app, &c.id).unwrap().start > was,
             "{:?}",
@@ -1458,13 +1475,14 @@ mod tests {
         );
         // Space: playback lives in the desktop app; says so, changes nothing.
         let snap = app.view.nodes.clone();
-        frame(&mut app, &ctx, vec![key(egui::Key::Space)]);
+        frame(&mut app, &mut song, &ctx, vec![key(egui::Key::Space)]);
         assert_eq!(app.view.nodes.len(), snap.len());
     }
 
     #[test]
     fn panes_fold_and_preferences_survive_damage() {
-        let mut app = App::new(Session::demo().unwrap());
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
         let ctx = egui::Context::default();
         app.panes = Panes {
             left: false,
@@ -1473,9 +1491,9 @@ mod tests {
         };
         app.edit.row_height = 120.0;
         app.edit.keymap.preset = bl_edit::Preset::LogicStyle;
-        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &mut song, &ctx, vec![]);
         let saved = app.prefs();
-        let mut other = App::new(Session::demo().unwrap());
+        let mut other = App::new(&Session::demo().unwrap());
         other.apply_prefs(&saved);
         assert_eq!(other.panes, app.panes);
         assert_eq!(other.edit.row_height, 120.0);
@@ -1483,10 +1501,10 @@ mod tests {
         // Folded stacks: Drums folded hides its five tracks' clips from the edit window.
         let drums = app.view.nodes[0].id.clone();
         app.panes = Panes::default();
-        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &mut song, &ctx, vec![]);
         let open = app.edit.hits.len();
         app.edit.folded.insert(drums.clone());
-        frame(&mut app, &ctx, vec![]);
+        frame(&mut app, &mut song, &ctx, vec![]);
         assert!(
             app.edit
                 .hits
@@ -1495,7 +1513,7 @@ mod tests {
             "folded tracks take no clicks"
         );
         assert!(app.edit.hits.len() <= open);
-        let mut again = App::new(Session::demo().unwrap());
+        let mut again = App::new(&Session::demo().unwrap());
         again.apply_prefs(&app.prefs());
         assert!(again.edit.folded.contains(&drums));
         again.apply_prefs("folded=,,\u{0},");
@@ -1505,6 +1523,6 @@ mod tests {
         );
         assert_eq!(other.edit.row_height, crate::edit::ROW_MAX);
         assert!(!other.panes.left);
-        frame(&mut other, &ctx, vec![]);
+        frame(&mut other, &mut song, &ctx, vec![]);
     }
 }

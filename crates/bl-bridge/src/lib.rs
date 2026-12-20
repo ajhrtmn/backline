@@ -112,6 +112,8 @@ mod ffi {
         triangles: u32,
         /// Tracks and stacks in the canvas's song (for the smoke test).
         song_nodes: u32,
+        /// A command this frame changed the project: rebind the engine.
+        song_changed: bool,
     }
 
     #[derive(Debug, Clone, Copy)]
@@ -215,26 +217,37 @@ mod ffi {
 
         fn core_version() -> String;
 
-        // The canvas GUI (ADR-0005). JUCE's OpenGL render thread only.
+        // The canvas GUI (ADR-0005). `Canvas`: the message thread, where the
+        // project lives. `CanvasPainter`: the OpenGL thread.
         type Canvas;
-        /// The canvas GUI on the demo song (the M3 spike).
-        fn canvas_demo() -> Result<Box<Canvas>>;
-        /// Start painting with OpenGL on the context current now. `gl_loader`
-        /// is the address of a C function `void* (const char* name)` that
-        /// finds GL functions for that context.
-        unsafe fn attach_gl(self: &mut Canvas, gl_loader: usize) -> Result<()>;
-        /// Free GL resources; call with the context still current.
-        fn detach_gl(self: &mut Canvas);
-        fn has_gl(self: &Canvas) -> bool;
+        type CanvasPainter;
+        /// The canvas GUI over the app's open project.
+        fn canvas_new(project: &Project) -> Box<Canvas>;
+        /// The painter for this canvas, to use on the GL thread.
+        fn painter(self: &Canvas) -> Box<CanvasPainter>;
+        /// The project changed outside the canvas, or another one opened.
+        fn refresh(self: &mut Canvas, project: &Project);
         fn push_events(self: &mut Canvas, events: &[CanvasEvent]);
-        /// Run and paint one frame on a `width_px` × `height_px` surface.
-        fn frame(
+        /// Lay out one frame of `project` on a `width_px` × `height_px`
+        /// surface and hand it to the painter. Commands from the GUI run on
+        /// `project`; `song_changed` says to rebind the engine.
+        fn run_frame(
             self: &mut Canvas,
+            project: &mut Project,
             width_px: u32,
             height_px: u32,
             scale: f32,
             now_ms: i64,
         ) -> CanvasFrame;
+        /// Start painting with OpenGL on the context current now. `gl_loader`
+        /// is the address of a C function `void* (const char* name)` that
+        /// finds GL functions for that context.
+        unsafe fn attach_gl(self: &mut CanvasPainter, gl_loader: usize) -> Result<()>;
+        /// Free GL resources; call with the context still current.
+        fn detach_gl(self: &mut CanvasPainter);
+        fn has_gl(self: &CanvasPainter) -> bool;
+        /// Paint the newest frame: milliseconds taken, or -1 if none.
+        fn paint(self: &mut CanvasPainter) -> f32;
 
         // Logging and metrics (any thread except audio).
         fn init_logging(dir: &str) -> Result<()>;
@@ -268,7 +281,7 @@ mod ffi {
 
 mod canvas;
 
-use canvas::{canvas_demo, Canvas};
+use canvas::{canvas_new, Canvas, CanvasPainter};
 use ffi::{BridgeClip, BridgeNode, BridgeSettings, BridgeVersion, MetricsSnapshot};
 
 /// Errors crossing the bridge become C++ exceptions (`rust::Error`) carrying this text.

@@ -1,16 +1,31 @@
-//! The canvas GUI across the bridge (ADR-0005): JUCE's `CanvasComponent`
-//! hands over input and a surface size each frame; `bl-canvas` does the rest.
+//! The canvas GUI across the bridge (ADR-0005). `Canvas` lives on JUCE's
+//! message thread and runs the GUI against the app's open `Project`;
+//! `CanvasPainter` lives on the OpenGL thread and paints what it laid out.
 //! Nothing here may panic into C++: a GUI failure costs one frame, not the app.
 
 use crate::ffi::{CanvasEvent, CanvasFrame};
+use crate::Project;
 use bl_canvas::{Input, Mods};
 use std::ffi::{c_char, c_void};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 pub struct Canvas(bl_canvas::Canvas);
+pub struct CanvasPainter(bl_canvas::Painter);
 
-pub fn canvas_demo() -> Result<Box<Canvas>, String> {
-    Ok(Box::new(Canvas(bl_canvas::Canvas::demo()?)))
+/// The open project is the canvas GUI's song, so a command from the GUI
+/// changes the same document the engine binder mirrors.
+impl bl_web::Song for Project {
+    fn run(&mut self, line: &str, now_ms: i64) -> Result<String, String> {
+        self.run_command(line, now_ms).map_err(|e| e.to_string())
+    }
+
+    fn view(&self) -> bl_web::SongView {
+        bl_web::SongView::of(self.model())
+    }
+}
+
+pub fn canvas_new(project: &Project) -> Box<Canvas> {
+    Box::new(Canvas(bl_canvas::Canvas::new(project)))
 }
 
 /// The bridge's plain event as a canvas input.
@@ -39,6 +54,64 @@ fn input_of(e: &CanvasEvent) -> Option<Input> {
 }
 
 impl Canvas {
+    pub fn painter(&self) -> Box<CanvasPainter> {
+        Box::new(CanvasPainter(self.0.painter()))
+    }
+
+    pub fn refresh(&mut self, project: &Project) {
+        let _ = catch_unwind(AssertUnwindSafe(|| self.0.refresh(project)));
+    }
+
+    pub fn push_events(&mut self, events: &[CanvasEvent]) {
+        for e in events {
+            if let Some(i) = input_of(e) {
+                self.0.push(&i, Mods::from_bits(e.mods));
+            }
+        }
+    }
+
+    pub fn run_frame(
+        &mut self,
+        project: &mut Project,
+        width_px: u32,
+        height_px: u32,
+        scale: f32,
+        now_ms: i64,
+    ) -> CanvasFrame {
+        match catch_unwind(AssertUnwindSafe(|| {
+            self.0.run(project, width_px, height_px, scale, now_ms)
+        })) {
+            Ok(f) => CanvasFrame {
+                cursor: f.cursor,
+                has_copied: f.copied.is_some(),
+                copied: f.copied.unwrap_or_default(),
+                repaint_after_ms: f
+                    .repaint_after_ms
+                    .map_or(-1, |ms| ms.min(i32::MAX as u32) as i32),
+                cpu_ms: f.cpu_ms,
+                triangles: f.triangles.min(u32::MAX as usize) as u32,
+                song_nodes: f.song_nodes.min(u32::MAX as usize) as u32,
+                song_changed: f.song_changed,
+            },
+            Err(_) => {
+                tracing::error!("the canvas GUI panicked; skipping this frame");
+                CanvasFrame {
+                    cursor: 0,
+                    has_copied: false,
+                    copied: String::new(),
+                    repaint_after_ms: 100,
+                    cpu_ms: -1.0,
+                    triangles: 0,
+                    song_nodes: 0,
+                    // A command may have run before the panic: rebind to be safe.
+                    song_changed: true,
+                }
+            }
+        }
+    }
+}
+
+impl CanvasPainter {
     /// # Safety
     /// `gl_loader` must be the address of a C function
     /// `void* (const char*)` returning GL function pointers for the context
@@ -64,40 +137,15 @@ impl Canvas {
         self.0.has_gl()
     }
 
-    pub fn push_events(&mut self, events: &[CanvasEvent]) {
-        for e in events {
-            if let Some(i) = input_of(e) {
-                self.0.push(&i, Mods::from_bits(e.mods));
-            }
-        }
-    }
-
-    pub fn frame(&mut self, width_px: u32, height_px: u32, scale: f32, now_ms: i64) -> CanvasFrame {
-        match catch_unwind(AssertUnwindSafe(|| {
-            self.0.frame(width_px, height_px, scale, now_ms)
-        })) {
-            Ok(f) => CanvasFrame {
-                cursor: f.cursor,
-                has_copied: f.copied.is_some(),
-                copied: f.copied.unwrap_or_default(),
-                repaint_after_ms: f
-                    .repaint_after_ms
-                    .map_or(-1, |ms| ms.min(i32::MAX as u32) as i32),
-                cpu_ms: f.cpu_ms,
-                triangles: f.triangles.min(u32::MAX as usize) as u32,
-                song_nodes: f.song_nodes.min(u32::MAX as usize) as u32,
-            },
+    /// Paint the newest frame; the milliseconds it took, or -1 if nothing
+    /// was painted (no frame yet, no GL, or a failure).
+    pub fn paint(&mut self) -> f32 {
+        match catch_unwind(AssertUnwindSafe(|| self.0.paint())) {
+            Ok(Some(p)) => p.ms,
+            Ok(None) => -1.0,
             Err(_) => {
-                tracing::error!("the canvas GUI panicked; skipping this frame");
-                CanvasFrame {
-                    cursor: 0,
-                    has_copied: false,
-                    copied: String::new(),
-                    repaint_after_ms: 100,
-                    cpu_ms: -1.0,
-                    triangles: 0,
-                    song_nodes: 0,
-                }
+                tracing::error!("the canvas painter panicked; skipping this frame");
+                -1.0
             }
         }
     }
@@ -124,17 +172,37 @@ mod tests {
 
     #[test]
     fn every_event_kind_and_unknown_ones_are_taken_safely() {
-        let mut c = canvas_demo().unwrap();
+        let mut project = crate::project_demo().unwrap();
+        let mut c = canvas_new(&project);
         let all: Vec<_> = (0..=255).map(ev).collect();
         c.push_events(&all);
-        let f = c.frame(1280, 800, 1.0, 0);
+        let f = c.run_frame(&mut project, 1280, 800, 1.0, 0);
         assert!(f.cpu_ms >= 0.0);
-        assert!(!c.has_gl());
+        assert_eq!(f.song_nodes as usize, project.nodes().len());
+        let mut p = c.painter();
+        assert!(!p.has_gl());
+        assert_eq!(p.paint(), -1.0);
+    }
+
+    #[test]
+    fn the_canvas_changes_the_apps_own_project() {
+        let mut project = crate::project_demo().unwrap();
+        let before = project.nodes().len();
+        let mut c = canvas_new(&project);
+        // A command run as the GUI runs it lands in the project the engine
+        // binder reads, and the next frame says so.
+        c.0.app_mut()
+            .run(&mut *project, "track.add audio FromCanvas", 0);
+        assert_eq!(project.nodes().len(), before + 1);
+        let f = c.run_frame(&mut project, 800, 600, 1.0, 0);
+        assert!(f.song_changed);
+        assert_eq!(f.song_nodes as usize, before + 1);
     }
 
     #[test]
     fn a_null_gl_loader_is_refused() {
-        let mut c = canvas_demo().unwrap();
-        assert!(unsafe { c.attach_gl(0) }.is_err());
+        let project = crate::project_demo().unwrap();
+        let mut p = canvas_new(&project).painter();
+        assert!(unsafe { p.attach_gl(0) }.is_err());
     }
 }

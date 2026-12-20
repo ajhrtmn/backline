@@ -17,6 +17,7 @@ bl-metrics.workspace = true
 bl-project.workspace = true
 bl-commands.workspace = true
 bl-canvas.workspace = true
+bl-web = { path = "../bl-web" }
 bl-privacy.workspace = true
 tracing.workspace = true
 

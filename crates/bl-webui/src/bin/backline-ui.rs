@@ -28,6 +28,7 @@ fn main() -> eframe::Result {
 
     struct Shell {
         app: App,
+        session: Session,
         path: PathBuf,
     }
     impl eframe::App for Shell {
@@ -35,12 +36,12 @@ fn main() -> eframe::Result {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |d| d.as_millis() as i64);
-            self.app.ui(ui, now);
+            self.app.ui(ui, now, &mut self.session);
             if std::mem::take(&mut self.app.prefs_dirty) {
                 let _ = std::fs::write(self.path.with_extension("prefs"), self.app.prefs());
             }
             if std::mem::take(&mut self.app.dirty) {
-                if let Ok(bytes) = self.app.session.save() {
+                if let Ok(bytes) = self.session.save() {
                     if let Some(dir) = self.path.parent() {
                         let _ = std::fs::create_dir_all(dir);
                     }
@@ -64,11 +65,11 @@ fn main() -> eframe::Result {
         "Backline",
         options,
         Box::new(move |_cc| {
-            let mut app = App::new(session);
+            let mut app = App::new(&session);
             if let Ok(p) = std::fs::read_to_string(path.with_extension("prefs")) {
                 app.apply_prefs(&p);
             }
-            Ok(Box::new(Shell { app, path }))
+            Ok(Box::new(Shell { app, session, path }))
         }),
     )
 }

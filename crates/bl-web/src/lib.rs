@@ -17,6 +17,25 @@ pub use view::{ClipView, NodeView, SendView, SongView, VersionView};
 use bl_commands::{CommandLog, Context};
 use bl_model::Project;
 
+/// What a GUI needs from a song: run a command line, and a view to draw.
+/// The page and the native window use [`Session`]; the desktop app uses its
+/// open project, so the canvas GUI and the engine share one song.
+pub trait Song {
+    /// Run one command line; the answer, or a readable error.
+    fn run(&mut self, line: &str, now_ms: i64) -> Result<String, String>;
+    /// Everything the GUI draws.
+    fn view(&self) -> SongView;
+}
+
+impl Song for Session {
+    fn run(&mut self, line: &str, now_ms: i64) -> Result<String, String> {
+        Session::run(self, line, now_ms)
+    }
+    fn view(&self) -> SongView {
+        Session::view(self)
+    }
+}
+
 /// One song open in the page.
 pub struct Session {
     project: Project,

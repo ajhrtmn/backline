@@ -1,23 +1,28 @@
 //! The canvas GUI inside the desktop app (ADR-0005).
 //!
-//! JUCE owns the window, the main thread, audio and plugin windows. Each frame
-//! its `CanvasComponent` hands this crate the input it collected and the size
-//! of its OpenGL surface; [`Canvas::frame`] runs the same `bl_webui::App` the
-//! page runs and, once [`Canvas::attach_gl`] has been called on JUCE's GL
-//! thread, paints it there with `egui_glow`. Without GL (tests, `--no-gl`
-//! machines) it still runs the GUI and reports what it would draw.
+//! JUCE owns the window, the main thread, audio and plugin windows. The work
+//! is split across JUCE's two GUI threads:
 //!
-//! Thread: everything here runs on JUCE's OpenGL render thread, never the
-//! audio thread.
+//! - [`Canvas`], on the message thread: takes input and runs the same
+//!   `bl_webui::App` the page runs against the app's open song (any
+//!   [`bl_web::Song`]), so commands land where the engine binder and the rest
+//!   of the app already work.
+//! - [`Painter`], on the OpenGL thread: paints the newest laid-out frame with
+//!   `egui_glow` on JUCE's context.
+//!
+//! Without GL (tests, machines with no OpenGL 3.2) the canvas still runs the
+//! GUI and reports what it would draw.
 
 pub mod input;
+mod painter;
 
 pub use input::{Input, Mods};
+pub use painter::{Painted, Painter};
 
+use bl_web::Song;
 use bl_webui::App;
 use egui::{CursorIcon, Pos2, Rect, Vec2, ViewportId};
-use std::ffi::{c_void, CStr};
-use std::sync::Arc;
+use painter::{Handoff, Job};
 use std::time::Instant;
 
 /// More input than this between two frames is dropped (a stuck event source
@@ -34,16 +39,17 @@ pub struct Frame {
     pub cursor: u8,
     /// Text to put on the system clipboard, if something was copied.
     pub copied: Option<String>,
-    /// Draw again after this many milliseconds even without input (an
+    /// Lay out again after this many milliseconds even without input (an
     /// animation or a timer in the GUI); `None` means wait for input.
     pub repaint_after_ms: Option<u32>,
-    /// Time spent laying out, tessellating and painting this frame.
+    /// Time spent laying out and tessellating this frame.
     pub cpu_ms: f32,
-    /// Triangles drawn (0 when nothing was painted).
+    /// Triangles in the frame.
     pub triangles: usize,
-    /// Tracks and stacks in the song after this frame (lets the shell's
-    /// smoke test see that its input reached the GUI).
+    /// Tracks and stacks in the song after this frame.
     pub song_nodes: usize,
+    /// A command this frame changed the song: the shell rebinds the engine.
+    pub song_changed: bool,
 }
 
 pub struct Canvas {
@@ -51,25 +57,26 @@ pub struct Canvas {
     app: App,
     events: Vec<egui::Event>,
     mods: Mods,
-    painter: Option<egui_glow::Painter>,
     started: Instant,
+    handoff: Handoff,
 }
 
 impl Canvas {
-    pub fn new(app: App) -> Self {
+    /// A canvas GUI for `song`.
+    pub fn new(song: &dyn Song) -> Self {
         Canvas {
             ctx: egui::Context::default(),
-            app,
+            app: App::new(song),
             events: Vec::new(),
             mods: Mods::default(),
-            painter: None,
             started: Instant::now(),
+            handoff: Default::default(),
         }
     }
 
-    /// The demo song, for the spike and tests.
-    pub fn demo() -> Result<Self, String> {
-        Ok(Canvas::new(App::new(bl_web::Session::demo()?)))
+    /// The painter for this canvas, to move to the GL thread.
+    pub fn painter(&self) -> Painter {
+        Painter::new(self.handoff.clone())
     }
 
     pub fn app(&self) -> &App {
@@ -78,6 +85,12 @@ impl Canvas {
 
     pub fn app_mut(&mut self) -> &mut App {
         &mut self.app
+    }
+
+    /// The song changed outside the canvas (undo in the app, recording,
+    /// another project opened): show it as it is now.
+    pub fn refresh(&mut self, song: &dyn Song) {
+        self.app.refresh(song);
     }
 
     /// Queue one input for the next frame.
@@ -97,38 +110,16 @@ impl Canvas {
         }
     }
 
-    /// Start painting with OpenGL. Call on the GL thread with the context
-    /// current; `loader` finds a GL function by name.
-    ///
-    /// # Safety
-    /// `loader` must return valid GL function pointers (or null) for the
-    /// context that is current now and for every later [`Canvas::frame`].
-    pub unsafe fn attach_gl(
+    /// Lay out one frame of `song` on a `width_px` × `height_px` surface at
+    /// `scale` pixels per point, and hand it to the painter.
+    pub fn run(
         &mut self,
-        loader: impl FnMut(&CStr) -> *const c_void,
-    ) -> Result<(), String> {
-        self.detach_gl();
-        let gl = Arc::new(unsafe { glow::Context::from_loader_function_cstr(loader) });
-        let painter = egui_glow::Painter::new(gl, "", None, false).map_err(|e| e.to_string())?;
-        self.painter = Some(painter);
-        Ok(())
-    }
-
-    pub fn has_gl(&self) -> bool {
-        self.painter.is_some()
-    }
-
-    /// Free the GL resources. Call on the GL thread with the context current,
-    /// before the context goes away.
-    pub fn detach_gl(&mut self) {
-        if let Some(mut p) = self.painter.take() {
-            p.destroy();
-        }
-    }
-
-    /// Run the GUI for one frame on a surface of `width_px` × `height_px`
-    /// at `scale` pixels per point, and paint it if GL is attached.
-    pub fn frame(&mut self, width_px: u32, height_px: u32, scale: f32, now_ms: i64) -> Frame {
+        song: &mut dyn Song,
+        width_px: u32,
+        height_px: u32,
+        scale: f32,
+        now_ms: i64,
+    ) -> Frame {
         let t0 = Instant::now();
         let scale = if scale.is_finite() && (0.25..=8.0).contains(&scale) {
             scale
@@ -156,7 +147,7 @@ impl Canvas {
             .native_pixels_per_point = Some(scale);
 
         let app = &mut self.app;
-        let mut out = self.ctx.run_ui(raw, |ui| app.ui(ui, now_ms));
+        let mut out = self.ctx.run_ui(raw, |ui| app.ui(ui, now_ms, song));
         let prims = self
             .ctx
             .tessellate(std::mem::take(&mut out.shapes), out.pixels_per_point);
@@ -167,23 +158,20 @@ impl Canvas {
                 _ => 0,
             })
             .sum();
-
-        if let Some(painter) = &mut self.painter {
-            let bg = self
-                .ctx
-                .global_style()
-                .visuals
-                .panel_fill
-                .to_normalized_gamma_f32();
-            painter.clear([w, h], bg);
-            painter.paint_and_update_textures(
-                [w, h],
-                out.pixels_per_point,
-                &prims,
-                &mut out.textures_delta,
-            );
-        } else {
-            out.textures_delta.clear(); // nothing to upload them to
+        let clear = self
+            .ctx
+            .global_style()
+            .visuals
+            .panel_fill
+            .to_normalized_gamma_f32();
+        if let Ok(mut shared) = self.handoff.lock() {
+            shared.put(Job {
+                prims,
+                textures: std::mem::take(&mut out.textures_delta),
+                size: [w, h],
+                pixels_per_point: out.pixels_per_point,
+                clear,
+            });
         }
 
         let copied = out
@@ -207,19 +195,9 @@ impl Canvas {
             copied,
             repaint_after_ms,
             cpu_ms: t0.elapsed().as_secs_f32() * 1000.0,
-            triangles: if self.painter.is_some() { triangles } else { 0 },
+            triangles,
             song_nodes: self.app.view.nodes.len(),
-        }
-    }
-}
-
-impl Drop for Canvas {
-    fn drop(&mut self) {
-        // The shell should have detached on its GL thread; if it didn't, the
-        // GL objects are leaked rather than deleted on a thread without a
-        // context (egui_glow would warn, and GL calls there are undefined).
-        if let Some(p) = self.painter.take() {
-            std::mem::forget(p);
+            song_changed: std::mem::take(&mut self.app.dirty),
         }
     }
 }
@@ -250,25 +228,28 @@ pub fn cursor_code(c: CursorIcon) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bl_web::Session;
 
     #[test]
     fn a_frame_runs_the_gui_without_gl() {
-        let mut c = Canvas::demo().unwrap();
-        assert!(!c.has_gl());
-        let f = c.frame(1280, 800, 1.0, 0);
-        assert!(f.cpu_ms > 0.0);
-        assert_eq!(f.triangles, 0, "nothing painted without GL");
+        let mut song = Session::demo().unwrap();
+        let mut c = Canvas::new(&song);
+        let mut p = c.painter();
+        let f = c.run(&mut song, 1280, 800, 1.0, 0);
+        assert!(f.cpu_ms > 0.0 && f.triangles > 0);
+        assert!(!f.song_changed);
+        assert_eq!(p.paint(), None, "nothing painted without GL");
         // Hi-DPI: the same window at 2× still lays out.
-        c.frame(2560, 1600, 2.0, 0);
+        c.run(&mut song, 2560, 1600, 2.0, 0);
     }
 
     #[test]
-    fn input_reaches_the_gui() {
-        let mut c = Canvas::demo().unwrap();
-        c.frame(1280, 800, 1.0, 0);
-        let before = c.app().view.nodes.len();
-        // Type a command into the command bar: focus it with Ctrl/Cmd+K,
-        // type, press Enter.
+    fn input_reaches_the_song_it_was_given() {
+        let mut song = Session::demo().unwrap();
+        let mut c = Canvas::new(&song);
+        c.run(&mut song, 1280, 800, 1.0, 0);
+        let before = song.view().nodes.len();
+        // Ctrl/Cmd+K, type, Enter: one frame each, as a hand would.
         let cmd = Mods {
             command: true,
             ..Default::default()
@@ -287,12 +268,12 @@ mod tests {
             },
             cmd,
         );
-        c.frame(1280, 800, 1.0, 0);
+        c.run(&mut song, 1280, 800, 1.0, 0);
         c.push(
             &Input::Text("track.add audio Canvas".into()),
             Mods::default(),
         );
-        c.frame(1280, 800, 1.0, 0);
+        c.run(&mut song, 1280, 800, 1.0, 0);
         c.push(
             &Input::Key {
                 name: "Enter".into(),
@@ -300,18 +281,24 @@ mod tests {
             },
             Mods::default(),
         );
-        c.frame(1280, 800, 1.0, 0);
-        c.frame(1280, 800, 1.0, 0);
+        let f = c.run(&mut song, 1280, 800, 1.0, 0);
+        assert!(f.song_changed, "the shell is told to rebind");
         assert_eq!(
-            c.app().view.nodes.len(),
+            song.view().nodes.len(),
             before + 1,
-            "the typed command ran"
+            "the command ran on the song the shell owns"
         );
+        assert_eq!(f.song_nodes, before + 1);
+        // A change made elsewhere shows after a refresh.
+        song.run("track.add audio Elsewhere", 0).unwrap();
+        c.refresh(&song);
+        assert_eq!(c.run(&mut song, 1280, 800, 1.0, 0).song_nodes, before + 2);
     }
 
     #[test]
     fn hostile_sizes_scales_and_floods_are_survived() {
-        let mut c = Canvas::demo().unwrap();
+        let mut song = Session::demo().unwrap();
+        let mut c = Canvas::new(&song);
         for (w, h, s) in [
             (0, 0, 1.0),
             (u32::MAX, u32::MAX, 1.0),
@@ -320,7 +307,7 @@ mod tests {
             (800, 600, 1.0e9),
             (1, 1, 8.0),
         ] {
-            c.frame(w, h, s, 0);
+            c.run(&mut song, w, h, s, 0);
         }
         for i in 0..(MAX_QUEUED * 3) {
             c.push(
@@ -332,7 +319,22 @@ mod tests {
             );
         }
         assert!(c.events.len() <= MAX_QUEUED);
-        c.frame(800, 600, 1.0, 0);
+        c.run(&mut song, 800, 600, 1.0, 0);
         assert!(c.events.is_empty());
+    }
+
+    #[test]
+    fn frames_laid_out_faster_than_painted_keep_their_texture_changes() {
+        let mut song = Session::demo().unwrap();
+        let mut c = Canvas::new(&song);
+        // The first frame uploads the font atlas; later ones may not.
+        c.run(&mut song, 800, 600, 1.0, 0);
+        c.run(&mut song, 800, 600, 1.0, 0);
+        let shared = c.handoff.lock().unwrap();
+        let job = shared.job_for_test().expect("a frame is waiting");
+        assert!(
+            !job.textures.set.is_empty(),
+            "the first frame's atlas upload survived the second frame"
+        );
     }
 }

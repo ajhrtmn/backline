@@ -543,6 +543,7 @@ dependencies = [
  "bl-model",
  "bl-privacy",
  "bl-project",
+ "bl-web",
  "cxx",
  "cxx-build",
  "hound",
