@@ -11,6 +11,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # A runner that loses the network for a moment should not fail the job.
+  CARGO_NET_RETRY: 10
 
 jobs:
   # Which parts a pull request can affect. Pushes to main always run
@@ -188,6 +190,9 @@ jobs:
             app: build/app/Backline_artefacts/Debug/Backline
             tests: build/tests/cpp/BacklineTests
     runs-on: ${{ matrix.os }}
+    # A stuck step fails the job, so it shows, instead of running for hours
+    # until the next push cancels it.
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
       # Tracktion's JUCE submodule uses an SSH URL; fetch it over HTTPS instead.
@@ -206,7 +211,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # One compiler cache per target (JUCE, Tracktion and our C++);
       # cmake/FastBuild.cmake picks ccache up, Windows passes sccache.
+      # Not on the Intel Mac: Homebrew has no ready-made ccache for it and
+      # builds one from source, for hours. The build itself takes minutes.
       - uses: hendrikmuhs/ccache-action@v1.2
+        if: matrix.os != 'macos-15-intel'
         with:
           key: app-${{ matrix.name }}-${{ matrix.config }}
           variant: ${{ runner.os == 'Windows' && 'sccache' || 'ccache' }}

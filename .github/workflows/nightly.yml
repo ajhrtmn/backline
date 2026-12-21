@@ -18,6 +18,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # A runner that loses the network for a moment should not fail the job.
+  CARGO_NET_RETRY: 10
   PROPTEST_CASES: ${{ github.event.inputs.cases || '20000' }}
 
 jobs:
