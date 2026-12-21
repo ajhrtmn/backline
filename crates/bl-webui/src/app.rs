@@ -50,6 +50,10 @@ pub struct App {
     pub reset_meters: bool,
     /// Musical typing, and the notes it played this frame for the shell.
     pub live: crate::live::Live,
+    /// The piano roll window: open, its drag, and where it looks.
+    pub roll_open: bool,
+    roll_state: crate::roll::RollState,
+    roll_view: Option<RollView>,
     /// Set when the song changed and should be saved.
     pub dirty: bool,
     installed: bool,
@@ -236,6 +240,9 @@ impl App {
             readout: Readout::default(),
             reset_meters: false,
             live: crate::live::Live::default(),
+            roll_open: false,
+            roll_state: Default::default(),
+            roll_view: None,
             mix_sections: MixSections::default(),
             mix_followed: None,
             dirty: false,
@@ -263,6 +270,15 @@ impl App {
                 Ok(bl_commands::WindowChange::StepInput { on, length }) => {
                     self.step_input(on, length)
                 }
+                Ok(bl_commands::WindowChange::PianoRoll(on)) => {
+                    self.roll_open = on.unwrap_or(!self.roll_open);
+                    let msg = if self.roll_open {
+                        "Piano roll open: click adds, drag moves, drag the end to resize, right-click removes"
+                    } else {
+                        "Piano roll closed"
+                    };
+                    (msg.into(), false)
+                }
                 Ok(bl_commands::WindowChange::Capture) => {
                     match self
                         .live
@@ -283,6 +299,116 @@ impl App {
                 self.dirty = true;
             }
             Err(e) => self.answer = Some((e, true)),
+        }
+    }
+
+    /// The piano roll window for the selected MIDI clip, with a keyboard
+    /// strip and other instrument tracks' notes as ghosts. The wheel
+    /// scrolls pitch, Shift+wheel time, Cmd/Ctrl+wheel zooms.
+    fn roll_window(&mut self, ctx: &egui::Context, out: &mut Vec<String>) {
+        let t = self.theme.clone();
+        let tps = bl_model::ticks_per_sample(self.view.tempo_bpm, self.view.sample_rate);
+        let found = self.edit.selected_clip.as_deref().and_then(|id| {
+            self.view.nodes.iter().enumerate().find_map(|(i, n)| {
+                let c = n.clips.iter().find(|c| c.id == id)?;
+                (n.kind == "instrument_track").then(|| (i, n.name.clone(), c.clone()))
+            })
+        });
+        // Ghosts: notes of other instrument tracks, in this clip's ticks.
+        let ghosts: Vec<bl_edit::roll::RollNote> = match &found {
+            Some((i, _, c)) => {
+                let origin = c.start - c.offset;
+                let (w0, w1) = (
+                    (c.offset as f64 * tps) as i64,
+                    ((c.offset + c.length) as f64 * tps) as i64,
+                );
+                let mut g = Vec::new();
+                for (j, n) in self.view.nodes.iter().enumerate() {
+                    if j == *i || n.kind != "instrument_track" {
+                        continue;
+                    }
+                    for oc in &n.clips {
+                        let off = ((oc.start - oc.offset - origin) as f64 * tps).round() as i64;
+                        let left = crate::roll::MAX_GHOSTS.saturating_sub(g.len());
+                        g.extend(bl_edit::roll::ghosts(
+                            &crate::roll::notes_of(oc),
+                            off,
+                            w0,
+                            w1,
+                            left,
+                        ));
+                    }
+                }
+                g
+            }
+            None => Vec::new(),
+        };
+        let grid = bl_edit::timing::grid_ticks(self.edit.division);
+        let lock = self.view.scale_lock;
+        let mut open = true;
+        let roll_view = &mut self.roll_view;
+        let roll_state = &mut self.roll_state;
+        egui::Window::new("Piano roll")
+            .open(&mut open)
+            .default_size([760.0, 440.0])
+            .resizable(true)
+            .show(ctx, |ui| {
+                let Some((i, name, c)) = &found else {
+                    ui.label(
+                        RichText::new(
+                            "Select a MIDI clip on an instrument track (clip.new makes one).",
+                        )
+                        .color(t.muted),
+                    );
+                    return;
+                };
+                ui.label(
+                    RichText::new(format!(
+                        "{name} · {} notes · grid {} · click adds, drag moves, drag the end resizes, right-click removes",
+                        c.notes.len(),
+                        self.edit.division.as_str()
+                    ))
+                    .color(t.muted),
+                );
+                let rect = ui.available_rect_before_wrap();
+                if rect.width() < crate::roll::KEYS + 20.0 || rect.height() < 40.0 {
+                    return;
+                }
+                let w0 = (c.offset as f64 * tps) as i64;
+                let w1 = ((c.offset + c.length) as f64 * tps) as i64;
+                let v = roll_view.get_or_insert_with(|| RollView::fit(c, w0, w1, rect));
+                if v.clip != c.id {
+                    *v = RollView::fit(c, w0, w1, rect);
+                }
+                if ui.rect_contains_pointer(rect) {
+                    let (d, m) = ui.input(|i| (i.smooth_scroll_delta, i.modifiers));
+                    if m.command {
+                        v.ppt = (v.ppt * (d.y * 0.004).exp()).clamp(1e-4, 4.0);
+                    } else if m.shift || d.x != 0.0 {
+                        let dx = if m.shift { d.y } else { d.x };
+                        v.left = (v.left - (dx / v.ppt) as f64).max(0.0);
+                    } else if d.y != 0.0 {
+                        let mut a = v.axes(rect);
+                        a.scroll(d.y / v.row, rect.height() / v.row);
+                        v.top = a.top;
+                    }
+                }
+                let roll = crate::roll::PianoRoll {
+                    clip: c,
+                    clip_ref: quote(&c.id),
+                    axes: v.axes(rect),
+                    grid,
+                    lock,
+                    ghosts: &ghosts,
+                    colour: t.track_colour(*i),
+                    keyboard: true,
+                    window: (w0, w1),
+                };
+                roll.show(ui, &t, rect, roll_state, out);
+                ui.allocate_rect(rect, egui::Sense::hover());
+            });
+        if !open {
+            self.roll_open = false;
         }
     }
 
@@ -482,6 +608,9 @@ impl App {
             });
         let t = self.theme.clone();
         self.edit.cheat_sheet_window(ctx, &t);
+        if self.roll_open {
+            self.roll_window(ctx, &mut commands);
+        }
         if self.prefs() != before {
             self.prefs_dirty = true;
         }
@@ -1903,6 +2032,50 @@ fn on_off(on: bool) -> &'static str {
 }
 
 /// Quote a track path for the command line.
+/// Where the piano roll window looks: its clip, the top pitch, row height,
+/// zoom (points per tick) and the tick at its left edge.
+#[derive(Debug, Clone)]
+struct RollView {
+    clip: String,
+    top: f32,
+    row: f32,
+    ppt: f32,
+    left: f64,
+}
+
+impl RollView {
+    /// The clip's window across the width, its notes in the middle.
+    fn fit(c: &bl_web::ClipView, w0: i64, w1: i64, rect: egui::Rect) -> RollView {
+        let width = (rect.width() - crate::roll::KEYS).max(40.0);
+        let span = (w1 - w0).max(bl_model::TICKS_PER_QUARTER * 4) as f32;
+        let row = 12.0;
+        let mid = match (
+            c.notes.iter().map(|n| n.pitch).min(),
+            c.notes.iter().map(|n| n.pitch).max(),
+        ) {
+            (Some(lo), Some(hi)) => (f32::from(lo) + f32::from(hi)) / 2.0,
+            _ => 66.0,
+        };
+        RollView {
+            clip: c.id.clone(),
+            top: (mid + rect.height() / row / 2.0).clamp((rect.height() / row).min(127.0), 127.0),
+            row,
+            ppt: (width / span).clamp(1e-4, 4.0),
+            left: w0 as f64,
+        }
+    }
+
+    fn axes(&self, rect: egui::Rect) -> bl_edit::roll::Axes {
+        bl_edit::roll::Axes {
+            x0: rect.left() + crate::roll::KEYS - (self.left as f32) * self.ppt,
+            px_per_tick: self.ppt,
+            y0: rect.top(),
+            top: self.top,
+            row: self.row,
+        }
+    }
+}
+
 pub(crate) fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
@@ -1963,6 +2136,37 @@ mod tests {
             "refused commands are shown as refused"
         );
         frame(&mut app, &mut song, &ctx, vec![]);
+    }
+
+    #[test]
+    fn piano_roll_in_place_on_tall_tracks_and_in_its_window() {
+        let mut song = Session::empty().unwrap();
+        song.run("track.add instrument Keys", 0).unwrap();
+        song.run("clip.new Keys 0 4s", 0).unwrap();
+        for l in ["note.add Keys#1 C4 0 1", "note.add Keys#1 G4 1 1/2"] {
+            song.run(l, 0).unwrap();
+        }
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        let keys = app.view.nodes[0].id.clone();
+        let clip = app.view.nodes[0].clips[0].id.clone();
+        app.edit.heights.insert(keys.clone(), 240.0);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        // The roll window needs a selected MIDI clip; without one it says so.
+        app.run(&mut song, "roll", 0);
+        assert!(app.roll_open);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        app.edit.selected_clip = Some(clip);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        app.run(&mut song, "roll off", 0);
+        assert!(!app.roll_open);
+        app.run(&mut song, "step.input", 0);
+        assert!(app.live.stepping(), "{:?}", app.answer);
+        app.run(&mut song, "step.input --length 1/8", 0);
+        assert_eq!(app.answer.as_ref().unwrap().0, "Step length 1/32");
+        app.run(&mut song, "step.input off", 0);
+        assert!(!app.live.stepping());
     }
 
     #[test]

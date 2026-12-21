@@ -12,6 +12,7 @@
 //! | [`timing`] | Quantize (with swing and strength), and seeded humanize, for notes |
 //! | [`musical`] | Musical typing: the computer keyboard as a small piano that never sticks a note |
 //! | [`capture`] | Capture: the last minute played, kept without recording, as notes |
+//! | [`roll`] | The piano roll: ticks and pitches on screen, hit-testing, and the `note.*` command each gesture writes |
 //! | [`step`] | Step input: a cursor in a MIDI clip, chords written a step at a time, rests and ties |
 
 pub mod capture;
@@ -20,6 +21,7 @@ pub mod keys;
 pub mod modes;
 pub mod musical;
 pub mod peaks;
+pub mod roll;
 pub mod step;
 pub mod timeline;
 pub mod timing;

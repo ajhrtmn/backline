@@ -12,7 +12,9 @@
 mod ffi;
 mod view;
 
-pub use view::{ClipView, InsertView, NodeView, ParamView, SendView, SongView, VersionView};
+pub use view::{
+    ClipView, InsertView, NodeView, NoteView, ParamView, SendView, SongView, VersionView,
+};
 
 use bl_commands::{CommandLog, Context};
 use bl_model::Project;

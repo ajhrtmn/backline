@@ -125,6 +125,8 @@ pub struct EditState {
     pub hits: Vec<ClipHit>,
     /// The area clips are drawn in, last frame.
     pub lanes: Rect,
+    /// A note drag in an in-place piano roll.
+    pub roll: crate::roll::RollState,
     drag: Option<Drag>,
     fitted: bool,
 }
@@ -149,6 +151,7 @@ impl Default for EditState {
             note: None,
             hits: Vec::new(),
             lanes: Rect::NOTHING,
+            roll: Default::default(),
             drag: None,
             fitted: false,
         }
@@ -607,10 +610,10 @@ pub fn lanes(
     }
 
     // Clips, below the ruler.
-    let painter = painter.with_clip_rect(Rect::from_min_max(
-        pos2(area.left(), area.top() + RULER),
-        area.max,
-    ));
+    let below_ruler = Rect::from_min_max(pos2(area.left(), area.top() + RULER), area.max);
+    let painter = painter.with_clip_rect(below_ruler);
+    let tps = bl_model::ticks_per_sample(view.tempo_bpm, view.sample_rate);
+    let mut rolls = Vec::new();
     st.hits.clear();
     let hover = resp.hover_pos();
     let mut hover_zone: Option<(String, Zone)> = None;
@@ -645,6 +648,54 @@ pub fn lanes(
             let m = model(c);
             let selected = st.selected_clip.as_deref() == Some(c.id.as_str());
             draw_clip(&painter, t, &m, r, colour, selected, &tl, area.left());
+            if n.kind == "instrument_track" && tps > 0.0 {
+                // Notes: a piano roll in place on tall tracks, a sketch of
+                // them on short ones. The header strip and the edges stay
+                // the clip's own (move, trim).
+                let body = Rect::from_min_max(
+                    pos2(r.left() + ROLL_EDGE, r.top() + ROLL_HEADER),
+                    pos2(r.right() - ROLL_EDGE, r.bottom()),
+                );
+                let ppt = (1.0 / (tps * tl.samples_per_px)) as f32;
+                let pitches: Vec<u8> = c.notes.iter().map(|n| n.pitch).collect();
+                let axes = bl_edit::roll::Axes::fit(
+                    x_of(c.start - c.offset),
+                    ppt,
+                    body.top(),
+                    body.height(),
+                    &pitches,
+                );
+                let window = (
+                    (c.offset as f64 * tps) as i64,
+                    ((c.offset + c.length) as f64 * tps) as i64,
+                );
+                if row.height() >= ROLL_IN_PLACE && body.width() > 24.0 {
+                    let shown = body.intersect(below_ruler);
+                    if shown.height() > 8.0 {
+                        rolls.push((c.clone(), n.id.clone(), shown, axes, window, colour));
+                    }
+                } else if body.height() > 4.0 {
+                    let p = painter.with_clip_rect(r.intersect(below_ruler));
+                    for note in c.notes.iter().take(4000) {
+                        let x0 = axes.x(note.start).max(r.left());
+                        let x1 = axes
+                            .x(note.start.saturating_add(note.length))
+                            .min(r.right());
+                        if x1 < r.left() || x0 > r.right() {
+                            continue;
+                        }
+                        let y = axes.y(note.pitch);
+                        p.rect_filled(
+                            Rect::from_min_max(
+                                pos2(x0, y),
+                                pos2(x1.max(x0 + 1.0), y + axes.row.max(1.0)),
+                            ),
+                            CornerRadius::ZERO,
+                            t.text.gamma_multiply(0.8),
+                        );
+                    }
+                }
+            }
             if let Some(p) = hover {
                 let gy = line_y_at(&m, r, &tl, area.left(), p.x);
                 if let Some(z) = zones::hit(st.tool, cbox(r), Some(gy), p.x, p.y) {
@@ -655,6 +706,31 @@ pub fn lanes(
                 }
             }
             st.hits.push(hit);
+        }
+    }
+
+    // In-place piano rolls, over the lanes: they take the pointer inside
+    // their own rect.
+    let grid_ticks = bl_edit::timing::grid_ticks(st.division);
+    for (c, track, rect, axes, window, colour) in rolls {
+        let roll = crate::roll::PianoRoll {
+            clip: &c,
+            clip_ref: quote(&c.id),
+            axes,
+            grid: grid_ticks,
+            lock: view.scale_lock,
+            ghosts: &[],
+            colour,
+            keyboard: false,
+            window,
+        };
+        let r = roll.show(ui, t, rect, &mut st.roll, out);
+        if r.clicked() || r.drag_started() || r.secondary_clicked() {
+            st.selected_clip = Some(c.id.clone());
+            st.selected_track = Some(track.clone());
+        }
+        if r.double_clicked() {
+            out.push("roll on".into());
         }
     }
 
@@ -715,6 +791,18 @@ pub fn lanes(
     } else if resp.drag_stopped() {
         st.drag = None;
     }
+    if resp.double_clicked() {
+        // A MIDI clip opens in the piano roll window.
+        if let Some((hit, _)) = resp.interact_pointer_pos().and_then(|p| hit_at(st, p)) {
+            if view
+                .nodes
+                .iter()
+                .any(|n| n.id == hit.track && n.kind == "instrument_track")
+            {
+                out.push("roll on".into());
+            }
+        }
+    }
     if resp.clicked() {
         if let Some(p) = resp.interact_pointer_pos() {
             st.cursor = tl.sample_index_at((p.x - area.left()) as f64);
@@ -754,6 +842,13 @@ pub fn lanes(
         ));
     }
 }
+
+/// Tracks at least this tall show an editable piano roll in their MIDI clips.
+pub const ROLL_IN_PLACE: f32 = 112.0;
+/// The clip's own strip at the top of an in-place roll (move it from there).
+const ROLL_HEADER: f32 = 14.0;
+/// The clip's own edges beside an in-place roll (trim from there).
+const ROLL_EDGE: f32 = 6.0;
 
 fn cbox(r: Rect) -> ClipBox {
     ClipBox {

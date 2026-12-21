@@ -157,6 +157,18 @@ pub struct ClipView {
     pub fade_out_shape: &'static str,
     /// (samples from the clip's start, dB)
     pub gain_points: Vec<(i64, f64)>,
+    /// A MIDI clip's notes, by start (empty for audio clips).
+    pub notes: Vec<NoteView>,
+}
+
+/// One note of a MIDI clip; times in ticks from the clip's content origin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct NoteView {
+    pub id: String,
+    pub pitch: u8,
+    pub start: i64,
+    pub length: i64,
+    pub velocity: u8,
 }
 
 impl ClipView {
@@ -173,6 +185,17 @@ impl ClipView {
             fade_out: fo,
             fade_out_shape: c.fade_out.shape.as_str(),
             gain_points: c.gain_points.iter().map(|p| (p.at, p.db)).collect(),
+            notes: c
+                .notes
+                .iter()
+                .map(|n| NoteView {
+                    id: n.id.0.clone(),
+                    pitch: n.pitch,
+                    start: n.start,
+                    length: n.length,
+                    velocity: n.velocity,
+                })
+                .collect(),
         }
     }
 

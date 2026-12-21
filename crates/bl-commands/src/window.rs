@@ -17,6 +17,8 @@ pub enum WindowChange {
     },
     /// Turn the last minute played into a MIDI clip at the edit cursor.
     Capture,
+    /// The piano roll window on (for the selected MIDI clip), off or toggled.
+    PianoRoll(Option<bool>),
 }
 
 /// If `line` is a window command, what it asks the window to do (or why
@@ -39,6 +41,9 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 Some(w) => Some(on_off(spec, w)?),
             })),
             "capture" => Ok(WindowChange::Capture),
+            "roll" => Ok(WindowChange::PianoRoll(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
             "step.input" => Ok(WindowChange::StepInput {
                 on: a.get(0).map(|w| on_off(spec, w)).transpose()?,
                 length: match a.flag("length") {
@@ -85,6 +90,19 @@ CommandSpec {
     run: |_, _, _| {
         Err(CommandError::Failed(
             "musical typing needs a Backline window to type into".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "roll",
+    aliases: &["pianoroll"],
+    usage: "roll [on|off]",
+    summary: "Open the piano roll for the selected MIDI clip (or double-click the clip).",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "the piano roll is a Backline window; note.add, note.edit and note.list edit notes from here".into(),
         ))
     },
 },
