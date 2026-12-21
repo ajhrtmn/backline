@@ -133,3 +133,15 @@
 - Mixer strips of instrument tracks show their instrument and MIDI FX count; clicking a track's name selects it (the name used to take the click).
 - Two more stock instruments: **Keys** (an FM electric piano) and **Drums** (a synthesized kit on the usual drum notes).
 - Exit test: an hour of hostile MIDI through every stock instrument and MIDI FX chain leaves no note stuck (`bl-bridge/src/stuck_notes.rs`; a short run in CI).
+
+## M5 — Browser and library (in progress)
+
+- Opening UX pass: `docs/milestones/M5-ux.md`. ADR-0009: the library's index, and Backline's own loop analysis in place of aubio.
+- `bl-loops`: a loop's tempo, key, beats and tags from its own chunks (Apple Loops, ACID), its name, or analysis; and the one rule for how it follows a song, used by the list, the preview and the drop.
+- Audio files of every usual kind import: WAV, AIFF, CAF, MP3, M4A (AAC and ALAC), FLAC, OGG. Encoder delay is trimmed, so MP3s start in time.
+- Clips can play faster, slower, higher or lower than their file (`audio.import --fit`, `--speed`, `--transpose`). The original goes into the project untouched; the stretched copy is a cache. `track.import` makes a new track for a file, in one undo step.
+- The sound library (`library`, `library.add`, `.remove`, `.scan`, `.search`, `.favourite`): your folders, plus Apple's loops where a Mac has them, indexed in place. 20,000 files search in under 20 ms.
+- The Loops tab is a browser: search, loops or one-shots, what fits the song, favourites, folders. Click a sound to hear it, use the arrow keys to walk the list, drag it to a track or to empty space.
+- Previews (`loop.play`, `.stop`, `.level`, `.follow`) play in the song's key and tempo and start on the next bar. They are heard after the master, and are never metered or exported. What you drop is sample for sample what you heard.
+- KEY and TEMPO at the top can be changed there. The right pane resizes, and in a narrow window the side pane you opened last is the one that shows. Long track names are cut short instead of running under the buttons.
+- Fixed: the engine silently dropped plugins past the fourth on the master, and tracks past 400.

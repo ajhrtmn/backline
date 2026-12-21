@@ -10,6 +10,7 @@
 // The page's exports; only the WebAssembly build (and tests) need them.
 #[cfg(any(target_arch = "wasm32", test))]
 mod ffi;
+mod sounds;
 mod view;
 
 pub use view::{
@@ -17,7 +18,7 @@ pub use view::{
     SongView, VersionView,
 };
 
-use bl_commands::{CommandLog, Context};
+use bl_commands::{library::SoundLibrary, CommandLog, Context};
 use bl_model::Project;
 
 /// What a GUI needs from a song: run a command line, and a view to draw.
@@ -28,6 +29,10 @@ pub trait Song {
     fn run(&mut self, line: &str, now_ms: i64) -> Result<String, String>;
     /// Everything the GUI draws.
     fn view(&self) -> SongView;
+    /// Look something up in the sound library, where there is one.
+    fn with_library(&mut self, _look: &mut dyn FnMut(&mut dyn SoundLibrary)) -> bool {
+        false
+    }
 }
 
 impl Song for Session {
@@ -37,12 +42,17 @@ impl Song for Session {
     fn view(&self) -> SongView {
         Session::view(self)
     }
+    fn with_library(&mut self, look: &mut dyn FnMut(&mut dyn SoundLibrary)) -> bool {
+        look(&mut self.sounds);
+        true
+    }
 }
 
 /// One song open in the page.
 pub struct Session {
     project: Project,
     log: CommandLog,
+    sounds: sounds::DemoSounds,
 }
 
 impl Session {
@@ -70,6 +80,7 @@ impl Session {
         Session {
             project,
             log: CommandLog::default(),
+            sounds: Default::default(),
         }
     }
 
@@ -79,8 +90,12 @@ impl Session {
 
     /// Run one command line; the answer, or a readable error.
     pub fn run(&mut self, line: &str, now_ms: i64) -> Result<String, String> {
+        let mut desk = bl_commands::WithLibrary {
+            song: &mut self.project,
+            library: Some(&mut self.sounds),
+        };
         self.log
-            .run(&mut self.project, line, &Context { now_ms })
+            .run(&mut desk, line, &Context { now_ms })
             .map(|o| o.message)
             .map_err(|e| e.to_string())
     }

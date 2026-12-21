@@ -15,6 +15,7 @@
 #include "DevNotes.h"
 #include "ClipGainPlugin.h"
 #include "DspPlugin.h"
+#include "PreviewPlugin.h"
 
 #include <functional>
 #include <iostream>
@@ -51,7 +52,7 @@ void run (const char* name, const std::function<void()>& fn)
     std::cout << (failures == before ? "[  OK  ] " : "[ FAIL ] ") << name << "\n";
 }
 
-struct HeadlessBehaviour : te::EngineBehaviour
+struct HeadlessBehaviour : bl::EngineBehaviour
 {
     bool autoInitialiseDeviceManager() override { return false; }
 };
@@ -1248,6 +1249,81 @@ int main (int argc, char** argv)
         b.rebuild (*p, resolve);
         CHECK (b.getNumBoundClips() == 1);
         CHECK (pluginsOn ("Gtr") == gtrOn);
+    });
+
+    run ("M5: a full master keeps every insert, and the preview is heard after them but never rendered", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile loop (".wav");
+        writeTone (loop.getFile(), 48000, 440, 1.0);
+        auto p = bl::project_new();
+        while (p->settings().master_inserts.size() < 12) // the default strip has some
+            p->run_command ("insert.add master utility", 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        b.rebuild (*p);
+        b.rebuild (*p); // the second replaces the first's
+        int inserts = 0, previews = 0;
+        bl::PreviewPlugin* pre = nullptr;
+        for (auto* pl : e->getMasterPluginList())
+        {
+            inserts += dynamic_cast<bl::DspPlugin*> (pl) != nullptr ? 1 : 0;
+            if (auto* x = dynamic_cast<bl::PreviewPlugin*> (pl)) { pre = x; ++previews; }
+        }
+        CHECK (inserts == 12);
+        CHECK (previews == 1);
+        CHECK (pre != nullptr && e->getMasterPluginList().getPlugins().getLast().get() == pre);
+        if (pre == nullptr)
+            return;
+
+        // Asked for through the canvas, as a click in the browser does.
+        auto canvas = bl::canvas_new (*p);
+        canvas->use_preview (b.getPreview());
+        pre->initialise ({ te::TimePosition(), 48000.0, 512 });
+        auto send = [&] (juce::uint8 kind, const char* key, const juce::String& text, juce::uint8 mods)
+        {
+            bl::CanvasEvent ev;
+            ev.kind = kind; ev.x = ev.y = ev.dx = ev.dy = 0; ev.button = 0; ev.down = true; ev.mods = mods;
+            ev.key = rust::String (key);
+            ev.text = rust::String (text.toStdString());
+            canvas->push_events (rust::Slice<const bl::CanvasEvent> (&ev, 1));
+            canvas->run_frame (*p, 1280, 800, 1.0f, 0);
+        };
+        canvas->run_frame (*p, 1280, 800, 1.0f, 0);
+        send (3, "K", {}, 8);
+        send (4, "", "loop.play \"" + loop.getFile().getFullPathName().replace ("\\", "\\\\") + "\"", 0);
+        send (3, "Enter", {}, 0);
+
+        juce::AudioBuffer<float> buffer (2, 512);
+        auto levelOf = [&] (bool rendering)
+        {
+            buffer.clear();
+            te::PluginRenderContext rc (&buffer, juce::AudioChannelSet::stereo(), 0, 512, nullptr, 0.0,
+                                        { te::TimePosition(), te::TimePosition::fromSeconds (512.0 / 48000.0) },
+                                        false, false, rendering, false);
+            pre->applyToBuffer (rc);
+            return buffer.getMagnitude (0, 512);
+        };
+        float heard = 0;
+        for (int i = 0; i < 1000 && heard == 0; ++i)
+        {
+            canvas->run_frame (*p, 1280, 800, 1.0f, 0);
+            juce::Thread::sleep (5);
+            heard = levelOf (false);
+        }
+        CHECK (heard > 0.05f);
+        CHECK (juce::exactlyEqual (levelOf (true), 0.0f));
+        // The song changes under it: it plays on.
+        p->run_command ("track.add audio More", 0);
+        b.rebuild (*p);
+        pre = dynamic_cast<bl::PreviewPlugin*> (e->getMasterPluginList().getPlugins().getLast().get());
+        CHECK (pre != nullptr);
+        if (pre != nullptr)
+        {
+            pre->initialise ({ te::TimePosition(), 48000.0, 512 });
+            CHECK (levelOf (false) > 0.05f);
+        }
     });
 
     run ("M3 finish: a compressor keyed from another track ducks only while that track plays", []

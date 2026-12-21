@@ -6,6 +6,7 @@ use crate::time::{format_position, parse_position};
 use crate::{args::parse_number, Args, CommandError, Outcome, Result};
 use bl_assets::AssetProblem;
 use bl_model::Stretch;
+use std::path::Path;
 
 /// What the song asks of a loop.
 pub(crate) fn song_for_loops(s: &bl_model::ProjectSnapshot) -> bl_loops::Song {
@@ -15,8 +16,44 @@ pub(crate) fn song_for_loops(s: &bl_model::ProjectSnapshot) -> bl_loops::Song {
     }
 }
 
+fn start_asked(a: &Args, rate: u32) -> Result<i64> {
+    match a.flag("at") {
+        None => Ok(0),
+        Some(v) => parse_position(v, rate).ok_or_else(|| {
+            a.wrong(format!(
+                "--at should look like 2.5s, 1:02.5 or a sample count, not \"{v}\""
+            ))
+        }),
+    }
+}
+
+fn saved(ws: &mut dyn crate::Workspace) -> Result<&mut bl_project::ProjectBundle> {
+    ws.bundle_mut().ok_or_else(|| {
+        CommandError::Failed("save the song to a project folder before importing audio".into())
+    })
+}
+
+fn placed(
+    s: &bl_model::ProjectSnapshot,
+    track: bl_model::NodeId,
+    c: &bl_model::Clip,
+    how: Stretch,
+) -> String {
+    let played = if how.is_none() {
+        String::new()
+    } else {
+        format!(" ({how})")
+    };
+    format!(
+        "placed {} of audio on \"{}\" at {}{played}",
+        format_position(c.length, s.sample_rate),
+        path_of(s, track),
+        format_position(c.start, s.sample_rate)
+    )
+}
+
 /// How `--fit`, `--speed` and `--transpose` say an import plays.
-fn stretch_asked(a: &Args, s: &bl_model::ProjectSnapshot) -> Result<Stretch> {
+fn stretch_asked(a: &Args, path: &Path, s: &bl_model::ProjectSnapshot) -> Result<Stretch> {
     use bl_model::limits::{CLIP_SPEED_MAX, CLIP_SPEED_MIN, CLIP_TRANSPOSE_MAX};
     let mut how = Stretch::NONE;
     if a.has("fit") {
@@ -25,7 +62,6 @@ fn stretch_asked(a: &Args, s: &bl_model::ProjectSnapshot) -> Result<Stretch> {
                 "--fit works out the speed and pitch itself: leave out --speed and --transpose",
             ));
         }
-        let path = std::path::Path::new(a.at(1));
         let look = bl_assets::loops::listen(path)
             .map_err(|e| CommandError::Failed(format!("{}: {e}", path.display())))?;
         return Ok(bl_loops::fit(
@@ -72,29 +108,36 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let s = ws.project().snapshot();
             let n = node(&s, a.at(0))?;
             let id = n.id;
-            let start = match a.flag("at") {
-                None => 0,
-                Some(v) => parse_position(v, s.sample_rate).ok_or_else(|| {
-                    a.wrong(format!("--at should look like 2.5s, 1:02.5 or a sample count, not \"{v}\""))
-                })?,
-            };
-            let how = stretch_asked(a, &s)?;
-            let b = ws.bundle_mut().ok_or_else(|| {
-                CommandError::Failed("save the song to a project folder before importing audio".into())
+            let start = start_asked(a, s.sample_rate)?;
+            let how = stretch_asked(a, Path::new(a.at(1)), &s)?;
+            let imported = saved(ws)?.import_stretched(a.at(1), id, start, how)?;
+            Ok(Outcome::changed(placed(&s, id, &imported.clip, how)))
+        },
+    },
+    CommandSpec {
+        name: "track.import",
+        aliases: &[],
+        usage: "track.import <file> [--at <2.5s | 1:02.5 | samples>] [--fit] [--speed <percent>] [--transpose <semitones>]",
+        summary: "Make a new audio track named after an audio file and place the file on it.",
+        positional: (1, 1),
+        flags: &[("at", true), ("fit", false), ("speed", true), ("transpose", true)],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let start = start_asked(a, s.sample_rate)?;
+            let file = Path::new(a.at(0));
+            let how = stretch_asked(a, file, &s)?;
+            let b = saved(ws)?;
+            let name = file
+                .file_stem()
+                .map_or("Audio".into(), |n| n.to_string_lossy().into_owned());
+            // The file first: if it can't be read, no track is made.
+            let (id, c) = b.import_on_new_track(file, &name, start, how, |p, id| {
+                crate::strips::apply_default(p, id, bl_model::NodeKind::AudioTrack)
+                    .map(|_| ())
+                    .map_err(|e| bl_model::ModelError::Invalid(e.to_string()))
             })?;
-            let imported = b.import_stretched(a.at(1), id, start, how)?;
-            let c = imported.clip;
-            let played = if how.is_none() {
-                String::new()
-            } else {
-                format!(" ({how})")
-            };
-            Ok(Outcome::changed(format!(
-                "placed {} of audio on \"{}\" at {}{played}",
-                format_position(c.length, s.sample_rate),
-                path_of(&s, id),
-                format_position(c.start, s.sample_rate)
-            )))
+            let s = ws.project().snapshot();
+            Ok(Outcome::changed(placed(&s, id, &c, how)))
         },
     },
     CommandSpec {

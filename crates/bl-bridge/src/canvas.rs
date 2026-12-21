@@ -24,7 +24,11 @@ use bl_canvas::{Input, Mods};
 use std::ffi::{c_char, c_void};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
-pub struct Canvas(bl_canvas::Canvas);
+pub struct Canvas(
+    bl_canvas::Canvas,
+    /// Where previews play, once the shell has handed it over.
+    Option<Box<crate::Preview>>,
+);
 pub struct CanvasPainter(bl_canvas::Painter);
 
 /// The open project is the canvas GUI's song, so a command from the GUI
@@ -37,10 +41,23 @@ impl bl_web::Song for Project {
     fn view(&self) -> bl_web::SongView {
         bl_web::SongView::of(self.model())
     }
+
+    fn with_library(
+        &mut self,
+        look: &mut dyn FnMut(&mut dyn bl_commands::library::SoundLibrary),
+    ) -> bool {
+        match &self.sounds {
+            Some(s) => {
+                look(&mut *s.borrow_mut());
+                true
+            }
+            None => false,
+        }
+    }
 }
 
 pub fn canvas_new(project: &Project) -> Box<Canvas> {
-    Box::new(Canvas(bl_canvas::Canvas::new(project)))
+    Box::new(Canvas(bl_canvas::Canvas::new(project), None))
 }
 
 /// The bridge's plain event as a canvas input.
@@ -71,6 +88,11 @@ fn input_of(e: &CanvasEvent) -> Option<Input> {
 impl Canvas {
     pub fn painter(&self) -> Box<CanvasPainter> {
         Box::new(CanvasPainter(self.0.painter()))
+    }
+
+    pub fn use_preview(&mut self, deck: &crate::Preview) {
+        self.1 = Some(deck.share());
+        self.0.app_mut().browser.audible = true;
     }
 
     pub fn refresh(&mut self, project: &Project) {
@@ -178,10 +200,22 @@ impl Canvas {
         scale: f32,
         now_ms: i64,
     ) -> CanvasFrame {
+        if let Some(deck) = &self.1 {
+            self.0.app_mut().browser.set_status(deck.poll());
+        }
+        let deck = &self.1;
         match catch_unwind(AssertUnwindSafe(|| {
             self.0.run(project, width_px, height_px, scale, now_ms)
         })) {
             Ok(f) => CanvasFrame {
+                choose_folder: {
+                    for a in f.previews {
+                        if let Some(d) = deck {
+                            d.ask(a);
+                        }
+                    }
+                    f.choose_folder
+                },
                 cursor: f.cursor,
                 has_copied: f.copied.is_some(),
                 copied: f.copied.unwrap_or_default(),
@@ -241,6 +275,7 @@ impl Canvas {
                     low_latency: false,
                     freeze_requests: Vec::new(),
                     audio_requests: Vec::new(),
+                    choose_folder: false,
                 }
             }
         }
@@ -340,5 +375,93 @@ mod tests {
         let project = crate::project_demo().unwrap();
         let mut p = canvas_new(&project).painter();
         assert!(unsafe { p.attach_gl(0) }.is_err());
+    }
+
+    /// The whole way through: a folder added, a loop found, heard in the
+    /// song's key and tempo, and dropped as the very same audio.
+    #[test]
+    fn a_loop_goes_from_the_library_to_the_deck_to_a_new_track() {
+        let d = tempfile::tempdir().unwrap();
+        let sounds = d.path().join("Sounds");
+        std::fs::create_dir_all(&sounds).unwrap();
+        let wav = sounds.join("Riff_100_Am.wav");
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 44_100,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+        for i in 0..44_100 * 24 / 10 {
+            let since = (i % 26_460) as f32 / 44_100.0;
+            let v = (-since * 9.0).exp() * (since * 220.0 * std::f32::consts::TAU).sin();
+            w.write_sample((v * 16_000.0) as i16).unwrap();
+        }
+        w.finalize().unwrap();
+
+        let song = d.path().join("Song.backline");
+        let mut project = crate::project_new().unwrap();
+        project.save_as(song.to_str().unwrap()).unwrap();
+        let shelf = crate::library_open(d.path().join("App").to_str().unwrap(), "").unwrap();
+        project.use_library(&shelf);
+        let deck = crate::preview_new();
+        deck.prepare(48_000.0);
+        let mut c = canvas_new(&project);
+        c.use_preview(&deck);
+        let q = |p: &std::path::Path| bl_commands::quote(p.to_str().unwrap());
+        for line in [
+            "song.tempo 125".to_owned(),
+            "song.key C minor".to_owned(),
+            "loop.level 0".to_owned(),
+            format!("library.add {}", q(&sounds)),
+            format!("loop.play {}", q(&wav)),
+        ] {
+            c.0.app_mut().run(&mut *project, &line, 0);
+            let (said, bad) = c.0.app().answer().cloned().unwrap();
+            assert!(!bad, "{line}: {said}");
+        }
+        deck.set_song(125.0, 4.0);
+        let t = std::time::Instant::now();
+        while deck.poll().path.is_empty() || deck.poll().loading {
+            c.run_frame(&mut project, 1280, 800, 1.0, 0);
+            assert!(t.elapsed().as_secs() < 30, "{:?}", deck.poll());
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(deck.poll().error, None);
+        let n = 96_000 * 4 / 5; // 4 beats at 125
+        let mut heard = vec![0.0f32; 92_160];
+        for b in heard.chunks_mut(512) {
+            unsafe { deck.rt_preview(b.as_mut_ptr(), std::ptr::null_mut(), b.len() as u32, -1) };
+        }
+        let line = format!("track.import {} --speed 125 --transpose 3", q(&wav));
+        assert!(project
+            .run_command(&line, 0)
+            .unwrap()
+            .contains("+3 st · 125 %"));
+        let clip = project.clips().into_iter().next_back().unwrap();
+        assert!(clip.asset.contains('@'), "{}", clip.asset);
+        let made = project.playable_path(&clip.asset).unwrap();
+        let mut r = hound::WavReader::open(made).unwrap();
+        let ch = usize::from(r.spec().channels);
+        let song_rate = f64::from(r.spec().sample_rate);
+        let dropped: Vec<f32> = r.samples::<f32>().step_by(ch).map(Result::unwrap).collect();
+        assert!((dropped.len() as f64 / song_rate - 1.92).abs() < 0.001);
+        if song_rate == 48_000.0 {
+            for i in 0..n.min(dropped.len()) {
+                assert_eq!(heard[i], dropped[i], "frame {i}");
+            }
+        }
+        // One undo takes the track and its clip away together.
+        let tracks = project.nodes().len();
+        project.run_command("undo", 0).unwrap();
+        assert_eq!(project.nodes().len(), tracks - 1);
+        assert!(project
+            .run_command(&format!("track.import {}", q(&d.path().join("no.wav"))), 0)
+            .is_err());
+        assert_eq!(
+            project.nodes().len(),
+            tracks - 1,
+            "no empty track left behind"
+        );
     }
 }

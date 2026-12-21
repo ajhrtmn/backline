@@ -4,6 +4,7 @@
 
 #include "BacklineEngine.h"
 #include "MeterPlugin.h"
+#include "PreviewPlugin.h"
 
 namespace bl
 {
@@ -87,6 +88,8 @@ public:
 
     /** A track's insert plugin in `slot` (null if none was made). */
     tracktion::Plugin* insertPlugin (size_t index, size_t slot) const;
+    /** The browser's preview, heard after the master (never rendered). */
+    const Preview& getPreview() const { return *preview->deck; }
     /** Forget peaks, holds and integrated loudness on every meter. */
     void resetMeters();
 
@@ -151,6 +154,8 @@ private:
     /** Slots 0..n-1 are the nodes, slot n the master. Shared with the meter
         plugins, so one still playing after a rebuild meters safely. */
     std::shared_ptr<MeterTap> meters;
+    /** One for as long as the app runs: a rebuild doesn't stop a preview. */
+    std::shared_ptr<PreviewDeck> preview { std::make_shared<PreviewDeck>() };
 
     /** Tracktion's aux busses are numbered 0–31; busses past that get no sends. */
     static constexpr size_t maxAuxBusses = 32;

@@ -246,6 +246,10 @@ impl SoundLibrary for Library {
         self.index.search(q).map_err(|e| e.to_string())
     }
 
+    fn sound(&self, path: &str) -> Result<Option<bl_commands::library::Sound>, String> {
+        self.index.sound(path).map_err(|e| e.to_string())
+    }
+
     fn favourite(&mut self, path: &str, on: Option<bool>) -> Result<bool, String> {
         self.tidy();
         let starred = self.choices.favourites.contains(path);

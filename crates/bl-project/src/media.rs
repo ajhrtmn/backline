@@ -181,6 +181,48 @@ pub fn read_audio(src: &Path) -> Result<(AudioInfo, Vec<f32>)> {
 /// the clip both come from here, so what you heard is what you get.
 pub fn conform(src: &Path, rate: u32, stretch: Stretch) -> Result<(AudioInfo, Vec<f32>)> {
     let (info, input) = read_audio(src)?;
+    shape(info, input, src, rate, stretch)
+}
+
+/// [`conform`] for listening to a file in a browser: one longer than
+/// `longest` seconds gives only its first `part` seconds, so a two-hour
+/// recording answers as fast as a loop.
+pub fn conform_start(
+    src: &Path,
+    rate: u32,
+    stretch: Stretch,
+    longest: f64,
+    part: f64,
+) -> Result<(AudioInfo, Vec<f32>)> {
+    let head = bl_assets::decode::head(src).ok();
+    let long = head.filter(|h| {
+        h.frames
+            .is_some_and(|f| f as f64 / f64::from(h.rate) > longest)
+    });
+    let Some(h) = long else {
+        return conform(src, rate, stretch);
+    };
+    let frames = (part * f64::from(h.rate)) as u64;
+    let a = bl_assets::decode::read(src, Some(frames), MAX_CONVERT_SAMPLES)
+        .map_err(|e| ProjectError::Media(format!("{}: {e}", src.display())))?;
+    let info = AudioInfo {
+        sample_rate: a.rate,
+        channels: a.channels,
+        frames: a.frames() as u64,
+        bits: 32,
+        float: true,
+    };
+    shape(info, a.samples, src, rate, stretch)
+}
+
+/// Samples as read, to samples as the song plays them.
+fn shape(
+    info: AudioInfo,
+    input: Vec<f32>,
+    src: &Path,
+    rate: u32,
+    stretch: Stretch,
+) -> Result<(AudioInfo, Vec<f32>)> {
     let (info, samples) = resample(info, input, rate, src)?;
     let stretch = Stretch::new(stretch.speed, stretch.transpose);
     if stretch.is_none() {
@@ -353,13 +395,20 @@ impl ProjectBundle {
         start: i64,
         stretch: Stretch,
     ) -> Result<Imported> {
-        let src = src.as_ref();
-        let stretch = Stretch::new(stretch.speed, stretch.transpose);
         // Refused before anything is copied.
         let kind = self.project().kind(track)?;
         if !kind.holds_clips() {
             return Err(bl_model::ModelError::NotATrack(track, kind).into());
         }
+        let got = self.bring_in(src.as_ref(), start, stretch)?;
+        self.project_mut().add_clip(track, &got.clip)?;
+        Ok(got)
+    }
+
+    /// Copy a file into the project and make the clip that plays it, not
+    /// yet on any track.
+    fn bring_in(&mut self, src: &Path, start: i64, stretch: Stretch) -> Result<Imported> {
+        let stretch = Stretch::new(stretch.speed, stretch.transpose);
         let info = info_of(src)?;
         let rate = self.project().snapshot().sample_rate;
         let name = src
@@ -381,7 +430,6 @@ impl ProjectBundle {
             stretch,
             ..Default::default()
         };
-        self.project_mut().add_clip(track, &clip)?;
         tracing::info!(
             "imported {} ({} Hz, {} ch, {} frames){}",
             asset.path,
@@ -396,6 +444,26 @@ impl ProjectBundle {
             clip,
             reused,
         })
+    }
+
+    /// Import `src` onto a new audio track called `name`, set up by `setup`:
+    /// one undo step, and no track at all if the file can't be read.
+    pub fn import_on_new_track(
+        &mut self,
+        src: impl AsRef<Path>,
+        name: &str,
+        start: i64,
+        stretch: Stretch,
+        setup: impl FnOnce(&mut bl_model::Project, NodeId) -> bl_model::Result<()>,
+    ) -> Result<(NodeId, Clip)> {
+        let clip = self.bring_in(src.as_ref(), start, stretch)?.clip;
+        let id = self.project_mut().together(|p| {
+            let id = p.add_node(None, bl_model::NodeKind::AudioTrack, name)?;
+            setup(p, id)?;
+            p.add_clip(id, &clip)?;
+            Ok(id)
+        })?;
+        Ok((id, clip))
     }
 
     /// Keep a freeze of `track` rendered to `src` (plan §2: freeze): the

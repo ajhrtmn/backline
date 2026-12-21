@@ -20,7 +20,7 @@ same canvas (ADR-0005), so these are its screens too.
    rebuilt. What you chose yourself (folders, favourites) is a plain text
    file beside it, so a damaged index never costs you anything. ADR-0009.
 2. **Where key and tempo come from.** In order: the file's own chunks (Apple
-   Loops in AIFF and CAF, ACID and `smpl` in WAV), then the file name
+   Loops in AIFF and CAF, ACID in WAV), then the file name
    ("Bass_120_Am.wav"), then analysis. Each result says which. ADR-0009 also
    proposes our own analysis in Rust in place of aubio, which finds tempo but
    has no key detection.

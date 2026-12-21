@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 bl-model.workspace = true
 bl-dsp.workspace = true
 bl-commands.workspace = true
+bl-loops.workspace = true
 bl-privacy.workspace = true
 serde.workspace = true
 serde_json.workspace = true

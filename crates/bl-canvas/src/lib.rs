@@ -21,6 +21,10 @@ pub use painter::{Painted, Painter};
 
 use bl_web::Song;
 pub use bl_webui::app::AudioSetup;
+pub use bl_webui::browser::{
+    PreviewAsk, PreviewRequest, PreviewStatus, LEVEL_MAX as PREVIEW_LEVEL_MAX,
+    LEVEL_MIN as PREVIEW_LEVEL_MIN,
+};
 pub use bl_webui::meter::Reading as MeterReading;
 use bl_webui::App;
 use egui::{CursorIcon, Pos2, Rect, Vec2, ViewportId};
@@ -70,6 +74,10 @@ pub struct Frame {
     pub freeze_requests: Vec<String>,
     /// Audio device changes (what, value), oldest first (§2s).
     pub audio_requests: Vec<(String, String)>,
+    /// What the browser wants heard, oldest first.
+    pub previews: Vec<PreviewAsk>,
+    /// The user wants to pick a folder for the sound library.
+    pub choose_folder: bool,
 }
 
 pub struct Canvas {
@@ -226,6 +234,8 @@ impl Canvas {
             low_latency: self.app.low_latency_now(),
             freeze_requests: self.app.take_freeze_requests(),
             audio_requests: self.app.take_audio_requests(),
+            previews: self.app.browser.take_asks(),
+            choose_folder: self.app.browser.take_choose_folder(),
         }
     }
 }

@@ -19,7 +19,7 @@ use egui::{
 };
 
 /// Width of the track headers, in points.
-pub const HEADER: f32 = 200.0;
+pub const HEADER: f32 = 232.0;
 /// Height of the ruler.
 pub const RULER: f32 = 22.0;
 /// Track heights you can zoom between (Alt+scroll). Taller tracks will hold
@@ -127,6 +127,8 @@ pub struct EditState {
     pub note: Option<String>,
     /// Clips as drawn last frame.
     pub hits: Vec<ClipHit>,
+    /// Where each track shown was drawn (id, whole row), last frame.
+    pub rows: Vec<(String, Rect)>,
     /// The area clips are drawn in, last frame.
     pub lanes: Rect,
     /// A note drag in an in-place piano roll.
@@ -154,6 +156,7 @@ impl Default for EditState {
             cheat_sheet: false,
             note: None,
             hits: Vec::new(),
+            rows: Vec::new(),
             lanes: Rect::NOTHING,
             roll: Default::default(),
             drag: None,
@@ -265,6 +268,15 @@ impl EditState {
             .filter_map(|i| self.heights.get(*i).copied())
             .collect();
         self.row_height = fit_height(space, own.iter().sum(), ids.len() - own.len());
+    }
+
+    /// Where a sound let go at `x` starts: on the grid, unless `free`.
+    pub fn drop_at(&self, view: &SongView, x: f32, free: bool) -> i64 {
+        let at = sample_at(&self.timeline, self.lanes.left(), x).max(0);
+        if free {
+            return at;
+        }
+        grid(view, self.division).snap(at).max(0)
     }
 
     fn mode_flags(&self) -> String {

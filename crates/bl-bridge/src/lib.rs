@@ -217,6 +217,8 @@ mod ffi {
         freeze_requests: Vec<String>,
         /// Audio device changes from the Settings window, oldest first.
         audio_requests: Vec<BridgeAudioRequest>,
+        /// Ask for a folder and add it to the sound library.
+        choose_folder: bool,
     }
 
     /// One audio device change: `what` is driver, input, output, rate,
@@ -401,6 +403,30 @@ mod ffi {
         fn command_help(name: &str) -> String;
 
         fn core_version() -> String;
+
+        // The sound library and the browser's preview (ADR-0009).
+        type Sounds;
+        /// Open the library kept in `dir` (the app's own folder). `home` is
+        /// where to look for Apple's loops on a Mac.
+        fn library_open(dir: &str, home: &str) -> Result<Box<Sounds>>;
+        /// This project's commands can use the library from now on.
+        fn use_library(self: &mut Project, sounds: &Sounds);
+        type Preview;
+        fn preview_new() -> Box<Preview>;
+        /// The canvas plays its previews on this deck.
+        fn use_preview(self: &mut Canvas, deck: &Preview);
+        /// The rate the engine is about to play at.
+        fn prepare(self: &Preview, rate: f64);
+        fn set_song(self: &Preview, bpm: f64, quarters_per_bar: f64);
+        /// Audio thread: add the preview to this block. `song` is the
+        /// song's position in frames, or -1 while it's stopped.
+        unsafe fn rt_preview(
+            self: &Preview,
+            left: *mut f32,
+            right: *mut f32,
+            frames: u32,
+            song: i64,
+        );
 
         // The canvas GUI (ADR-0005). `Canvas`: the message thread, where the
         // project lives. `CanvasPainter`: the OpenGL thread.
@@ -615,6 +641,8 @@ mod instrument;
 mod matcher;
 mod meters;
 mod modulation;
+mod preview;
+mod sounds;
 #[cfg(test)]
 mod stuck_notes;
 mod xfade;
@@ -625,6 +653,8 @@ use ffi::{BridgeClip, BridgeInsert, BridgeNode, BridgeSettings, BridgeVersion, M
 use instrument::{instrument_new, midi_fx_new, Instr};
 use matcher::{matcher_new, Matcher};
 use meters::{meter_bank_new, MeterBank};
+use preview::{preview_new, Preview};
+use sounds::{library_open, Sounds};
 
 /// Errors crossing the bridge become C++ exceptions (`rust::Error`) carrying this text.
 type BridgeResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -636,6 +666,8 @@ pub struct Project {
     report: bl_project::OpenReport,
     /// Every command that changed the song this session (ADR-0004).
     log: bl_commands::CommandLog,
+    /// The app's sound library, once the shell has handed it over.
+    sounds: Option<sounds::Shelf>,
 }
 
 enum Session {
@@ -759,6 +791,7 @@ impl Project {
             session: Session::Memory(p),
             report: Default::default(),
             log: Default::default(),
+            sounds: None,
         })
     }
 
@@ -807,6 +840,7 @@ fn project_create_at(path: &str, title: &str) -> BridgeResult<Box<Project>> {
         session: Session::Disk(b),
         report: Default::default(),
         log: Default::default(),
+        sounds: None,
     }))
 }
 
@@ -821,6 +855,7 @@ fn project_open_at(path: &str) -> BridgeResult<Box<Project>> {
         session: Session::Disk(b),
         report,
         log: Default::default(),
+        sounds: None,
     }))
 }
 
@@ -1299,7 +1334,14 @@ impl bl_commands::Workspace for Session {
 impl Project {
     fn run_command(&mut self, line: &str, now_ms: i64) -> BridgeResult<String> {
         let ctx = bl_commands::Context { now_ms };
-        match self.log.run(&mut self.session, line, &ctx) {
+        let mut shelf = self.sounds.as_ref().map(|s| s.borrow_mut());
+        let mut desk = bl_commands::WithLibrary {
+            song: &mut self.session,
+            library: shelf
+                .as_deref_mut()
+                .map(|l| l as &mut dyn bl_commands::library::SoundLibrary),
+        };
+        match self.log.run(&mut desk, line, &ctx) {
             Ok(o) => Ok(o.message),
             Err(e) => {
                 tracing::info!("command refused: {line}: {e}");

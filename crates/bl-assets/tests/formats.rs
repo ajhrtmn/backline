@@ -4,7 +4,8 @@
 //! read from the vendored copy when it is checked out. On a Mac, Apple's own
 //! `afconvert` makes the formats Apple's loops come in.
 
-use bl_assets::decode;
+use bl_assets::{decode, loops};
+use proptest::prelude::*;
 use std::path::{Path, PathBuf};
 
 const LIMIT: u64 = 64 << 20;
@@ -117,5 +118,97 @@ fn what_apple_encodes_starts_and_ends_where_the_original_does() {
         let (l, r) = lag(&original.mono(), &got.mono(), 3_000);
         assert_eq!(l, 0, "{file}: starts {l} samples late (match {r})");
         assert!(r >= match_at_least, "{file}: match {r}");
+    }
+}
+
+/// Files of every kind to damage: JUCE's MP3 and CAF where they are, and
+/// the first bytes of the rest, so each reader gets past its front door.
+fn seeds() -> &'static [(&'static str, Vec<u8>)] {
+    static SEEDS: std::sync::OnceLock<Vec<(&'static str, Vec<u8>)>> = std::sync::OnceLock::new();
+    SEEDS.get_or_init(|| {
+        let mut all = vec![
+            ("flac", {
+                // STREAMINFO: 4096-sample blocks, 44.1 kHz, stereo, 16 bits.
+                let mut v = b"fLaC\x80\x00\x00\x22\x10\x00\x10\x00".to_vec();
+                v.extend([0; 6]);
+                v.extend([0x0a, 0xc4, 0x42, 0xf0, 0, 0, 0x10, 0]);
+                v.extend([0; 16]);
+                v.extend([0xff, 0xf8, 0xc9, 0x18, 0, 0xc2]);
+                v.extend((0..600u32).map(|i| (i * 37) as u8));
+                v
+            }),
+            ("ogg", {
+                let mut v = b"OggS\x00\x02".to_vec();
+                v.extend([0; 8]);
+                v.extend([1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 30]);
+                v.extend(b"\x01vorbis\x00\x00\x00\x00\x02\x44\xac\x00\x00");
+                v.extend([0; 12]);
+                v.extend([0xb8, 1]);
+                v
+            }),
+            ("m4a", {
+                let mut v = b"\x00\x00\x00\x18ftypM4A \x00\x00\x00\x00M4A mp42".to_vec();
+                v.extend(b"\x00\x00\x00\x80moov\x00\x00\x00\x6cmvhd");
+                v.extend([0; 108]);
+                v
+            }),
+            ("aif", {
+                let mut v = b"FORM\x00\x00\x01\x2eAIFFCOMM\x00\x00\x00\x12".to_vec();
+                v.extend([
+                    0, 1, 0, 0, 0, 120, 0, 16, 0x40, 0x0e, 0xac, 0x44, 0, 0, 0, 0, 0, 0,
+                ]);
+                v.extend(b"SSND\x00\x00\x00\xf8\x00\x00\x00\x00\x00\x00\x00\x00");
+                v.extend((0..240u32).map(|i| (i * 11) as u8));
+                v
+            }),
+        ];
+        for ext in ["mp3", "caf"] {
+            if let Ok(mut b) = std::fs::read(sounds().join(format!("served.{ext}"))) {
+                b.truncate(24_000);
+                all.push((ext, b));
+            }
+        }
+        all
+    })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 200, ..ProptestConfig::default() })]
+
+    /// A damaged file of any kind, or one lying about its own size, gives an
+    /// error or some audio: no panic, no hang, never more than was asked for.
+    #[test]
+    fn damaged_files_of_every_kind_never_crash_the_reader(
+        which in any::<prop::sample::Index>(),
+        flips in proptest::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..12),
+        front in proptest::collection::vec((0usize..96, any::<u8>()), 0..4),
+        cut in any::<prop::sample::Index>(),
+        whole in any::<bool>(),
+    ) {
+        let (ext, seed) = which.get(seeds());
+        let mut b = seed.clone();
+        for (at, v) in flips {
+            let i = at.index(b.len());
+            b[i] = v;
+        }
+        for (i, v) in front {
+            if let Some(x) = b.get_mut(i) {
+                *x = v;
+            }
+        }
+        if !whole {
+            b.truncate(cut.index(b.len()));
+        }
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join(format!("x.{ext}"));
+        std::fs::write(&p, &b).unwrap();
+        let most = 1u64 << 20;
+        let _ = decode::head(&p);
+        if let Ok(a) = decode::read(&p, Some(100_000), most) {
+            prop_assert!(a.samples.len() as u64 <= most);
+            prop_assert!(a.frames() <= 100_000);
+            prop_assert!(a.rate > 0 && a.channels > 0);
+        }
+        let _ = loops::listen(&p);
     }
 }

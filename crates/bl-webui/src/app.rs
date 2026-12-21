@@ -99,6 +99,13 @@ pub struct App {
     pub edit: EditState,
     left: Left,
     right: Right,
+    /// The library, its previews and drags (the Loops tab).
+    pub browser: crate::browser::Browser,
+    /// In a window too narrow for both side panes, the one opened last
+    /// shows: the right one if set.
+    right_last: bool,
+    /// A tempo being typed or dragged at the top.
+    tempo_draft: Option<f64>,
     /// A note from the edit window (a key whose action lives elsewhere).
     note: Option<String>,
     /// Which panes are open (every pane folds away; kept between sessions).
@@ -311,6 +318,9 @@ impl App {
             edit: EditState::default(),
             left: Left::Inspector,
             right: Right::Loops,
+            browser: Default::default(),
+            right_last: false,
+            tempo_draft: None,
             note: None,
             panes: Panes::default(),
             prefs_dirty: false,
@@ -431,6 +441,37 @@ impl App {
                     };
                     (msg.into(), false)
                 }
+                Ok(bl_commands::WindowChange::PreviewPlay(path)) => {
+                    let mut found = None;
+                    song.with_library(&mut |lib| found = lib.sound(&path).ok().flatten());
+                    match self.browser.play(found.unwrap_or_else(|| sound_at(&path))) {
+                        Ok(m) => (m, false),
+                        Err(e) => (e, true),
+                    }
+                }
+                Ok(bl_commands::WindowChange::PreviewStop) => {
+                    self.browser.stop();
+                    ("preview stopped".into(), false)
+                }
+                Ok(bl_commands::WindowChange::PreviewLevel(tenths)) => {
+                    self.browser.set_level(f64::from(tenths) / 10.0);
+                    (
+                        format!("preview at {:.1} dB", self.browser.level_db()),
+                        false,
+                    )
+                }
+                Ok(bl_commands::WindowChange::PreviewFollow { key, tempo }) => {
+                    let f = &mut self.browser.follow;
+                    f.key = key.unwrap_or(f.key);
+                    f.tempo = tempo.unwrap_or(f.tempo);
+                    let what = match (f.key, f.tempo) {
+                        (true, true) => "the song's key and tempo",
+                        (true, false) => "the song's key",
+                        (false, true) => "the song's tempo",
+                        (false, false) => "nothing: sounds play as recorded",
+                    };
+                    (format!("previews follow {what}"), false)
+                }
                 Ok(bl_commands::WindowChange::Capture) => {
                     match self
                         .live
@@ -445,6 +486,11 @@ impl App {
             return;
         }
         match song.run(line, now_ms) {
+            // The library isn't part of the song: nothing to save or rebind.
+            Ok(msg) if bl_commands::library::is_library_command(line) => {
+                self.answer = Some((msg, false));
+                self.browser.stale();
+            }
             Ok(msg) => {
                 self.answer = Some((msg, false));
                 self.view = song.view();
@@ -627,6 +673,13 @@ impl App {
         ) + &format!("keep_fitting={}\n", e.keep_fitting)
             + &format!("low_latency_auto={}\n", self.low_latency_auto)
             + &format!("big_song_seen={}\n", self.big_song_seen)
+            + &format!(
+                "browser_width={}\npreview_level={}\npreview_key={}\npreview_tempo={}\n",
+                self.browser.width.round(),
+                self.browser.level_db(),
+                self.browser.follow.key,
+                self.browser.follow.tempo
+            )
             + &if self.budget_set {
                 format!("budget={}\n", self.budget)
             } else {
@@ -661,6 +714,19 @@ impl App {
                 ("keep_fitting", Some(b)) => self.edit.keep_fitting = b,
                 ("low_latency_auto", Some(b)) => self.low_latency_auto = b,
                 ("big_song_seen", Some(b)) => self.big_song_seen = b,
+                ("preview_key", Some(b)) => self.browser.follow.key = b,
+                ("preview_tempo", Some(b)) => self.browser.follow.tempo = b,
+                ("preview_level", _) => {
+                    if let Ok(db) = v.trim().parse::<f64>() {
+                        self.browser.set_level(db);
+                    }
+                }
+                ("browser_width", _) => {
+                    if let Some(w) = v.trim().parse::<f32>().ok().filter(|w| w.is_finite()) {
+                        self.browser.width =
+                            w.clamp(crate::browser::WIDTH_MIN, crate::browser::WIDTH_MAX);
+                    }
+                }
                 ("budget", _) => {
                     if let Some(u) = v
                         .trim()
@@ -742,6 +808,14 @@ impl App {
             .frame(ctx, &self.view, self.edit.selected_track.as_deref());
         commands.extend(self.live.take_commands());
         self.shortcuts(ctx, &mut commands);
+        let now = ctx.input(|i| i.time);
+        self.browser.follow_song(&self.view, now);
+        let (left_shown, right_shown) = self.sides(ctx.content_rect().width());
+        if right_shown && self.right == Right::Loops && self.browser.wants_library(&self.view, now)
+        {
+            let (browser, view) = (&mut self.browser, &self.view);
+            song.with_library(&mut |lib| browser.ask(lib, view, now));
+        }
 
         // Narrow windows wrap the transport onto a second line rather than cut it off.
         let wide = ctx.content_rect().width() >= 1180.0;
@@ -771,20 +845,28 @@ impl App {
         let side = egui::Frame::new()
             .fill(self.theme.bg)
             .inner_margin(self.theme.gap(1));
-        // Narrow windows fold the side panes (right first) so the edit window
-        // keeps room; your own toggles still apply.
-        let width = ctx.content_rect().width();
-        if self.panes.left && width >= 900.0 {
+        // Narrow windows fold a side pane so the edit window keeps room.
+        if left_shown {
             egui::Panel::left("left")
                 .exact_size(236.0)
                 .frame(side)
                 .show(root, |ui| self.left_panel(ui, &mut commands));
         }
-        if self.panes.right && width >= 1180.0 {
-            egui::Panel::right("right")
-                .exact_size(220.0)
+        if right_shown {
+            let r = egui::Panel::right("right")
+                .resizable(true)
+                .default_size(self.browser.width)
+                .size_range(crate::browser::WIDTH_MIN..=crate::browser::WIDTH_MAX)
                 .frame(side)
-                .show(root, |ui| self.right_panel(ui));
+                .show(root, |ui| self.right_panel(ui, &mut commands));
+            // Kept with the preferences once the edge is let go.
+            if !ctx.input(|i| i.pointer.any_down()) {
+                self.browser.width = r
+                    .response
+                    .rect
+                    .width()
+                    .clamp(crate::browser::WIDTH_MIN, crate::browser::WIDTH_MAX);
+            }
         }
         egui::CentralPanel::default()
             .frame(
@@ -798,6 +880,10 @@ impl App {
             });
         let t = self.theme.clone();
         self.edit.cheat_sheet_window(ctx, &t);
+        if self.tab == View::Tracks {
+            let (browser, rows) = (&mut self.browser, &self.edit.rows);
+            browser.drag(ctx, &t, &self.view, &self.edit, rows, &mut commands);
+        }
         if self.roll_open {
             self.roll_window(ctx, &mut commands);
         }
@@ -816,9 +902,94 @@ impl App {
         }
     }
 
+    /// Which side panes there's room for: both, or the one opened last.
+    fn sides(&self, width: f32) -> (bool, bool) {
+        let Panes { left, right, .. } = self.panes;
+        if width >= 1180.0 {
+            (left, right)
+        } else if width >= 900.0 {
+            let right = right && (self.right_last || !left);
+            (left && !right, right)
+        } else {
+            (false, false)
+        }
+    }
+
+    /// What the last command said, and whether it was an error.
+    pub fn answer(&self) -> Option<&(String, bool)> {
+        self.answer.as_ref()
+    }
+
     /// The explainer card that's open, if any.
     pub fn explaining(&self) -> Option<&str> {
         self.explaining.as_deref()
+    }
+
+    /// TEMPO: drag it, or click and type. One command when you let go.
+    fn tempo_readout(&mut self, ui: &mut egui::Ui, t: &Theme, out: &mut Vec<String>) {
+        let mut bpm = self.tempo_draft.unwrap_or(self.view.tempo_bpm);
+        let r = readout_box(ui, t, "TEMPO", |ui| {
+            ui.visuals_mut().override_text_color = Some(t.accent);
+            ui.spacing_mut().button_padding.y = 0.0;
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.style_mut().override_text_style = Some(egui::TextStyle::Monospace);
+            ui.add(
+                egui::DragValue::new(&mut bpm)
+                    .speed(0.25)
+                    .range(20.0..=999.0)
+                    .fixed_decimals(1),
+            )
+        })
+        .on_hover_text("Drag to change the tempo, or click and type it")
+        .explains("song.tempo");
+        if r.changed() || r.dragged() {
+            self.tempo_draft = Some(bpm);
+        }
+        if !r.dragged() && !r.has_focus() {
+            if let Some(b) = self.tempo_draft.take() {
+                let b = (b * 100.0).round() / 100.0;
+                if b != self.view.tempo_bpm {
+                    out.push(format!("song.tempo {b}"));
+                }
+            }
+        }
+    }
+
+    /// KEY: a menu of every key.
+    fn key_readout(&mut self, ui: &mut egui::Ui, t: &Theme, out: &mut Vec<String>) {
+        let shown = if self.view.key.is_empty() {
+            "—"
+        } else {
+            &self.view.key
+        };
+        readout_box(ui, t, "KEY", |ui| {
+            ui.spacing_mut().button_padding = vec2(2.0, 0.0);
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.menu_button(RichText::new(shown).monospace().color(t.accent), |ui| {
+                ui.set_width(190.0);
+                if ui
+                    .selectable_label(self.view.key.is_empty(), "No key")
+                    .clicked()
+                {
+                    out.push("song.key none".into());
+                    ui.close();
+                }
+                ui.columns(2, |cols| {
+                    for (ui, minor) in cols.iter_mut().zip([false, true]) {
+                        for tonic in 0..12u8 {
+                            let k = bl_model::Key { tonic, minor }.to_string();
+                            if ui.selectable_label(self.view.key == k, &k).clicked() {
+                                out.push(format!("song.key {k}"));
+                                ui.close();
+                            }
+                        }
+                    }
+                });
+            })
+            .response
+        })
+        .on_hover_text("The song's key: previews and dropped sounds follow it")
+        .explains("song.key");
     }
 
     /// Keys go through the keymap (bl-edit): Backline's own, editor-first
@@ -848,6 +1019,9 @@ impl App {
         });
         for (key, m) in presses {
             if self.live.takes(key, m) {
+                continue;
+            }
+            if m.is_none() && self.browser.key(key, &self.view, &self.edit, out) {
                 continue;
             }
             if m.alt && !m.command && key == egui::Key::F {
@@ -937,19 +1111,9 @@ impl App {
             }
             ui.add_space(t.gap(3));
             // The song's numbers, as readouts.
-            readout(ui, &t, "TEMPO", &format!("{:.1}", self.view.tempo_bpm), "song.tempo");
+            self.tempo_readout(ui, &t, out);
             readout(ui, &t, "METER", &self.view.meter, "song.meter");
-            readout(
-                ui,
-                &t,
-                "KEY",
-                if self.view.key.is_empty() {
-                    "—"
-                } else {
-                    &self.view.key
-                },
-                "song.key",
-            );
+            self.key_readout(ui, &t, out);
             ui.add_space(t.gap(1));
             self.low_latency_badge(ui, &t, out);
             self.budget_notice(ui, &t, out);
@@ -999,22 +1163,31 @@ impl App {
                 ));
             }
             ui.separator();
-            for (on, label, tip) in [
-                (
-                    &mut self.panes.left,
-                    "▌",
-                    "Show or hide the left pane (inspector, plugins); narrow windows fold it",
-                ),
-                (&mut self.panes.command, "▁", "Show or hide the command bar"),
-                (
-                    &mut self.panes.right,
-                    "▐",
-                    "Show or hide the right pane (loops, lyrics); narrow windows fold it",
-                ),
-            ] {
-                if ui.selectable_label(*on, label).on_hover_text(tip).clicked() {
-                    *on = !*on;
-                }
+            // Lit means shown. In a window too narrow for both side panes, the
+            // one you open takes the other's place.
+            let (left, right) = self.sides(ui.ctx().content_rect().width());
+            if ui
+                .selectable_label(left, "▌")
+                .on_hover_text("Show or hide the left pane (inspector, plugins)")
+                .clicked()
+            {
+                self.panes.left = !left;
+                self.right_last = left;
+            }
+            if ui
+                .selectable_label(self.panes.command, "▁")
+                .on_hover_text("Show or hide the command bar")
+                .clicked()
+            {
+                self.panes.command = !self.panes.command;
+            }
+            if ui
+                .selectable_label(right, "▐")
+                .on_hover_text("Show or hide the right pane (loops, lyrics)")
+                .clicked()
+            {
+                self.panes.right = !right;
+                self.right_last = !right;
             }
             if self.view.stream_safe {
                 ui.add_space(t.gap(1));
@@ -1034,6 +1207,7 @@ impl App {
         let t = self.theme.clone();
         let view = self.view.clone();
         self.edit.toolbar(ui, &t, &view);
+        self.edit.rows.clear();
         ui.add_space(t.gap(0));
         // Never wider than the middle pane, however wide its contents ask to be.
         let area = ui.available_rect_before_wrap().intersect(ui.clip_rect());
@@ -1085,6 +1259,10 @@ impl App {
             .collect();
         let lanes = Rect::from_min_max(egui::pos2(lanes_left, area.top()), area.max);
         edit::lanes(ui, &t, &view, &mut self.edit, &rows, lanes, out);
+        self.edit.rows = rows
+            .iter()
+            .map(|(i, r)| (view.nodes[*i].id.clone(), *r))
+            .collect();
 
         // Headers.
         let g = ui.painter_at(Rect::from_min_max(
@@ -1283,15 +1461,24 @@ impl App {
                             } else {
                                 t.muted
                             });
-                            // Not selectable: a selectable label takes the
-                            // click, and the header wouldn't select (UX fix 8).
-                            ui.add(
-                                egui::Label::new(if is_stack(n) { name.strong() } else { name })
-                                    .selectable(false),
-                            )
-                            .on_hover_text(&n.path);
+                            // The buttons first, so a long name is cut short
+                            // rather than running under them.
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                self.rms(ui, n, out)
+                                self.rms(ui, n, out);
+                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                    // Not selectable: a selectable label takes the
+                                    // click, and the header wouldn't select (UX fix 8).
+                                    ui.add(
+                                        egui::Label::new(if is_stack(n) {
+                                            name.strong()
+                                        } else {
+                                            name
+                                        })
+                                        .truncate()
+                                        .selectable(false),
+                                    )
+                                    .on_hover_text(&n.path);
+                                });
                             });
                         });
                     },
@@ -1693,7 +1880,7 @@ impl App {
         }
     }
 
-    fn right_panel(&mut self, ui: &mut egui::Ui) {
+    fn right_panel(&mut self, ui: &mut egui::Ui, out: &mut Vec<String>) {
         let t = self.theme.clone();
         ui.horizontal(|ui| {
             for (tab, name) in [(Right::Loops, "Loops"), (Right::Lyrics, "Lyrics")] {
@@ -1703,31 +1890,8 @@ impl App {
             }
         });
         ui.separator();
-        let mut search = String::new();
         match self.right {
-            Right::Loops => {
-                ui.add(egui::TextEdit::singleline(&mut search).hint_text("Search loops"));
-                for group in [
-                    "Your folders",
-                    "Loop libraries on this computer",
-                    "Backline sounds",
-                ] {
-                    egui::CollapsingHeader::new(group)
-                        .default_open(false)
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new("Arrives with the sound library (plan §2g).")
-                                    .size(t.size(0))
-                                    .color(t.muted),
-                            );
-                        });
-                }
-                ui.label(
-                    RichText::new("Previews will follow the song's key and tempo.")
-                        .size(t.size(0))
-                        .color(t.muted),
-                );
-            }
+            Right::Loops => self.browser.show(ui, &t, &self.view, &self.edit, out),
             Right::Lyrics => {
                 ui.label(RichText::new("The Lyrics pad arrives later: sections, syllable counts and a prompter while recording.").size(t.size(0)).color(t.muted));
             }
@@ -2374,6 +2538,40 @@ impl Default for MixSections {
             slots: inserts::FIRST_SLOTS,
             instrument: false,
         }
+    }
+}
+
+/// One of the song's numbers with its caption; `value` draws and answers for it.
+fn readout_box(
+    ui: &mut egui::Ui,
+    t: &Theme,
+    caption: &str,
+    value: impl FnOnce(&mut egui::Ui) -> egui::Response,
+) -> egui::Response {
+    egui::Frame::new()
+        .fill(t.bg)
+        .corner_radius(CornerRadius::same(4))
+        .inner_margin(vec2(8.0, 2.0))
+        .show(ui, |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                ui.label(RichText::new(caption).size(t.size(0) - 1.0).color(t.muted));
+                value(ui)
+            })
+            .inner
+        })
+        .inner
+}
+
+/// A sound the library doesn't have: what its name says about it.
+fn sound_at(path: &str) -> bl_commands::library::Sound {
+    let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
+    let name = file.rsplit_once('.').map_or(file, |(n, _)| n);
+    bl_commands::library::Sound {
+        path: path.to_owned(),
+        name: name.to_owned(),
+        facts: bl_loops::names::facts(name),
+        ..Default::default()
     }
 }
 
@@ -3295,5 +3493,180 @@ mod tests {
         assert_eq!(other.edit.row_height, crate::edit::ROW_MAX);
         assert!(!other.panes.left);
         frame(&mut other, &mut song, &ctx, vec![]);
+    }
+
+    /// An app with a shell that can play sounds, after its first frames.
+    fn browsing() -> (Session, App, egui::Context) {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        app.browser.audible = true;
+        let ctx = egui::Context::default();
+        app.run(&mut song, "song.key C minor", 0);
+        app.run(&mut song, "song.tempo 120", 0);
+        for _ in 0..3 {
+            frame(&mut app, &mut song, &ctx, vec![]);
+        }
+        app.browser.take_asks();
+        app.dirty = false;
+        (song, app, ctx)
+    }
+
+    fn click(app: &mut App, song: &mut Session, ctx: &egui::Context, at: egui::Pos2) {
+        frame(app, song, ctx, vec![egui::Event::PointerMoved(at)]);
+        frame(app, song, ctx, vec![press(at, true)]);
+        frame(app, song, ctx, vec![press(at, false)]);
+        frame(app, song, ctx, vec![]);
+    }
+
+    use crate::browser::{PreviewAsk, PreviewRequest, PreviewStatus};
+
+    #[test]
+    fn clicking_a_sound_plays_it_in_the_songs_key_and_tempo_and_follows_changes() {
+        let (mut song, mut app, ctx) = browsing();
+        // 128 BPM, F# minor.
+        let row = drawn_at(&mut app, &mut song, &ctx, "Glass Bells_128_F#m").expect("it's listed");
+        click(&mut app, &mut song, &ctx, row.center());
+        let playing = |app: &mut App| match app.browser.take_asks().pop() {
+            Some(PreviewAsk::Play(PreviewRequest { stretch, once, .. })) => {
+                assert!(!once);
+                Some((stretch.speed, stretch.transpose))
+            }
+            _ => None,
+        };
+        assert_eq!(playing(&mut app), Some((0.9375, 6)));
+        assert!(!app.dirty, "hearing a sound doesn't change the song");
+        frame(&mut app, &mut song, &ctx, vec![]);
+        assert_eq!(playing(&mut app), None, "asked once");
+        app.run(&mut song, "song.tempo 110", 0);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        assert_eq!(playing(&mut app), Some((0.859375, 6)));
+        app.run(&mut song, "song.key D minor", 0);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        assert_eq!(playing(&mut app), Some((0.859375, -4)));
+        app.run(&mut song, "loop.follow tempo off", 0);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        assert_eq!(playing(&mut app), Some((1.0, -4)));
+        // The next one down with the arrow keys; Escape stops.
+        frame(&mut app, &mut song, &ctx, vec![key(egui::Key::ArrowUp)]);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        assert!(app.browser.previewing().unwrap().contains("Fuzz Bass"));
+        app.browser.take_asks();
+        frame(&mut app, &mut song, &ctx, vec![key(egui::Key::Escape)]);
+        assert_eq!(app.browser.take_asks(), vec![PreviewAsk::Stop]);
+        assert_eq!(app.browser.previewing(), None);
+    }
+
+    #[test]
+    fn a_one_shot_plays_once_and_the_bar_forgets_it() {
+        let (mut song, mut app, ctx) = browsing();
+        let path = "Demo sounds (names only)/Drums/Hits/Clap Room.wav";
+        app.run(&mut song, &format!("loop.play {}", quote(path)), 0);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        let asks = app.browser.take_asks();
+        assert!(matches!(&asks[..], [PreviewAsk::Play(r)] if r.once && r.stretch.is_none()));
+        app.browser.set_status(PreviewStatus {
+            path: path.into(),
+            ..Default::default()
+        });
+        for t in 1..80 {
+            let input = egui::RawInput {
+                time: Some(10.0 + f64::from(t) * 0.02),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.ui(ui, 0, &mut song));
+            out.textures_delta.clear();
+        }
+        assert_eq!(app.browser.previewing(), None);
+        assert!(app.browser.take_asks().is_empty(), "nothing to stop");
+        // A file the library doesn't have goes by its name.
+        app.run(&mut song, "loop.play \"/x/Groove_60_Gm.wav\"", 0);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        let asks = app.browser.take_asks();
+        assert!(
+            matches!(&asks[..], [PreviewAsk::Play(r)] if r.stretch.transpose == 5),
+            "{asks:?}"
+        );
+        // No audio here: it says so rather than doing nothing.
+        app.browser.audible = false;
+        app.run(&mut song, "loop.play x.wav", 0);
+        assert!(app.answer.as_ref().unwrap().1);
+    }
+
+    #[test]
+    fn dragging_a_sound_to_a_track_imports_what_was_heard_on_the_grid() {
+        let (mut song, mut app, ctx) = browsing();
+        let row = drawn_at(&mut app, &mut song, &ctx, "Glass Bells_128_F#m").unwrap();
+        let audio = |app: &App, kind: &str| {
+            app.edit.rows.iter().find_map(|(id, r)| {
+                let n = app.view.nodes.iter().find(|n| n.id == *id)?;
+                (n.kind == kind).then(|| (n.path.clone(), r.center().y))
+            })
+        };
+        let (_, y) = audio(&app, "audio_track").unwrap();
+        let x = app.edit.lanes.left() + 203.0;
+        // The page can't keep audio, so the import is refused, by name, and
+        // the song stays as it was.
+        let before = song.view();
+        drag(&mut app, &mut song, &ctx, row.center(), egui::pos2(x, y));
+        let (said, bad) = app.answer.clone().unwrap();
+        assert!(bad && said.contains("project folder"), "{said}");
+        assert_eq!(song.view().nodes.len(), before.nodes.len());
+        let snapped = app.edit.drop_at(&app.view, x, false);
+        let beat = i64::from(app.view.sample_rate) / 2;
+        assert_eq!(snapped % beat, 0);
+        assert_ne!(app.edit.drop_at(&app.view, x, true) % beat, 0);
+        // Dropped somewhere that isn't a track: nothing happens.
+        app.answer = None;
+        drag(
+            &mut app,
+            &mut song,
+            &ctx,
+            row.center(),
+            egui::pos2(60.0, 300.0),
+        );
+        assert_eq!(app.answer, None);
+    }
+
+    #[test]
+    fn a_narrow_window_shows_the_side_pane_opened_last() {
+        let song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        assert_eq!(app.sides(1280.0), (true, true));
+        assert_eq!(app.sides(1000.0), (true, false));
+        app.right_last = true;
+        assert_eq!(app.sides(1000.0), (false, true));
+        app.panes.right = false;
+        assert_eq!(app.sides(1000.0), (true, false));
+        assert_eq!(app.sides(600.0), (false, false));
+    }
+
+    #[test]
+    fn searching_filters_and_stars_narrow_the_list() {
+        let (mut song, mut app, ctx) = browsing();
+        let at = drawn_at(&mut app, &mut song, &ctx, "Search sounds").unwrap();
+        click(&mut app, &mut song, &ctx, at.center());
+        frame(
+            &mut app,
+            &mut song,
+            &ctx,
+            vec![egui::Event::Text("kick".into())],
+        );
+        for _ in 0..2 {
+            frame(&mut app, &mut song, &ctx, vec![]);
+        }
+        assert!(drawn_at(&mut app, &mut song, &ctx, "2 sounds").is_some());
+        assert!(drawn_at(&mut app, &mut song, &ctx, "Kick Deep").is_some());
+        assert!(drawn_at(&mut app, &mut song, &ctx, "Glass Bells_128_F#m").is_none());
+        // Starring isn't a change to the song.
+        app.run(
+            &mut song,
+            "library.favourite \"Demo sounds (names only)/Drums/Hits/Kick Deep.wav\"",
+            0,
+        );
+        assert!(!app.dirty);
+        let at = drawn_at(&mut app, &mut song, &ctx, "★ Favourites").unwrap();
+        click(&mut app, &mut song, &ctx, at.center());
+        frame(&mut app, &mut song, &ctx, vec![]);
+        assert!(drawn_at(&mut app, &mut song, &ctx, "1 sound").is_some());
     }
 }

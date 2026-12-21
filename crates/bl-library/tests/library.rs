@@ -20,7 +20,8 @@ fn wav(path: &Path, frames: u32, beat: u32, seed: u32) {
     let mut w = hound::WavWriter::create(path, spec).unwrap();
     for i in 0..frames {
         let since = (i % beat.max(1)) as f32 / 22_050.0;
-        let v = (-since * 14.0).exp() * (since * (400.0 + seed as f32) * 6.283).sin();
+        let v =
+            (-since * 14.0).exp() * (since * (400.0 + seed as f32) * std::f32::consts::TAU).sin();
         w.write_sample((v * 20_000.0) as i16).unwrap();
     }
     w.finalize().unwrap();
@@ -291,7 +292,7 @@ fn folders_backline_found_can_be_left_out_and_put_back() {
     assert!(st.folders[0].found);
     l.remove_folder(s.to_str().unwrap()).unwrap();
     drop(l);
-    let mut l = Library::open(&app, &[s.clone()]).unwrap();
+    let mut l = Library::open(&app, std::slice::from_ref(&s)).unwrap();
     assert!(l.state().folders.is_empty(), "it stays out");
     l.add_folder(s.to_str().unwrap()).unwrap();
     assert!(l.settle(SOON));

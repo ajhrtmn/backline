@@ -9,7 +9,7 @@ before it's done. This page says how to run each layer and what it covers.
 |---|---|---|
 | Everything in Rust (unit, property, hostile input) | `cargo test --workspace` | every push, Linux, Windows, both Macs |
 | Performance budgets (plugins) | `cargo test --release -p bl-dsp --test perf -- --nocapture` | — |
-| Performance budgets | `cargo test --release -p bl-project --test perf -- --ignored --nocapture --test-threads=1` | every push, every OS |
+| Performance budgets | `cargo test --release -p bl-project -p bl-edit -p bl-library --test perf -- --ignored --nocapture --test-threads=1` | every push, every OS |
 | Deep fuzz | `PROPTEST_CASES=20000 cargo test --release --workspace` | nightly, three OSes |
 | Lint and format | `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` | every push |
 | Licenses, bans, sources | `cargo deny check licenses bans sources` | every push |
@@ -56,6 +56,16 @@ to CI.
   with all its modulators on under a jumble of notes leaves none stuck.
 - **Web page** (`web/test/smoke.mjs`): the core runs commands, and the canvas
   GUI starts and draws (`self_test`), which catches what only a browser lacks.
+- **Library** (`crates/bl-library/tests`): scanning, moved, changed and
+  deleted files, a missing drive, damaged `library.json` and `index.db`,
+  starring and removing during a scan; 20,000 files searched in `perf.rs`.
+- **Audio formats** (`crates/bl-assets/tests/formats.rs`): the same sounds as
+  MP3 and CAF line up; Apple's own encoder on the CI Macs; damaged files of
+  every kind never crash the reader. FLAC and OGG have only been read as
+  damaged files so far, not yet as good ones.
+- **Previews** (`bl-dsp/src/preview.rs`, `bl-bridge/src/preview.rs`,
+  `bl-bridge/src/canvas.rs`): on the bar, in time for hours, and sample for
+  sample what the drop places; a C++ test checks they aren't in renders.
 - **Golden files** (`tests/golden/`): the demo song builds the same Tracktion
   edit on every platform.
 

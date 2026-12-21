@@ -97,7 +97,10 @@ pub fn facts(stem: &str) -> Facts {
     }
 
     let key = key_at(&words, &lower);
-    let tempo = tempo_at(&lower, key.is_some() || f.one_shot == Some(false));
+    let tempo = tempo_at(
+        &lower,
+        key.is_some() || f.one_shot == Some(false) || (!f.drums && ends_in_tempo_and_letter(&stem)),
+    );
     let key = key.or_else(|| {
         // A lone capital letter is a key only right beside the tempo.
         let (at, _) = tempo?;
@@ -118,6 +121,16 @@ pub fn facts(stem: &str) -> Facts {
         f.key_from = Some(Source::Name);
     }
     f
+}
+
+/// "Fuzz Bass_132_D": a tempo and a lone key letter, each set off with a
+/// line, at the very end. "Take 100 B" could be anything.
+fn ends_in_tempo_and_letter(stem: &str) -> bool {
+    let mut parts = stem.rsplit(['_', '-']);
+    let (letter, number) = (parts.next(), parts.next());
+    parts.next().is_some()
+        && letter.is_some_and(|l| l.len() == 1 && matches!(l.as_bytes()[0], b'A'..=b'G'))
+        && number.is_some_and(|n| n.parse::<u32>().is_ok())
 }
 
 /// The tempo in the words, and where: "120bpm", "120 bpm", "bpm120", or a
@@ -215,6 +228,7 @@ mod tests {
             ("Guitar_Loop_95_G", 95.0, "G"),
             ("DEEP_174_Bb_pluck", 174.0, "Bb"),
             ("vox 100bpm C#", 100.0, "Db"),
+            ("Fuzz Bass_132_D", 132.0, "D"),
         ] {
             assert_eq!(read(name), (Some(tempo), key.into()), "{name}");
         }
@@ -227,6 +241,9 @@ mod tests {
             "A Day in the Life",
             "GM Kit",
             "Kick 100",
+            "Kick_100_A",
+            "Take 100 B",
+            "100_A",
             "Take 07",
             "Bells",
             "Emotional",

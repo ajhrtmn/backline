@@ -42,7 +42,7 @@ static constexpr int autosaveIntervalMs = 2 * 60 * 1000;
 
 /** Plugins are scanned in a child copy of the app, so one that crashes
     while being scanned can't take Backline down (it's skipped instead). */
-struct BacklineBehaviour : te::EngineBehaviour
+struct BacklineBehaviour : EngineBehaviour
 {
     bool canScanPluginsOutOfProcess() override { return true; }
 };
@@ -142,7 +142,9 @@ public:
         });
         midiInputs = std::make_unique<MidiInputs> (*engine);
         stream_safe_from_env();
+        openLibrary();
         project = project_demo();
+        useLibrary();
         binder->rebuild (*project);
         recorder = std::make_unique<Recorder> (*edit, *binder);
         recorder->onTakes = [this] (std::vector<Recorder::Take> takes) { bringInTakes (std::move (takes)); };
@@ -184,6 +186,7 @@ public:
             [this] (const rust::Vec<BridgeLiveNote>& notes) { playLive (notes); });
         if (canvasWindow != nullptr)
             canvasWindow->view->onFrame = [this] (const CanvasFrame& f) { followMidi (f); };
+        previewOnCanvas();
 
         offerPendingCrashReports();
 
@@ -338,6 +341,8 @@ private:
     MainComponent* mainComponent = nullptr; // owned by the window
     std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<juce::FileChooser> chooser;
+    std::optional<rust::Box<Sounds>> sounds;
+    juce::File smokeLibrary;
     juce::TimedCallback autosaveTimer { [this] { autosaveNow(); } };
     juce::TimedCallback sessionTimer { [this] { saveSessionIfChanged(); } };
     juce::TimedCallback buildWatcher { [this] { checkForNewBuild(); } };
@@ -989,6 +994,8 @@ private:
     void followMidi (const CanvasFrame& f)
     {
         applyAudio (f.audio_requests);
+        if (f.choose_folder)
+            chooseLibraryFolder();
         for (const auto& id : f.freeze_requests)
             freezeTrack (toJuce (id));
         // Low latency mode switched (or a track armed with auto on): rebuild.
@@ -1111,11 +1118,54 @@ private:
             rebind();
     }
 
+    /** The sound library (bl-library): one for the app, whatever song is
+        open. Without it (a full disk, say) everything else still works. */
+    void openLibrary()
+    {
+        // The smoke test keeps its own, so it never touches yours.
+        const auto dir = smokeTest ? juce::File::createTempFile ("library") : getAppDataDirectory().getChildFile ("Library");
+        smokeLibrary = smokeTest ? dir : juce::File();
+        const auto home = smokeTest ? juce::String() : juce::File::getSpecialLocation (juce::File::userHomeDirectory).getFullPathName();
+        try { sounds.emplace (library_open (toRust (dir.getFullPathName()), toRust (home))); }
+        catch (const std::exception& e) { log_warn (toRust ("no sound library: " + juce::String (e.what()))); }
+    }
+
+    void useLibrary()
+    {
+        if (sounds.has_value())
+            project->use_library (**sounds);
+    }
+
+    /** The canvas's browser plays its previews on the binder's deck. */
+    void previewOnCanvas()
+    {
+        if (canvasWindow != nullptr && binder != nullptr)
+            canvasWindow->view->usePreview (binder->getPreview());
+    }
+
+    /** The browser's "+ Folder": the system's own folder window. */
+    void chooseLibraryFolder()
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Add a folder of loops and samples", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [this] (const juce::FileChooser& fc)
+        {
+            const auto dir = fc.getResult();
+            if (dir == juce::File())
+                return;
+            try { project->run_command (toRust ("library.add " + dir.getFullPathName().replace ("\\", "\\\\").replace ("\"", "\\\"").quoted()), nowMs()); }
+            catch (const std::exception& e) { showError ("Couldn't add " + dir.getFileName(), e); }
+            if (canvasWindow != nullptr)
+                canvasWindow->view->requestFrame();
+        });
+    }
+
     /** Make `next` the current project: bind it into the engine and show it. */
     void adopt (rust::Box<Project> next)
     {
         closeCurrentSession();
         project = std::move (next);
+        useLibrary();
         rebind();
         updateWindowTitle();
         menuItemsChanged();
@@ -1566,6 +1616,7 @@ private:
             [this] (const rust::Vec<BridgeLiveNote>& notes) { playLive (notes); });
         if (canvasWindow != nullptr)
             canvasWindow->view->onFrame = [this] (const CanvasFrame& f) { followMidi (f); };
+        previewOnCanvas();
         canvasPoll = std::make_unique<Poll>();
         auto* view = canvasWindow->view;
         const double t0 = juce::Time::getMillisecondCounterHiRes();

@@ -88,8 +88,18 @@ pub trait SoundLibrary {
     /// Look through every folder again.
     fn rescan(&mut self) -> std::result::Result<(), String>;
     fn search(&self, q: &SoundQuery) -> std::result::Result<SoundPage, String>;
+    /// One sound by its whole path, if the library has it.
+    fn sound(&self, path: &str) -> std::result::Result<Option<Sound>, String>;
     /// Star a sound (`Some(true)`), unstar it, or flip. Gives what it is now.
     fn favourite(&mut self, path: &str, on: Option<bool>) -> std::result::Result<bool, String>;
+}
+
+/// A library command: it answers, or changes the library, but never the song.
+pub fn is_library_command(line: &str) -> bool {
+    crate::tokenize(line)
+        .ok()
+        .and_then(|w| crate::find_command(w.first()?))
+        .is_some_and(|c| SPECS.iter().any(|s| s.name == c.name))
 }
 
 fn library(ws: &mut dyn Workspace) -> Result<&mut dyn SoundLibrary> {
@@ -338,6 +348,15 @@ pub fn length_text(seconds: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn library_commands_are_known_from_ones_that_change_the_song() {
+        assert!(is_library_command("library.favourite x"));
+        assert!(is_library_command("find kick"));
+        for l in ["", "\"", "track.add audio library", "nothing"] {
+            assert!(!is_library_command(l), "{l}");
+        }
+    }
 
     #[test]
     fn a_tempo_is_a_number_or_a_range_either_way_round() {

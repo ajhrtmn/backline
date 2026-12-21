@@ -156,7 +156,7 @@ impl NodeKind {
 }
 
 /// A clip on the timeline. Positions are in samples at the project rate.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Clip {
     /// Stable id (empty when passed to `add_clip`, which assigns one).
     pub id: ClipId,
@@ -191,6 +191,32 @@ pub struct Clip {
     /// the sound as it plays, after the stretch.
     #[serde(default)]
     pub stretch: Stretch,
+}
+
+/// As derived, with the stretch only when there is one: a freeze's
+/// fingerprint is made from this text, so a track frozen before clips could
+/// be stretched must still read the same.
+impl std::fmt::Debug for Clip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut s = f.debug_struct("Clip");
+        s.field("id", &self.id)
+            .field("asset", &self.asset)
+            .field("start", &self.start)
+            .field("length", &self.length)
+            .field("offset", &self.offset)
+            .field("gain_db", &self.gain_db)
+            .field("fade_in", &self.fade_in)
+            .field("fade_out", &self.fade_out)
+            .field("gain_points", &self.gain_points)
+            .field("notes", &self.notes)
+            .field("muted", &self.muted)
+            .field("colour", &self.colour)
+            .field("layer", &self.layer);
+        if !self.stretch.is_none() {
+            s.field("stretch", &self.stretch);
+        }
+        s.finish()
+    }
 }
 
 /// How a clip plays its file: `speed` 1 is as recorded, 2 twice as fast at
@@ -233,9 +259,15 @@ impl Default for Stretch {
 }
 
 impl std::fmt::Display for Stretch {
-    /// "+2 st · 104 %".
+    /// "+2 st · 104 %", without a part that changes nothing.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:+} st · {:.0} %", self.transpose, self.speed * 100.0)
+        let percent = (self.speed * 100.0).round();
+        match (self.transpose, percent == 100.0) {
+            (0, true) => write!(f, "as recorded"),
+            (0, false) => write!(f, "{percent} %"),
+            (t, true) => write!(f, "{t:+} st"),
+            (t, false) => write!(f, "{t:+} st · {percent} %"),
+        }
     }
 }
 
@@ -848,4 +880,21 @@ pub(crate) fn frontiers_decode(b: &[u8]) -> Result<Frontiers> {
 }
 
 #[cfg(test)]
-mod tests;
+mod clip_text {
+    use super::*;
+
+    #[test]
+    fn a_clip_reads_as_before_unless_it_is_stretched() {
+        let c = Clip {
+            asset: "a".into(),
+            length: 10,
+            ..Default::default()
+        };
+        assert!(format!("{c:?}").ends_with("layer: 0 }"));
+        let c = Clip {
+            stretch: Stretch::new(1.5, 2),
+            ..c
+        };
+        assert!(format!("{c:?}").contains("stretch: Stretch { speed: 1.5, transpose: 2 }"));
+    }
+}

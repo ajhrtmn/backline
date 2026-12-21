@@ -88,6 +88,34 @@ pub trait Workspace {
     }
 }
 
+/// A song with a sound library beside it, for running commands that use
+/// both.
+pub struct WithLibrary<'a> {
+    pub song: &'a mut dyn Workspace,
+    pub library: Option<&'a mut dyn library::SoundLibrary>,
+}
+
+impl Workspace for WithLibrary<'_> {
+    fn project(&self) -> &Project {
+        self.song.project()
+    }
+    fn project_mut(&mut self) -> &mut Project {
+        self.song.project_mut()
+    }
+    fn bundle(&self) -> Option<&ProjectBundle> {
+        self.song.bundle()
+    }
+    fn bundle_mut(&mut self) -> Option<&mut ProjectBundle> {
+        self.song.bundle_mut()
+    }
+    fn library(&mut self) -> Option<&mut dyn library::SoundLibrary> {
+        match &mut self.library {
+            Some(l) => Some(&mut **l),
+            None => None,
+        }
+    }
+}
+
 impl Workspace for Project {
     fn project(&self) -> &Project {
         self

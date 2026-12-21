@@ -27,6 +27,9 @@ public:
         outside the canvas (undo, recording, the old arrange view). */
     void setProject (Project& p);
 
+    /** The browser's previews play on this deck from now on. */
+    void usePreview (const Preview& deck) { canvas->use_preview (deck); }
+
     /** A command from the canvas changed the project: rebind the engine. */
     std::function<void()> onSongChanged;
     /** Called before each frame is laid out, to hand the GUI live state

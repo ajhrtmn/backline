@@ -322,6 +322,13 @@ impl Index {
         Ok(())
     }
 
+    pub fn sound(&self, path: &str) -> Sql<Option<Sound>> {
+        self.db
+            .prepare_cached(&format!("SELECT {COLUMNS} FROM sounds WHERE path = ?1"))?
+            .query_row([path], sound)
+            .optional()
+    }
+
     pub fn search(&self, q: &SoundQuery) -> Sql<SoundPage> {
         let (wh, values) = conditions(q);
         let total: i64 = self

@@ -19,6 +19,8 @@ add_library(backline_engine STATIC
     src/ClipGainPlugin.cpp
     src/MeterPlugin.h
     src/MeterPlugin.cpp
+    src/PreviewPlugin.h
+    src/PreviewPlugin.cpp
     src/DspPlugin.h
     src/DspPlugin.cpp
     src/InstrumentPlugin.h

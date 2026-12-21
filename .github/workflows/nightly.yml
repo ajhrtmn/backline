@@ -38,7 +38,7 @@ jobs:
       - name: Property and hostile-input tests
         run: cargo test --release --workspace
       - name: Performance budgets
-        run: cargo test --release -p bl-project -p bl-edit --test perf -- --ignored --nocapture --test-threads=1
+        run: cargo test --release -p bl-project -p bl-edit -p bl-library --test perf -- --ignored --nocapture --test-threads=1
         env:
           BL_PERF_SLACK: "2"
       # proptest saves the smallest failing input; keep it so the case can be

@@ -551,9 +551,20 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
     }
     auto& master = edit.getMasterPluginList();
     for (auto p : master.getPlugins())
-        if (dynamic_cast<MeterPlugin*> (p) != nullptr)
+        if (dynamic_cast<MeterPlugin*> (p) != nullptr || dynamic_cast<PreviewPlugin*> (p) != nullptr)
             p->deleteFromParent();
     addMeter (master, (uint32_t) count, true); // the master always shows true peak
+
+    // The browser's preview, after the meter: heard, never measured.
+    {
+        preview->deck->set_song (bpmOf (edit), quartersPerBarOf (edit));
+        if (auto p = edit.getPluginCache().createNewPlugin (PreviewPlugin::xmlTypeName, {}))
+            if (auto* pre = dynamic_cast<PreviewPlugin*> (p.get()))
+            {
+                pre->setDeck (preview);
+                master.insertPlugin (p, -1, nullptr);
+            }
+    }
 
     // Clips: positions are in project samples.
     numClips = 0;

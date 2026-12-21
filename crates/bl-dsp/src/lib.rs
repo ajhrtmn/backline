@@ -27,6 +27,7 @@ pub use utility::Utility;
 
 mod gainmatch;
 mod multiband;
+pub mod preview;
 pub mod stretch;
 pub use multiband::Multiband;
 mod airwindows;

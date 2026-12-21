@@ -35,7 +35,10 @@ pub enum WindowChange {
     },
     /// Open a plugin's window (ADR-0006): `track` as typed ("master" for
     /// the master), `slot` 1-based for an insert, `None` for the instrument.
-    OpenPlugin { track: String, slot: Option<u16> },
+    OpenPlugin {
+        track: String,
+        slot: Option<u16>,
+    },
     /// Low latency mode on, off or flipped; `auto` turns it on by itself
     /// while a track is armed.
     LowLatency {
@@ -43,7 +46,20 @@ pub enum WindowChange {
         auto: Option<bool>,
     },
     /// Freeze a track (render it through its plugins), unfreeze it, or flip.
-    Freeze { track: String, on: Option<bool> },
+    Freeze {
+        track: String,
+        on: Option<bool>,
+    },
+    /// Hear a sound in the song's key and tempo.
+    PreviewPlay(String),
+    PreviewStop,
+    /// The preview's own level, tenths of a dB.
+    PreviewLevel(i32),
+    /// What previews and dropped sounds follow (`None` leaves it be).
+    PreviewFollow {
+        key: Option<bool>,
+        tempo: Option<bool>,
+    },
     /// Set how much this computer plays live (units), or measure it again.
     Budget(Option<u32>),
     /// Open the explainer card for a topic (`compressor.ratio`), or close it.
@@ -109,6 +125,30 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 },
                 on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
             }),
+            "loop.play" => Ok(WindowChange::PreviewPlay(a.at(0).to_owned())),
+            "loop.stop" => Ok(WindowChange::PreviewStop),
+            "loop.level" => {
+                let db = a.number(0, "the preview's level")?;
+                if !(-60.0..=6.0).contains(&db) {
+                    return Err(a.wrong("the preview's level is -60 (off) to 6 dB"));
+                }
+                Ok(WindowChange::PreviewLevel((db * 10.0).round() as i32))
+            }
+            "loop.follow" => {
+                let on = Some(on_off(spec, a.at(1))?);
+                match a.at(0).to_ascii_lowercase().as_str() {
+                    "key" => Ok(WindowChange::PreviewFollow {
+                        key: on,
+                        tempo: None,
+                    }),
+                    "tempo" => Ok(WindowChange::PreviewFollow {
+                        key: None,
+                        tempo: on,
+                    }),
+                    "both" => Ok(WindowChange::PreviewFollow { key: on, tempo: on }),
+                    w => Err(a.wrong(format!("follow the key, the tempo or both, not \"{w}\""))),
+                }
+            }
             "pads" => Ok(WindowChange::ChordPads {
                 on: a.get(0).map(|w| on_off(spec, w)).transpose()?,
                 sevenths: a.flag("sevenths").map(|w| on_off(spec, w)).transpose()?,
@@ -232,6 +272,10 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
     }))
 }
 
+fn no_preview() -> CommandError {
+    CommandError::Failed("previews play in a Backline window".into())
+}
+
 /// The one card the words name; if several do, which they are.
 fn explained(a: &Args) -> Result<bl_explain::Card<'static>> {
     let words = (0..4)
@@ -280,6 +324,42 @@ fn on_off(spec: &CommandSpec, w: &str) -> Result<bool> {
 }
 
 pub(crate) const SPECS: &[CommandSpec] = &[
+CommandSpec {
+    name: "loop.play",
+    aliases: &["preview"],
+    usage: "loop.play <file>",
+    summary: "Hear a sound in the song's key and tempo, starting on the next bar while the song plays. It isn't added to the song.",
+    positional: (1, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_preview()),
+},
+CommandSpec {
+    name: "loop.stop",
+    aliases: &[],
+    usage: "loop.stop",
+    summary: "Stop the preview.",
+    positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| Err(no_preview()),
+},
+CommandSpec {
+    name: "loop.level",
+    aliases: &[],
+    usage: "loop.level <dB>",
+    summary: "The preview's own level, -60 (off) to 6 dB. It never changes the mix.",
+    positional: (1, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_preview()),
+},
+CommandSpec {
+    name: "loop.follow",
+    aliases: &[],
+    usage: "loop.follow <key | tempo | both> <on | off>",
+    summary: "Whether previews, and sounds dragged from the browser, follow the song's key and tempo.",
+    positional: (2, 2),
+    flags: &[],
+    run: |_, _, _| Err(no_preview()),
+},
 CommandSpec {
     name: "explain",
     aliases: &["what"],
@@ -534,6 +614,32 @@ mod tests {
             "insert.open Keys x",
             "insert.open Keys",
             "instrument.open",
+        ] {
+            assert!(window_command(bad).unwrap().is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn previews_take_a_file_a_level_and_what_to_follow() {
+        let ok = |l: &str| window_command(l).unwrap().unwrap();
+        assert_eq!(
+            ok("loop.play \"/a b/c.wav\""),
+            WindowChange::PreviewPlay("/a b/c.wav".into())
+        );
+        assert_eq!(ok("loop.stop"), WindowChange::PreviewStop);
+        assert_eq!(ok("loop.level -12.5"), WindowChange::PreviewLevel(-125));
+        let follow = |key, tempo| WindowChange::PreviewFollow { key, tempo };
+        assert_eq!(ok("loop.follow KEY off"), follow(Some(false), None));
+        assert_eq!(ok("loop.follow both on"), follow(Some(true), Some(true)));
+        for bad in [
+            "loop.play",
+            "loop.level loud",
+            "loop.level nan",
+            "loop.level 7",
+            "loop.level -61",
+            "loop.follow key",
+            "loop.follow mood on",
+            "loop.follow key maybe",
         ] {
             assert!(window_command(bad).unwrap().is_err(), "{bad}");
         }
