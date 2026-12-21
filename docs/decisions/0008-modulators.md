@@ -1,6 +1,6 @@
 # ADR-0008: Modulators run beside the plugin, not through the engine's
 
-- Status: proposed (Dec 21, 2026). Built for the plugins Backline runs itself. AJ to accept or change.
+- Status: accepted (AJ, Dec 21, 2026). Built for the plugins Backline runs itself.
 - Date: 2026-12-21
 
 ## Context

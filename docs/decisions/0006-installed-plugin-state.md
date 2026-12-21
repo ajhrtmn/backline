@@ -1,6 +1,6 @@
 # ADR-0006: Installed plugins keep their state and open their windows
 
-- Status: proposed (built as written, Dec 21, 2026; AJ to accept or change)
+- Status: accepted (AJ, Dec 21, 2026); built as written
 - Date: 2026-12-21
 
 ## Context

@@ -103,7 +103,7 @@
 - Plan: §2k flavours shelf and free plugin browser, §2m track on/off and clip mute, §2r windows, macros and extensions, §2s Settings.
 - Key presets renamed Editor-first and Arranger-first (sessions saved with the old names still load).
 - Closing pass (Dec 21, 2026): freeze (`track.freeze`), Airwindows (186 effects, MIT), clip normalize (`clip.normalize`), pre/post-fader meters (`track.meter`), overlapping clips (the later-placed one wins, 10 ms join crossfades, drawn in the edit window; a splice nulls at −138 dB), clip gain lines heard in the engine, the machine budget with a calm notice (`budget`), and the Settings window's audio page (`settings`, `audio`, Ctrl/Cmd+,).
-- Modulators (`mod.*`, ADR-0008 proposed): LFO, envelope and follower on every plugin Backline runs itself, instruments included; timed by the song, so the same at any buffer size and in a freeze; a violet ring shows the movement on the knob.
+- Modulators (`mod.*`, ADR-0008): LFO, envelope and follower on every plugin Backline runs itself, instruments included; timed by the song, so the same at any buffer size and in a freeze; a violet ring shows the movement on the knob.
 - "What is this doing?" (`explain`, `?` over a control): plain words, a drawing and something to try for every built-in setting, mixer control and edit tool; the texts are Markdown in `content/explainers`.
 - Fixed: the web page stopped at the start (the machine benchmark needs a clock browsers don't have). The web smoke test now starts and draws the GUI.
 - Fixed: freeze rendered while still attached to the audio device.

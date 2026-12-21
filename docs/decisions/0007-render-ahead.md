@@ -1,6 +1,6 @@
 # ADR-0007: Render-ahead on Tracktion's graph
 
-- Status: proposed (Dec 21, 2026): the plan asks for this ADR in M3. Building it waits until Stripline chains make big sessions heavy and the reference machines can measure it. AJ to accept or change.
+- Status: accepted (AJ, Dec 21, 2026). Building it waits until Stripline chains make big sessions heavy and the reference machines can measure it.
 - Date: 2026-12-21
 
 ## Context
