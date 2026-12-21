@@ -961,3 +961,52 @@ fn sidechains_key_compressors_and_gates_but_never_loop() {
     ok(&mut p, "track.delete Drums/Kick");
     assert!(by(&p, "Bass").inserts[1].kind == "compressor");
 }
+
+#[test]
+fn airwindows_effects_go_in_by_name_or_kind_and_clamp_their_settings() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add audio Gtr");
+    ok(&mut p, "insert.add Gtr \"Purest Gain\"");
+    ok(&mut p, "insert.add Gtr airwindows_air");
+    ok(&mut p, "insert.add Gtr \"tape delay\"");
+    let s = p.snapshot();
+    let kinds: Vec<&str> = s.roots[0].inserts.iter().map(|i| i.kind.as_str()).collect();
+    assert_eq!(
+        kinds,
+        [
+            "airwindows_purestgain",
+            "airwindows_air",
+            "airwindows_tapedelay"
+        ]
+    );
+    // Settings are the plugin's own 0..1, by the catalogue's ids.
+    ok(&mut p, "insert.set Gtr 1 gain 0.6");
+    assert!((p.snapshot().roots[0].inserts[0].param("gain").unwrap() - 0.6).abs() < 1e-6);
+    ok(&mut p, "insert.set Gtr 2 ktap22 0.25");
+    assert_eq!(p.snapshot().roots[0].inserts[1].param("ktap22"), Some(0.25));
+    // Out of range: clamped or refused, never stored outside 0..1.
+    let _ = run(&mut p, "insert.set Gtr 1 gain 7", &CTX);
+    let _ = run(&mut p, "insert.set Gtr 1 gain -3", &CTX);
+    let g = p.snapshot().roots[0].inserts[0].param("gain").unwrap();
+    assert!((0.0..=1.0).contains(&g), "{g}");
+    // Hostile names.
+    for bad in [
+        "insert.add Gtr airwindows_nothing",
+        "insert.add Gtr airwindows_",
+        "insert.add Gtr \"Purest Gain\u{0}\"",
+        "insert.set Gtr 1 dry 0.5",
+    ] {
+        let _ = err(&mut p, bad);
+    }
+    // Listed, and the error for an unknown name points there.
+    let list = ok(&mut p, "plugins");
+    assert_eq!(
+        list.lines()
+            .filter(|l| l.starts_with("airwindows_"))
+            .count(),
+        186
+    );
+    assert!(err(&mut p, "insert.add Gtr nothing")
+        .to_string()
+        .contains("186 Airwindows"));
+}

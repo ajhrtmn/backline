@@ -521,6 +521,27 @@ fn plugin_picker(ui: &mut egui::Ui, t: &Theme, path: &str, n: &NodeView, out: &m
             }
         }
     }
+    // Airwindows: one submenu, by kind (186 would fill the screen).
+    ui.separator();
+    ui.menu_button(format!("Airwindows ({})", bl_dsp::AIRWINDOWS.len()), |ui| {
+        let mut kinds: Vec<&str> = bl_dsp::AIRWINDOWS.iter().map(|s| s.group).collect();
+        kinds.sort_unstable();
+        kinds.dedup();
+        for g in kinds {
+            ui.menu_button(g.trim_start_matches("Airwindows · "), |ui| {
+                egui::ScrollArea::vertical()
+                    .max_height(420.0)
+                    .show(ui, |ui| {
+                        for s in bl_dsp::AIRWINDOWS.iter().filter(|s| s.group == g) {
+                            if ui.button(s.name).on_hover_text(s.summary).clicked() {
+                                out.push(format!("insert.add {path} {}", s.kind));
+                                ui.close();
+                            }
+                        }
+                    });
+            });
+        }
+    });
 }
 
 #[cfg(test)]

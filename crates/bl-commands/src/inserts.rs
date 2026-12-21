@@ -6,23 +6,25 @@ use crate::lookup::{node, path_of};
 use crate::mixer::switch;
 use crate::registry::CommandSpec;
 use crate::{Args, Outcome, Result};
-use bl_dsp::{PluginSpec, CATALOG};
+use bl_dsp::{every_effect, PluginSpec, CATALOG};
 use bl_model::MAX_INSERTS;
 use bl_model::{Insert, Project, ProjectSnapshot, Strip};
 
 /// A built-in plugin by kind or name, any case ("Compressor", "tone").
 fn plugin(a: &Args, i: usize) -> Result<&'static PluginSpec> {
     let want = a.at(i).trim();
-    CATALOG
-        .iter()
-        .find(|s| s.kind.eq_ignore_ascii_case(want) || s.name.eq_ignore_ascii_case(want))
-        .ok_or_else(|| {
-            let names: Vec<&str> = CATALOG.iter().map(|s| s.kind).collect();
-            a.wrong(format!(
-                "there's no plugin called \"{want}\"; built in: {}",
-                names.join(", ")
-            ))
-        })
+    let named =
+        |s: &&PluginSpec| s.kind.eq_ignore_ascii_case(want) || s.name.eq_ignore_ascii_case(want);
+    // Backline's own first ("Compressor"), then Airwindows by its kind or
+    // name ("airwindows_air", "Air").
+    every_effect().find(named).ok_or_else(|| {
+        let names: Vec<&str> = CATALOG.iter().map(|s| s.kind).collect();
+        a.wrong(format!(
+            "there's no plugin called \"{want}\"; built in: {}, and {} Airwindows effects (`plugins` lists them)",
+            names.join(", "),
+            bl_dsp::AIRWINDOWS.len()
+        ))
+    })
 }
 
 /// Whose inserts a command works on: a track or bus, or the master (the
@@ -381,8 +383,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         positional: (0, 0),
         flags: &[],
         run: |_, _, _| {
-            let lines: Vec<String> = CATALOG
-                .iter()
+            let lines: Vec<String> = every_effect()
                 .map(|s| format!("{} ({}): {}", s.kind, s.group, s.summary))
                 .collect();
             Ok(Outcome::said(lines.join("\n")))

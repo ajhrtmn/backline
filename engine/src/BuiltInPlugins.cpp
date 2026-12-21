@@ -16,6 +16,11 @@ void registerBuiltInPlugins (tracktion::Engine& engine)
     engine.getPluginManager().createBuiltInType<DspPlugin>();
     engine.getPluginManager().createBuiltInType<InstrumentPlugin>();
     engine.getPluginManager().createBuiltInType<MatchPlugin>();
+   #if TRACKTION_AIR_WINDOWS
+    // Airwindows' effects (MIT): Tracktion wraps them but leaves the
+    // registering to the host.
+    engine.getPluginManager().initialiseAirWindows();
+   #endif
 }
 
 } // namespace bl

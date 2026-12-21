@@ -126,6 +126,20 @@ impl App {
                     row(ui, s.kind, s.name, s.summary, Role::Effect);
                 }
             });
+            // 186 of them: closed until you search.
+            let aw: Vec<_> = bl_dsp::AIRWINDOWS
+                .iter()
+                .filter(|s| hit(s.name, s.summary) || hit(s.group, ""))
+                .collect();
+            let searching = aw.len() < bl_dsp::AIRWINDOWS.len();
+            egui::CollapsingHeader::new(format!("Airwindows ({})", aw.len()))
+                .id_salt("airwindows")
+                .open(searching.then_some(!aw.is_empty()))
+                .show(ui, |ui| {
+                    for s in aw {
+                        row(ui, s.kind, s.name, s.group.trim_start_matches("Airwindows · "), Role::Effect);
+                    }
+                });
             egui::CollapsingHeader::new("Installed").default_open(true).show(ui, |ui| {
                 if installed.is_empty() {
                     ui.label(

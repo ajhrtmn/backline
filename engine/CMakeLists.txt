@@ -49,6 +49,8 @@ target_compile_definitions(backline_engine PUBLIC
     JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_REPORT_APP_USAGE=0
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
+    # Airwindows' effects (MIT), as Tracktion wraps them (plan §2k).
+    TRACKTION_AIR_WINDOWS=1
     TRACKTION_LOG_DEVICES=0
     $<$<CONFIG:Debug,RelWithDebInfo>:BL_RT_GUARD=1>
     BL_VERSION="${PROJECT_VERSION}")

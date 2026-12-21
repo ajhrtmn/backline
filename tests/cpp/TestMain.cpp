@@ -1398,6 +1398,83 @@ int main (int argc, char** argv)
         dir.deleteRecursively();
     });
 
+    run ("M3 finish: Airwindows effects take their settings and all 186 play safely", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        auto dir = juce::File::createTempFile ("").getSiblingFile ("bl-air-" + juce::String (juce::Random::getSystemRandom().nextInt64()));
+        auto p = bl::project_create_at (bl::toRust (dir.getFullPathName()), "Air");
+        juce::TemporaryFile tone (".wav");
+        writeTone (tone.getFile(), 48000, 1000, 1.0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        auto resolve = [&] (const juce::String& asset) { return juce::File (bl::toJuce (p->playable_path (bl::toRust (asset)))); };
+        auto level = [&]
+        {
+            double ms = 0;
+            const auto buf = render (*e, ms);
+            const int a0 = (int) (0.3 * lastRenderRate), n = (int) (0.5 * lastRenderRate);
+            return buf.getNumSamples() > a0 + n ? juce::Decibels::gainToDecibels (buf.getRMSLevel (0, a0, n)) : -200.0f;
+        };
+        p->run_command ("track.add audio G", 0);
+        p->import_audio (bl::toRust (bl::toJuce (p->nodes()[(size_t) nodeIndex (*p, "G")].id)), bl::toRust (tone.getFile().getFullPathName()), 0);
+        // The master preset's limiter would hold the boost back.
+        try { while (true) p->run_command ("insert.remove master 1", 0); } catch (const std::exception&) {}
+        b.rebuild (*p, resolve);
+        const float dry = level();
+        // By name or kind; settings by position: Purest Gain 0.6 = +8 dB.
+        p->run_command ("insert.add G \"Purest Gain\"", 0);
+        p->run_command ("insert.set G 1 gain 0.6", 0);
+        b.rebuild (*p, resolve);
+        CHECK (b.insertPlugin ((size_t) nodeIndex (*p, "G"), 0) != nullptr);
+        const float boosted = level();
+        std::cout << "  Purest Gain: " << dry << " dB dry, " << boosted << " dB at 0.6\n";
+        CHECK (std::abs (boosted - dry - 8.0f) < 0.3f);
+        p->run_command ("insert.set G 1 gain 0.5", 0);
+        b.rebuild (*p, resolve);
+        CHECK (std::abs (level() - dry) < 0.3f);
+        // Every one, twelve to a track, on a tone: nothing breaks.
+        const auto list = bl::toJuce (p->run_command ("plugins", 0));
+        juce::StringArray kinds;
+        for (auto line : juce::StringArray::fromLines (list))
+            if (line.startsWith ("airwindows_"))
+                kinds.add (line.upToFirstOccurrenceOf (" ", false, false));
+        CHECK (kinds.size() == 186);
+        int made = 0;
+        for (int i = 0; i < kinds.size(); ++i)
+        {
+            const auto name = "A" + juce::String (i / 12);
+            if (i % 12 == 0)
+            {
+                p->run_command (bl::toRust ("track.add audio " + name), 0);
+                p->import_audio (bl::toRust (bl::toJuce (p->nodes()[(size_t) nodeIndex (*p, name.toRawUTF8())].id)),
+                                 bl::toRust (tone.getFile().getFullPathName()), 0);
+            }
+            p->run_command (bl::toRust ("insert.add " + name + " " + kinds[i]), 0);
+        }
+        b.rebuild (*p, resolve);
+        for (int i = 0; i < kinds.size(); ++i)
+            made += b.insertPlugin ((size_t) nodeIndex (*p, ("A" + juce::String (i / 12)).toRawUTF8()), (size_t) (i % 12)) != nullptr ? 1 : 0;
+        CHECK (made == 186);
+        double ms = 0;
+        const auto all = render (*e, ms);
+        bool finite = true;
+        for (int c = 0; c < all.getNumChannels(); ++c)
+            for (int k = 0; k < all.getNumSamples(); ++k)
+                finite = finite && std::isfinite (all.getSample (c, k));
+        std::cout << "  all 186: " << made << " built, peak " << all.getMagnitude (0, all.getNumSamples()) << ", " << ms << " ms\n";
+        CHECK (finite);
+        CHECK (all.getMagnitude (0, all.getNumSamples()) < 1000.0f);
+        // Hostile: unknown kind, setting out of range (clamped), a name.
+        bool threw = false;
+        try { p->run_command ("insert.add G airwindows_nothing", 0); } catch (const std::exception&) { threw = true; }
+        CHECK (threw);
+        p->run_command ("insert.set G 1 gain 7", 0);
+        b.rebuild (*p, resolve);
+        CHECK (std::isfinite (level()));
+        dir.deleteRecursively();
+    });
+
     run ("session state survives a restart, tolerates bad files", []
     {
         bl::SessionState s;

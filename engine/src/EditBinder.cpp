@@ -126,6 +126,15 @@ static tracktion::Plugin::Ptr makeInsert (tracktion::Edit& edit, const BridgeIns
                 return {};
             // Through the plugin's own restore, so its parameters (not just
             // its stored values) pick the settings up.
+            if (auto* aw = dynamic_cast<te::AirWindowsPlugin*> (p.get()))
+            {
+                // Airwindows: one 0..1 parameter per setting, in the
+                // catalogue's order (Dry/Wet left out on both sides).
+                for (int k = 0; k < aw->parameters.size() && (size_t) k < ins.values.size(); ++k)
+                    aw->parameters[k]->setParameter (juce::jlimit (0.0f, 1.0f, ins.values[(size_t) k]),
+                                                     juce::dontSendNotification);
+                return p;
+            }
             juce::ValueTree v (tracktion::IDs::PLUGIN);
             for (size_t k = 0; k < ins.ids.size() && k < ins.values.size(); ++k)
                 v.setProperty (juce::Identifier (juce::String (std::string (ins.ids[k]))),

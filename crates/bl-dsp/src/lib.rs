@@ -28,7 +28,9 @@ pub use utility::Utility;
 mod gainmatch;
 mod multiband;
 pub use multiband::Multiband;
+mod airwindows;
 mod hosted;
+pub use airwindows::AIRWINDOWS;
 pub use gainmatch::GainMatch;
 pub use hosted::{hosted_id, hosted_kind, HostedId, HOSTED_PREFIX};
 mod midifx;
@@ -354,7 +356,19 @@ pub const CATALOG: &[PluginSpec] = &[
 ];
 
 pub fn spec(kind: &str) -> Option<&'static PluginSpec> {
-    CATALOG.iter().find(|s| s.kind == kind)
+    every_effect().find(|s| s.kind == kind)
+}
+
+/// Every effect and generator that can go in a slot: Backline's and
+/// Tracktion's (`CATALOG`), then the Airwindows set (`AIRWINDOWS`).
+pub fn every_effect() -> impl Iterator<Item = &'static PluginSpec> {
+    CATALOG.iter().chain(AIRWINDOWS.iter())
+}
+
+/// One of the Airwindows effects: settings are set by position (the
+/// engine has no names for them).
+pub fn is_airwindows(kind: &str) -> bool {
+    kind.starts_with("airwindows_") && AIRWINDOWS.iter().any(|s| s.kind == kind)
 }
 
 /// Rates and block sizes every processor accepts (others are clamped).
@@ -440,6 +454,36 @@ pub(crate) fn clamped(kind: &str, index: usize, v: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn airwindows_entries_are_sound_and_unique() {
+        assert_eq!(AIRWINDOWS.len(), 186);
+        let mut kinds = std::collections::HashSet::new();
+        for s in every_effect() {
+            assert!(kinds.insert(s.kind), "{} twice", s.kind);
+            let mut ids = std::collections::HashSet::new();
+            for p in s.params {
+                assert!(ids.insert(p.id), "{}: {} twice", s.kind, p.id);
+                assert!(
+                    !p.id.is_empty() && p.id.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                );
+                assert!(
+                    p.min <= p.default && p.default <= p.max,
+                    "{}: {}",
+                    s.kind,
+                    p.id
+                );
+            }
+        }
+        for s in AIRWINDOWS {
+            assert!(is_airwindows(s.kind) && !s.generator);
+            assert_eq!(s.host, Host::Engine(s.kind));
+            assert!(s.group.starts_with("Airwindows · "));
+            assert!(make(s.kind, 48_000.0).is_none(), "the engine runs them");
+        }
+        assert_eq!(spec("airwindows_air").unwrap().params.len(), 5);
+        assert!(!is_airwindows("airwindows_nothing") && !is_airwindows("compressor"));
+    }
 
     #[test]
     fn the_catalog_is_sound() {
