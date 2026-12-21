@@ -12,6 +12,8 @@ pub mod knob;
 pub mod law;
 pub mod live;
 pub mod meter;
+pub mod midi;
+pub mod pads;
 pub mod roll;
 pub mod taper;
 pub mod theme;

@@ -139,6 +139,37 @@ pub const INSTRUMENTS: &[PluginSpec] = &[PluginSpec {
         p("release", "Release", 5.0, 10_000.0, 250.0, "ms", Law::Log),
         p("level", "Level", -48.0, 6.0, -12.0, "dB", Law::Linear),
     ],
+},
+PluginSpec {
+    kind: "keys",
+    name: "Keys",
+    group: "Instruments",
+    summary: "An electric piano: a struck, bell-edged tone that rings while held; 16 voices",
+    generator: false,
+    host: Host::Backline,
+    params: &[
+        p("tone", "Tone", 0.0, 100.0, 45.0, "%", Law::Linear),
+        p("bell", "Bell", 0.0, 100.0, 20.0, "%", Law::Linear),
+        p("decay", "Decay", 200.0, 20_000.0, 3_500.0, "ms", Law::Log),
+        p("release", "Release", 5.0, 2_000.0, 180.0, "ms", Law::Log),
+        p("veltone", "Velocity to tone", 0.0, 100.0, 60.0, "%", Law::Linear),
+        p("tremolo", "Tremolo", 0.0, 100.0, 0.0, "%", Law::Linear),
+        p("level", "Level", -48.0, 6.0, -10.0, "dB", Law::Linear),
+    ],
+},
+PluginSpec {
+    kind: "drums",
+    name: "Drums",
+    group: "Instruments",
+    summary: "A synthesized kit on the usual drum notes: kick 36, snare 38, hats 42/46, toms, cymbals",
+    generator: false,
+    host: Host::Backline,
+    params: &[
+        p("tune", "Tune", -12.0, 12.0, 0.0, "st", Law::Linear),
+        p("decay", "Decay", 25.0, 400.0, 100.0, "%", Law::Log),
+        p("tone", "Tone", 0.0, 100.0, 50.0, "%", Law::Linear),
+        p("level", "Level", -48.0, 6.0, -8.0, "dB", Law::Linear),
+    ],
 }];
 
 /// A stock instrument's spec by kind.
@@ -151,6 +182,8 @@ pub fn make_instrument(kind: &str, rate: f64) -> Option<Box<dyn Instrument>> {
     let s = instrument_spec(kind)?;
     let mut i: Box<dyn Instrument> = match kind {
         "synth" => Box::new(crate::synth::Synth::new(rate)),
+        "keys" => Box::new(crate::keys::Keys::new(rate)),
+        "drums" => Box::new(crate::drums::Drums::new(rate)),
         _ => return None,
     };
     for (n, d) in s.defaults().into_iter().enumerate() {
@@ -158,3 +191,7 @@ pub fn make_instrument(kind: &str, rate: f64) -> Option<Box<dyn Instrument>> {
     }
     Some(i)
 }
+
+#[cfg(test)]
+#[path = "instrument_tests.rs"]
+mod tests;

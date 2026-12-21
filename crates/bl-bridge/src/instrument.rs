@@ -14,9 +14,14 @@
 //! through [`Instr::play_live`], a lock-free queue the audio thread drains
 //! at the start of its next block: key-to-sound is at most one block plus
 //! the device's own latency.
+//!
+//! An instrument track's MIDI FX run here too, before the instrument, as a
+//! bl-dsp [`MidiChain`] made with the instrument (off the audio thread);
+//! their settings and the song's tempo arrive through atomics like the
+//! instrument's. All notes off and silence reach them first.
 
 use crate::ffi::BridgeNoteEvent;
-use bl_dsp::{Instrument, NoteEvent, MAX_BLOCK, MAX_EVENTS};
+use bl_dsp::{Instrument, MidiChain, NoteEvent, MAX_BLOCK, MAX_EVENTS};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -25,6 +30,7 @@ use std::sync::Mutex;
 const LIVE_QUEUE: usize = 256;
 
 pub struct Instr {
+    rate: f64,
     /// Touched only by the audio thread (rt_render), after creation.
     inst: UnsafeCell<Box<dyn Instrument>>,
     /// Audio thread only, like `inst`: this block's events, sorted.
@@ -40,6 +46,12 @@ pub struct Instr {
     /// taken on the audio thread) and the audio thread's side.
     live_in: Mutex<rtrb::Producer<(u8, u8)>>,
     live_out: UnsafeCell<rtrb::Consumer<(u8, u8)>>,
+    /// MIDI FX before the instrument; audio thread only, like `inst`.
+    chain: UnsafeCell<MidiChain>,
+    fx_values: Vec<Box<[AtomicU32]>>,
+    fx_dirty: AtomicBool,
+    /// The song's tempo in BPM, as f32 bits; 0 = not set.
+    tempo: AtomicU32,
 }
 
 // SAFETY: `inst` and `scratch` are only used from rt_render (the audio
@@ -54,6 +66,7 @@ pub fn instrument_new(kind: &str, rate: f64) -> Result<Box<Instr>, String> {
         bl_dsp::make_instrument(kind, rate).ok_or_else(|| format!("couldn't make \"{kind}\""))?;
     let (live_in, live_out) = rtrb::RingBuffer::new(LIVE_QUEUE);
     Ok(Box::new(Instr {
+        rate,
         live_in: Mutex::new(live_in),
         live_out: UnsafeCell::new(live_out),
         inst: UnsafeCell::new(inst),
@@ -69,10 +82,55 @@ pub fn instrument_new(kind: &str, rate: f64) -> Result<Box<Instr>, String> {
         sounding: AtomicU32::new(0),
         held: AtomicU32::new(0),
         dropped: AtomicU32::new(0),
+        chain: UnsafeCell::new(MidiChain::default()),
+        fx_values: Vec::new(),
+        fx_dirty: AtomicBool::new(false),
+        tempo: AtomicU32::new(0),
     }))
 }
 
 impl Instr {
+    /// Before it plays (not the audio thread): add a MIDI FX after the
+    /// ones already added, with its settings in catalogue order.
+    pub fn add_midi_fx(&mut self, kind: &str, values: &[f32]) -> Result<(), String> {
+        let spec = bl_dsp::midi_fx_spec(kind).ok_or_else(|| format!("no MIDI FX \"{kind}\""))?;
+        let rate = self.rate;
+        let fx =
+            bl_dsp::make_midi_fx(kind, rate).ok_or_else(|| format!("couldn't make \"{kind}\""))?;
+        if !self.chain.get_mut().push(fx) {
+            return Err(format!("at most {} MIDI FX", bl_dsp::MAX_MIDI_FX));
+        }
+        self.fx_values.push(
+            spec.params
+                .iter()
+                .enumerate()
+                .map(|(i, p)| AtomicU32::new(values.get(i).copied().unwrap_or(p.default).to_bits()))
+                .collect(),
+        );
+        self.fx_dirty.store(true, Ordering::Release);
+        Ok(())
+    }
+
+    /// Any thread: set a MIDI FX's setting, picked up at the next block.
+    pub fn set_fx_param(&self, slot: u32, index: u32, value: f32) {
+        if let Some(v) = self
+            .fx_values
+            .get(slot as usize)
+            .and_then(|f| f.get(index as usize))
+        {
+            v.store(value.to_bits(), Ordering::Relaxed);
+            self.fx_dirty.store(true, Ordering::Release);
+        }
+    }
+
+    /// Any thread: the song's tempo, for MIDI FX timed in beats.
+    pub fn set_tempo(&self, bpm: f64) {
+        if bpm.is_finite() && bpm > 0.0 {
+            self.tempo.store((bpm as f32).to_bits(), Ordering::Relaxed);
+            self.fx_dirty.store(true, Ordering::Release);
+        }
+    }
+
     /// Any thread: the audio thread picks it up at its next block.
     pub fn set_param(&self, index: u32, value: f32) {
         if let Some(v) = self.values.get(index as usize) {
@@ -137,10 +195,25 @@ impl Instr {
                 inst.set(i, f32::from_bits(v.load(Ordering::Relaxed)));
             }
         }
+        // SAFETY: as `inst`.
+        let chain = unsafe { &mut *self.chain.get() };
+        if self.fx_dirty.swap(false, Ordering::Acquire) {
+            for (slot, vals) in self.fx_values.iter().enumerate() {
+                for (i, v) in vals.iter().enumerate() {
+                    chain.set(slot, i, f32::from_bits(v.load(Ordering::Relaxed)));
+                }
+            }
+            let bpm = f32::from_bits(self.tempo.load(Ordering::Relaxed));
+            if bpm > 0.0 {
+                chain.set_tempo(bpm);
+            }
+        }
         if self.silence.swap(false, Ordering::Relaxed) {
+            chain.reset();
             inst.silence();
         }
         if self.notes_off.swap(false, Ordering::Relaxed) {
+            chain.all_notes_off();
             inst.all_notes_off();
         }
 
@@ -172,10 +245,20 @@ impl Instr {
                 lost_offs = true;
             }
         }
-        let evs = &mut scratch[..n];
-        if !evs.windows(2).all(|w| w[0].frame <= w[1].frame) {
-            evs.sort_unstable_by_key(|e| e.frame); // in place, no allocation
+        {
+            let evs = &mut scratch[..n];
+            if !evs.windows(2).all(|w| w[0].frame <= w[1].frame) {
+                evs.sort_unstable_by_key(|e| e.frame); // in place, no allocation
+            }
         }
+        if !chain.is_empty() {
+            // The MIDI FX turn this block's notes into the ones to play.
+            let out = chain.process(&scratch[..n], frames);
+            lost_offs |= out.lost_off();
+            n = out.as_slice().len().min(scratch.len());
+            scratch[..n].copy_from_slice(&out.as_slice()[..n]);
+        }
+        let evs = &mut scratch[..n];
 
         let total = frames as usize;
         if left.is_null() || total == 0 {
@@ -206,6 +289,7 @@ impl Instr {
             }
         }
         if lost_offs {
+            chain.all_notes_off();
             inst.all_notes_off();
         }
         self.sounding
@@ -301,6 +385,35 @@ mod tests {
             0,
             "repeats of one pitch take one voice; one off frees it"
         );
+    }
+
+    #[test]
+    fn midi_fx_change_the_notes_before_the_instrument() {
+        let mut i = instrument_new("synth", 48_000.0).unwrap();
+        i.add_midi_fx("chord", &[0.0, 0.0]).unwrap();
+        assert!(i.add_midi_fx("kazoo", &[]).is_err());
+        render(&i, &[ev(0, 60, 100)], 128);
+        assert_eq!(i.held(), 3, "one key, a major triad");
+        i.set_fx_param(0, 0, 4.0); // power chord now; the held triad still ends
+        render(&i, &[ev(0, 60, 0)], 128);
+        assert_eq!(i.held(), 0);
+        let mut j = instrument_new("synth", 48_000.0).unwrap();
+        j.add_midi_fx("arp", &[]).unwrap();
+        j.set_tempo(120.0);
+        render(&j, &[ev(0, 60, 100), ev(0, 67, 100)], 128);
+        assert_eq!(j.held(), 1, "an arpeggio plays one note at a time");
+        j.all_notes_off_soon();
+        render(&j, &[], 128);
+        assert_eq!(j.held(), 0);
+        // The keys are still down, but all notes off forgot them: no restart.
+        render(&j, &[], 48_000);
+        assert_eq!(j.held(), 0);
+        for _ in 0..bl_dsp::MAX_MIDI_FX - 1 {
+            j.add_midi_fx("transpose", &[]).unwrap();
+        }
+        assert!(j.add_midi_fx("transpose", &[]).is_err(), "capped");
+        j.set_fx_param(9, 9, 1.0); // ignored
+        j.set_tempo(f64::NAN); // ignored
     }
 
     #[test]

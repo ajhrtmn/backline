@@ -9,9 +9,11 @@
 //! The [`CATALOG`] is the one list the model (validation), the commands,
 //! the GUI (browser and controls) and the engine read.
 
+mod drums;
 mod dynamics;
 mod gen;
 mod instrument;
+mod keys;
 mod synth;
 mod utility;
 
@@ -28,6 +30,12 @@ mod multiband;
 pub use multiband::Multiband;
 mod hosted;
 pub use gainmatch::GainMatch;
+pub use hosted::{hosted_id, hosted_kind, HostedId, HOSTED_PREFIX};
+mod midifx;
+pub use midifx::{
+    make_midi_fx, midi_fx_spec, Events, MidiChain, MidiFx, NoteMap, ARP_MODES, ARP_RATES,
+    CHORD_SHAPES, MAX_MIDI_FX, MIDI_FX,
+};
 
 /// Who runs a plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

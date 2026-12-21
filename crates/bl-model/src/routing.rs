@@ -32,12 +32,19 @@ pub enum Input {
     Mono(u16),
     /// A stereo pair starting at this channel (1-2, 3-4, …).
     Stereo(u16),
+    /// Live MIDI from the MIDI inputs switched on on this machine (an
+    /// instrument track's input). Which devices are on is a setting of each
+    /// computer, not of the song, since collaborators' devices differ.
+    Midi,
 }
 
 impl Input {
-    /// `none`, `3`, `in 3`, `1-2`, `in 1-2`.
+    /// `none`, `3`, `in 3`, `1-2`, `in 1-2`, `midi`.
     pub fn parse(s: &str) -> Option<Input> {
         let s = s.trim().to_ascii_lowercase();
+        if matches!(s.as_str(), "midi" | "midi in" | "midi input") {
+            return Some(Input::Midi);
+        }
         let s = s.strip_prefix("in").map(str::trim).unwrap_or(&s);
         if s == "none" || s == "off" || s == "no input" {
             return Some(Input::None);
@@ -56,6 +63,17 @@ impl Input {
             Input::None => "none".into(),
             Input::Mono(n) => n.to_string(),
             Input::Stereo(n) => format!("{}-{}", n, n + 1),
+            Input::Midi => "midi".into(),
+        }
+    }
+
+    /// Whether a track of `kind` can listen to this (audio inputs on audio
+    /// tracks, MIDI on instrument tracks, nothing anywhere).
+    pub fn fits(self, kind: NodeKind) -> bool {
+        match self {
+            Input::None => true,
+            Input::Midi => kind == NodeKind::InstrumentTrack,
+            Input::Mono(_) | Input::Stereo(_) => kind == NodeKind::AudioTrack,
         }
     }
 }
@@ -66,6 +84,7 @@ impl fmt::Display for Input {
             Input::None => f.write_str("No input"),
             Input::Mono(n) => write!(f, "In {n}"),
             Input::Stereo(n) => write!(f, "In {}-{}", n, n + 1),
+            Input::Midi => f.write_str("MIDI in"),
         }
     }
 }
@@ -100,9 +119,14 @@ fn send_db(v: f64) -> f64 {
 
 pub(crate) fn read_input(m: &LoroMap, kind: NodeKind) -> Input {
     match get_str(m, "input") {
-        Some(s) => Input::parse(&s).unwrap_or_default(),
-        // New audio tracks listen to input 1, as in most DAWs.
+        // A damaged or mismatched input (MIDI on an audio track) reads as none.
+        Some(s) => Input::parse(&s)
+            .filter(|i| i.fits(kind))
+            .unwrap_or_default(),
+        // New audio tracks listen to input 1 and instrument tracks to MIDI,
+        // as in most DAWs.
         None if kind == NodeKind::AudioTrack => Input::Mono(1),
+        None if kind == NodeKind::InstrumentTrack => Input::Midi,
         None => Input::None,
     }
 }
@@ -209,6 +233,14 @@ impl Project {
         if !k.holds_clips() && input != Input::None {
             return Err(ModelError::NotATrack(id, k));
         }
+        if !input.fits(k) {
+            return Err(ModelError::Invalid(if input == Input::Midi {
+                "only instrument tracks listen to MIDI".into()
+            } else {
+                "an instrument track listens to MIDI (track.input <track> midi), not an audio input"
+                    .into()
+            }));
+        }
         self.meta(id)?.insert("input", input.as_stored())?;
         self.doc.commit();
         Ok(())
@@ -298,7 +330,8 @@ mod tests {
         for bad in ["0", "1-3", "2-1", "257", "-1", "", "in", "1-2-3", "x"] {
             assert_eq!(Input::parse(bad), None, "{bad}");
         }
-        for i in [Input::None, Input::Mono(7), Input::Stereo(3)] {
+        assert_eq!(Input::parse(" MIDI "), Some(Input::Midi));
+        for i in [Input::None, Input::Mono(7), Input::Stereo(3), Input::Midi] {
             assert_eq!(Input::parse(&i.as_stored()), Some(i));
         }
         assert_eq!(Input::Stereo(3).to_string(), "In 3-4");
@@ -386,5 +419,25 @@ mod tests {
             p.set_send(t, *b, 0.0, false).unwrap();
         }
         assert!(p.set_send(t, busses[MAX_SENDS], 0.0, false).is_err());
+    }
+
+    #[test]
+    fn instrument_tracks_listen_to_midi_and_audio_tracks_to_audio() {
+        let mut p = Project::new(Some(1)).unwrap();
+        let k = p.add_node(None, NodeKind::InstrumentTrack, "Keys").unwrap();
+        let a = p.add_node(None, NodeKind::AudioTrack, "Gtr").unwrap();
+        let s = p.snapshot();
+        assert_eq!(s.find(k).unwrap().input, Input::Midi, "by default");
+        assert_eq!(s.find(a).unwrap().input, Input::Mono(1));
+        assert!(p.set_input(a, Input::Midi).is_err());
+        assert!(p.set_input(k, Input::Stereo(1)).is_err());
+        p.set_input(k, Input::None).unwrap();
+        assert_eq!(p.snapshot().find(k).unwrap().input, Input::None);
+        // A hostile document: MIDI written onto an audio track reads as none.
+        p.meta(a).unwrap().insert("input", "midi").unwrap();
+        p.meta(k).unwrap().insert("input", "3").unwrap();
+        let s = p.snapshot();
+        assert_eq!(s.find(a).unwrap().input, Input::None);
+        assert_eq!(s.find(k).unwrap().input, Input::None);
     }
 }

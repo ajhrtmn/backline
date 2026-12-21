@@ -654,3 +654,86 @@ fn a_new_instrument_track_plays_the_stock_synth_and_its_knobs_turn() {
         .contains("instrument track"));
     assert!(ok(&mut p, "instruments").contains("synth"));
 }
+
+#[test]
+fn midi_fx_go_on_instrument_tracks_in_order_and_their_settings_are_checked() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add instrument Keys");
+    assert!(ok(&mut p, "midifx.add Keys arp").contains("MIDI FX 1: Arpeggiator"));
+    assert!(ok(&mut p, "midifx.add Keys Chord --slot 1").contains("MIDI FX 1: Chord"));
+    assert!(ok(&mut p, "midifx.param Keys 2 rate 1/8T").contains("rate: 1/8T"));
+    assert!(ok(&mut p, "midifx.param Keys 1 shape min7").contains("Min7"));
+    assert!(ok(&mut p, "midifx.param Keys 1 inversion 9").contains("as far as it goes"));
+    ok(&mut p, "midifx.bypass Keys 2");
+    let fx = p.snapshot().roots[0].midi_fx.clone();
+    assert_eq!(
+        fx.iter().map(|f| f.kind.as_str()).collect::<Vec<_>>(),
+        ["chord", "arp"]
+    );
+    assert!(fx[1].bypass && fx[1].param("rate") == Some(2.0));
+    for bad in [
+        "midifx.add Keys kazoo",
+        "midifx.param Keys 3 rate 1",
+        "midifx.param Keys 0 rate 1",
+        "midifx.param Keys 1 wobble 1",
+        "midifx.remove Keys 4",
+        "midifx.add Keys arp --slot zero",
+    ] {
+        err(&mut p, bad);
+    }
+    ok(&mut p, "midifx.add Keys velocity");
+    ok(&mut p, "midifx.add Keys transpose");
+    assert!(err(&mut p, "midifx.add Keys transpose")
+        .to_string()
+        .contains("at most 4"));
+    assert!(ok(&mut p, "midifx.remove Keys 1").contains("Chord"));
+    ok(&mut p, "track.add audio Gtr");
+    assert!(err(&mut p, "midifx.add Gtr arp")
+        .to_string()
+        .contains("instrument track"));
+    assert!(ok(&mut p, "midifx.list").contains("arp (Arpeggiator)"));
+    // A window command: refused here, understood by a window.
+    assert!(err(&mut p, "pads on")
+        .to_string()
+        .contains("Backline window"));
+    assert!(matches!(
+        bl_commands::window_command("pads --sevenths on --inversion 2"),
+        Some(Ok(bl_commands::WindowChange::ChordPads {
+            on: None,
+            sevenths: Some(true),
+            inversion: Some(2),
+            octave: None
+        }))
+    ));
+    assert!(matches!(
+        bl_commands::window_command("pads --octave 99"),
+        Some(Err(_))
+    ));
+}
+
+#[test]
+fn installed_plugins_go_in_by_a_readable_id() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add instrument Keys");
+    assert!(ok(&mut p, "instrument.set Keys \"ext:VST3:Odin 2\"").contains("plays Odin 2 (VST3)"));
+    assert_eq!(
+        p.snapshot().roots[0].instrument.as_ref().unwrap().kind,
+        "ext:VST3:Odin 2"
+    );
+    assert!(err(&mut p, "instrument.param Keys cutoff 1")
+        .to_string()
+        .contains("own window"));
+    ok(&mut p, "track.add audio Gtr");
+    assert!(
+        ok(&mut p, "insert.add Gtr \"ext:CLAP:Room Verb\"").contains("insert 1: Room Verb (CLAP)")
+    );
+    ok(&mut p, "insert.match Gtr 1 on");
+    assert!(p.snapshot().roots[1].inserts[0].gain_match);
+    for bad in [
+        "insert.add Gtr ext:",
+        "insert.add Gtr \"ext:V S:x\"",
+        "instrument.set Keys ext:VST3:",
+    ] {
+        err(&mut p, bad);
+    }
+}

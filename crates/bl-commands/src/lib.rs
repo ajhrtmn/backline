@@ -26,6 +26,7 @@ mod instruments;
 mod log;
 mod lookup;
 mod media;
+mod midifx;
 mod mixer;
 mod notes;
 mod recording;

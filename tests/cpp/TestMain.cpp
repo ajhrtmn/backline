@@ -8,6 +8,8 @@
 #include "CrashReporter.h"
 #include "EditBinder.h"
 #include "InstrumentPlugin.h"
+#include "MidiInputs.h"
+#include "MatchPlugin.h"
 #include "RealtimeGuard.h"
 #include "SessionState.h"
 #include "DevNotes.h"
@@ -552,6 +554,43 @@ int main (int argc, char** argv)
         CHECK (delta.rms_db < -40.0);
     });
 
+    run ("M4: gain match works around a plugin Backline doesn't run (the engine's EQ stands in for a third-party one)", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile a (".wav");
+        writeTone (a.getFile(), 48000, 1000, 14.0); // -12 dBFS peak
+        auto p = bl::project_new();
+        for (auto line : { "track.add audio Up", "clip.add Up a 0 672000", "insert.add Up eq",
+                           "insert.set Up 1 midFreq1 1000", "insert.set Up 1 midGain1 6", "insert.match Up 1 on",
+                           "track.add audio Loud", "clip.add Loud a 0 672000", "insert.add Loud eq",
+                           "insert.set Loud 1 midFreq1 1000", "insert.set Loud 1 midGain1 6",
+                           "track.add audio Off", "clip.add Off a 0 672000", "insert.add Off eq",
+                           "insert.set Off 1 midFreq1 1000", "insert.set Off 1 midGain1 6",
+                           "insert.match Off 1 on", "insert.bypass Off 1 on",
+                           "track.add audio Dry", "clip.add Dry a 0 672000" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        b.rebuild (*p, [&] (const juce::String&) { return a.getFile(); });
+        int taps = 0;
+        for (auto* t : te::getAudioTracks (*e))
+            for (auto* pl : t->pluginList)
+                taps += dynamic_cast<bl::MatchPlugin*> (pl) != nullptr;
+        CHECK (taps == 4); // a tap and a trim on Up and on Off, none on Loud
+        double ms = 0;
+        render (*e, ms);
+        const auto up = b.meterForNode ((size_t) nodeIndex (*p, "Up")).rms_db;
+        const auto loud = b.meterForNode ((size_t) nodeIndex (*p, "Loud")).rms_db;
+        const auto off = b.meterForNode ((size_t) nodeIndex (*p, "Off")).rms_db;
+        const auto dry = b.meterForNode ((size_t) nodeIndex (*p, "Dry")).rms_db;
+        std::cout << "  engine EQ +6 dB at 1 kHz: unmatched " << loud << ", matched " << up
+                  << ", bypassed " << off << ", dry " << dry << " dB RMS\n";
+        CHECK (loud - dry > 4.0);
+        CHECK (std::abs (up - dry) < 0.5);
+        CHECK (std::abs (off - dry) < 0.1);
+    });
+
     run ("the master's inserts play before its fader; a bypassed one passes", []
     {
         te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
@@ -843,6 +882,84 @@ int main (int argc, char** argv)
         CHECK (first >= 0 && first < 4);
         CHECK (keyToSoundMs < 10.0);
         CHECK (plug->getHeld() == 1);
+        CHECK (b.playLive (lead, 60, 0));
+        runBlock();
+        CHECK (plug->getHeld() == 0);
+    });
+
+    run ("M4: live MIDI inputs route to the listening track only, and nowhere when none listens", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        auto p = bl::project_new();
+        for (auto line : { "track.add instrument Lead", "track.add instrument Pad" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        b.rebuild (*p, [] (const juce::String&) { return juce::File(); });
+        bl::MidiInputs inputs (engine);
+        const auto lead = juce::String (std::string (p->nodes()[(size_t) nodeIndex (*p, "Lead")].id));
+        auto* track = b.trackForNodeId (lead);
+        CHECK (track != nullptr);
+        CHECK (b.trackForNodeId ("no such id") == nullptr);
+        // CI machines have no MIDI devices: switching and routing must
+        // still be safe, and whatever exists targets only the listener.
+        inputs.apply (0, true);
+        inputs.apply (99, false);
+        inputs.route (*e, track);
+        for (auto* in : e->getAllInputDevices())
+            if (in->getInputDevice().isMidi() && dynamic_cast<te::PhysicalMidiInputDevice*> (&in->getInputDevice()))
+                for (auto t : in->getTargets())
+                    CHECK (t == track->itemID);
+        inputs.route (*e, nullptr);
+        for (auto* in : e->getAllInputDevices())
+            if (dynamic_cast<te::PhysicalMidiInputDevice*> (&in->getInputDevice()))
+                CHECK (in->getTargets().isEmpty());
+        std::cout << "  MIDI inputs on this machine: " << inputs.list().size() << "\n";
+    });
+
+    run ("M4: an instrument track's MIDI FX change its notes before the instrument", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        auto p = bl::project_new();
+        for (auto line : { "track.add instrument Lead", "midifx.add Lead chord", "midifx.add Lead transpose",
+                           "midifx.param Lead 2 semis 12", "midifx.add Lead arp", "midifx.bypass Lead 3 on" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        b.rebuild (*p, [] (const juce::String&) { return juce::File(); });
+        const auto lead = juce::String (std::string (p->nodes()[(size_t) nodeIndex (*p, "Lead")].id));
+        bl::InstrumentPlugin* plug = nullptr;
+        for (auto* t : te::getAudioTracks (*e))
+            for (auto* pl : t->pluginList)
+                if (auto* ip = dynamic_cast<bl::InstrumentPlugin*> (pl))
+                    plug = ip;
+        CHECK (plug != nullptr);
+        if (plug == nullptr)
+            return;
+        const int block = 128;
+        plug->initialise ({ te::TimePosition(), 48000.0, block });
+        juce::AudioBuffer<float> buf (2, block);
+        te::MidiMessageArray midi;
+        auto runBlock = [&]
+        {
+            buf.clear();
+            te::PluginRenderContext rc (&buf, juce::AudioChannelSet::stereo(), 0, block, &midi, 0.0,
+                                        te::TimeRange(), true, false, false, false);
+            plug->applyToBuffer (rc);
+            midi.clear();
+        };
+        // One key: a triad an octave up (the bypassed arpeggiator passes it).
+        CHECK (b.playLive (lead, 60, 100));
+        runBlock();
+        CHECK (plug->getHeld() == 3);
+        // A note from a clip goes the same way (F: no notes shared with C),
+        // and its off ends what it started.
+        midi.addMidiMessage (juce::MidiMessage::noteOn (1, 65, (juce::uint8) 90), 0.0, {});
+        runBlock();
+        CHECK (plug->getHeld() == 6);
+        midi.addMidiMessage (juce::MidiMessage::noteOff (1, 65), 0.0, {});
         CHECK (b.playLive (lead, 60, 0));
         runBlock();
         CHECK (plug->getHeld() == 0);

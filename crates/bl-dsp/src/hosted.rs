@@ -161,3 +161,69 @@ pub(crate) const STRIPLINE: PluginSpec = PluginSpec {
     host: Host::External("Stripline"),
     params: &[],
 };
+
+/// Plugins installed on the computer (third-party), kept in songs by an id
+/// people can read and that is the same on every computer: `ext:` then the
+/// format and the plugin's name, e.g. `ext:VST3:Surge XT`. (Scan ids carry
+/// file hashes that differ between machines, so collaborators wouldn't match.)
+pub const HOSTED_PREFIX: &str = "ext:";
+const MAX_FORMAT: usize = 16;
+const MAX_NAME: usize = 100;
+
+/// A hosted plugin's format and name, from its stored kind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HostedId<'a> {
+    pub format: &'a str,
+    pub name: &'a str,
+}
+
+/// The format and name in `ext:<format>:<name>`, if `kind` is well formed.
+pub fn hosted_id(kind: &str) -> Option<HostedId<'_>> {
+    let rest = kind.strip_prefix(HOSTED_PREFIX)?;
+    let (format, name) = rest.split_once(':')?;
+    let name = name.trim();
+    let ok_format = !format.is_empty()
+        && format.len() <= MAX_FORMAT
+        && format.chars().all(|c| c.is_ascii_alphanumeric());
+    let ok_name =
+        !name.is_empty() && name.chars().count() <= MAX_NAME && !name.chars().any(char::is_control);
+    (ok_format && ok_name).then_some(HostedId { format, name })
+}
+
+/// The stored kind for an installed plugin, if its format and name are usable.
+pub fn hosted_kind(format: &str, name: &str) -> Option<String> {
+    let k = format!("{HOSTED_PREFIX}{}:{}", format.trim(), name.trim());
+    if hosted_id(&k).is_some() {
+        Some(k)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hosted_ids_are_readable_and_checked() {
+        let id = hosted_id("ext:VST3:Surge XT").unwrap();
+        assert_eq!((id.format, id.name), ("VST3", "Surge XT"));
+        assert_eq!(hosted_id("ext:AudioUnit:A: B").unwrap().name, "A: B");
+        for bad in [
+            "synth",
+            "ext:",
+            "ext:VST3",
+            "ext::x",
+            "ext:VST3: ",
+            "ext:V S:x",
+            "ext:VST3:a\u{0}b",
+        ] {
+            assert_eq!(hosted_id(bad), None, "{bad:?}");
+        }
+        assert_eq!(
+            hosted_kind(" CLAP ", " Odin "),
+            Some("ext:CLAP:Odin".into())
+        );
+        assert_eq!(hosted_kind("VST3", &"x".repeat(101)), None);
+    }
+}

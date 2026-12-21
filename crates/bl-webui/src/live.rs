@@ -4,13 +4,16 @@
 //! the window's key events into notes for the shell to play, and lets go
 //! of every held note whenever a release could be missed: typing turned
 //! off, the selection moving to another track, the command line taking the
-//! keyboard, or the window losing focus.
+//! keyboard, or the window losing focus. Chord pads (`pads`) play through
+//! the same queue and are let go of at the same moments.
 
 use bl_edit::capture::Capture;
 use bl_edit::musical::{MusicalTyping, Played};
 use bl_edit::step::{StepInput, LENGTHS};
 use bl_model::TICKS_PER_QUARTER;
 use bl_web::SongView;
+
+use crate::pads::{scale_of, Pads};
 
 /// A note for the shell to play now on a track's instrument.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -54,6 +57,9 @@ pub struct Live {
     capture: Capture,
     /// This frame's time, in seconds.
     now: f64,
+    /// Chord pads, while they're open, and the chords they play now.
+    pads: Option<Pads>,
+    scale: Option<bl_model::ScaleLock>,
 }
 
 impl Live {
@@ -73,6 +79,108 @@ impl Live {
             self.typing = None;
             self.step = None;
             "Musical typing off".into()
+        }
+    }
+
+    /// Open the chord pads (or close them, or flip with `None`), with any
+    /// voicing changes; the window's answer.
+    pub fn pads_set(
+        &mut self,
+        on: Option<bool>,
+        sevenths: Option<bool>,
+        inversion: Option<u8>,
+        octave: Option<i8>,
+    ) -> String {
+        let changing = sevenths.is_some() || inversion.is_some() || octave.is_some();
+        let on = on.unwrap_or(changing || self.pads.is_none());
+        if !on {
+            self.release_pads();
+            self.pads = None;
+            return "Chord pads closed".into();
+        }
+        let p = self.pads.get_or_insert_with(Pads::default);
+        if let Some(s) = sevenths {
+            p.voicing.sevenths = s;
+        }
+        if let Some(i) = inversion {
+            p.voicing.inversion = i.min(3);
+        }
+        if let Some(o) = octave {
+            p.voicing.octave = o.clamp(0, 8);
+        }
+        let lock = self
+            .scale
+            .unwrap_or_else(|| "C major".parse().expect("a scale"));
+        p.describe(lock)
+    }
+
+    /// The pads, while open (for drawing).
+    pub fn pads(&self) -> Option<&Pads> {
+        self.pads.as_ref()
+    }
+
+    /// Draw the pads and play what the mouse does to them.
+    pub fn pad_strip(&mut self, ui: &mut egui::Ui, t: &crate::theme::Theme, view: &SongView) {
+        let lock = scale_of(view);
+        self.scale = Some(lock);
+        let Some(p) = self.pads.as_mut() else {
+            return;
+        };
+        ui.label(crate::pads::heading(t, lock));
+        for (i, down) in p.strip(ui, t, lock) {
+            self.pad(i, down);
+        }
+    }
+
+    /// Press or let go of pad `i` on the selected instrument track. With
+    /// step input on, a pad's chord is written as the step.
+    pub fn pad(&mut self, i: usize, down: bool) {
+        let lock = self
+            .scale
+            .unwrap_or_else(|| "C major".parse().expect("a scale"));
+        let Some(p) = self.pads.as_mut() else {
+            return;
+        };
+        let velocity = self.typing.as_ref().map_or(100, |t| t.velocity());
+        if down {
+            let Some(c) = p.press(i, lock) else { return };
+            for &n in c.pitches() {
+                self.queue(n, velocity);
+                if let Some(st) = self.step.as_mut() {
+                    st.input.press(n, velocity);
+                }
+            }
+        } else {
+            let Some(c) = p.release(i) else { return };
+            let pads_up = !p.any_held();
+            for &n in c.pitches() {
+                self.queue(n, 0);
+            }
+            let keys_up = self
+                .typing
+                .as_ref()
+                .is_none_or(|t| t.held().next().is_none());
+            if keys_up && pads_up {
+                self.write_step();
+            }
+        }
+    }
+
+    fn release_pads(&mut self) {
+        let Some(p) = self.pads.as_mut() else { return };
+        for c in p.release_all() {
+            for &n in c.pitches() {
+                self.queue(n, 0);
+            }
+        }
+    }
+
+    fn write_step(&mut self) {
+        if let Some(st) = self.step.as_mut() {
+            if let Some(step) = st.input.all_up() {
+                let line = step.command(&crate::app::quote(&st.clip));
+                self.push_line(line);
+            }
         }
     }
 
@@ -140,11 +248,21 @@ impl Live {
 
     /// Whether musical typing takes this key now (so the edit keys don't).
     pub fn takes(&self, key: egui::Key, m: egui::Modifiers) -> bool {
-        self.on()
-            && !m.command
-            && !m.alt
-            && !m.ctrl
-            && (MusicalTyping::uses(name(key)) || (self.stepping() && step_key(name(key))))
+        if m.command || m.alt || m.ctrl {
+            return false;
+        }
+        (self.on() && (MusicalTyping::uses(name(key)) || (self.stepping() && step_key(name(key)))))
+            || self.pad_key(key).is_some()
+    }
+
+    /// The pad a key plays while the pads are open (step input keeps its
+    /// length keys).
+    fn pad_key(&self, key: egui::Key) -> Option<usize> {
+        let k = name(key);
+        if self.pads.is_none() || (self.stepping() && step_key(k)) {
+            return None;
+        }
+        bl_edit::pads::pad_for_key(k)
     }
 
     /// What the transport shows while it's on, e.g. "♪ C4 · 100".
@@ -168,10 +286,11 @@ impl Live {
 
     /// Read this frame's keys. `selected` is the selected track's id.
     pub fn frame(&mut self, ctx: &egui::Context, view: &SongView, selected: Option<&str>) {
-        if !self.on() {
+        if !self.on() && self.pads.is_none() {
             return;
         }
         self.lock = view.scale_lock;
+        self.scale = Some(scale_of(view));
         self.now = ctx.input(|i| i.time);
         let target = selected
             .filter(|id| {
@@ -231,15 +350,20 @@ impl Live {
             if pressed && self.step_key_down(name(key)) {
                 continue;
             }
+            if let Some(i) = self.pad_key(key) {
+                self.pad(i, pressed);
+                continue;
+            }
             let Some(t) = self.typing.as_mut() else {
-                return;
+                continue;
             };
             let played = if pressed {
                 t.press(name(key))
             } else {
                 t.release(name(key))
             };
-            let all_up = t.held().next().is_none();
+            let all_up =
+                t.held().next().is_none() && !self.pads.as_ref().is_some_and(Pads::any_held);
             if let Some(p) = played {
                 let sent = self.send(p);
                 if let (Some(st), true) = (self.step.as_mut(), p.velocity > 0) {
@@ -247,12 +371,7 @@ impl Live {
                 }
             }
             if !pressed && all_up {
-                if let Some(st) = self.step.as_mut() {
-                    if let Some(step) = st.input.all_up() {
-                        let line = step.command(&crate::app::quote(&st.clip));
-                        self.push_line(line);
-                    }
-                }
+                self.write_step();
             }
         }
     }
@@ -295,6 +414,7 @@ impl Live {
                 self.send(p);
             }
         }
+        self.release_pads();
         if let Some(s) = self.step.as_mut() {
             s.input.cancel();
         }
@@ -313,16 +433,22 @@ impl Live {
         } else {
             self.sent[slot].take().unwrap_or(p.pitch)
         };
-        let p = Played { pitch, ..p };
+        self.queue(pitch, p.velocity);
+        pitch
+    }
+
+    /// Queue a note for the shell (and capture) on the track being played.
+    fn queue(&mut self, pitch: u8, velocity: u8) {
+        let p = Played { pitch, velocity };
         let Some(node) = self.node.clone() else {
-            return pitch;
+            return;
         };
         self.capture.note(self.now, pitch, p.velocity);
         if self.out.len() >= MAX_PENDING {
             // Full: no new notes, and a release only if that pitch isn't
             // already released, so the queue stays bounded.
             if p.velocity > 0 {
-                return pitch;
+                return;
             }
             let last = self
                 .out
@@ -330,7 +456,7 @@ impl Live {
                 .rev()
                 .find(|n| n.pitch == p.pitch && n.node == node);
             if last.is_some_and(|n| n.velocity == 0) {
-                return pitch;
+                return;
             }
         }
         self.out.push(LiveNote {
@@ -338,7 +464,6 @@ impl Live {
             pitch: p.pitch,
             velocity: p.velocity,
         });
-        pitch
     }
 }
 
@@ -666,5 +791,71 @@ mod tests {
             let last = l.out.iter().rev().find(|n| n.pitch == p).unwrap();
             assert_eq!(last.velocity, 0, "pitch {p} ends released");
         }
+    }
+
+    #[test]
+    fn number_keys_play_chord_pads_without_musical_typing_and_never_stick() {
+        let (mut s, keys) = song();
+        s.run("scale.lock \"A minor\"", 0).unwrap();
+        let v = s.view();
+        let mut l = Live::default();
+        l.pads_set(None, None, None, None);
+        feed(&mut l, &v, Some(&keys), vec![]);
+        assert!(l.pads_set(Some(true), None, None, None).contains("A minor"));
+        assert!(!l.on(), "pads need no musical typing");
+        let out = run(&mut l, &v, Some(&keys), vec![key(Key::Num1, true)]);
+        let mut on: Vec<u8> = out.iter().map(|n| n.pitch).collect();
+        on.sort_unstable();
+        assert_eq!(on, [57, 60, 64], "A minor in octave 3");
+        // Voicing changes while held: the release still matches.
+        l.pads_set(Some(true), Some(true), Some(2), Some(5));
+        let out = run(&mut l, &v, Some(&keys), vec![key(Key::Num1, false)]);
+        let mut off: Vec<u8> = out.iter().map(|n| n.pitch).collect();
+        off.sort_unstable();
+        assert_eq!(off, [57, 60, 64]);
+        assert!(out.iter().all(|n| n.velocity == 0));
+        // Lost focus and closing let go of every pad.
+        run(
+            &mut l,
+            &v,
+            Some(&keys),
+            vec![key(Key::Num2, true), key(Key::Num5, true)],
+        );
+        let out = run(&mut l, &v, Some(&keys), vec![Event::WindowFocused(false)]);
+        assert_eq!(
+            out.iter().filter(|n| n.velocity == 0).count(),
+            8,
+            "two sevenths"
+        );
+        run(&mut l, &v, Some(&keys), vec![key(Key::Num3, true)]);
+        l.pads_set(Some(false), None, None, None);
+        assert!(l.take().iter().all(|n| n.velocity == 0));
+        assert!(!l.takes(Key::Num3, Modifiers::NONE), "closed: keys go back");
+        // No instrument track selected: nothing plays.
+        l.pads_set(Some(true), None, None, None);
+        assert!(run(&mut l, &v, None, vec![key(Key::Num1, true)]).is_empty());
+    }
+
+    #[test]
+    fn a_pad_writes_its_chord_as_a_step() {
+        let (mut s, keys) = song();
+        s.run("clip.new Keys 0 2s", 0).unwrap();
+        let v = s.view();
+        let clip = v.nodes[0].clips[0].id.clone();
+        let mut l = Live::default();
+        l.pads_set(Some(true), None, None, None);
+        l.step_on(clip, keys.clone(), 0, 960);
+        run(&mut l, &v, Some(&keys), vec![key(Key::Num8, true)]);
+        assert!(l.take_commands().is_empty(), "written when let go");
+        run(&mut l, &v, Some(&keys), vec![key(Key::Num8, false)]);
+        let lines = l.take_commands();
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines[0].contains(" 60,64,67 "),
+            "C major an octave up: {}",
+            lines[0]
+        );
+        // 1-6 still set the step length while stepping.
+        assert!(!l.takes(Key::Num2, Modifiers::NONE) || l.stepping());
     }
 }

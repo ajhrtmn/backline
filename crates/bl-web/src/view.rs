@@ -52,6 +52,9 @@ pub struct NodeView {
     pub output_name: String,
     pub sends: Vec<SendView>,
     pub inserts: Vec<InsertView>,
+    /// An instrument track's instrument and MIDI FX (M4).
+    pub instrument: Option<InsertView>,
+    pub midi_fx: Vec<InsertView>,
     pub clips: Vec<ClipView>,
 }
 
@@ -86,7 +89,23 @@ pub struct ParamView {
 
 impl InsertView {
     pub fn of(ins: &bl_model::Insert) -> Self {
-        match bl_dsp::spec(&ins.kind) {
+        let spec = bl_dsp::spec(&ins.kind)
+            .or_else(|| bl_dsp::instrument_spec(&ins.kind))
+            .or_else(|| bl_dsp::midi_fx_spec(&ins.kind));
+        if let (None, Some(h)) = (spec, bl_dsp::hosted_id(&ins.kind)) {
+            // Installed on the computer: its name, its settings in itself.
+            return InsertView {
+                kind: ins.kind.clone(),
+                name: h.name.to_owned(),
+                known: false,
+                generator: false,
+                bypass: ins.bypass,
+                gain_match: ins.gain_match,
+                delta: ins.delta,
+                params: Vec::new(),
+            };
+        }
+        match spec {
             Some(spec) => InsertView {
                 kind: ins.kind.clone(),
                 name: spec.name.to_owned(),
@@ -267,6 +286,8 @@ impl SongView {
                     })
                     .collect(),
                 inserts: n.inserts.iter().map(InsertView::of).collect(),
+                instrument: n.instrument.as_ref().map(InsertView::of),
+                midi_fx: n.midi_fx.iter().map(InsertView::of).collect(),
                 clips: n.clips.iter().map(ClipView::of).collect(),
             });
         }

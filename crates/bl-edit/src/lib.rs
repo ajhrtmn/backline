@@ -14,12 +14,14 @@
 //! | [`capture`] | Capture: the last minute played, kept without recording, as notes |
 //! | [`roll`] | The piano roll: ticks and pitches on screen, hit-testing, and the `note.*` command each gesture writes |
 //! | [`step`] | Step input: a cursor in a MIDI clip, chords written a step at a time, rests and ties |
+//! | [`pads`] | Chord pads: the song key's chords on eight pads, voiced as triads or sevenths |
 
 pub mod capture;
 pub mod grid;
 pub mod keys;
 pub mod modes;
 pub mod musical;
+pub mod pads;
 pub mod peaks;
 pub mod roll;
 pub mod step;

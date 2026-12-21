@@ -2,6 +2,7 @@
 #include "EditBinder.h"
 #include "DspPlugin.h"
 #include "InstrumentPlugin.h"
+#include "MatchPlugin.h"
 #include "MonoPlugin.h"
 
 namespace te = tracktion;
@@ -36,15 +37,41 @@ static te::VolumeAndPanPlugin* volumePluginFor (te::Track& t)
 /** Tempo, meter, metronome and count-in from the song (bl-model song.rs). */
 /** The plugin for one insert, or null when this engine can't make it. */
 /** An instrument track's instrument: a stock one (bl-dsp), or nothing. */
-static tracktion::Plugin::Ptr makeInstrument (tracktion::Edit& edit, const BridgeInsert& ins)
+/** An installed plugin by "Format:Name" (or a bare name, as for
+    Stripline), from the last scan; null when this computer doesn't have it. */
+static tracktion::Plugin::Ptr findInstalled (tracktion::Edit& edit, const rust::String& hostName, bool instrument)
 {
+    const auto want = juce::String (std::string (hostName));
+    const auto format = want.containsChar (':') ? want.upToFirstOccurrenceOf (":", false, false) : juce::String();
+    const auto name = want.containsChar (':') ? want.fromFirstOccurrenceOf (":", false, false) : want;
+    for (const auto& d : edit.engine.getPluginManager().knownPluginList.getTypes())
+        if (d.name.equalsIgnoreCase (name) && d.isInstrument == instrument
+            && (format.isEmpty() || d.pluginFormatName.equalsIgnoreCase (format)))
+            return edit.getPluginCache().createNewPlugin (tracktion::ExternalPlugin::xmlTypeName, d);
+    return {};
+}
+
+static tracktion::Plugin::Ptr makeInstrument (tracktion::Edit& edit, const BridgeNode& n)
+{
+    const auto& ins = n.instrument[0];
+    if (ins.host == 2)
+        return findInstalled (edit, ins.host_name, true); // MIDI FX don't reach it yet (M4 report)
     if (ins.host != 0)
-        return {}; // hosted instruments come with plugin hosting
+        return {};
+    // Bypassed MIDI FX are left out: their notes pass untouched.
+    std::vector<InstrumentPlugin::MidiFx> fx;
+    for (const auto& f : n.midi_fx)
+        if (! f.bypass)
+            fx.push_back ({ juce::String (std::string (f.kind)),
+                            std::vector<float> (f.values.begin(), f.values.end()) });
+    double bpm = 120.0;
+    if (auto* t = edit.tempoSequence.getTempo (0))
+        bpm = t->getBpm();
     if (auto p = edit.getPluginCache().createNewPlugin (InstrumentPlugin::xmlTypeName, {}))
         if (auto* i = dynamic_cast<InstrumentPlugin*> (p.get()))
         {
             i->setup (juce::String (std::string (ins.kind)),
-                      std::vector<float> (ins.values.begin(), ins.values.end()));
+                      std::vector<float> (ins.values.begin(), ins.values.end()), std::move (fx), bpm);
             return p;
         }
     return {};
@@ -79,14 +106,9 @@ static tracktion::Plugin::Ptr makeInsert (tracktion::Edit& edit, const BridgeIns
             p->restorePluginStateFromValueTree (v);
             return p;
         }
-        case 2: // an installed plugin (Stripline), when a scan has found it
-        {
-            const auto want = juce::String (std::string (ins.host_name));
-            for (const auto& d : edit.engine.getPluginManager().knownPluginList.getTypes())
-                if (d.name.equalsIgnoreCase (want) && ! d.isInstrument)
-                    return cache.createNewPlugin (tracktion::ExternalPlugin::xmlTypeName, d);
-            return {}; // not installed here: the slot stays, the sound passes
-        }
+        case 2: // an installed plugin, when a scan has found it; not
+                // installed here, the slot stays and the sound passes
+            return findInstalled (edit, ins.host_name, false);
         default:
             return {};
     }
@@ -227,8 +249,29 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
                         auto made = makeInsert (edit, ins);
                         if (made != nullptr)
                         {
+                            // Backline's own plugins gain-match inside; any
+                            // other gets a tap before it and a trim after it.
+                            auto shared = ins.host != 0 && (ins.gain_match || ins.delta)
+                                              ? std::make_shared<MatchShared>() : nullptr;
+                            auto addMatch = [&] (MatchPlugin::Role role)
+                            {
+                                if (shared == nullptr)
+                                    return;
+                                shared->gainMatch = ins.gain_match;
+                                shared->delta = ins.delta;
+                                if (auto m = edit.getPluginCache().createNewPlugin (MatchPlugin::xmlTypeName, {}))
+                                    if (auto* mp = dynamic_cast<MatchPlugin*> (m.get()))
+                                    {
+                                        mp->setup (role, shared);
+                                        list->insertPlugin (m, list->indexOf (vp), nullptr);
+                                        // Bypassed, the trim goes too: bypass compares with the dry sound.
+                                        m->setEnabled (! ins.bypass);
+                                    }
+                            };
+                            addMatch (MatchPlugin::Role::tap);
                             list->insertPlugin (made, list->indexOf (vp), nullptr);
                             made->setEnabled (! ins.bypass);
+                            addMatch (MatchPlugin::Role::trim);
                         }
                         inserts[i].push_back (made);
                     }
@@ -236,7 +279,7 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
                 // and its sound runs through the inserts.
                 if (kind == "instrument_track" && ! n.instrument.empty())
                     if (auto* list = pluginListFor (*track))
-                        if (auto made = makeInstrument (edit, n.instrument[0]))
+                        if (auto made = makeInstrument (edit, n))
                         {
                             list->insertPlugin (made, 0, nullptr);
                             made->setEnabled (! n.instrument[0].bypass);
@@ -421,12 +464,32 @@ float EditBinder::reductionFor (size_t index, size_t slot) const
     return 0.0f;
 }
 
+te::Track* EditBinder::trackForNodeId (const juce::String& nodeId) const
+{
+    for (size_t i = 0; i < nodeIds.size() && i < tracks.size(); ++i)
+        if (nodeIds[i] == nodeId)
+            return tracks[i].get();
+    return nullptr;
+}
+
 bool EditBinder::playLive (const juce::String& nodeId, int pitch, int velocity)
 {
     for (size_t i = 0; i < instruments.size() && i < nodeIds.size(); ++i)
         if (nodeIds[i] == nodeId)
+        {
             if (auto* p = dynamic_cast<InstrumentPlugin*> (instruments[i].get()))
                 return p->playLive (pitch, velocity);
+            // An installed instrument hears the track's live MIDI.
+            if (instruments[i] != nullptr && pitch >= 0 && pitch < 128)
+                if (auto* t = dynamic_cast<te::AudioTrack*> (tracks[i].get()))
+                {
+                    const auto v = (juce::uint8) juce::jlimit (0, 127, velocity);
+                    t->injectLiveMidiMessage (v > 0 ? juce::MidiMessage::noteOn (1, pitch, v)
+                                                    : juce::MidiMessage::noteOff (1, pitch),
+                                              {});
+                    return true;
+                }
+        }
     return false;
 }
 

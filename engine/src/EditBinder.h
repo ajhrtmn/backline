@@ -34,6 +34,8 @@ public:
 
     /** The Tracktion track for row `index` of Project::nodes(), or nullptr. */
     tracktion::Track* trackForNode (size_t index) const;
+    /** The Tracktion track for the node with this id, or nullptr. */
+    tracktion::Track* trackForNodeId (const juce::String& nodeId) const;
 
     /** The Tracktion fade curve for a model fade shape name (convex when unknown). */
     static tracktion::AudioFadeCurve::Type fadeCurve (const rust::String& shape);

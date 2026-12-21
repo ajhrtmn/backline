@@ -19,6 +19,20 @@ pub enum WindowChange {
     Capture,
     /// The piano roll window on (for the selected MIDI clip), off or toggled.
     PianoRoll(Option<bool>),
+    /// List this computer's MIDI inputs.
+    MidiInputs,
+    /// Switch MIDI input `device` (1-based; `None` = all) on, off or over.
+    MidiInput {
+        device: Option<u16>,
+        on: Option<bool>,
+    },
+    /// Chord pads open, closed or toggled, with any voicing changes.
+    ChordPads {
+        on: Option<bool>,
+        sevenths: Option<bool>,
+        inversion: Option<u8>,
+        octave: Option<i8>,
+    },
 }
 
 /// If `line` is a window command, what it asks the window to do (or why
@@ -41,6 +55,27 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 Some(w) => Some(on_off(spec, w)?),
             })),
             "capture" => Ok(WindowChange::Capture),
+            "midi.inputs" => Ok(WindowChange::MidiInputs),
+            "midi.input" => Ok(WindowChange::MidiInput {
+                device: match a.at(0).trim() {
+                    w if w.eq_ignore_ascii_case("all") => None,
+                    w => Some(w.parse::<u16>().ok().filter(|n| *n >= 1).ok_or_else(|| {
+                        CommandError::Usage {
+                            message: format!(
+                                "a MIDI input is its number from midi.inputs, or all, not \"{w}\""
+                            ),
+                            usage: spec.usage.into(),
+                        }
+                    })?),
+                },
+                on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
+            }),
+            "pads" => Ok(WindowChange::ChordPads {
+                on: a.get(0).map(|w| on_off(spec, w)).transpose()?,
+                sevenths: a.flag("sevenths").map(|w| on_off(spec, w)).transpose()?,
+                inversion: small(spec, a.flag("inversion"), 0, 3, "an inversion")?.map(|n| n as u8),
+                octave: small(spec, a.flag("octave"), 0, 8, "an octave")?.map(|n| n as i8),
+            }),
             "roll" => Ok(WindowChange::PianoRoll(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
@@ -66,6 +101,20 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
             ))),
         }
     }))
+}
+
+/// A whole number from `lo` to `hi`, if the flag was given.
+fn small(spec: &CommandSpec, w: Option<&str>, lo: i64, hi: i64, what: &str) -> Result<Option<i64>> {
+    let Some(w) = w else { return Ok(None) };
+    w.trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|n| (lo..=hi).contains(n))
+        .map(Some)
+        .ok_or_else(|| CommandError::Usage {
+            message: format!("{what} is a number from {lo} to {hi}, not \"{w}\""),
+            usage: spec.usage.into(),
+        })
 }
 
 fn on_off(spec: &CommandSpec, w: &str) -> Result<bool> {
@@ -116,6 +165,45 @@ CommandSpec {
     run: |_, _, _| {
         Err(CommandError::Failed(
             "capture keeps what was played in a Backline window".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "midi.inputs",
+    aliases: &["midi.devices"],
+    usage: "midi.inputs",
+    summary: "List this computer's MIDI inputs, numbered, and which are on.",
+    positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "MIDI inputs belong to the computer Backline runs on; open a Backline window".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "midi.input",
+    aliases: &[],
+    usage: "midi.input <n|all> [on|off]",
+    summary: "Switch a MIDI input on or off on this computer (a setting of the computer, not the song).",
+    positional: (1, 2),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "MIDI inputs belong to the computer Backline runs on; open a Backline window".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "pads",
+    aliases: &["chordpads", "chords"],
+    usage: "pads [on|off] [--sevenths on|off] [--inversion 0-3] [--octave 0-8]",
+    summary: "Chord pads: eight pads (keys 1-8) that play the song key's chords on the selected instrument track.",
+    positional: (0, 1),
+    flags: &[("sevenths", true), ("inversion", true), ("octave", true)],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "chord pads are played in a Backline window".into(),
         ))
     },
 },

@@ -13,6 +13,7 @@
 #include "CanvasComponent.h"
 #include "CrashReporter.h"
 #include "EditBinder.h"
+#include "MidiInputs.h"
 #include "MainComponent.h"
 #include "Recorder.h"
 #include "RealtimeGuard.h"
@@ -117,6 +118,7 @@ public:
 
         edit = createBindableEdit (*engine);
         binder = std::make_unique<EditBinder> (*edit);
+        midiInputs = std::make_unique<MidiInputs> (*engine);
         stream_safe_from_env();
         project = project_demo();
         binder->rebuild (*project);
@@ -158,6 +160,8 @@ public:
             canvasWindow = std::make_unique<CanvasWindow> (*project, [this] { rebind(); },
             [this] (Canvas& c) { return feedCanvasMeters (c); }, [this] { if (binder) binder->resetMeters(); },
             [this] (const rust::Vec<BridgeLiveNote>& notes) { playLive (notes); });
+        if (canvasWindow != nullptr)
+            canvasWindow->view->onFrame = [this] (const CanvasFrame& f) { followMidi (f); };
 
         offerPendingCrashReports();
 
@@ -193,6 +197,7 @@ public:
         closeCurrentSession();
         mainWindow = nullptr;
         recorder = nullptr; // stops listening to the transport before the edit goes
+        midiInputs = nullptr; // stops listening to the engine's devices
         binder = nullptr;
         edit = nullptr;
         engine = nullptr;
@@ -291,6 +296,10 @@ private:
     std::unique_ptr<te::Edit> edit;
     rust::Box<Project> project = project_new();
     std::unique_ptr<EditBinder> binder;
+    /** This computer's MIDI inputs, and the node live MIDI plays now. */
+    std::unique_ptr<MidiInputs> midiInputs;
+    juce::String listeningNode;
+    int installedPluginsSent = -1;
     std::unique_ptr<Recorder> recorder;
     MainComponent* mainComponent = nullptr; // owned by the window
     std::unique_ptr<MainWindow> mainWindow;
@@ -727,6 +736,8 @@ private:
 
     bool feedCanvasMeters (Canvas& c)
     {
+        feedMidiInputs (c);
+        feedInstalledPlugins (c);
         if (binder == nullptr)
         {
             c.clear_meters();
@@ -765,7 +776,68 @@ private:
         if (mainComponent != nullptr)
             mainComponent->setProject (*project);
         if (canvasWindow != nullptr)
-            canvasWindow->view->setProject (*project);
+            canvasWindow->view->setProject (*project);        routeMidi(); // the rebuild made new tracks
+    }
+
+    /** Live MIDI input (M4): switch inputs the canvas asked for, and send
+        them to the track it says is listening. */
+    void followMidi (const CanvasFrame& f)
+    {
+        if (midiInputs == nullptr)
+            return;
+        for (const auto& r : f.midi_requests)
+            midiInputs->apply ((int) r.device, r.on);
+        const auto listen = toJuce (f.listen_node);
+        if (listen != listeningNode || ! f.midi_requests.empty())
+        {
+            listeningNode = listen;
+            routeMidi();
+        }
+    }
+
+    void routeMidi()
+    {
+        if (midiInputs != nullptr && binder != nullptr && edit != nullptr)
+            midiInputs->route (*edit, listeningNode.isEmpty() ? nullptr : binder->trackForNodeId (listeningNode));
+    }
+
+    /** The canvas's copy of the plugins the scan found, when it changed. */
+    void feedInstalledPlugins (Canvas& c)
+    {
+        auto& known = engine->getPluginManager().knownPluginList;
+        const auto types = known.getTypes();
+        if (types.size() == installedPluginsSent)
+            return;
+        installedPluginsSent = types.size();
+        std::vector<rust::String> names, formats;
+        std::unique_ptr<bool[]> instrument (new bool[(size_t) juce::jmax (1, types.size())]);
+        size_t n = 0;
+        for (const auto& d : types)
+        {
+            names.emplace_back (d.name.toStdString());
+            formats.emplace_back (d.pluginFormatName.toStdString());
+            instrument[n++] = d.isInstrument;
+        }
+        c.set_installed_plugins (rust::Slice<const rust::String> (names.data(), n),
+                                 rust::Slice<const rust::String> (formats.data(), n),
+                                 rust::Slice<const bool> (instrument.get(), n));
+    }
+
+    /** The canvas's copy of this computer's MIDI inputs, when they changed. */
+    void feedMidiInputs (Canvas& c)
+    {
+        if (midiInputs == nullptr || ! midiInputs->takeChanged())
+            return;
+        std::vector<rust::String> names;
+        std::unique_ptr<bool[]> on (new bool[juce::jmax<size_t> (1, midiInputs->list().size())]);
+        size_t n = 0;
+        for (auto& [name, enabled] : midiInputs->list())
+        {
+            names.emplace_back (name.toStdString());
+            on[n++] = enabled;
+        }
+        c.set_midi_inputs (rust::Slice<const rust::String> (names.data(), names.size()),
+                           rust::Slice<const bool> (on.get(), n));
     }
 
     void undo() { mainComponent->showAction ("undo", shortcut ("Z")); try { if (project->undo()) rebind(); } catch (const std::exception& e) { showError ("Undo failed", e); } }
@@ -1228,6 +1300,8 @@ private:
         canvasWindow = std::make_unique<CanvasWindow> (*project, [this] { rebind(); },
             [this] (Canvas& c) { return feedCanvasMeters (c); }, [this] { if (binder) binder->resetMeters(); },
             [this] (const rust::Vec<BridgeLiveNote>& notes) { playLive (notes); });
+        if (canvasWindow != nullptr)
+            canvasWindow->view->onFrame = [this] (const CanvasFrame& f) { followMidi (f); };
         canvasPoll = std::make_unique<Poll>();
         auto* view = canvasWindow->view;
         const double t0 = juce::Time::getMillisecondCounterHiRes();

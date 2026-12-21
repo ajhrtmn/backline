@@ -101,6 +101,31 @@ impl Canvas {
         self.0.app_mut().set_reduction(node_id, slot as usize, db);
     }
 
+    /// Plugins found on this computer by the scan: names, formats and
+    /// whether each is an instrument (equal lengths; extra entries ignored).
+    pub fn set_installed_plugins(
+        &mut self,
+        names: &[String],
+        formats: &[String],
+        instrument: &[bool],
+    ) {
+        let list = names
+            .iter()
+            .zip(formats)
+            .zip(instrument)
+            .map(|((n, f), i)| (n.clone(), f.clone(), *i));
+        self.0.app_mut().set_installed_plugins(list);
+    }
+
+    /// This computer's MIDI inputs and which are on (from the engine).
+    pub fn set_midi_inputs(&mut self, names: &[String], on: &[bool]) {
+        let devices = names
+            .iter()
+            .zip(on.iter().copied().chain(std::iter::repeat(false)))
+            .map(|(n, o)| (n.clone(), o));
+        self.0.app_mut().midi.set_devices(devices);
+    }
+
     pub fn clear_meters(&mut self) {
         self.0.app_mut().clear_meters();
     }
@@ -137,6 +162,12 @@ impl Canvas {
                         velocity: n.velocity,
                     })
                     .collect(),
+                listen_node: f.listen_node.unwrap_or_default(),
+                midi_requests: f
+                    .midi_requests
+                    .into_iter()
+                    .map(|(device, on)| crate::ffi::BridgeMidiRequest { device, on })
+                    .collect(),
             },
             Err(_) => {
                 tracing::error!("the canvas GUI panicked; skipping this frame");
@@ -152,6 +183,8 @@ impl Canvas {
                     song_changed: true,
                     reset_meters: false,
                     live_notes: Vec::new(),
+                    listen_node: String::new(),
+                    midi_requests: Vec::new(),
                 }
             }
         }

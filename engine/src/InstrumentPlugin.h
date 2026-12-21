@@ -24,9 +24,18 @@ public:
     explicit InstrumentPlugin (tracktion::PluginCreationInfo info) : tracktion::Plugin (info) {}
     ~InstrumentPlugin() override { notifyListenersOfDeletion(); }
 
-    /** What to play and its values (catalogue order). Message thread, before
-        the plugin joins a track; values may change later with setValue. */
-    void setup (const juce::String& kind, std::vector<float> values);
+    /** A MIDI FX before the instrument: its kind and values (catalogue order). */
+    struct MidiFx
+    {
+        juce::String kind;
+        std::vector<float> values;
+    };
+
+    /** What to play and its values (catalogue order), the MIDI FX before it
+        and the song's tempo. Message thread, before the plugin joins a
+        track; values may change later with setValue. */
+    void setup (const juce::String& kind, std::vector<float> values,
+                std::vector<MidiFx> midiFx = {}, double bpm = 120.0);
     void setValue (size_t index, float value);
     juce::String getKind() const { return kind; }
 
@@ -58,6 +67,8 @@ public:
 private:
     juce::String kind, displayName { getPluginName() };
     std::vector<float> values;
+    std::vector<MidiFx> midiFx;
+    double bpm = 120.0;
     std::optional<rust::Box<Instr>> instr;
     /** Keeps `instr` alive while another thread hands it a live note; the
         audio thread never takes it. */

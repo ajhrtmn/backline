@@ -4,11 +4,14 @@
 namespace bl
 {
 
-void InstrumentPlugin::setup (const juce::String& k, std::vector<float> v)
+void InstrumentPlugin::setup (const juce::String& k, std::vector<float> v,
+                              std::vector<MidiFx> fx, double tempo)
 {
     kind = k;
     displayName = k.substring (0, 1).toUpperCase() + k.substring (1);
     values = std::move (v);
+    midiFx = std::move (fx);
+    bpm = tempo;
 }
 
 void InstrumentPlugin::setValue (size_t index, float value)
@@ -30,7 +33,22 @@ void InstrumentPlugin::initialise (const tracktion::PluginInitialisationInfo& in
     instr.reset();
     try
     {
-        instr.emplace (instrument_new (kind.toStdString(), rate));
+        auto made = instrument_new (kind.toStdString(), rate);
+        for (const auto& fx : midiFx)
+        {
+            try
+            {
+                made->add_midi_fx (fx.kind.toStdString(),
+                                   rust::Slice<const float> (fx.values.data(), fx.values.size()));
+            }
+            catch (const std::exception& e)
+            {
+                // An unknown MIDI FX (a newer song): its notes pass untouched.
+                log_warn (("MIDI FX \"" + fx.kind + "\": " + e.what()).toStdString());
+            }
+        }
+        made->set_tempo (bpm);
+        instr.emplace (std::move (made));
         for (size_t i = 0; i < values.size(); ++i)
             (*instr)->set_param ((uint32_t) i, values[i]);
     }

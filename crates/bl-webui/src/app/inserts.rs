@@ -73,6 +73,8 @@ impl App {
             output_name: String::new(),
             sends: Vec::new(),
             inserts: self.view.master_inserts.clone(),
+            instrument: None,
+            midi_fx: Vec::new(),
             clips: Vec::new(),
         }
     }

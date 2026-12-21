@@ -1,8 +1,8 @@
 //! The instrument slot on instrument tracks (M4): choose the instrument,
 //! set its settings, bypass or empty it, and list what's available. A new
 //! instrument track starts with the stock synth, so it sounds at once.
-//! Hosted (third-party) instruments arrive with plugin hosting; until then
-//! only the stock ones are accepted.
+//! Installed (third-party) instruments go in by id, `ext:<format>:<name>`
+//! (`bl_dsp::hosted_id`); their settings live in the plugin itself.
 
 use crate::inserts::{setting, shown};
 use crate::lookup::{node, path_of};
@@ -39,7 +39,7 @@ fn fresh(spec: &PluginSpec) -> Insert {
 }
 
 /// An instrument track by name, path or id.
-fn track(ws: &dyn crate::Workspace, a: &Args) -> Result<(NodeId, String)> {
+pub(crate) fn track(ws: &dyn crate::Workspace, a: &Args) -> Result<(NodeId, String)> {
     let s = ws.project().snapshot();
     let n = node(&s, a.at(0))?;
     if n.kind != NodeKind::InstrumentTrack {
@@ -55,7 +55,7 @@ fn stock(a: &Args, kind: &str) -> Result<&'static PluginSpec> {
     instrument_spec(kind.trim()).ok_or_else(|| {
         let kinds: Vec<&str> = INSTRUMENTS.iter().map(|s| s.kind).collect();
         a.wrong(format!(
-            "\"{kind}\" isn't an instrument; the stock ones are {} (hosted ones come with plugin hosting)",
+            "\"{kind}\" isn't an instrument; the stock ones are {} (an installed one is ext:<format>:<name>, e.g. ext:VST3:Odin 2)",
             kinds.join(", ")
         ))
     })
@@ -71,6 +71,20 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         flags: &[],
         run: |ws, a, _| {
             let (t, path) = track(&*ws, a)?;
+            if let Some(h) = bl_dsp::hosted_id(a.at(1).trim()) {
+                let ins = Insert {
+                    kind: a.at(1).trim().to_owned(),
+                    bypass: false,
+                    gain_match: false,
+                    delta: false,
+                    params: Vec::new(),
+                };
+                ws.project_mut().set_instrument(t, Some(&ins))?;
+                return Ok(Outcome::changed(format!(
+                    "\"{path}\" plays {} ({})",
+                    h.name, h.format
+                )));
+            }
             let spec = stock(a, a.at(1))?;
             ws.project_mut().set_instrument(t, Some(&fresh(spec)))?;
             Ok(Outcome::changed(format!("\"{path}\" plays {}", spec.name)))
@@ -108,6 +122,12 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                         "\"{path}\" has no instrument; instrument.set gives it one"
                     ))
                 })?;
+            if let Some(h) = bl_dsp::hosted_id(&kind) {
+                return Err(a.wrong(format!(
+                    "{} keeps its settings in its own window, not here",
+                    h.name
+                )));
+            }
             let spec = stock(a, &kind)?;
             let (p, got, v) = setting(a, spec, 1)?;
             ws.project_mut()

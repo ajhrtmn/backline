@@ -29,6 +29,8 @@ mod ffi {
         inserts: Vec<BridgeInsert>,
         /// An instrument track's instrument: none or one.
         instrument: Vec<BridgeInsert>,
+        /// An instrument track's MIDI FX, in order, before its instrument.
+        midi_fx: Vec<BridgeInsert>,
     }
 
     /// A note in a MIDI clip, in beats from the clip's content origin
@@ -172,6 +174,17 @@ mod ffi {
         live_notes: Vec<BridgeLiveNote>,
         /// Reset every meter (the user Alt-clicked a readout).
         reset_meters: bool,
+        /// The instrument track live MIDI input plays now ("" = none).
+        listen_node: String,
+        /// MIDI inputs to switch on this computer, oldest first.
+        midi_requests: Vec<BridgeMidiRequest>,
+    }
+
+    /// Switch a MIDI input: `device` is 1-based, 0 = all of them.
+    #[derive(Debug, Clone, Copy)]
+    struct BridgeMidiRequest {
+        device: u16,
+        on: bool,
     }
 
     /// One meter's latest values (bl-meters), dB / LUFS / LU. `live` is false
@@ -327,6 +340,15 @@ mod ffi {
         fn set_meter(self: &mut Canvas, node_id: &str, reading: &MeterReading);
         fn set_master_meter(self: &mut Canvas, reading: &MeterReading);
         fn clear_meters(self: &mut Canvas);
+        /// This computer's MIDI inputs (names) and which are on.
+        fn set_midi_inputs(self: &mut Canvas, names: &[String], on: &[bool]);
+        /// Plugins the scan found on this computer.
+        fn set_installed_plugins(
+            self: &mut Canvas,
+            names: &[String],
+            formats: &[String],
+            instrument: &[bool],
+        );
         /// Gain reduction of a node's insert (0-based slot), dB.
         fn set_reduction(self: &mut Canvas, node_id: &str, slot: u32, db: f32);
 
@@ -345,6 +367,11 @@ mod ffi {
         /// Not the audio thread: play (velocity > 0) or release a note at
         /// the next block. False if the queue was full.
         fn play_live(self: &Instr, pitch: u8, velocity: u8) -> bool;
+        /// Before it plays: add a MIDI FX (settings in catalogue order).
+        fn add_midi_fx(self: &mut Instr, kind: &str, values: &[f32]) -> Result<()>;
+        /// Any thread: a MIDI FX setting, or the song's tempo, next block.
+        fn set_fx_param(self: &Instr, slot: u32, index: u32, value: f32);
+        fn set_tempo(self: &Instr, bpm: f64);
         /// Audio thread: render a block, playing `events` (in frame order).
         /// `right` may be null (mono).
         unsafe fn rt_render(
@@ -354,6 +381,17 @@ mod ffi {
             right: *mut f32,
             frames: u32,
         );
+
+        // Gain-match around a plugin Backline doesn't run (third-party or an
+        // engine effect): a tap before it and a trim after it share one.
+        type Matcher;
+        fn matcher_new(rate: f64) -> Box<Matcher>;
+        fn set_matching(self: &Matcher, gain_match: bool, delta: bool);
+        fn reset_soon(self: &Matcher);
+        fn match_trim_db(self: &Matcher) -> f32;
+        /// Audio thread, in series: before the plugin, then after it.
+        unsafe fn rt_before(self: &Matcher, left: *mut f32, right: *mut f32, frames: u32);
+        unsafe fn rt_after(self: &Matcher, left: *mut f32, right: *mut f32, frames: u32);
 
         type Dsp;
         fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>>;
@@ -420,13 +458,17 @@ mod canvas;
 
 mod dsp;
 mod instrument;
+mod matcher;
 mod meters;
+#[cfg(test)]
+mod stuck_notes;
 mod xfade;
 
 use canvas::{canvas_new, Canvas, CanvasPainter};
 use dsp::{dsp_new, Dsp};
 use ffi::{BridgeClip, BridgeInsert, BridgeNode, BridgeSettings, BridgeVersion, MetricsSnapshot};
 use instrument::{instrument_new, Instr};
+use matcher::{matcher_new, Matcher};
 use meters::{meter_bank_new, MeterBank};
 
 /// Errors crossing the bridge become C++ exceptions (`rust::Error`) carrying this text.
@@ -474,12 +516,28 @@ fn bridge_clip(node: u32, c: &bl_model::Clip) -> ffi::BridgeClip {
 
 /// A built-in plugin's spec: an effect's or an instrument's.
 fn spec_of(kind: &str) -> Option<&'static bl_dsp::PluginSpec> {
-    bl_dsp::spec(kind).or_else(|| bl_dsp::instrument_spec(kind))
+    bl_dsp::spec(kind)
+        .or_else(|| bl_dsp::instrument_spec(kind))
+        .or_else(|| bl_dsp::midi_fx_spec(kind))
 }
 
 /// An insert as the engine needs it: its host, settings in catalogue
 /// order (clamped), and their ids.
 fn bridge_insert(i: &bl_model::Insert) -> BridgeInsert {
+    if let Some(h) = bl_dsp::hosted_id(&i.kind) {
+        // Installed on this computer (or not): the engine finds it by
+        // format and name; its settings live in the plugin.
+        return BridgeInsert {
+            kind: i.kind.clone(),
+            bypass: i.bypass,
+            values: Vec::new(),
+            host: 2,
+            host_name: format!("{}:{}", h.format, h.name),
+            ids: Vec::new(),
+            gain_match: i.gain_match,
+            delta: i.delta,
+        };
+    }
     BridgeInsert {
         kind: i.kind.clone(),
         bypass: i.bypass,
@@ -638,6 +696,7 @@ impl Project {
                 sends: Vec::new(),
                 inserts: n.inserts.iter().map(bridge_insert).collect(),
                 instrument: n.instrument.iter().map(bridge_insert).collect(),
+                midi_fx: n.midi_fx.iter().map(bridge_insert).collect(),
             });
             clips.extend(xfade::engine_clips(me, &n.clips));
             for ch in &n.children {

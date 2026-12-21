@@ -2,6 +2,7 @@
 #include "BuiltInPlugins.h"
 #include "DspPlugin.h"
 #include "InstrumentPlugin.h"
+#include "MatchPlugin.h"
 #include "MeterPlugin.h"
 #include "MonoPlugin.h"
 
@@ -14,6 +15,7 @@ void registerBuiltInPlugins (tracktion::Engine& engine)
     engine.getPluginManager().createBuiltInType<MeterPlugin>();
     engine.getPluginManager().createBuiltInType<DspPlugin>();
     engine.getPluginManager().createBuiltInType<InstrumentPlugin>();
+    engine.getPluginManager().createBuiltInType<MatchPlugin>();
 }
 
 } // namespace bl

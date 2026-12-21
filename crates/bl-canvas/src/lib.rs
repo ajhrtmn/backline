@@ -56,6 +56,10 @@ pub struct Frame {
     /// Notes played from the keyboard this frame (musical typing), oldest
     /// first, for the shell to send to each track's instrument.
     pub live_notes: Vec<bl_webui::live::LiveNote>,
+    /// The instrument track live MIDI input plays now, if any.
+    pub listen_node: Option<String>,
+    /// MIDI inputs to switch: (device 1-based, 0 = all; on).
+    pub midi_requests: Vec<(u16, bool)>,
 }
 
 pub struct Canvas {
@@ -206,6 +210,8 @@ impl Canvas {
             song_changed: std::mem::take(&mut self.app.dirty),
             reset_meters: std::mem::take(&mut self.app.reset_meters),
             live_notes: self.app.live.take(),
+            listen_node: self.app.listen_node(),
+            midi_requests: self.app.midi.take_requests(),
         }
     }
 }

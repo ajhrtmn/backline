@@ -63,7 +63,7 @@ pub(crate) fn read_inserts(m: &LoroMap) -> Vec<Insert> {
     read_inserts_at(m, "inserts")
 }
 
-fn read_inserts_at(m: &LoroMap, key: &str) -> Vec<Insert> {
+pub(crate) fn read_inserts_at(m: &LoroMap, key: &str) -> Vec<Insert> {
     let Some(ValueOrContainer::Container(loro::Container::List(l))) = m.get(key) else {
         return Vec::new();
     };
@@ -115,7 +115,7 @@ pub(crate) fn read_entry(e: &LoroMap) -> Option<Insert> {
     })
 }
 
-fn write_inserts(m: &LoroMap, key: &str, inserts: &[Insert]) -> Result<()> {
+pub(crate) fn write_inserts(m: &LoroMap, key: &str, inserts: &[Insert]) -> Result<()> {
     let l = m.insert_container(key, LoroList::new())?;
     for ins in inserts {
         let e = l.push_container(LoroMap::new())?;

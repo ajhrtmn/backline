@@ -198,6 +198,8 @@ void CanvasComponent::runFrame()
         onResetMeters();
     if (! f.live_notes.empty() && onLiveNotes)
         onLiveNotes (f.live_notes);
+    if (onFrame)
+        onFrame (f);
     if (f.song_changed && onSongChanged)
         onSongChanged(); // may call setProject: it only queues another frame
 }

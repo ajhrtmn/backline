@@ -14,6 +14,10 @@ add_library(backline_engine STATIC
     src/DspPlugin.cpp
     src/InstrumentPlugin.h
     src/InstrumentPlugin.cpp
+    src/MidiInputs.h
+    src/MidiInputs.cpp
+    src/MatchPlugin.h
+    src/MatchPlugin.cpp
     src/BuiltInPlugins.h
     src/BuiltInPlugins.cpp
     src/Recorder.h

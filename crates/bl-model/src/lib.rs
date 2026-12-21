@@ -22,6 +22,7 @@ mod cache;
 mod clips;
 mod inserts;
 mod instrument;
+mod midifx;
 mod notes;
 mod routing;
 mod scale;
@@ -31,6 +32,7 @@ pub use clips::{
     crossfades, db_to_gain, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, MAX_GAIN_POINTS,
 };
 pub use inserts::{Insert, Strip, MAX_INSERTS};
+pub use midifx::MAX_MIDI_FX;
 pub use notes::{
     parse_pitch, pitch_name, ticks_per_sample, Note, NoteId, MAX_NOTES_PER_CLIP, MAX_TICK,
     TICKS_PER_QUARTER,
@@ -192,6 +194,9 @@ pub struct NodeSnapshot {
     /// An instrument track's instrument (its slot before the inserts).
     #[serde(default)]
     pub instrument: Option<Insert>,
+    /// An instrument track's MIDI FX, in order, before its instrument.
+    #[serde(default)]
+    pub midi_fx: Vec<Insert>,
     pub clips: Vec<Clip>,
     pub children: Vec<NodeSnapshot>,
 }
@@ -608,6 +613,11 @@ fn node_snapshot(
         instrument: (kind == NodeKind::InstrumentTrack)
             .then(|| instrument::read_instrument(&m))
             .flatten(),
+        midi_fx: if kind == NodeKind::InstrumentTrack {
+            midifx::read_midi_fx(&m)
+        } else {
+            Vec::new()
+        },
         clips,
         children,
     })
@@ -656,7 +666,18 @@ pub fn demo_project(peer: Option<u64>) -> Result<Project> {
     let gtr = p.add_node(None, NodeKind::FolderStack, "Guitars")?;
     p.add_node(Some(gtr), NodeKind::AudioTrack, "Gtr L")?;
     p.add_node(Some(gtr), NodeKind::AudioTrack, "Gtr R")?;
-    p.add_node(None, NodeKind::InstrumentTrack, "Bass Synth")?;
+    let bass = p.add_node(None, NodeKind::InstrumentTrack, "Bass Synth")?;
+    // As a new instrument track would: the stock synth at its defaults.
+    p.set_instrument(
+        bass,
+        Some(&Insert {
+            kind: "synth".into(),
+            bypass: false,
+            gain_match: false,
+            delta: false,
+            params: Vec::new(),
+        }),
+    )?;
     let vox = p.add_node(None, NodeKind::AudioTrack, "Vox Lead")?;
     p.add_clip(
         kick,

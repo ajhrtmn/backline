@@ -116,19 +116,33 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "insert.add",
         aliases: &["insert", "plugin.add"],
-        usage: "insert.add <track|master> <plugin> [slot]",
-        summary: "Put a plugin on a track or bus, last or in a slot (see `plugins`).",
+        usage: "insert.add <track|master> <plugin | ext:<format>:<name>> [slot]",
+        summary: "Put a plugin on a track or bus, last or in a slot (see `plugins`); installed ones as ext:VST3:Name.",
         positional: (2, 3),
         flags: &[],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let n = target(ws.project(), &s, a.at(0))?;
-            let p = plugin(a, 1)?;
             let at = if a.count() > 2 {
                 Some(slot(a, 2)?)
             } else {
                 None
             };
+            if let Some(h) = bl_dsp::hosted_id(a.at(1).trim()) {
+                // Installed on the computer: kept by id; the engine finds it,
+                // or keeps the slot and passes the sound where it isn't.
+                let got = ws
+                    .project_mut()
+                    .add_insert(n.strip, at, a.at(1).trim(), &[])?;
+                return Ok(Outcome::changed(format!(
+                    "\"{}\" insert {}: {} ({})",
+                    n.path,
+                    got + 1,
+                    h.name,
+                    h.format
+                )));
+            }
+            let p = plugin(a, 1)?;
             let defaults: Vec<(String, f64)> = p
                 .params
                 .iter()

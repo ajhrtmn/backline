@@ -20,8 +20,8 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "track.input",
         aliases: &["input"],
-        usage: "track.input <track> <none | 3 | 1-2>",
-        summary: "Choose where a track listens: one input, a stereo pair, or none.",
+        usage: "track.input <track> <none | 3 | 1-2 | midi>",
+        summary: "Choose where a track listens: one input, a stereo pair, MIDI (instrument tracks), or none.",
         positional: (2, 2),
         flags: &[],
         run: |ws, a, _| {
@@ -29,7 +29,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let n = node(&s, a.at(0))?;
             let i = Input::parse(a.at(1)).ok_or_else(|| {
                 a.wrong(format!(
-                    "an input is none, a channel like 3, or a pair like 1-2, not \"{}\"",
+                    "an input is none, midi, a channel like 3, or a pair like 1-2, not \"{}\"",
                     a.at(1)
                 ))
             })?;

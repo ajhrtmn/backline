@@ -37,6 +37,9 @@ public:
     std::function<void()> onResetMeters;
     /** Notes played from the keyboard this frame (musical typing). */
     std::function<void (const rust::Vec<BridgeLiveNote>&)> onLiveNotes;
+    /** After every frame: what it asks of the shell beyond the above (the
+        track live MIDI plays, MIDI inputs to switch). */
+    std::function<void (const CanvasFrame&)> onFrame;
 
     struct Stats
     {

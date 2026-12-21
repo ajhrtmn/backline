@@ -14,6 +14,7 @@ use bl_web::{NodeView, Song, SongView};
 use egui::Rect;
 
 mod inserts;
+mod plugins;
 use egui::{vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,6 +51,12 @@ pub struct App {
     pub reset_meters: bool,
     /// Musical typing, and the notes it played this frame for the shell.
     pub live: crate::live::Live,
+    /// This computer's MIDI inputs, and switches for the shell.
+    pub midi: crate::midi::MidiInputs,
+    /// Plugins found on this computer (the shell's scan), and the Plugins
+    /// tab's search.
+    installed_plugins: Vec<plugins::Installed>,
+    plugin_search: String,
     /// The piano roll window: open, its drag, and where it looks.
     pub roll_open: bool,
     roll_state: crate::roll::RollState,
@@ -240,6 +247,9 @@ impl App {
             readout: Readout::default(),
             reset_meters: false,
             live: crate::live::Live::default(),
+            midi: Default::default(),
+            installed_plugins: Vec::new(),
+            plugin_search: String::new(),
             roll_open: false,
             roll_state: Default::default(),
             roll_view: None,
@@ -267,6 +277,19 @@ impl App {
         if let Some(r) = bl_commands::window_command(line) {
             self.answer = Some(match r {
                 Ok(bl_commands::WindowChange::MusicalTyping(on)) => (self.live.set(on), false),
+                Ok(bl_commands::WindowChange::MidiInputs) => (self.midi.list(), false),
+                Ok(bl_commands::WindowChange::MidiInput { device, on }) => {
+                    match self.midi.switch(device, on) {
+                        Ok(m) => (m, false),
+                        Err(e) => (e, true),
+                    }
+                }
+                Ok(bl_commands::WindowChange::ChordPads {
+                    on,
+                    sevenths,
+                    inversion,
+                    octave,
+                }) => (self.live.pads_set(on, sevenths, inversion, octave), false),
                 Ok(bl_commands::WindowChange::StepInput { on, length }) => {
                     self.step_input(on, length)
                 }
@@ -539,6 +562,18 @@ impl App {
         }
     }
 
+    /// The instrument track live MIDI plays now: the selected track, if it
+    /// is one and listens to MIDI.
+    pub fn listen_node(&self) -> Option<String> {
+        let sel = self.edit.selected_track.as_deref()?;
+        let midi = bl_model::Input::Midi.to_string();
+        self.view
+            .nodes
+            .iter()
+            .find(|n| n.id == sel && n.kind == "instrument_track" && n.input == midi)
+            .map(|n| n.id.clone())
+    }
+
     /// The song changed outside the GUI (recording, the CLI, undo in the app).
     pub fn refresh(&mut self, song: &dyn Song) {
         self.view = song.view();
@@ -577,6 +612,12 @@ impl App {
                         .inner_margin(self.theme.gap(1)),
                 )
                 .show(root, |ui| self.command_bar(ui, &mut commands));
+        }
+        if self.live.pads().is_some() {
+            let t = self.theme.clone();
+            egui::Panel::bottom("pads")
+                .frame(egui::Frame::new().fill(t.bg).inner_margin(t.gap(1)))
+                .show(root, |ui| self.live.pad_strip(ui, &t, &self.view));
         }
         let side = egui::Frame::new()
             .fill(self.theme.bg)
@@ -1001,6 +1042,18 @@ impl App {
                         t.muted,
                     );
                 }
+                // An instrument track: what plays its notes (UX fix 7);
+                // its record button records MIDI.
+                if n.kind == "instrument_track" && header.height() > 34.0 {
+                    let what = n.instrument.as_ref().map_or("no instrument", |i| i.name.as_str());
+                    ui.painter().text(
+                        egui::pos2(inner.left(), header.bottom() - 4.0),
+                        Align2::LEFT_BOTTOM,
+                        format!("INST {}", what.chars().take(24).collect::<String>()),
+                        FontId::monospace(t.size(0) - 2.0),
+                        t.muted,
+                    );
+                }
                 ui.scope_builder(
                     egui::UiBuilder::new().max_rect(Rect::from_center_size(
                         egui::pos2(
@@ -1016,8 +1069,13 @@ impl App {
                             } else {
                                 t.muted
                             });
-                            ui.label(if is_stack(n) { name.strong() } else { name })
-                                .on_hover_text(&n.path);
+                            // Not selectable: a selectable label takes the
+                            // click, and the header wouldn't select (UX fix 8).
+                            ui.add(
+                                egui::Label::new(if is_stack(n) { name.strong() } else { name })
+                                    .selectable(false),
+                            )
+                            .on_hover_text(&n.path);
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 self.rms(ui, n, out)
                             });
@@ -1352,6 +1410,7 @@ impl App {
                 ui.label(RichText::new(&n.name).strong().size(t.size(3)));
                 ui.label(RichText::new(&n.path).size(t.size(0)).color(t.muted));
                 ui.add_space(t.gap(1));
+                self.instrument_sections(ui, &n, out);
                 section(ui, &t, "INSERTS").show(ui, |ui| self.inspector_inserts(ui, &n, out));
                 if n.id == MASTER {
                     // The master's fader, mono and loudness live on its strip.
@@ -1393,25 +1452,7 @@ impl App {
                     });
                 });
             }
-            Left::Plugins => {
-                let mut search = String::new();
-                ui.add(egui::TextEdit::singleline(&mut search).hint_text("Search plugins"));
-                for (group, note) in [
-                    ("Stock", "Tracktion's effects and Airwindows (plan §2k)"),
-                    ("Stripline", "the channel strip, as a plugin"),
-                    ("Installed", "VST3, AU and CLAP plugins on this computer"),
-                ] {
-                    egui::CollapsingHeader::new(group)
-                        .default_open(true)
-                        .show(ui, |ui| {
-                            ui.label(
-                                RichText::new(format!("{note}: arrives with plugin hosting (M3)."))
-                                    .size(t.size(0))
-                                    .color(t.muted),
-                            );
-                        });
-                }
-            }
+            Left::Plugins => self.plugins_tab(ui, out),
         }
     }
 
@@ -1501,6 +1542,9 @@ impl App {
             }
         });
         let sec = MixSections {
+            instrument: self.mix_sections.inserts
+                && !short
+                && nodes.iter().any(|n| n.kind == "instrument_track"),
             io: self.mix_sections.io,
             inserts: self.mix_sections.inserts && !short,
             sends: self.mix_sections.sends && !short,
@@ -1519,6 +1563,7 @@ impl App {
             } else {
                 0.0
             }
+            + if sec.instrument { row + 2.0 } else { 0.0 }
             + if sec.sends {
                 3.0 * (row - 2.0) + 18.0
             } else {
@@ -1695,6 +1740,35 @@ impl App {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 if sec.io {
                     self.input_picker(ui, n, out);
+                }
+                if sec.instrument {
+                    // UX fix 10: what plays this track's notes; a click
+                    // opens it in the inspector.
+                    let (rect, r) = ui.allocate_exact_size(vec2(w - 8.0, t.size(1) + 8.0), Sense::click());
+                    if n.kind == "instrument_track" {
+                        let name = n.instrument.as_ref().map_or("—", |i| i.name.as_str());
+                        let fx = if n.midi_fx.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" +{}", n.midi_fx.len())
+                        };
+                        let g = ui.painter_at(rect);
+                        g.rect_stroke(rect, CornerRadius::same(3), Stroke::new(1.0, t.line), egui::StrokeKind::Inside);
+                        g.text(
+                            rect.left_center() + vec2(5.0, 0.0),
+                            Align2::LEFT_CENTER,
+                            format!("INST {}{fx}", name.chars().take(14).collect::<String>()),
+                            FontId::monospace(t.size(0) - 1.0),
+                            if n.instrument.as_ref().is_some_and(|i| i.bypass) { t.muted } else { t.accent },
+                        );
+                        if r
+                            .on_hover_text("This track's instrument and MIDI FX; click to see them in the inspector")
+                            .clicked()
+                        {
+                            self.edit.selected_track = Some(n.id.clone());
+                            self.left = Left::Inspector;
+                        }
+                    }
                 }
                 if sec.inserts {
                     ui.label(small("INSERTS"));
@@ -1991,6 +2065,9 @@ pub struct MixSections {
     pub sends: bool,
     /// Insert slots on every strip (the fullest strip's, so faders line up).
     pub slots: usize,
+    /// A row for the instrument above the inserts (when any strip is an
+    /// instrument track; the others leave it blank so faders line up).
+    pub instrument: bool,
 }
 
 impl Default for MixSections {
@@ -2000,6 +2077,7 @@ impl Default for MixSections {
             inserts: true,
             sends: true,
             slots: inserts::FIRST_SLOTS,
+            instrument: false,
         }
     }
 }
@@ -2235,6 +2313,62 @@ mod tests {
         frame(app, song, ctx, vec![]);
     }
 
+    /// Where `text` was drawn in the last frame, if anywhere.
+    fn drawn_at(
+        app: &mut App,
+        song: &mut Session,
+        ctx: &egui::Context,
+        text: &str,
+    ) -> Option<egui::Rect> {
+        fn find(shape: &egui::Shape, text: &str) -> Option<egui::Rect> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect()),
+                egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, text)),
+                _ => None,
+            }
+        }
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(1280.0, 800.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.ui(ui, 0, song));
+        out.textures_delta.clear();
+        out.shapes.iter().find_map(|c| find(&c.shape, text))
+    }
+
+    #[test]
+    fn clicking_a_track_name_selects_the_track() {
+        // UX fix 8: the name label used to take the click.
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        for name in ["Gtr L", "Bass Synth", "Snare Top"] {
+            let at = drawn_at(&mut app, &mut song, &ctx, name)
+                .expect(name)
+                .center();
+            frame(
+                &mut app,
+                &mut song,
+                &ctx,
+                vec![egui::Event::PointerMoved(at)],
+            );
+            frame(&mut app, &mut song, &ctx, vec![press(at, true)]);
+            frame(&mut app, &mut song, &ctx, vec![press(at, false)]);
+            frame(&mut app, &mut song, &ctx, vec![]);
+            let sel = app.edit.selected_track.clone();
+            let picked = app
+                .view
+                .nodes
+                .iter()
+                .find(|n| Some(&n.id) == sel.as_ref())
+                .map(|n| n.name.clone());
+            assert_eq!(picked.as_deref(), Some(name));
+        }
+    }
+
     #[test]
     fn the_selected_tracks_fader_moves_in_the_mixer_and_the_inspector() {
         // Both faders show the selected track; dragging one must not be
@@ -2343,6 +2477,7 @@ mod tests {
             inserts: false,
             sends: false,
             slots: 5,
+            instrument: false,
         };
         frame(&mut app, &mut song, &ctx, vec![]);
     }
