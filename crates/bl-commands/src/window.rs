@@ -10,6 +10,11 @@ use crate::{args::Args, registry::CommandSpec, tokenize, CommandError, Result};
 pub enum WindowChange {
     /// Musical typing on (`Some(true)`), off, or toggled (`None`).
     MusicalTyping(Option<bool>),
+    /// Step input on, off or toggled, and the step length in ticks if given.
+    StepInput {
+        on: Option<bool>,
+        length: Option<i64>,
+    },
 }
 
 /// If `line` is a window command, what it asks the window to do (or why
@@ -25,15 +30,33 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
     if !SPECS.iter().any(|s| s.name == spec.name) {
         return None;
     }
-    Some(Args::parse(spec, rest).and_then(|a| match spec.name {
-        "keys.musical" => Ok(WindowChange::MusicalTyping(match a.get(0) {
-            None => None,
-            Some(w) => Some(on_off(spec, w)?),
-        })),
-        _ => Err(CommandError::Failed(format!(
-            "{} isn't a window command",
-            spec.name
-        ))),
+    Some(Args::parse(spec, rest).and_then(|a| {
+        match spec.name {
+            "keys.musical" => Ok(WindowChange::MusicalTyping(match a.get(0) {
+                None => None,
+                Some(w) => Some(on_off(spec, w)?),
+            })),
+            "step.input" => Ok(WindowChange::StepInput {
+                on: a.get(0).map(|w| on_off(spec, w)).transpose()?,
+                length: match a.flag("length") {
+                    None => None,
+                    Some(l) => Some(
+                        crate::notes::parse_ticks(l)
+                            .filter(|t| (1..=bl_model::TICKS_PER_QUARTER * 16).contains(t))
+                            .ok_or_else(|| CommandError::Usage {
+                                message: format!(
+                                    "a step is 1 tick (1t) to 16 beats long, not \"{l}\""
+                                ),
+                                usage: spec.usage.into(),
+                            })?,
+                    ),
+                },
+            }),
+            _ => Err(CommandError::Failed(format!(
+                "{} isn't a window command",
+                spec.name
+            ))),
+        }
     }))
 }
 
@@ -48,7 +71,8 @@ fn on_off(spec: &CommandSpec, w: &str) -> Result<bool> {
     }
 }
 
-pub(crate) const SPECS: &[CommandSpec] = &[CommandSpec {
+pub(crate) const SPECS: &[CommandSpec] = &[
+CommandSpec {
     name: "keys.musical",
     aliases: &["musical"],
     usage: "keys.musical [on|off]",
@@ -60,7 +84,21 @@ pub(crate) const SPECS: &[CommandSpec] = &[CommandSpec {
             "musical typing needs a Backline window to type into".into(),
         ))
     },
-}];
+},
+CommandSpec {
+    name: "step.input",
+    aliases: &["stepinput"],
+    usage: "step.input [on|off] [--length <beats>]",
+    summary: "Write notes a step at a time into the selected MIDI clip: hold keys for a chord, 1-6 choose the length, Right rests, Q ties, Left steps back.",
+    positional: (0, 1),
+    flags: &[("length", true)],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "step input needs a Backline window to type into".into(),
+        ))
+    },
+},
+];
 
 #[cfg(test)]
 mod tests {
@@ -83,6 +121,34 @@ mod tests {
         );
         assert!(window_command("keys.musical maybe").unwrap().is_err());
         assert!(window_command("keys.musical on off").unwrap().is_err());
+    }
+
+    #[test]
+    fn step_input_takes_a_length() {
+        assert_eq!(
+            window_command("step.input on --length 1/2")
+                .unwrap()
+                .unwrap(),
+            WindowChange::StepInput {
+                on: Some(true),
+                length: Some(480)
+            }
+        );
+        assert_eq!(
+            window_command("step.input --length 240t").unwrap().unwrap(),
+            WindowChange::StepInput {
+                on: None,
+                length: Some(240)
+            }
+        );
+        for bad in ["0", "0t", "17", "-1", "nan", "1/0", "1e300"] {
+            assert!(
+                window_command(&format!("step.input --length {bad}"))
+                    .unwrap()
+                    .is_err(),
+                "{bad}"
+            );
+        }
     }
 
     #[test]

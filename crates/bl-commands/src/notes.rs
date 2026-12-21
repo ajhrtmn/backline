@@ -13,7 +13,8 @@ use crate::registry::CommandSpec;
 use crate::time::format_position;
 use crate::{Args, Outcome, Result};
 use bl_model::{
-    parse_pitch, pitch_name, Clip, ClipId, NodeKind, Note, NoteId, MAX_TICK, TICKS_PER_QUARTER,
+    parse_pitch, pitch_name, ticks_per_sample, Clip, ClipId, Edge, NodeKind, Note, NoteId,
+    MAX_TICK, TICKS_PER_QUARTER,
 };
 
 /// Ticks from a beat count ("1.5", "3/4") or ticks ("480t").
@@ -116,6 +117,31 @@ fn beats(t: i64) -> String {
         r if (r * 1000) % q == 0 => format!("{}", t as f64 / q as f64),
         r => format!("{whole} +{r}t"),
     }
+}
+
+/// Most pitches one `note.step` writes (step input's chord cap).
+const MAX_STEP_NOTES: usize = bl_edit::step::MAX_CHORD;
+
+/// Make a MIDI clip long enough to play up to `end` ticks from its content
+/// origin (step input writes past the end as you go).
+pub(crate) fn grow(p: &mut bl_model::Project, id: &ClipId, end: i64) -> bl_model::Result<()> {
+    let s = p.snapshot();
+    let Some(c) = s
+        .walk()
+        .into_iter()
+        .find_map(|(_, n)| n.clips.iter().find(|c| &c.id == id).cloned())
+    else {
+        return Ok(());
+    };
+    let tps = ticks_per_sample(s.tempo_bpm, s.sample_rate);
+    if tps.is_nan() || tps <= 0.0 {
+        return Ok(());
+    }
+    let to = (c.start - c.offset).saturating_add((end as f64 / tps).ceil() as i64);
+    if to > c.end() {
+        p.trim_clip(id, Edge::End, to)?;
+    }
+    Ok(())
 }
 
 pub(crate) const SPECS: &[CommandSpec] = &[
@@ -242,6 +268,84 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 "removed {gone} note{}",
                 if gone == 1 { "" } else { "s" }
             )))
+        },
+    },
+    CommandSpec {
+        name: "note.step",
+        aliases: &["step"],
+        usage: "note.step <clip> <beat> <length> <pitch[,pitch...]|tie> [--vel 1-127]",
+        summary: "Step input: write a chord at a beat, or tie the notes that end there one step longer; the clip grows to fit.",
+        positional: (4, 4),
+        flags: &[("vel", true)],
+        run: |ws, a, _| {
+            let (id, notes) = midi_clip(&*ws, a, a.at(0))?;
+            let at = ticks(a, 1, "the beat")?;
+            let length = ticks(a, 2, "the length")?;
+            if length < 1 {
+                return Err(a.wrong("a step needs a length"));
+            }
+            let end = at
+                .checked_add(length)
+                .filter(|e| *e <= MAX_TICK)
+                .ok_or_else(|| a.wrong("that step runs past the longest clip"))?;
+            let msg = if a.at(3).eq_ignore_ascii_case("tie") {
+                let tied: Vec<Note> = notes
+                    .iter()
+                    .filter(|n| n.end() == at)
+                    .map(|n| Note {
+                        length: n.length + length,
+                        ..n.clone()
+                    })
+                    .collect();
+                if tied.is_empty() {
+                    return Err(a.wrong(format!(
+                        "no note ends at beat {} to tie",
+                        beats(at)
+                    )));
+                }
+                ws.project_mut().together(|p| {
+                    p.edit_notes(&id, &tied)?;
+                    grow(p, &id, end)
+                })?;
+                format!(
+                    "tied {} note{} on to beat {}",
+                    tied.len(),
+                    if tied.len() == 1 { "" } else { "s" },
+                    beats(end)
+                )
+            } else {
+                let vel = a
+                    .flag("vel")
+                    .map(|v| velocity(a, v))
+                    .transpose()?
+                    .unwrap_or(100);
+                let mut ps: Vec<u8> = Vec::new();
+                for w in a.at(3).split(',').map(str::trim).filter(|w| !w.is_empty()) {
+                    let p = crate::scale::snapped(&*ws, pitch(a, w)?);
+                    if !ps.contains(&p) {
+                        if ps.len() == MAX_STEP_NOTES {
+                            return Err(a.wrong(format!(
+                                "a step holds at most {MAX_STEP_NOTES} notes"
+                            )));
+                        }
+                        ps.push(p);
+                    }
+                }
+                if ps.is_empty() {
+                    return Err(a.wrong("name a pitch, a chord (C4,E4,G4) or tie"));
+                }
+                let new: Vec<Note> = ps
+                    .iter()
+                    .map(|p| Note::new(*p, at, length, vel))
+                    .collect();
+                ws.project_mut().together(|p| {
+                    p.add_notes(&id, &new)?;
+                    grow(p, &id, end)
+                })?;
+                let names: Vec<String> = ps.iter().map(|p| pitch_name(*p)).collect();
+                format!("stepped {} at beat {}", names.join(" "), beats(at))
+            };
+            Ok(Outcome::changed(msg))
         },
     },
     CommandSpec {

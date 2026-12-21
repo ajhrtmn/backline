@@ -11,12 +11,14 @@
 //! | [`keys`] | Three keymaps (Backline, editor-first, arranger-first) and single-key mode |
 //! | [`timing`] | Quantize (with swing and strength), and seeded humanize, for notes |
 //! | [`musical`] | Musical typing: the computer keyboard as a small piano that never sticks a note |
+//! | [`step`] | Step input: a cursor in a MIDI clip, chords written a step at a time, rests and ties |
 
 pub mod grid;
 pub mod keys;
 pub mod modes;
 pub mod musical;
 pub mod peaks;
+pub mod step;
 pub mod timeline;
 pub mod timing;
 pub mod zones;

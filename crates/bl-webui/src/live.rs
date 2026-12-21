@@ -7,6 +7,8 @@
 //! keyboard, or the window losing focus.
 
 use bl_edit::musical::{MusicalTyping, Played};
+use bl_edit::step::{StepInput, LENGTHS};
+use bl_model::TICKS_PER_QUARTER;
 use bl_web::SongView;
 
 /// A note for the shell to play now on a track's instrument.
@@ -22,6 +24,16 @@ pub struct LiveNote {
 /// Most notes kept for the shell between frames (a stuck shell can't grow
 /// memory without bound; releases are never the ones dropped).
 const MAX_PENDING: usize = 512;
+/// Most step-input commands kept for the window between frames.
+const MAX_LINES: usize = 256;
+
+/// Step input (M4): the clip it writes into, that clip's track, the cursor.
+#[derive(Debug)]
+struct Stepping {
+    clip: String,
+    node: String,
+    input: StepInput,
+}
 
 #[derive(Debug, Default)]
 pub struct Live {
@@ -34,6 +46,9 @@ pub struct Live {
     /// The scale lock as of this frame.
     lock: Option<bl_model::ScaleLock>,
     out: Vec<LiveNote>,
+    step: Option<Stepping>,
+    /// Commands for the window to run (step input's writes), oldest first.
+    lines: Vec<String>,
 }
 
 impl Live {
@@ -51,23 +66,75 @@ impl Live {
         } else {
             self.let_go();
             self.typing = None;
+            self.step = None;
             "Musical typing off".into()
         }
     }
 
+    /// Whether step input is on.
+    pub fn stepping(&self) -> bool {
+        self.step.is_some()
+    }
+
+    /// Turn step input on in `clip` (on instrument track `node`), the
+    /// cursor at `at` ticks from the clip's content origin. Musical typing
+    /// comes on with it: its keys are the ones that write.
+    pub fn step_on(&mut self, clip: String, node: String, at: i64, length: i64) -> String {
+        self.typing.get_or_insert_with(MusicalTyping::default);
+        self.let_go();
+        let input = StepInput::new(at, length);
+        let msg = format!(
+            "Step input on at beat {}: hold keys for a chord, 1-6 length ({}), Right rests, Q ties, Left steps back",
+            beats(input.at()),
+            length_name(input.length())
+        );
+        self.step = Some(Stepping { clip, node, input });
+        msg
+    }
+
+    /// Turn step input off (musical typing stays as it was).
+    pub fn step_off(&mut self) -> String {
+        self.step = None;
+        "Step input off".into()
+    }
+
+    /// Change the step length, if step input is on.
+    pub fn step_length(&mut self, length: i64) -> Option<String> {
+        let s = self.step.as_mut()?;
+        s.input.set_length(length);
+        Some(format!("Step length {}", length_name(s.input.length())))
+    }
+
+    /// Commands for the window to run, oldest first.
+    pub fn take_commands(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.lines)
+    }
+
     /// Whether musical typing takes this key now (so the edit keys don't).
     pub fn takes(&self, key: egui::Key, m: egui::Modifiers) -> bool {
-        self.on() && !m.command && !m.alt && !m.ctrl && MusicalTyping::uses(name(key))
+        self.on()
+            && !m.command
+            && !m.alt
+            && !m.ctrl
+            && (MusicalTyping::uses(name(key)) || (self.stepping() && step_key(name(key))))
     }
 
     /// What the transport shows while it's on, e.g. "♪ C4 · 100".
     pub fn status(&self) -> Option<String> {
         self.typing.as_ref().map(|t| {
-            format!(
+            let mut s = format!(
                 "♪ {} · {}",
                 bl_model::pitch_name(((i16::from(t.octave()) + 1) * 12).clamp(0, 127) as u8),
                 t.velocity()
-            )
+            );
+            if let Some(st) = &self.step {
+                s += &format!(
+                    " · STEP {} at {}",
+                    length_name(st.input.length()),
+                    beats(st.input.at())
+                );
+            }
+            s
         })
     }
 
@@ -87,6 +154,14 @@ impl Live {
         if target != self.node {
             self.let_go();
             self.node = target;
+        }
+        if self
+            .step
+            .as_ref()
+            .is_some_and(|s| self.node.as_deref() != Some(s.node.as_str()))
+        {
+            // The selection moved off the clip's track.
+            self.step = None;
         }
         if ctx.egui_wants_keyboard_input() {
             // Typing a command: a key's release may never reach us.
@@ -120,6 +195,9 @@ impl Live {
             if pressed && !self.takes(key, m) {
                 continue;
             }
+            if pressed && self.step_key_down(name(key)) {
+                continue;
+            }
             let Some(t) = self.typing.as_mut() else {
                 return;
             };
@@ -128,9 +206,48 @@ impl Live {
             } else {
                 t.release(name(key))
             };
+            let all_up = t.held().next().is_none();
             if let Some(p) = played {
-                self.send(p);
+                let sent = self.send(p);
+                if let (Some(st), true) = (self.step.as_mut(), p.velocity > 0) {
+                    st.input.press(sent, p.velocity);
+                }
             }
+            if !pressed && all_up {
+                if let Some(st) = self.step.as_mut() {
+                    if let Some(step) = st.input.all_up() {
+                        let line = step.command(&crate::app::quote(&st.clip));
+                        self.push_line(line);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Step input's own keys (lengths, rest, tie, back). True if taken.
+    fn step_key_down(&mut self, key: &str) -> bool {
+        let Some(st) = self.step.as_mut() else {
+            return false;
+        };
+        if let Some(l) = StepInput::length_for(key) {
+            st.input.set_length(l);
+            return true;
+        }
+        match key {
+            "Right" => st.input.rest(),
+            "Left" => st.input.back(),
+            "Q" => {
+                let line = st.input.tie().command(&crate::app::quote(&st.clip));
+                self.push_line(line);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn push_line(&mut self, line: String) {
+        if self.lines.len() < MAX_LINES {
+            self.lines.push(line);
         }
     }
 
@@ -145,9 +262,13 @@ impl Live {
                 self.send(p);
             }
         }
+        if let Some(s) = self.step.as_mut() {
+            s.input.cancel();
+        }
     }
 
-    fn send(&mut self, p: Played) {
+    /// Queue `p` for the shell; returns the pitch sent (scale lock applied).
+    fn send(&mut self, p: Played) -> u8 {
         if self.sent.len() < 128 {
             self.sent = vec![None; 128];
         }
@@ -161,13 +282,13 @@ impl Live {
         };
         let p = Played { pitch, ..p };
         let Some(node) = self.node.clone() else {
-            return;
+            return pitch;
         };
         if self.out.len() >= MAX_PENDING {
             // Full: no new notes, and a release only if that pitch isn't
             // already released, so the queue stays bounded.
             if p.velocity > 0 {
-                return;
+                return pitch;
             }
             let last = self
                 .out
@@ -175,7 +296,7 @@ impl Live {
                 .rev()
                 .find(|n| n.pitch == p.pitch && n.node == node);
             if last.is_some_and(|n| n.velocity == 0) {
-                return;
+                return pitch;
             }
         }
         self.out.push(LiveNote {
@@ -183,7 +304,29 @@ impl Live {
             pitch: p.pitch,
             velocity: p.velocity,
         });
+        pitch
     }
+}
+
+fn step_key(key: &str) -> bool {
+    StepInput::length_for(key).is_some() || matches!(key, "Left" | "Right" | "Q")
+}
+
+/// A step length as a note value ("1/8"), or in ticks when it isn't one.
+pub fn length_name(t: i64) -> String {
+    const NAMES: [&str; 6] = ["1/1", "1/2", "1/4", "1/8", "1/16", "1/32"];
+    LENGTHS
+        .iter()
+        .zip(NAMES)
+        .find(|((_, l), _)| *l == t)
+        .map_or_else(|| format!("{t}t"), |(_, n)| n.to_string())
+}
+
+/// Ticks as beats from the clip's start, counted from 1 ("1", "2.5").
+fn beats(t: i64) -> String {
+    let b = 1.0 + t as f64 / TICKS_PER_QUARTER as f64;
+    let s = format!("{b:.3}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
 }
 
 fn name(key: egui::Key) -> &'static str {
@@ -359,6 +502,81 @@ mod tests {
             modifiers: Modifiers::COMMAND,
         };
         assert_eq!(run(&mut l, &v, Some(&keys), vec![up]).len(), 1);
+    }
+
+    #[test]
+    fn step_input_writes_chords_rests_and_ties_as_commands() {
+        let (mut s, keys) = song();
+        s.run("clip.new Keys 0 2s", 0).unwrap();
+        let v = s.view();
+        let clip = v.nodes[0].clips[0].id.clone();
+        let mut l = Live::default();
+        l.step_on(clip.clone(), keys.clone(), 0, 480);
+        assert!(l.on(), "musical typing comes on with it");
+        // A chord: A and D down, both up.
+        let out = run(
+            &mut l,
+            &v,
+            Some(&keys),
+            vec![
+                key(Key::A, true),
+                key(Key::D, true),
+                key(Key::A, false),
+                key(Key::D, false),
+            ],
+        );
+        assert_eq!(out.len(), 4, "the chord sounds as it's written");
+        // Length 3 (a quarter), a rest, a tie, a note.
+        feed(
+            &mut l,
+            &v,
+            Some(&keys),
+            vec![
+                key(Key::Num3, true),
+                key(Key::ArrowRight, true),
+                key(Key::Q, true),
+                key(Key::G, true),
+                key(Key::G, false),
+            ],
+        );
+        let q = crate::app::quote(&clip);
+        assert_eq!(
+            l.take_commands(),
+            [
+                format!("note.step {q} 0t 480t 60,64 --vel 100"),
+                format!("note.step {q} 1440t 960t tie"),
+                format!("note.step {q} 2400t 960t 67 --vel 100"),
+            ]
+        );
+        for c in [
+            format!("note.step {q} 0t 480t 60,64 --vel 100"),
+            format!("note.step {q} 2400t 960t 67 --vel 100"),
+        ] {
+            s.run(&c, 0).unwrap();
+        }
+        assert!(l.status().unwrap().contains("STEP 1/4 at 4.5"));
+        // Moving the selection away ends step input.
+        run(&mut l, &v, None, vec![]);
+        assert!(!l.stepping() && l.on());
+    }
+
+    #[test]
+    fn a_chord_cut_short_by_lost_focus_writes_nothing() {
+        let (mut s, keys) = song();
+        s.run("clip.new Keys 0 2s", 0).unwrap();
+        let v = s.view();
+        let clip = v.nodes[0].clips[0].id.clone();
+        let mut l = Live::default();
+        l.step_on(clip, keys.clone(), 0, 960);
+        let out = run(
+            &mut l,
+            &v,
+            Some(&keys),
+            vec![key(Key::A, true), Event::WindowFocused(false)],
+        );
+        assert_eq!(out.last().map(|n| n.velocity), Some(0));
+        run(&mut l, &v, Some(&keys), vec![key(Key::A, false)]);
+        assert!(l.take_commands().is_empty());
     }
 
     #[test]

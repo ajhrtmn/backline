@@ -468,6 +468,40 @@ fn writing_a_bassline_by_typing() {
 }
 
 #[test]
+fn stepping_in_chords_rests_and_ties() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add instrument Keys");
+    // One beat long at 120 bpm: steps past the end grow it.
+    ok(&mut p, "clip.new Keys 0 0.5s");
+    let m = ok(&mut p, "note.step Keys#1 0 1/2 C4,E4,G4,E4 --vel 80");
+    assert!(m.contains("C4 E4 G4 at beat 0"), "{m}");
+    ok(&mut p, "note.step Keys#1 1/2 1/2 tie");
+    ok(&mut p, "note.step Keys#1 2 1 F4");
+    let list = ok(&mut p, "note.list Keys#1");
+    assert_eq!(list.lines().count(), 4, "{list}");
+    assert_eq!(list.matches("for 1 vel 80").count(), 3, "tied: {list}");
+    let clip = &p.snapshot().roots[0].clips[0];
+    assert!(clip.length >= 72_000, "grew to 3 beats: {}", clip.length);
+    // One step, one undo.
+    ok(&mut p, "undo");
+    assert_eq!(ok(&mut p, "note.list Keys#1").lines().count(), 3);
+    ok(&mut p, "scale.lock C major");
+    assert!(ok(&mut p, "note.step Keys#1 3 1 C#4").contains("C4"));
+    for bad in [
+        "note.step Keys#1 0 1/2 tie",
+        "note.step Keys#1 0 0 C4",
+        "note.step Keys#1 0 1 ,",
+        "note.step Keys#1 0 1 C4 --vel 0",
+        "note.step Keys#1 -1 1 C4",
+        "note.step Keys#1 0 1 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39",
+        "note.step Keys#1 383999999t 2t C4",
+        "note.step Keys#9 0 1 C4",
+    ] {
+        err(&mut p, bad);
+    }
+}
+
+#[test]
 fn tightening_a_loose_part_then_loosening_it_again() {
     let mut p = Project::new(Some(1)).unwrap();
     ok(&mut p, "track.add instrument Keys");

@@ -260,6 +260,9 @@ impl App {
         if let Some(r) = bl_commands::window_command(line) {
             self.answer = Some(match r {
                 Ok(bl_commands::WindowChange::MusicalTyping(on)) => (self.live.set(on), false),
+                Ok(bl_commands::WindowChange::StepInput { on, length }) => {
+                    self.step_input(on, length)
+                }
                 Err(e) => (e.to_string(), true),
             });
             return;
@@ -272,6 +275,54 @@ impl App {
             }
             Err(e) => self.answer = Some((e, true)),
         }
+    }
+
+    /// `step.input`: on in the selected MIDI clip, off, or a new length.
+    fn step_input(&mut self, on: Option<bool>, length: Option<i64>) -> (String, bool) {
+        // No on/off: a length alone changes it; nothing at all toggles.
+        let on = on.unwrap_or(length.is_some() || !self.live.stepping());
+        if !on {
+            return (self.live.step_off(), false);
+        }
+        if self.live.stepping() {
+            return match length.and_then(|l| self.live.step_length(l)) {
+                Some(msg) => (msg, false),
+                None => ("Step input is on".into(), false),
+            };
+        }
+        let found = self.edit.selected_clip.as_deref().and_then(|id| {
+            self.view
+                .nodes
+                .iter()
+                .find_map(|n| n.clips.iter().find(|c| c.id == id).map(|c| (n, c)))
+        });
+        let Some((n, c)) = found else {
+            return (
+                "Select a MIDI clip first (clip.new makes one on an instrument track)".into(),
+                true,
+            );
+        };
+        if n.kind != "instrument_track" {
+            return (
+                "Step input writes into MIDI clips on instrument tracks".into(),
+                true,
+            );
+        }
+        let length = length.unwrap_or(bl_model::TICKS_PER_QUARTER / 4);
+        let tps = bl_model::ticks_per_sample(self.view.tempo_bpm, self.view.sample_rate);
+        let origin = c.start - c.offset;
+        // The edit cursor if it's inside the clip, else the clip's start;
+        // on the step grid.
+        let at = if (c.start..c.start + c.length).contains(&self.edit.cursor) {
+            self.edit.cursor
+        } else {
+            c.start
+        };
+        let ticks = ((at - origin) as f64 * tps).max(0.0) as i64;
+        let ticks = ticks - ticks % length.max(1);
+        let (clip, node) = (c.id.clone(), n.id.clone());
+        self.edit.selected_track = Some(node.clone());
+        (self.live.step_on(clip, node, ticks, length), false)
     }
 
     /// Window preferences as text (`key=value` lines), for the shell to keep.
@@ -370,6 +421,7 @@ impl App {
         let before = self.prefs();
         self.live
             .frame(ctx, &self.view, self.edit.selected_track.as_deref());
+        commands.extend(self.live.take_commands());
         self.shortcuts(ctx, &mut commands);
 
         // Narrow windows wrap the transport onto a second line rather than cut it off.
@@ -1833,7 +1885,7 @@ fn on_off(on: bool) -> &'static str {
 }
 
 /// Quote a track path for the command line.
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
