@@ -200,6 +200,10 @@ pub struct NodeSnapshot {
     /// stack that's off turns off its whole scope (see [`NodeSnapshot::on`]).
     #[serde(default = "yes")]
     pub active: bool,
+    /// Its meter reads before the fader (true) or after it (the default).
+    /// A way of looking, not a change to the sound: not an undo step.
+    #[serde(default)]
+    pub meter_pre: bool,
     /// Armed to record (tracks only).
     pub armed: bool,
     /// Where it listens (tracks), where it goes, and its sends.
@@ -524,6 +528,20 @@ impl Project {
         Ok(())
     }
 
+    /// Where a track's or stack's meter reads: before the fader or after
+    /// it. Changes no sound, so undo passes over it.
+    pub fn set_meter_pre(&mut self, id: NodeId, pre: bool) -> Result<()> {
+        let m = self.meta(id)?;
+        if pre {
+            m.insert("meter_pre", true)?;
+        } else if m.get("meter_pre").is_some() {
+            m.delete("meter_pre")?;
+        }
+        self.next_edit_is_setup();
+        self.doc.commit();
+        Ok(())
+    }
+
     /// Arm a track to record. Stacks can't be armed.
     pub fn set_armed(&mut self, id: NodeId, on: bool) -> Result<()> {
         let k = self.kind(id)?;
@@ -659,6 +677,7 @@ fn node_snapshot(
         solo: get_bool(&m, "solo").unwrap_or(false),
         mono: get_bool(&m, "mono").unwrap_or(false),
         active: !get_bool(&m, "off").unwrap_or(false),
+        meter_pre: get_bool(&m, "meter_pre").unwrap_or(false),
         armed: kind.holds_clips() && get_bool(&m, "armed").unwrap_or(false),
         input: routing::read_input(&m, kind),
         output: routing::read_output(&m),

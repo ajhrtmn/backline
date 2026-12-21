@@ -1093,3 +1093,35 @@ fn normalize_sets_clip_gain_from_the_audio_it_plays() {
         .to_string()
         .contains("no audio"));
 }
+
+#[test]
+fn meters_read_pre_or_post_fader_and_undo_passes_over_it() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add audio Vox");
+    ok(&mut p, "track.add stack Band");
+    let pre = |p: &Project, i: usize| p.snapshot().roots[i].meter_pre;
+    assert!(!pre(&p, 0), "post-fader by default");
+    ok(&mut p, "fader.set Vox -6");
+    assert!(ok(&mut p, "track.meter Vox pre").contains("before the fader"));
+    assert!(pre(&p, 0));
+    ok(&mut p, "meter Vox");
+    assert!(!pre(&p, 0), "no word flips it");
+    ok(&mut p, "track.meter Band pre-fader");
+    assert!(pre(&p, 1), "stacks too");
+    // Undo passes over it: the fader comes back, the meter choice stays.
+    ok(&mut p, "undo");
+    assert_eq!(p.snapshot().roots[0].fader_db, 0.0);
+    assert!(pre(&p, 1));
+    // Kept with the song.
+    let again = Project::load(&p.save().unwrap(), Some(2)).unwrap();
+    assert!(again.snapshot().roots[1].meter_pre);
+    for bad in [
+        "track.meter Vox sideways",
+        "track.meter Nobody pre",
+        "track.meter",
+        "track.meter Vox pre extra",
+    ] {
+        let _ = err(&mut p, bad);
+    }
+    assert!(!pre(&p, 0));
+}

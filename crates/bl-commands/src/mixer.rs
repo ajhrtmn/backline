@@ -112,6 +112,30 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "track.meter",
+        aliases: &["meter"],
+        usage: "track.meter <track> [pre|post]",
+        summary: "Read a track's or stack's meter before its fader (pre) or after it (post, the default). With neither it flips. Changes no sound; not an undo step.",
+        positional: (1, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let pre = match a.at(1).trim().to_ascii_lowercase().as_str() {
+                "" => !n.meter_pre,
+                "pre" | "pre-fader" | "prefader" => true,
+                "post" | "post-fader" | "postfader" => false,
+                w => return Err(a.wrong(format!("say pre or post, not \"{w}\""))),
+            };
+            ws.project_mut().set_meter_pre(n.id, pre)?;
+            Ok(Outcome::changed(format!(
+                "\"{}\" meters {}",
+                path_of(&s, n.id),
+                if pre { "before the fader" } else { "after the fader" }
+            )))
+        },
+    },
+    CommandSpec {
         name: "track.active",
         aliases: &["track.on", "active"],
         usage: "track.active <track> [on|off]",

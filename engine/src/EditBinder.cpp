@@ -440,15 +440,16 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
         }
     }
 
-    // Smart meters: one tap last on every track (post-fader) and the master.
+    // Smart meters: one tap on every track and the master: last (after the
+    // fader) or, when the track asks, just before its volume plugin.
     meters = std::make_shared<MeterTap> ((uint32_t) count + 1);
-    auto addMeter = [&] (te::PluginList& list, uint32_t slot, bool truePeak)
+    auto addMeter = [&] (te::PluginList& list, uint32_t slot, bool truePeak, int at = -1)
     {
         if (auto p = edit.getPluginCache().createNewPlugin (MeterPlugin::xmlTypeName, {}))
             if (auto m = dynamic_cast<MeterPlugin*> (p.get()))
             {
                 m->setTap (meters, slot, truePeak);
-                list.insertPlugin (p, -1, nullptr);
+                list.insertPlugin (p, at, nullptr);
             }
     };
     for (size_t i = 0; i < count; ++i)
@@ -459,7 +460,13 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
         if (tracks[i] == nullptr || ! nodes[i].active || (ft != nullptr && ! ft->isSubmixFolder()))
             continue;
         if (auto* list = pluginListFor (*tracks[i]))
-            addMeter (*list, (uint32_t) i, false);
+        {
+            int at = -1;
+            if (nodes[i].meter_pre)
+                if (auto* vp = volumePluginFor (*tracks[i]))
+                    at = list->indexOf (vp);
+            addMeter (*list, (uint32_t) i, false, at);
+        }
     }
     auto& master = edit.getMasterPluginList();
     for (auto p : master.getPlugins())

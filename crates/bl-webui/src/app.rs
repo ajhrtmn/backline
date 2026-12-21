@@ -1538,6 +1538,7 @@ impl App {
                             );
                             ui.label(RichText::new(db_text(db)).monospace().color(t.accent));
                             self.readout_button(ui, &n.id);
+                            self.meter_point(ui, &n, out);
                         });
                         ui.vertical(|ui| {
                             ui.horizontal(|ui| self.rms(ui, &n, out));
@@ -1920,6 +1921,7 @@ impl App {
         );
         ui.label(RichText::new(db_text(db)).monospace().color(t.accent));
         self.readout_button(ui, &n.id);
+        self.meter_point(ui, n, out);
         let (chip, _) =
             ui.allocate_exact_size(vec2(ui.available_width() - 8.0, 3.0), Sense::hover());
         ui.painter()
@@ -2098,6 +2100,36 @@ impl App {
         ui.label(RichText::new(db_text(db)).monospace().color(t.accent));
         self.readout_button(ui, MASTER);
         ui.label(RichText::new("Master").strong().size(t.size(1)));
+    }
+
+    /// Where the meter reads, PRE or POST the fader: click to switch.
+    fn meter_point(&self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
+        let t = &self.theme;
+        let (word, colour) = if n.meter_pre {
+            ("PRE", t.accent)
+        } else {
+            ("POST", t.muted)
+        };
+        let r = ui
+            .add(
+                egui::Label::new(
+                    RichText::new(word)
+                        .monospace()
+                        .size(t.size(0) - 1.0)
+                        .color(colour),
+                )
+                .sense(Sense::click()),
+            )
+            .on_hover_text(
+                "Meter reads before the fader (PRE) or after it (POST). Click to switch.",
+            );
+        if r.clicked() {
+            out.push(format!(
+                "track.meter {} {}",
+                quote(&n.path),
+                if n.meter_pre { "post" } else { "pre" }
+            ));
+        }
     }
 
     /// R (tracks only), M and S buttons for one row or strip.

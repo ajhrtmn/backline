@@ -71,6 +71,7 @@ impl App {
             mono: self.view.master_mono,
             armed: false,
             active: true,
+            meter_pre: false,
             on: true,
             is_bus: false,
             input: String::new(),

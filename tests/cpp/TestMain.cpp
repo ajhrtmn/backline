@@ -446,6 +446,27 @@ int main (int argc, char** argv)
         const auto quieter = b.masterMeter();
         std::cout << "  master at -6 dB: true peak max " << quieter.true_peak_max_db << " dBTP\n";
         CHECK (std::abs ((master.true_peak_max_db - quieter.true_peak_max_db) - 6.0) < 0.3);
+
+        // Pre-fader: the track's meter ignores its fader; post (the default) follows it.
+        const auto ti = (size_t) nodeIndex (*p, "Tone");
+        auto peakAt = [&] (const char* fader, const char* where)
+        {
+            p->run_command (fader, 0);
+            p->run_command (where, 0);
+            b.rebuild (*p, [&] (const juce::String&) { return a.getFile(); });
+            render (*e, ms);
+            return b.meterForNode (ti).peak_hold_db;
+        };
+        const auto post0 = peakAt ("fader.set Tone 0", "track.meter Tone post");
+        const auto post10 = peakAt ("fader.set Tone -10", "track.meter Tone post");
+        const auto pre10 = peakAt ("fader.set Tone -10", "track.meter Tone pre");
+        const auto pre0 = peakAt ("fader.set Tone 0", "track.meter Tone pre");
+        const auto back = peakAt ("fader.set Tone -10", "track.meter Tone post");
+        std::cout << "  track meter: post " << post0 << " / " << post10 << " dB at 0 / -10; pre " << pre0 << " / " << pre10 << "\n";
+        CHECK (std::abs ((post0 - post10) - 10.0) < 0.3);
+        CHECK (std::abs (pre0 - pre10) < 0.3);
+        CHECK (std::abs (back - post10) < 0.3);
+        CHECK (! bl::EditBinder::describe (*e).contains ("Meter"));
     });
 
     run ("built-in inserts change the sound, bypass, and generate", []

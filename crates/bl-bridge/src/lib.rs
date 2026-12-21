@@ -22,6 +22,8 @@ mod ffi {
         armed: bool,
         /// Summed to mono after its inserts.
         mono: bool,
+        /// Its meter reads before the fader.
+        meter_pre: bool,
         /// On: off nodes (or ones in a stack that's off) get nothing built,
         /// and their clips aren't listed (§2m).
         active: bool,
@@ -788,6 +790,7 @@ impl Project {
                 solo: n.solo,
                 armed: n.armed,
                 mono: n.mono && live,
+                meter_pre: n.meter_pre,
                 active: on,
                 output: -1,
                 sends: Vec::new(),

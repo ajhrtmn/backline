@@ -46,6 +46,8 @@ pub struct NodeView {
     /// Its own on/off switch, and whether it plays (it and every stack
     /// above it on); off tracks are dimmed (§2m).
     pub active: bool,
+    /// Its meter reads before the fader.
+    pub meter_pre: bool,
     pub on: bool,
     /// 0 not frozen, 1 frozen (plays its freeze), 2 frozen but edited
     /// since (plays live until frozen again).
@@ -290,6 +292,7 @@ impl SongView {
                 mono: n.mono,
                 armed: n.armed,
                 active: n.active,
+                meter_pre: n.meter_pre,
                 on,
                 frozen: match &n.frozen {
                     None => 0,
