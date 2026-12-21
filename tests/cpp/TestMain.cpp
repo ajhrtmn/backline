@@ -622,19 +622,19 @@ int main (int argc, char** argv)
         // Turned in its own window: not in the song.
         auto* eq = b.keptPlugin (vox, 1);
         CHECK (eq != nullptr);
-        CHECK (b.keptPlugin ("master", 0) != nullptr);
-        if (eq == nullptr || b.keptPlugin ("master", 0) == nullptr)
+        CHECK (b.keptPlugin ("master", 1) != nullptr);
+        if (eq == nullptr || b.keptPlugin ("master", 1) == nullptr)
             return;
         eq->state.setProperty ("midGain1", 7.0, nullptr);
-        b.keptPlugin ("master", 0)->state.setProperty ("midGain1", -4.0, nullptr);
+        b.keptPlugin ("master", 1)->state.setProperty ("midGain1", -4.0, nullptr);
         // Any edit rebuilds the engine; a new plugin before it doesn't swap states.
         p->run_command ("insert.add Vox eq 1", 0);
         b.rebuild (*p);
         std::cout << "  kept " << b.getNumKeptPlugins() << ": vox 0 " << gain (b.keptPlugin (vox, 0)) << ", vox 2 " << gain (b.keptPlugin (vox, 2))
-                  << ", master " << gain (b.keptPlugin ("master", 0)) << "\n";
+                  << ", master " << gain (b.keptPlugin ("master", 1)) << "\n";
         CHECK (std::abs (gain (b.keptPlugin (vox, 2)) - 7.0f) < 0.01f);
         CHECK (std::abs (gain (b.keptPlugin (vox, 0))) < 0.01f); // the new one is at its defaults
-        CHECK (std::abs (gain (b.keptPlugin ("master", 0)) + 4.0f) < 0.01f);
+        CHECK (std::abs (gain (b.keptPlugin ("master", 1)) + 4.0f) < 0.01f);
         // Saved: kept in the song by hash, not as an undo step.
         int kept = 0;
         for (const auto& s : b.collectPluginStates())
@@ -676,7 +676,7 @@ int main (int argc, char** argv)
         b2.setStateLoader (loadFrom (*q));
         b2.rebuild (*q);
         CHECK (std::abs (gain (b2.keptPlugin (vox, 2)) - 7.0f) < 0.01f);
-        CHECK (std::abs (gain (b2.keptPlugin ("master", 0)) + 4.0f) < 0.01f);
+        CHECK (std::abs (gain (b2.keptPlugin ("master", 1)) + 4.0f) < 0.01f);
         // A damaged state file: the plugin opens at its defaults, nothing breaks.
         for (auto f : dir.getChildFile ("Plugin States").findChildFiles (juce::File::findFiles, false))
             f.replaceWithText ("not a state");
@@ -732,6 +732,10 @@ int main (int argc, char** argv)
         m = b.masterMeter();
         std::cout << "  master: +6 dB into a -9 dBTP limiter: " << m.true_peak_max_db << " dBTP\n";
         CHECK (m.true_peak_max_db < -8.7);
+        // The limiter's gain reduction reaches the master strip.
+        std::cout << "  master limiter reduction: " << b.masterReductionFor (1) << " dB\n";
+        CHECK (b.masterReductionFor (1) < -1.0f);
+        CHECK (b.masterReductionFor (0) == 0.0f && b.masterReductionFor (99) == 0.0f);
         // Rebuilding again doesn't pile up master plugins.
         b.rebuild (*p, resolve);
         b.rebuild (*p, resolve);

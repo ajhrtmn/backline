@@ -770,6 +770,8 @@ private:
         const auto m = binder->masterMeter();
         note (m);
         c.set_master_meter (m);
+        for (size_t s = 0, n = project->settings().master_inserts.size(); s < n; ++s)
+            c.set_reduction ("master", (uint32_t) s, binder->masterReductionFor (s));
         return active;
     }
 

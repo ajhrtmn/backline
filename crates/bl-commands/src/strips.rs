@@ -290,6 +290,17 @@ mod tests {
     }
 
     #[test]
+    fn a_new_song_starts_with_the_master_preset_off_and_not_undoable() {
+        let mut p = bl_model::Project::new(Some(1)).unwrap();
+        crate::start_song(&mut p).unwrap();
+        let m = p.master_inserts();
+        assert_eq!(m.len(), 1);
+        assert!(m[0].kind == "limiter" && m[0].bypass);
+        assert!(!p.undo().unwrap(), "nothing to undo in a new song");
+        assert_eq!(p.master_inserts().len(), 1);
+    }
+
+    #[test]
     fn presets_fill_tracks_and_the_master_and_defaults_reach_new_tracks() {
         let mut p = Project::new(Some(1)).unwrap();
         go(&mut p, "track.add audio Vox");

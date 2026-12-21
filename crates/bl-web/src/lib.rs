@@ -53,7 +53,9 @@ impl Session {
     }
 
     pub fn empty() -> Result<Self, String> {
-        Ok(Self::with(Project::new(None).map_err(|e| e.to_string())?))
+        let mut p = Project::new(None).map_err(|e| e.to_string())?;
+        bl_commands::start_song(&mut p).map_err(|e| e.to_string())?;
+        Ok(Self::with(p))
     }
 
     /// A song saved by [`Session::save`] (the page keeps it in browser storage).

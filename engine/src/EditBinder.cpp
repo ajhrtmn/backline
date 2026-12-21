@@ -201,12 +201,15 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
     const auto settings = project.settings();
     applySettings (edit, settings);
     {
-        // The master's installed plugins, by the slot applySettings marked.
+        // The master's inserts, by the slot applySettings marked.
         static const juce::Identifier slotId ("blSlot");
+        masterInserts.assign (settings.master_inserts.size(), nullptr);
         for (auto p : edit.getMasterPluginList().getPlugins())
             if (p->state.hasProperty (slotId))
             {
                 const int slot = p->state[slotId];
+                if (slot >= 0 && (size_t) slot < masterInserts.size())
+                    masterInserts[(size_t) slot] = p;
                 if (slot >= 0 && (size_t) slot < settings.master_inserts.size() && isKept (settings.master_inserts[(size_t) slot]))
                     keepPlugin (p, settings.master_inserts[(size_t) slot], "master", slot,
                                 "master/" + slotKey (settings.master_inserts, (size_t) slot));
@@ -519,6 +522,14 @@ float EditBinder::reductionFor (size_t index, size_t slot) const
         return 0.0f;
     if (auto* d = dynamic_cast<DspPlugin*> (inserts[index][slot].get()))
         return d->getReductionDb();
+    return 0.0f;
+}
+
+float EditBinder::masterReductionFor (size_t slot) const
+{
+    if (slot < masterInserts.size())
+        if (auto* d = dynamic_cast<DspPlugin*> (masterInserts[slot].get()))
+            return d->getReductionDb();
     return 0.0f;
 }
 

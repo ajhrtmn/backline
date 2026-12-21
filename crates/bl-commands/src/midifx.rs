@@ -153,6 +153,25 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "midifx.move",
+        aliases: &[],
+        usage: "midifx.move <instrument track> <from slot> <to slot>",
+        summary:
+            "Move a MIDI FX to another place in the chain (notes go through them top to bottom).",
+        positional: (3, 3),
+        flags: &[],
+        run: |ws, a, _| {
+            let (t, path) = track(&*ws, a)?;
+            let (from, to) = (slot(a, 1)?, slot(a, 2)?);
+            ws.project_mut().move_midi_fx(t, from, to)?;
+            Ok(Outcome::changed(format!(
+                "\"{path}\" MIDI FX {} moved to {}",
+                from + 1,
+                to + 1
+            )))
+        },
+    },
+    CommandSpec {
         name: "midifx.list",
         aliases: &[],
         usage: "midifx.list",

@@ -50,6 +50,8 @@ public:
     /** Gain reduction now (dB, 0 or below) of row `index`'s insert in `slot`;
         0 for slots that don't reduce gain or weren't made. */
     float reductionFor (size_t index, size_t slot) const;
+    /** The same for the master's insert in `slot`. */
+    float masterReductionFor (size_t slot) const;
     /** Forget peaks, holds and integrated loudness on every meter. */
     void resetMeters();
 
@@ -106,6 +108,8 @@ private:
     /** Each row's node id and instrument (null where none was made). */
     std::vector<juce::String> nodeIds;
     std::vector<tracktion::Plugin::Ptr> instruments;
+    /** The master's insert plugins by slot (null where none was made). */
+    std::vector<tracktion::Plugin::Ptr> masterInserts;
     /** Slots 0..n-1 are the nodes, slot n the master. Shared with the meter
         plugins, so one still playing after a rebuild meters safely. */
     std::shared_ptr<MeterTap> meters;

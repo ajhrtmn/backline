@@ -820,3 +820,45 @@ fn clips_mute_and_take_colours_and_tracks_turn_off() {
     let s = q.snapshot();
     assert!(!s.roots[1].active && s.roots[0].clips[0].muted && s.roots[0].clips[1].colour == 6);
 }
+
+#[test]
+fn plugins_reorder_everywhere_midi_fx_inserts_and_the_master() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add instrument Keys");
+    for fx in ["arp", "chord", "velocity"] {
+        ok(&mut p, &format!("midifx.add Keys {fx}"));
+    }
+    let kinds = |p: &Project| -> Vec<String> {
+        p.snapshot().roots[0]
+            .midi_fx
+            .iter()
+            .map(|f| f.kind.clone())
+            .collect()
+    };
+    assert!(ok(&mut p, "midifx.move Keys 3 1").contains("moved to 1"));
+    assert_eq!(kinds(&p), ["velocity", "arp", "chord"]);
+    // A "to" past the end lands last; bad slots change nothing.
+    ok(&mut p, "midifx.move Keys 1 4");
+    assert_eq!(kinds(&p), ["arp", "chord", "velocity"]);
+    for bad in [
+        "midifx.move Keys 4 1",
+        "midifx.move Keys 0 1",
+        "midifx.move Keys x 1",
+        "midifx.move Nobody 1 2",
+    ] {
+        err(&mut p, bad);
+    }
+    assert_eq!(kinds(&p), ["arp", "chord", "velocity"]);
+    ok(&mut p, "undo");
+    assert_eq!(kinds(&p), ["velocity", "arp", "chord"]);
+    // Inserts on a track and on the master move the same way.
+    ok(&mut p, "insert.add Keys compressor");
+    ok(&mut p, "insert.add Keys eq");
+    ok(&mut p, "insert.move Keys 2 1");
+    let first = p.snapshot().roots[0].inserts[0].kind.clone();
+    assert_eq!(first, "eq");
+    ok(&mut p, "insert.add master compressor");
+    ok(&mut p, "insert.add master limiter");
+    ok(&mut p, "insert.move master 2 1");
+    assert_eq!(p.master_inserts()[0].kind, "limiter");
+}

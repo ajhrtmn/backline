@@ -46,6 +46,8 @@ impl App {
         if slot >= bl_model::MAX_INSERTS || !db.is_finite() {
             return;
         }
+        // The shell calls the master "master".
+        let node_id = if node_id == "master" { MASTER } else { node_id };
         let v = self.reductions.entry(node_id.to_owned()).or_default();
         if v.len() <= slot {
             v.resize(slot + 1, 0.0);
@@ -271,7 +273,23 @@ impl App {
                 )
             };
             let resp = resp.on_hover_text(hover);
+            let last = n.inserts.len().saturating_sub(1);
             resp.context_menu(|ui| {
+                // Reordering without a drag (every list of plugins can be reordered both ways).
+                for (to, label) in [
+                    (i.checked_sub(1), "Move up"),
+                    ((i < last).then_some(i + 1), "Move down"),
+                    ((i > 1).then_some(0), "Move to top"),
+                    ((i + 1 < last).then_some(last), "Move to bottom"),
+                ] {
+                    if let Some(to) = to {
+                        if ui.button(label).clicked() {
+                            out.push(format!("insert.move {path} {} {}", i + 1, to + 1));
+                            ui.close();
+                        }
+                    }
+                }
+                ui.separator();
                 if ui
                     .button(if x.bypass { "Bring back" } else { "Bypass" })
                     .clicked()

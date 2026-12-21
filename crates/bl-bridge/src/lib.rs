@@ -660,7 +660,9 @@ fn project_load(bytes: &[u8]) -> Result<Box<Project>, bl_model::ModelError> {
 }
 
 fn project_create_at(path: &str, title: &str) -> BridgeResult<Box<Project>> {
-    let b = bl_project::ProjectBundle::create(path, title, None)?;
+    let mut b = bl_project::ProjectBundle::create(path, title, None)?;
+    bl_commands::start_song(b.project_mut())?;
+    b.save()?;
     tracing::info!("created project at {path}");
     Ok(Box::new(Project {
         session: Session::Disk(b),

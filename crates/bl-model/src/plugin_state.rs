@@ -19,6 +19,12 @@ pub enum Slot {
 }
 
 impl Project {
+    /// The next edit is setup, not something you did: undo skips it (a new
+    /// song's master preset, a plugin's state being saved).
+    pub fn next_edit_is_setup(&mut self) {
+        self.doc.set_next_commit_origin("bl-state:setup");
+    }
+
     /// Keep `hash` (or none) as the state of the plugin in `slot`. Returns
     /// whether anything changed. Not an undo step.
     pub fn set_plugin_state(

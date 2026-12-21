@@ -157,16 +157,48 @@ impl App {
         let t = self.theme.clone();
         let path = quote(&n.path);
         section(ui, &t, "MIDI FX").show(ui, |ui| {
+            // Drag a row, or use its arrows, to reorder: notes go through
+            // them top to bottom.
+            let count = n.midi_fx.len();
             for (i, fx) in n.midi_fx.iter().enumerate() {
-                slot_row(
-                    ui,
-                    &t,
-                    fx,
-                    &format!("midifx.bypass {path} {}", i + 1),
-                    &format!("midifx.remove {path} {}", i + 1),
-                    None,
-                    out,
+                let drag = ui.dnd_drag_source(
+                    ui.scope_id().with(("midifx", &n.id, i)),
+                    FxDrag {
+                        node: n.id.clone(),
+                        from: i,
+                    },
+                    |ui| {
+                        slot_row(
+                            ui,
+                            &t,
+                            fx,
+                            &format!("midifx.bypass {path} {}", i + 1),
+                            &format!("midifx.remove {path} {}", i + 1),
+                            None,
+                            [
+                                (i > 0).then(|| format!("midifx.move {path} {} {}", i + 1, i)),
+                                (i + 1 < count)
+                                    .then(|| format!("midifx.move {path} {} {}", i + 1, i + 2)),
+                            ],
+                            out,
+                        )
+                    },
                 );
+                let r = drag.response.on_hover_text("Drag to reorder");
+                if r.dnd_hover_payload::<FxDrag>()
+                    .is_some_and(|p| p.node == n.id && p.from != i)
+                {
+                    ui.painter().hline(
+                        r.rect.x_range(),
+                        r.rect.top(),
+                        egui::Stroke::new(2.0, t.accent),
+                    );
+                }
+                if let Some(p) = r.dnd_release_payload::<FxDrag>() {
+                    if p.node == n.id && p.from != i {
+                        out.push(format!("midifx.move {path} {} {}", p.from + 1, i + 1));
+                    }
+                }
             }
             if n.midi_fx.len() < bl_model::MAX_MIDI_FX {
                 ui.menu_button(
@@ -193,6 +225,7 @@ impl App {
                     .is_some()
                     .then(|| format!("instrument.open {path}"))
                     .as_deref(),
+                [None, None],
                 out,
             ),
             None => {
@@ -289,6 +322,13 @@ impl App {
     }
 }
 
+/// A MIDI FX row being dragged to a new place.
+#[derive(Clone)]
+struct FxDrag {
+    node: String,
+    from: usize,
+}
+
 /// One slot: its name, bypass, remove.
 fn slot_row(
     ui: &mut egui::Ui,
@@ -297,6 +337,7 @@ fn slot_row(
     bypass: &str,
     remove: &str,
     open: Option<&str>,
+    moves: [Option<String>; 2],
     out: &mut Vec<String>,
 ) {
     ui.horizontal(|ui| {
@@ -310,6 +351,14 @@ fn slot_row(
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.small_button("×").on_hover_text("Remove").clicked() {
                 out.push(remove.to_owned());
+            }
+            let [up, down] = moves;
+            for (cmd, label, tip) in [(down, "↓", "Move down"), (up, "↑", "Move up")] {
+                if let Some(cmd) = cmd {
+                    if ui.small_button(label).on_hover_text(tip).clicked() {
+                        out.push(cmd);
+                    }
+                }
             }
             if ui
                 .selectable_label(s.bypass, "Byp")

@@ -93,6 +93,19 @@ impl Project {
         })
     }
 
+    /// Move a MIDI FX to another place in the chain. One undo step.
+    pub fn move_midi_fx(&mut self, track: NodeId, from: usize, to: usize) -> Result<()> {
+        self.edit_midi_fx(track, |list| {
+            if from >= list.len() {
+                return Err(bad(format!("there's no MIDI FX in slot {}", from + 1)));
+            }
+            let fx = list.remove(from);
+            let to = to.min(list.len());
+            list.insert(to, fx);
+            Ok(())
+        })
+    }
+
     pub fn set_midi_fx_bypass(&mut self, track: NodeId, index: usize, on: bool) -> Result<()> {
         self.edit_midi_fx(track, |list| {
             let fx = list

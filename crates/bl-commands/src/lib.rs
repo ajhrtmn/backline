@@ -50,6 +50,16 @@ pub use registry::{all_commands, find_command, help_text, CommandSpec};
 pub use syntax::{quote, tokenize};
 pub use window::{window_command, WindowChange};
 
+/// A new song as Backline starts one: the master preset on the master
+/// (its limiter off until you want it). Not an undo step.
+pub fn start_song(p: &mut bl_model::Project) -> bl_model::Result<()> {
+    if let Some(preset) = strips::preset("master") {
+        p.next_edit_is_setup();
+        p.set_inserts(bl_model::Strip::Master, &preset.inserts())?;
+    }
+    Ok(())
+}
+
 use bl_model::{ModelError, Project};
 use bl_project::{ProjectBundle, ProjectError};
 
