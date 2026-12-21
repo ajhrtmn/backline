@@ -18,6 +18,18 @@ pub const TRANSPOSE_MAX: i32 = 24;
 /// rounded. Bad numbers are kept inside the limits above; samples that
 /// aren't finite count as silence.
 pub fn stretch(channels: &[Vec<f32>], rate: u32, speed: f64, semitones: i32) -> Vec<Vec<f32>> {
+    stretch_while(channels, rate, speed, semitones, &|| true).unwrap_or_default()
+}
+
+/// [`stretch`], given up (`None`) soon after `go` says no: somebody
+/// clicking through a list of loops only wants the last one.
+pub fn stretch_while(
+    channels: &[Vec<f32>],
+    rate: u32,
+    speed: f64,
+    semitones: i32,
+    go: &dyn Fn() -> bool,
+) -> Option<Vec<Vec<f32>>> {
     let len = channels.iter().map(Vec::len).min().unwrap_or(0);
     let speed = if speed.is_finite() {
         speed.clamp(SPEED_MIN, SPEED_MAX)
@@ -36,7 +48,7 @@ pub fn stretch(channels: &[Vec<f32>], rate: u32, speed: f64, semitones: i32) -> 
         .collect();
     let out_len = (len as f64 / speed).round() as usize;
     if len == 0 || out_len == 0 {
-        return vec![Vec::new(); channels.len()];
+        return Some(vec![Vec::new(); channels.len()]);
     }
     let pitch = 2f64.powf(f64::from(semitones) / 12.0);
     // Long enough that reading it `pitch` times as fast fills `out_len`.
@@ -44,14 +56,14 @@ pub fn stretch(channels: &[Vec<f32>], rate: u32, speed: f64, semitones: i32) -> 
     let longer = if mid_len == len {
         clean
     } else {
-        lengthen(&clean, rate, mid_len)
+        lengthen(&clean, rate, mid_len, go)?
     };
     if semitones == 0 {
-        return longer;
+        return Some(longer);
     }
     longer
         .iter()
-        .map(|c| resample(c, mid_len as f64 / out_len as f64, out_len))
+        .map(|c| resample(c, mid_len as f64 / out_len as f64, out_len, go))
         .collect()
 }
 
@@ -77,7 +89,12 @@ impl Sizes {
 }
 
 /// The same sound over `out_len` samples, at the same pitch.
-fn lengthen(x: &[Vec<f32>], rate: u32, out_len: usize) -> Vec<Vec<f32>> {
+fn lengthen(
+    x: &[Vec<f32>],
+    rate: u32,
+    out_len: usize,
+    go: &dyn Fn() -> bool,
+) -> Option<Vec<Vec<f32>>> {
     let len = x[0].len();
     let z = Sizes::at(rate);
     let mono = mix(x);
@@ -99,12 +116,15 @@ fn lengthen(x: &[Vec<f32>], rate: u32, out_len: usize) -> Vec<Vec<f32>> {
         } else {
             (b as f64 * ratio).round() as usize
         };
-        section(x, &mono, (a, b), (from, to.min(out_len)), &z, &mut out);
+        section(x, &mono, (a, b), (from, to.min(out_len)), &z, &mut out, go);
+        if !go() {
+            return None;
+        }
         if k > 0 {
             lead_in(x, a, from, &z, &mut out);
         }
     }
-    out
+    Some(out)
 }
 
 fn mix(x: &[Vec<f32>]) -> Vec<f32> {
@@ -117,7 +137,8 @@ fn mix(x: &[Vec<f32>]) -> Vec<f32> {
     m
 }
 
-/// Fill `out[from..to]` from `x[a..b]`, starting on `a` exactly.
+/// Fill `out[from..to]` from `x[a..b]`, starting on `a` exactly. Stops
+/// early when `go` says no.
 fn section(
     x: &[Vec<f32>],
     mono: &[f32],
@@ -125,6 +146,7 @@ fn section(
     (from, to): (usize, usize),
     z: &Sizes,
     out: &mut [Vec<f32>],
+    go: &dyn Fn() -> bool,
 ) {
     if to <= from {
         return;
@@ -147,7 +169,7 @@ fn section(
         }
         first = false;
         o += n;
-        if o >= to {
+        if o >= to || !go() {
             return;
         }
         // Its second half fades out under the next piece.
@@ -258,8 +280,8 @@ fn hits(x: &[f32], rate: u32) -> Vec<usize> {
 }
 
 /// Read `x` `step` times as fast into `n` samples, with a windowed sinc
-/// that keeps out what would fold back.
-fn resample(x: &[f32], step: f64, n: usize) -> Vec<f32> {
+/// that keeps out what would fold back. `None` once `go` says no.
+fn resample(x: &[f32], step: f64, n: usize, go: &dyn Fn() -> bool) -> Option<Vec<f32>> {
     const HALF: isize = 16;
     let cut = (1.0 / step).min(1.0) * 0.97;
     let half = (HALF as f64 / cut).ceil() as isize;
@@ -292,15 +314,20 @@ fn resample(x: &[f32], step: f64, n: usize) -> Vec<f32> {
     };
     (0..n)
         .map(|i| {
+            if i % 4_096 == 0 && !go() {
+                return None;
+            }
             let pos = i as f64 * step;
             let mid = pos.floor() as isize;
             let (from, to) = (
                 (mid - half + 1).max(0),
                 (mid + half).min(x.len() as isize - 1),
             );
-            (from..=to)
-                .map(|k| x[k as usize] * at(pos - k as f64))
-                .sum()
+            Some(
+                (from..=to)
+                    .map(|k| x[k as usize] * at(pos - k as f64))
+                    .sum(),
+            )
         })
         .collect()
 }
@@ -310,6 +337,27 @@ mod tests {
     use super::*;
 
     const RATE: u32 = 48_000;
+
+    #[test]
+    fn a_stretch_nobody_wants_any_more_stops_early() {
+        let x = vec![sine(220.0, 3.0)];
+        let asked = std::cell::Cell::new(0);
+        let count = |most: usize| {
+            asked.set(0);
+            stretch_while(&x, RATE, 0.8, 3, &|| {
+                asked.set(asked.get() + 1);
+                asked.get() < most
+            })
+        };
+        assert_eq!(count(usize::MAX).unwrap(), stretch(&x, RATE, 0.8, 3));
+        let all = asked.get();
+        assert!(all > 50, "asked often enough: {all}");
+        // Wherever it's told to stop, it does no more than finish its piece.
+        for most in [1, 2, all / 2, all - 1] {
+            assert!(count(most).is_none());
+            assert!(asked.get() <= most + 1, "{} of {most}", asked.get());
+        }
+    }
 
     fn sine(hz: f64, seconds: f64) -> Vec<f32> {
         (0..(seconds * f64::from(RATE)) as usize)

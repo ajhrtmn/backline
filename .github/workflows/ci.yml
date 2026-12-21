@@ -79,7 +79,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - run: cargo nextest run --workspace --no-tests pass
+      - run: cargo nextest run --workspace --no-tests pass --no-fail-fast
       - run: cargo test --workspace --doc
       - name: Performance budgets (release)
         run: cargo test --release -p bl-project -p bl-edit -p bl-library --test perf -- --ignored --nocapture --test-threads=1
@@ -110,7 +110,7 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-nextest
-      - run: cargo nextest run --workspace --no-tests pass
+      - run: cargo nextest run --workspace --no-tests pass --no-fail-fast
       - run: cargo test --workspace --doc
       - name: Performance budgets (release)
         run: cargo test --release -p bl-project -p bl-edit -p bl-library --test perf -- --ignored --nocapture --test-threads=1

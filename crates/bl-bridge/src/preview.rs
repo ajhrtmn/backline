@@ -118,8 +118,10 @@ fn get_ready(shared: &Shared, jobs: &Receiver<(u64, Request)>) {
         }
         let rate = shared.rate.load(Ordering::Acquire);
         let bpm = f64::from_bits(shared.bpm.load(Ordering::Acquire));
-        let made = std::panic::catch_unwind(|| sound_for(&request, rate, bpm))
-            .unwrap_or_else(|_| Err("Backline couldn't make sense of this file".into()));
+        let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            sound_for(&request, rate, bpm, &current)
+        }))
+        .unwrap_or_else(|_| Err("Backline couldn't make sense of this file".into()));
         let mut asked = lock(&shared.asked);
         // Checked with the lock held, as asking for something else takes it.
         if !current() {
@@ -146,14 +148,20 @@ fn get_ready(shared: &Shared, jobs: &Receiver<(u64, Request)>) {
     }
 }
 
-/// Read and stretch a file as the song plays it, at the engine's rate.
-fn sound_for(r: &Request, rate: u32, bpm: f64) -> Result<Sound, String> {
+/// Read and stretch a file as the song plays it, at the engine's rate,
+/// for as long as `wanted`: a newer choice doesn't wait for an older one.
+fn sound_for(r: &Request, rate: u32, bpm: f64, wanted: &dyn Fn() -> bool) -> Result<Sound, String> {
     if rate == 0 {
         return Err("the audio isn't running".into());
     }
-    let (info, samples) =
-        bl_project::media::conform_start(Path::new(&r.path), rate, r.stretch, LONGEST, PART)
-            .map_err(|e| e.to_string())?;
+    let (info, samples) = bl_project::media::conform_start(
+        Path::new(&r.path),
+        rate,
+        r.stretch,
+        (LONGEST, PART),
+        wanted,
+    )
+    .map_err(|e| e.to_string())?;
     let ch = usize::from(info.channels.max(1));
     let channels: Vec<Vec<f32>> = (0..ch.min(2))
         .map(|c| samples.iter().skip(c).step_by(ch).copied().collect())

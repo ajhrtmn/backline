@@ -181,18 +181,19 @@ pub fn read_audio(src: &Path) -> Result<(AudioInfo, Vec<f32>)> {
 /// the clip both come from here, so what you heard is what you get.
 pub fn conform(src: &Path, rate: u32, stretch: Stretch) -> Result<(AudioInfo, Vec<f32>)> {
     let (info, input) = read_audio(src)?;
-    shape(info, input, src, rate, stretch)
+    shape(info, input, src, rate, stretch, &|| true)
 }
 
 /// [`conform`] for listening to a file in a browser: one longer than
 /// `longest` seconds gives only its first `part` seconds, so a two-hour
-/// recording answers as fast as a loop.
+/// recording answers as fast as a loop. Gives up with an error soon after
+/// `go` says no.
 pub fn conform_start(
     src: &Path,
     rate: u32,
     stretch: Stretch,
-    longest: f64,
-    part: f64,
+    (longest, part): (f64, f64),
+    go: &dyn Fn() -> bool,
 ) -> Result<(AudioInfo, Vec<f32>)> {
     let head = bl_assets::decode::head(src).ok();
     let long = head.filter(|h| {
@@ -200,7 +201,8 @@ pub fn conform_start(
             .is_some_and(|f| f as f64 / f64::from(h.rate) > longest)
     });
     let Some(h) = long else {
-        return conform(src, rate, stretch);
+        let (info, input) = read_audio(src)?;
+        return shape(info, input, src, rate, stretch, go);
     };
     let frames = (part * f64::from(h.rate)) as u64;
     let a = bl_assets::decode::read(src, Some(frames), MAX_CONVERT_SAMPLES)
@@ -212,7 +214,7 @@ pub fn conform_start(
         bits: 32,
         float: true,
     };
-    shape(info, a.samples, src, rate, stretch)
+    shape(info, a.samples, src, rate, stretch, go)
 }
 
 /// Samples as read, to samples as the song plays them.
@@ -222,7 +224,12 @@ fn shape(
     src: &Path,
     rate: u32,
     stretch: Stretch,
+    go: &dyn Fn() -> bool,
 ) -> Result<(AudioInfo, Vec<f32>)> {
+    let stopped = || ProjectError::Media(format!("{}: no longer wanted", src.display()));
+    if !go() {
+        return Err(stopped());
+    }
     let (info, samples) = resample(info, input, rate, src)?;
     let stretch = Stretch::new(stretch.speed, stretch.transpose);
     if stretch.is_none() {
@@ -243,8 +250,14 @@ fn shape(
         .map(|c| samples.iter().skip(c).step_by(ch).copied().collect())
         .collect();
     drop(samples);
-    let played =
-        bl_dsp::stretch::stretch(&planes, rate, stretch.speed, i32::from(stretch.transpose));
+    let played = bl_dsp::stretch::stretch_while(
+        &planes,
+        rate,
+        stretch.speed,
+        i32::from(stretch.transpose),
+        go,
+    )
+    .ok_or_else(stopped)?;
     let frames = played.first().map_or(0, Vec::len);
     let mut out = Vec::with_capacity(frames * ch);
     for i in 0..frames {

@@ -349,3 +349,19 @@ fn files_that_are_not_really_sounds_are_left_out() {
     assert!(l.settle(SOON));
     assert_eq!(find(&l, text("")), ["Real"]);
 }
+
+#[test]
+fn a_sound_is_found_however_its_path_is_typed() {
+    let (p, mut l) = stocked();
+    let sounds = p.sounds();
+    let deep = sounds.join("Bass").join("Deep_120_Am.wav");
+    let other = sounds.join("Bass/../Bass/Deep_120_Am.wav");
+    let typed = other.to_str().unwrap();
+    assert!(l.sound(typed).unwrap().is_some());
+    assert!(l.favourite(typed, Some(true)).unwrap());
+    // One star, under the path the library uses.
+    let s = l.sound(deep.to_str().unwrap()).unwrap().unwrap();
+    assert!(s.favourite);
+    assert!(!l.favourite(typed, None).unwrap());
+    assert!(l.favourite("nowhere/at/all.wav", None).is_err());
+}

@@ -97,6 +97,25 @@ impl Library {
         v
     }
 
+    /// A path as the library knows it, however it was typed: with forward
+    /// slashes on Windows, through a link, or in another case where the
+    /// disk doesn't mind.
+    fn known_as(&self, path: &str) -> String {
+        let known =
+            |p: &str| self.choices.favourites.contains(p) || self.index.has(p).unwrap_or(false);
+        if known(path) {
+            return path.to_owned();
+        }
+        let real = std::fs::canonicalize(path).ok().and_then(|p| plain(&p));
+        // The file may be away, so its spelling alone is tried too.
+        let spelled = cfg!(windows).then(|| path.replace('/', "\\"));
+        [real, spelled]
+            .into_iter()
+            .flatten()
+            .find(|p| known(p))
+            .unwrap_or_else(|| path.to_owned())
+    }
+
     fn scan(&mut self) -> Result<(), String> {
         let job = Scan {
             number: self.shared.asked.fetch_add(1, Ordering::AcqRel) + 1,
@@ -247,11 +266,14 @@ impl SoundLibrary for Library {
     }
 
     fn sound(&self, path: &str) -> Result<Option<bl_commands::library::Sound>, String> {
-        self.index.sound(path).map_err(|e| e.to_string())
+        self.index
+            .sound(&self.known_as(path))
+            .map_err(|e| e.to_string())
     }
 
     fn favourite(&mut self, path: &str, on: Option<bool>) -> Result<bool, String> {
         self.tidy();
+        let path = &*self.known_as(path);
         let starred = self.choices.favourites.contains(path);
         if !starred && !self.index.has(path).map_err(|e| e.to_string())? {
             return Err(format!("{path} isn't in the library"));
