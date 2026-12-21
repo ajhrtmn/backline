@@ -58,6 +58,11 @@ The nightly job uploads those files as an artifact and opens an issue.
 
 ## Known gaps
 
+- **Smoke test flakes on Linux under xvfb** (Dec 20, 2026): about 1 run in 8
+  hangs while JUCE opens its windows (X "BadAtom" errors; xvfb has no window
+  manager), and CI once saw the app killed (exit 137) after the test passed.
+  `scripts/smoke.sh` retries a stuck or killed run once, out loud; a failed
+  test is never retried. The cause is not found yet.
 - `Project::together` takes back a group of edits when one fails, but Loro
   can't clear just the redo stack, so Redo straight after such a failure would
   bring the partial edit back. Callers (`bl-edit`) check a whole plan before

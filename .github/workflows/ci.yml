@@ -243,12 +243,8 @@ jobs:
           # These runners have no GPU and no usable OpenGL: the canvas step
           # says SKIPPED there instead of failing (see SmokeTest in Main.cpp).
           BL_SMOKE_NO_GL: ${{ (runner.os == 'Windows' || matrix.os == 'macos-15-intel') && 'skip' || '' }}
-        run: |
-          if [ "${{ runner.os }}" = "Linux" ]; then
-            xvfb-run -a -s "-screen 0 1600x1000x24" ${{ matrix.app }} --smoke-test
-          else
-            ${{ matrix.app }} --smoke-test
-          fi
+        # Time limit, xvfb on Linux, one retry for a stuck or killed run.
+        run: scripts/smoke.sh "${{ matrix.app }}"
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v5

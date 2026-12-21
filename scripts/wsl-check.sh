@@ -110,10 +110,9 @@ if [ "$mode" = app ]; then
   [ "$jobs" -gt "$(nproc)" ] && jobs=$(nproc)
   cmake --build build --parallel "${BL_JOBS:-$jobs}"
   build/tests/cpp/BacklineTests
-  # A time limit: the app has been seen to hang now and then after the test
-  # finishes (Dec 20), and that should fail the check, not stall it.
+  # Time limit and one retry for a stuck or killed run: scripts/smoke.sh.
   BL_SCREENSHOT_DIR=${BL_SCREENSHOT_DIR:-$ROOT/screenshots} \
-    timeout "${BL_SMOKE_TIMEOUT:-300}" xvfb-run -a -s "-screen 0 1600x1000x24" build/app/Backline_artefacts/Debug/Backline --smoke-test
+    scripts/smoke.sh build/app/Backline_artefacts/Debug/Backline
   echo "wsl-check app: PASS (screenshots in ${BL_SCREENSHOT_DIR:-$ROOT/screenshots})"
   exit 0
 fi

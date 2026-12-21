@@ -1177,6 +1177,8 @@ private:
             setResizable (true, false);
             centreWithSize (getWidth(), getHeight());
             setVisible (true);
+            // In front, so macOS doesn't treat it as hidden and pause its drawing.
+            toFront (true);
             view->grabKeyboardFocus();
         }
         void closeButtonPressed() override { setVisible (false); }
