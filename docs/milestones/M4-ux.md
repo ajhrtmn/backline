@@ -1,5 +1,7 @@
 # M4 — opening UX pass (Dec 20, 2026)
 
+Closed Dec 21: fixes 7, 8, 10, 11, 12 and 13 are done; 9 needs a check by hand. See `docs/milestones/M4.md` ("Closing UX pass").
+
 Walked: the page's Tracks and Mixer views and the Plugins tab at
 1211 × 908, with an instrument track added (`track.add instrument Keys`)
 beside the demo song's Bass Synth. Screenshots: `docs/images/m4-ux/`

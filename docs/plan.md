@@ -382,6 +382,11 @@ without installing anything. Three tiers:
      loud, dense sound people reach a well-known freeware plugin for, without
      its name or look). All use bl-meters for gain-reduction meters and the
      gain-match system (§2l).
+   - Backline's own instruments (M4), original designs with plain
+     controls, 16 voices each: **Synth** (two oscillators, resonant
+     low-pass, two envelopes), **Keys** (an FM electric piano) and **Drums**
+     (a synthesized kit on the usual drum notes). And four **MIDI FX**
+     before any instrument: transpose, chord, velocity, arp.
    - **Flavours shelf (AJ, Dec 20, 2026; after M3).** Like Logic's
      compressor and EQ models, each stock processor offers a few
      characters under one panel, plus the colourful tools people reach for

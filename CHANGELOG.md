@@ -101,7 +101,7 @@
 - Plan: §2k flavours shelf and free plugin browser, §2m track on/off and clip mute, §2r windows, macros and extensions, §2s Settings.
 - Key presets renamed Editor-first and Arranger-first (sessions saved with the old names still load).
 
-## M4 — Instruments and MIDI (in progress)
+## M4 — Instruments and MIDI (report in docs/milestones/M4.md)
 
 - Opening UX pass: `docs/milestones/M4-ux.md`.
 - MIDI clips hold notes in the song document (`bl-model` notes: ids, ticks from the clip's content origin, caps, clamped reading of damaged notes; edits by two people to different notes both kept).
@@ -113,3 +113,15 @@
 - `note.quantize` (grid, strength, swing 50–75 %, optional ends, `--notes`) and `note.humanize` (seeded nudges to start and velocity; the same seed always gives the same notes, and each note's nudge depends only on its own id).
 - Scale lock in the song (`scale.lock` with the song key's scale, a named one such as `D dorian` or `A blues`, or `off`): `note.add`, `note.edit` and musical typing snap to it (nearest tone, down on a tie); `note.toscale` moves notes already written. Twelve scales.
 - CI: the smoke test script runs on macOS runners without `timeout(1)` (bash 3.2 empty-array fix).
+- Step input (`step.input`, `note.step`): write notes one at a time at the cursor with a chosen length, rests, ties and chords, from the typing keys or the pads.
+- Capture (`capture`, `clip.capture`): the last minute played on an instrument track is kept without recording and becomes a clip on request.
+- The piano roll (`roll`): in its own window, and in place on instrument tracks 112 pt or taller; draw, move, stretch and delete notes, with velocity bars.
+- MIDI FX on instrument tracks (`midifx.add`, `.param`, `.bypass`, `.remove`, `.list`; up to four): transpose, chord, velocity and arp, played on the audio thread before the instrument; a setting changed while a key is held never strands a note.
+- Chord pads (`pads`): eight chords of the song's scale, played by mouse or the number keys, with sevenths, inversions and octave; they also write chords in step input.
+- Live MIDI input: instrument tracks listen to `MIDI in`; the selected one plays from every MIDI device that is on (`midi.inputs`, `midi.input <n|all> on|off`, per computer).
+- Installed plugins by a readable id (`ext:VST3:Name`) as inserts (`insert.add`) and as instruments (`instrument.set`); a song opened where one is missing keeps its slot. The Plugins tab lists instruments, MIDI FX, stock effects and what the scan found, searchable; a click adds one to the selected track.
+- Gain-match and delta listen now work on Tracktion's effects and installed plugins too.
+- Instrument tracks show INST and their instrument under the name; the inspector shows their MIDI FX, instrument and MIDI input.
+- Mixer strips of instrument tracks show their instrument and MIDI FX count; clicking a track's name selects it (the name used to take the click).
+- Two more stock instruments: **Keys** (an FM electric piano) and **Drums** (a synthesized kit on the usual drum notes).
+- Exit test: an hour of hostile MIDI through every stock instrument and MIDI FX chain leaves no note stuck (`bl-bridge/src/stuck_notes.rs`; a short run in CI).
