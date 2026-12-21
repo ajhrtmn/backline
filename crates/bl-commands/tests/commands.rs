@@ -1010,3 +1010,86 @@ fn airwindows_effects_go_in_by_name_or_kind_and_clamp_their_settings() {
         .to_string()
         .contains("186 Airwindows"));
 }
+
+#[test]
+fn normalize_sets_clip_gain_from_the_audio_it_plays() {
+    let d = tempfile::tempdir().unwrap();
+    // Loud: 0.1 for the first half second, 0.5 after. Quiet: 0.25. Silent.
+    let wav = |name: &str, f: &dyn Fn(usize) -> f32| {
+        let src = d.path().join(name);
+        let spec = hound::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        };
+        let mut w = hound::WavWriter::create(&src, spec).unwrap();
+        for i in 0..48_000 {
+            w.write_sample(f(i)).unwrap();
+            w.write_sample(-f(i)).unwrap();
+        }
+        w.finalize().unwrap();
+        src
+    };
+    let loud = wav("loud.wav", &|i| if i < 24_000 { 0.1 } else { 0.5 });
+    let quiet = wav("quiet.wav", &|_| 0.25);
+    let silent = wav("silent.wav", &|_| 0.0);
+    let mut b =
+        bl_project::ProjectBundle::create(d.path().join("N.backline"), "N", Some(1)).unwrap();
+    for (t, f) in [("L", &loud), ("Q", &quiet), ("S", &silent)] {
+        ok(&mut b, &format!("track.add audio {t}"));
+        ok(
+            &mut b,
+            &format!(
+                "audio.import {t} {}",
+                bl_commands::quote(f.to_str().unwrap())
+            ),
+        );
+    }
+    let id = |b: &bl_project::ProjectBundle, i: usize| {
+        b.project().snapshot().roots[i].clips[0].id.0.clone()
+    };
+    let gain =
+        |b: &bl_project::ProjectBundle, i: usize| b.project().snapshot().roots[i].clips[0].gain_db;
+    let (l, q, s) = (id(&b, 0), id(&b, 1), id(&b, 2));
+    let near = |a: f64, want: f64| assert!((a - want).abs() < 0.01, "{a} vs {want}");
+    // Each to -1 dBFS.
+    ok(&mut b, &format!("clip.normalize {l},{q}"));
+    near(gain(&b, 0), -1.0 + 6.0206);
+    near(gain(&b, 1), -1.0 + 12.0412);
+    // One undo step for both.
+    ok(&mut b, "undo");
+    near(gain(&b, 0), 0.0);
+    near(gain(&b, 1), 0.0);
+    // Together: the same move for both, set by the loudest.
+    ok(&mut b, &format!("normalize {l},{q} --together --to 0"));
+    near(gain(&b, 0), 6.0206);
+    near(gain(&b, 1), 6.0206);
+    // Only what the clip plays: trimmed to the quiet first half.
+    ok(&mut b, &format!("clip.trim {l} end 0.4s"));
+    ok(&mut b, &format!("clip.normalize {l} --to -6"));
+    near(gain(&b, 0), -6.0 + 20.0);
+    // Silence is left alone, with a note.
+    assert!(ok(&mut b, &format!("clip.normalize {s}")).contains("silent"));
+    near(gain(&b, 2), 0.0);
+    assert!(ok(&mut b, &format!("clip.normalize {q},{s}")).contains("1 silent"));
+    // Hostile values.
+    for bad in [
+        format!("clip.normalize {q} --to 3"),
+        format!("clip.normalize {q} --to -400"),
+        format!("clip.normalize {q} --to nan"),
+        format!("clip.normalize {q} --to loud"),
+        "clip.normalize nothing".to_owned(),
+        "clip.normalize ,,".to_owned(),
+    ] {
+        let _ = err(&mut b, &bad);
+    }
+    // No folder, no audio to read.
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add instrument Keys");
+    ok(&mut p, "clip.new Keys 0 2s");
+    let k = p.snapshot().roots[0].clips[0].id.0.clone();
+    assert!(err(&mut p, &format!("clip.normalize {k}"))
+        .to_string()
+        .contains("no audio"));
+}

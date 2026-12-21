@@ -856,12 +856,21 @@ pub fn lanes(
         .and_then(|id| {
             view.nodes
                 .iter()
-                .flat_map(|n| &n.clips)
-                .find(|c| &c.id == id)
+                .flat_map(|n| n.clips.iter().map(move |c| (n, c)))
+                .find(|(_, c)| &c.id == id)
         })
-        .map(|c| (c.id.clone(), c.muted, c.colour));
-    if let Some((id, muted, colour)) = menu_clip {
+        .map(|(n, c)| (c.id.clone(), c.muted, c.colour, n.kind == "audio_track"));
+    if let Some((id, muted, colour, audio)) = menu_clip {
         resp.context_menu(|ui| {
+            if audio
+                && ui
+                    .button("Normalize")
+                    .on_hover_text("Clip gain so its loudest sample reaches -1 dBFS")
+                    .clicked()
+            {
+                out.push(format!("clip.normalize {id}"));
+                ui.close();
+            }
             if ui
                 .button(if muted { "Unmute clip" } else { "Mute clip" })
                 .on_hover_text("Ctrl/Cmd+M")

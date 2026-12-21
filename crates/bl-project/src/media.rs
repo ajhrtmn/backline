@@ -276,6 +276,43 @@ impl ProjectBundle {
     /// The file the engine should play for `asset_id`: the original when its
     /// rate matches the project's, otherwise a cached conversion (built now
     /// if missing — call this off the audio thread).
+    /// The loudest sample (linear, any channel) in `frames` frames of an
+    /// asset from `offset`, as it plays (at the song's rate): what clip
+    /// normalize aims at. Reads only that stretch, a block at a time;
+    /// non-finite samples count as silence; past the file's end is silence.
+    pub fn peak_of(&self, asset_id: &str, offset: u64, frames: u64) -> Result<f32> {
+        let path = self.playable_path(asset_id)?;
+        let info = probe(&path)?;
+        let start = offset.min(info.frames);
+        let end = offset.saturating_add(frames).min(info.frames);
+        if end <= start {
+            return Ok(0.0);
+        }
+        let mut r = hound::WavReader::open(&path).map_err(|e| wav_err(&path, e))?;
+        let start32 = u32::try_from(start)
+            .map_err(|_| ProjectError::Media(format!("{}: too long to seek", path.display())))?;
+        r.seek(start32)
+            .map_err(|e| ProjectError::Media(format!("{}: {e}", path.display())))?;
+        let want = (end - start) * info.channels as u64;
+        let mut peak = 0f32;
+        let keep = |peak: &mut f32, v: f32| {
+            if v.is_finite() {
+                *peak = peak.max(v.abs());
+            }
+        };
+        if info.float {
+            for s in r.samples::<f32>().take(want as usize) {
+                keep(&mut peak, s.map_err(|e| wav_err(&path, e))?);
+            }
+        } else {
+            let scale = 1.0 / (1u64 << (info.bits - 1)) as f32;
+            for s in r.samples::<i32>().take(want as usize) {
+                keep(&mut peak, s.map_err(|e| wav_err(&path, e))? as f32 * scale);
+            }
+        }
+        Ok(peak)
+    }
+
     pub fn playable_path(&self, asset_id: &str) -> Result<PathBuf> {
         let asset = self
             .folder()

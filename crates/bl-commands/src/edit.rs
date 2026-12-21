@@ -461,6 +461,87 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "clip.normalize",
+        aliases: &["clip.normalise", "normalize", "normalise"],
+        usage: "clip.normalize <clip>[,<clip>...] [--to <dBFS>] [--together]",
+        summary: "Set clip gain so each clip's loudest sample reaches --to (default -1 dBFS); --together moves them all by the same amount, so the loudest one reaches it. Fades and gain lines aren't counted.",
+        positional: (1, 1),
+        flags: &[("to", true), ("together", false)],
+        run: |ws, a, _| {
+            let to = match a.flag("to") {
+                Some(v) => v
+                    .trim()
+                    .trim_end_matches("dBFS")
+                    .trim_end_matches("dB")
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|v| v.is_finite() && (-60.0..=0.0).contains(v))
+                    .ok_or_else(|| a.wrong("--to takes a level from -60 to 0 dBFS"))?,
+                None => -1.0,
+            };
+            let together = a.has("together");
+            let s = ws.project().snapshot();
+            let mut clips = Vec::new();
+            for part in a.at(0).split(',').filter(|p| !p.trim().is_empty()) {
+                let c = clip(&s, part)?.1.clone();
+                if !c.notes.is_empty() || c.asset.is_empty() {
+                    return Err(a.wrong(format!("{} has no audio to normalize", c.id)));
+                }
+                if !clips.iter().any(|x: &bl_model::Clip| x.id == c.id) {
+                    clips.push(c);
+                }
+            }
+            if clips.is_empty() {
+                return Err(a.wrong("name at least one clip"));
+            }
+            if clips.len() > 512 {
+                return Err(a.wrong("normalize at most 512 clips at once"));
+            }
+            let Some(bundle) = ws.bundle() else {
+                return Err(a.wrong("normalize reads the song's audio: open the song from its folder"));
+            };
+            let mut peaks = Vec::new();
+            for c in &clips {
+                let p = bundle
+                    .peak_of(&c.asset, c.offset.max(0) as u64, c.length.max(0) as u64)
+                    .map_err(|e| a.wrong(format!("couldn't read {}'s audio: {e}", c.id)))?;
+                peaks.push(p);
+            }
+            let db = |p: f32| 20.0 * f64::from(p).log10();
+            let loudest = peaks.iter().cloned().fold(0f32, f32::max);
+            if loudest <= 1e-7 {
+                return Ok(Outcome::said("nothing to normalize: the audio is silent"));
+            }
+            let mut silent = 0;
+            ws.project_mut().together(|p| {
+                for (c, &pk) in clips.iter().zip(&peaks) {
+                    let gain = if together {
+                        to - db(loudest)
+                    } else if pk <= 1e-7 {
+                        silent += 1;
+                        continue;
+                    } else {
+                        to - db(pk)
+                    };
+                    p.set_clip_gain(&c.id, gain)?;
+                }
+                Ok(())
+            })?;
+            let now = ws.project().snapshot();
+            let what = if clips.len() == 1 {
+                let (_, c) = clip(&now, &clips[0].id.0)?;
+                format!("{} gain {:+.1} dB (peak {:.1} dBFS)", c.id, c.gain_db, db(peaks[0]) + c.gain_db)
+            } else if together {
+                format!("{} clips moved {:+.1} dB together", clips.len(), to - db(loudest))
+            } else {
+                format!("{} clips normalized to {to:.1} dBFS", clips.len() - silent)
+            };
+            let note = if silent > 0 { format!("; {silent} silent, left alone") } else { String::new() };
+            Ok(Outcome::changed(format!("{what}{note}")))
+        },
+    },
+    CommandSpec {
         name: "clip.line",
         aliases: &["gainline"],
         usage: "clip.line <clip> [<position in clip>=<dB> ...]",
