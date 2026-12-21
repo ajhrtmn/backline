@@ -31,6 +31,20 @@ pub struct Insert {
     pub delta: bool,
     /// Parameter values by id, sorted by id.
     pub params: Vec<(String, f64)>,
+    /// An installed plugin's own state: the BLAKE3 hash (hex) of its file
+    /// in the project's `Plugin States` folder (ADR-0006).
+    #[serde(default)]
+    pub state: Option<String>,
+    /// Which insert this is, kept as it moves (empty until first written).
+    #[serde(default)]
+    pub uid: String,
+}
+
+/// Whether `h` looks like a plugin state's hash: 64 lowercase hex digits.
+pub fn is_state_hash(h: &str) -> bool {
+    h.len() == 64
+        && h.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 impl Insert {
@@ -57,7 +71,7 @@ impl From<NodeId> for Strip {
 }
 
 /// The master's inserts live in the song map under this key.
-const MASTER_KEY: &str = "master_inserts";
+pub(crate) const MASTER_KEY: &str = "master_inserts";
 
 pub(crate) fn read_inserts(m: &LoroMap) -> Vec<Insert> {
     read_inserts_at(m, "inserts")
@@ -112,6 +126,10 @@ pub(crate) fn read_entry(e: &LoroMap) -> Option<Insert> {
         gain_match: get_bool(e, "match").unwrap_or(false),
         delta: get_bool(e, "delta").unwrap_or(false),
         params,
+        state: get_str(e, "state").filter(|h| is_state_hash(h)),
+        uid: get_str(e, "uid")
+            .filter(|u| !u.is_empty() && u.len() <= 64)
+            .unwrap_or_default(),
     })
 }
 
@@ -134,6 +152,19 @@ pub(crate) fn write_entry(e: &LoroMap, ins: &Insert) -> Result<()> {
     if ins.delta {
         e.insert("delta", true)?;
     }
+    if let Some(h) = ins.state.as_deref().filter(|h| is_state_hash(h)) {
+        e.insert("state", h)?;
+    }
+    // A new insert takes its entry's id (unique per peer) as its own.
+    let uid = if ins.uid.is_empty() || ins.uid.len() > 64 {
+        match loro::ContainerTrait::id(e) {
+            loro::ContainerID::Normal { peer, counter, .. } => format!("{counter}@{peer}"),
+            loro::ContainerID::Root { name, .. } => name.to_string(),
+        }
+    } else {
+        ins.uid.clone()
+    };
+    e.insert("uid", uid.as_str())?;
     let p = e.insert_container("params", LoroMap::new())?;
     for (k, v) in &ins.params {
         p.insert(k, *v)?;
@@ -221,6 +252,8 @@ impl Project {
             list.insert(
                 at,
                 Insert {
+                    state: None,
+                    uid: String::new(),
                     kind: kind.to_owned(),
                     bypass: false,
                     gain_match: false,
@@ -396,6 +429,8 @@ mod tests {
         );
         let preset = vec![
             Insert {
+                state: None,
+                uid: String::new(),
                 kind: "gate".into(),
                 bypass: false,
                 gain_match: true,
@@ -403,6 +438,8 @@ mod tests {
                 params: vec![],
             },
             Insert {
+                state: None,
+                uid: String::new(),
                 kind: "compressor".into(),
                 bypass: false,
                 gain_match: false,
@@ -411,7 +448,33 @@ mod tests {
             },
         ];
         pr.set_inserts(t, &preset).unwrap();
-        assert_eq!(pr.snapshot().roots[0].inserts, preset);
+        let got = pr.snapshot().roots[0].inserts.clone();
+        assert!(
+            got.iter().all(|i| !i.uid.is_empty()),
+            "each insert gets an id"
+        );
+        assert_ne!(got[0].uid, got[1].uid);
+        let no_ids: Vec<Insert> = got
+            .into_iter()
+            .map(|i| Insert {
+                uid: String::new(),
+                ..i
+            })
+            .collect();
+        assert_eq!(no_ids, preset);
+        // Rewriting the list (a move) keeps each insert's id.
+        let before: Vec<String> = pr.snapshot().roots[0]
+            .inserts
+            .iter()
+            .map(|i| i.uid.clone())
+            .collect();
+        pr.move_insert(t, 0, 1).unwrap();
+        let after: Vec<String> = pr.snapshot().roots[0]
+            .inserts
+            .iter()
+            .map(|i| i.uid.clone())
+            .collect();
+        assert_eq!(after, [before[1].clone(), before[0].clone()]);
         let too_many = vec![preset[0].clone(); super::MAX_INSERTS + 1];
         assert!(pr.set_inserts(t, &too_many).is_err());
         let mut nan = preset.clone();

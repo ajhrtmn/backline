@@ -83,6 +83,9 @@ pub struct App {
     turning: std::collections::HashMap<String, (egui::Id, f64)>,
     /// The insert whose settings the inspector shows (node id, slot).
     open_insert: Option<(String, usize)>,
+    /// Plugin windows the shell should open: node id ("master") and slot
+    /// (-1 the instrument), oldest first (ADR-0006).
+    pub(crate) plugin_windows: Vec<(String, i32)>,
     /// Latest gain reduction per node and slot, dB; the shell sets it.
     reductions: std::collections::HashMap<String, Vec<f32>>,
 }
@@ -267,6 +270,7 @@ impl App {
             pan_modes: Default::default(),
             turning: Default::default(),
             open_insert: None,
+            plugin_windows: Vec::new(),
             reductions: Default::default(),
         }
     }
@@ -290,6 +294,12 @@ impl App {
                     inversion,
                     octave,
                 }) => (self.live.pads_set(on, sevenths, inversion, octave), false),
+                Ok(bl_commands::WindowChange::OpenPlugin { track, slot }) => {
+                    match self.open_plugin(&track, slot) {
+                        Ok(m) => (m, false),
+                        Err(e) => (e, true),
+                    }
+                }
                 Ok(bl_commands::WindowChange::StepInput { on, length }) => {
                     self.step_input(on, length)
                 }

@@ -71,6 +71,8 @@ impl Project {
             list.insert(
                 at,
                 Insert {
+                    state: None,
+                    uid: String::new(),
                     kind: kind.to_owned(),
                     bypass: false,
                     gain_match: false,

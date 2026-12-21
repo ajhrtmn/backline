@@ -118,6 +118,17 @@ public:
 
         edit = createBindableEdit (*engine);
         binder = std::make_unique<EditBinder> (*edit);
+        binder->setStateLoader ([this] (const juce::String& hash)
+        {
+            juce::MemoryBlock mb;
+            try
+            {
+                const auto bytes = project->plugin_state (toRust (hash));
+                mb.append (bytes.data(), bytes.size());
+            }
+            catch (const std::exception& e) { log_warn (toRust ("a plugin's kept state couldn't be read: " + juce::String (e.what()))); }
+            return mb;
+        });
         midiInputs = std::make_unique<MidiInputs> (*engine);
         stream_safe_from_env();
         project = project_demo();
@@ -443,6 +454,7 @@ private:
         {
             try
             {
+                keepPluginStates();
                 project->save_version (toRust ("Before restart (" + juce::Time::getCurrentTime().formatted ("%H:%M") + ")"),
                                        juce::Time::currentTimeMillis());
                 project->save_to_disk();
@@ -590,6 +602,7 @@ private:
     {
         try
         {
+            keepPluginStates();
             project->save_version (toRust (name), juce::Time::currentTimeMillis());
             if (project->is_on_disk())
                 project->save_to_disk();
@@ -776,13 +789,17 @@ private:
         if (mainComponent != nullptr)
             mainComponent->setProject (*project);
         if (canvasWindow != nullptr)
-            canvasWindow->view->setProject (*project);        routeMidi(); // the rebuild made new tracks
+            canvasWindow->view->setProject (*project);
+        routeMidi(); // the rebuild made new tracks
     }
 
     /** Live MIDI input (M4): switch inputs the canvas asked for, and send
         them to the track it says is listening. */
     void followMidi (const CanvasFrame& f)
     {
+        for (const auto& w : f.plugin_windows)
+            if (binder != nullptr && ! binder->openPluginWindow (toJuce (w.node_id), w.slot))
+                log_info ("that plugin isn't installed on this computer, so it has no window here");
         if (midiInputs == nullptr)
             return;
         for (const auto& r : f.midi_requests)
@@ -944,7 +961,7 @@ private:
         mainComponent->showAction ("save", shortcut ("S"));
         if (project->is_on_disk())
         {
-            try { project->save_to_disk(); log_info ("saved"); }
+            try { keepPluginStates(); project->save_to_disk(); log_info ("saved"); }
             catch (const std::exception& e) { showError ("Couldn't save", e); }
             return;
         }
@@ -955,6 +972,9 @@ private:
             try
             {
                 project->save_as (toRust (folder.getFullPathName()));
+                // Now there's a folder for installed plugins' states.
+                if (keepPluginStates())
+                    project->save_to_disk();
                 updateWindowTitle();
                 menuItemsChanged();
             }
@@ -962,11 +982,32 @@ private:
         });
     }
 
+    /** Keep every installed plugin's state in the song (ADR-0006), when
+        the project has a folder. True if any changed. */
+    bool keepPluginStates()
+    {
+        if (binder == nullptr || ! project->is_on_disk())
+            return false;
+        bool changed = false;
+        for (const auto& s : binder->collectPluginStates())
+        {
+            try
+            {
+                const auto hash = project->save_plugin_state (toRust (s.nodeId), s.slot,
+                    rust::Slice<const std::uint8_t> ((const std::uint8_t*) s.bytes.getData(), s.bytes.getSize()));
+                binder->noteKeptHash (s.nodeId, s.slot, toJuce (hash));
+                changed = true;
+            }
+            catch (const std::exception& e) { log_warn (toRust ("a plugin's state wasn't kept: " + juce::String (e.what()))); }
+        }
+        return changed;
+    }
+
     void autosaveNow()
     {
         if (! project->is_on_disk())
             return;
-        try { project->autosave (nowMs()); }
+        try { keepPluginStates(); project->autosave (nowMs()); }
         catch (const std::exception& e) { log_warn (toRust (juce::String ("autosave failed: ") + e.what())); }
     }
 

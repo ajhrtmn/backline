@@ -11,6 +11,20 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
+## Finishing M1–M4 (Dec 21, 2026, chat: m4-lead; AJ: "finish all unfinished M4 and previous unfinished work")
+
+In this order; tick each off here as it lands (move lasting notes out at the end):
+1. Installed plugins' state and windows: ADR, then build.
+2. MIDI FX in front of installed instruments.
+3. M4 leftovers: clip mute and track on/off (§2m), folded stacks drawing their children's clips (§2p).
+4. M3 leftovers, engine: sidechain, freeze, low-latency mode and the render-ahead ADR, gain reduction for master inserts, preset effect sends, a new song starting with the master preset (off).
+5. M3 leftovers, stock plugins: Airwindows (`TRACKTION_AIR_WINDOWS`, MIT) in the catalogue and Plugins tab.
+6. M3 leftovers, editing and meters: clip normalize, pre/post-fader metering, crossfades drawn in the edit window, later-clip-wins with short join crossfades (§2p).
+7. M3 leftovers, hardware and settings: the Settings window's audio page (§2s), hardware insert and sends to hardware, the hardware page (§2n), soft limits from a machine benchmark (§2q).
+8. M3 leftovers, teaching: modulators, the "what is this doing?" explainers.
+9. M1 gaps: metronome level outside −14..0 dB, the desktop app's buttons through commands, RF64.
+Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a take in another DAW, a timed crash), real ASIO, real MIDI devices, M4 UX fix 9 (wheel). CLAP hosting waits on JUCE/Tracktion (or a wrapper; ask AJ).
+
 ## Common knowledge (prune when no task needs it)
 
 - Tracktion gives plugins MIDI timestamps in **seconds from the block

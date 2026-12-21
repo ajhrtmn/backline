@@ -23,6 +23,8 @@ mod clips;
 mod inserts;
 mod instrument;
 mod midifx;
+mod plugin_state;
+pub use plugin_state::{Slot, STATE_ORIGIN};
 mod notes;
 mod routing;
 mod scale;
@@ -260,6 +262,8 @@ impl Project {
     fn wrap(doc: LoroDoc) -> Self {
         let mut undo = UndoManager::new(&doc);
         undo.set_max_undo_steps(10_000);
+        // A plugin's state being saved isn't something you did (ADR-0006).
+        undo.add_exclude_origin_prefix(plugin_state::STATE_ORIGIN);
         let cache = cache::ClipCache::new(&doc);
         Project { doc, undo, cache }
     }
@@ -299,7 +303,7 @@ impl Project {
         self.doc.get_tree("scopes")
     }
 
-    fn meta(&self, id: NodeId) -> Result<LoroMap> {
+    pub(crate) fn meta(&self, id: NodeId) -> Result<LoroMap> {
         let tree = self.tree();
         let tid: TreeID = id.into();
         if !tree.contains(tid) || tree.is_node_deleted(&tid).unwrap_or(true) {
@@ -671,6 +675,8 @@ pub fn demo_project(peer: Option<u64>) -> Result<Project> {
     p.set_instrument(
         bass,
         Some(&Insert {
+            state: None,
+            uid: String::new(),
             kind: "synth".into(),
             bypass: false,
             gain_match: false,

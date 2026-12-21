@@ -698,6 +698,55 @@ Settings are plain files in the user's folder, each change is undoable
 in the window, and a damaged settings file opens with defaults and says
 so.
 
+## 2t. Score view (Dec 21, 2026, AJ)
+
+Notes as notation, beside the piano roll, for players who read and for
+the music school (§2b): lessons, parts for a student band, a lead sheet.
+- **Live score in the app:** a MIDI clip or a whole instrument track
+  drawn as a staff in the canvas (egui), with the SMuFL standard's
+  glyphs from the **Bravura** font (OFL) and its metadata (`smufl`
+  crate) for placement. Grand staff for keys, single staves for the
+  rest, drum staff for drum parts, chord symbols from the chord track
+  (M7), lyrics from the Lyrics pad. Editing in the score is the same
+  `note.*` commands as the piano roll: one set of rules, two views.
+- **Display, not storage:** the song keeps notes as notes (ticks, pitch,
+  velocity). The score is worked out from them: a quantize-for-display
+  grid, ties across bars, voices, beaming, spelling from the song key
+  and the chord track. Nothing written in the score changes how it plays
+  unless it is a note edit.
+- **Print and exchange:** parts and full scores to PDF and SVG, and
+  MusicXML out (and in, later), through **Verovio** (LGPLv3, fine in
+  GPLv3 Backline) from MusicXML or MEI that Backline writes.
+- **ADR first:** egui drawing vs Verovio for the live view too, how
+  display quantize is chosen and stored per track, and what is out of
+  scope (engraving controls past the basics). **M7**, with the chord
+  track it reads.
+
+## 2u. The backing band (Dec 21, 2026, AJ)
+
+A full band that plays along with a song, grown from the drummer and
+bass players in M7: **drums, bass, keys/pads and rhythm guitar**, each a
+player on its own instrument track that writes real MIDI you can edit.
+Working name **House Band** (an original name; AJ to confirm).
+- **Hand-authored style patterns only.** Each style (rock, pop, funk,
+  soul, hip-hop, reggae, country, jazz swing, bossa, ballad and more) is
+  a library of patterns written by hand per player and per section kind
+  (intro, verse, chorus, bridge, fill, ending), stored as data in the
+  repo. No generative AI and no machine-learned models, ever (CLAUDE.md).
+- **Seeded variation:** a few controls per player (complexity, energy,
+  fills, swing, push/lay back, which pieces of the kit or which voicings)
+  pick and vary patterns with deterministic, seeded transforms (the same
+  seed always gives byte-identical MIDI, as M7 tests). Players follow the
+  chord track (bass roots and approach notes, keys and guitar voicings
+  from the chords), the arrangement markers (sections and fills at their
+  ends) and the tempo and meter tracks.
+- **Plays through any instrument:** the stock Drums, Keys and Synth by
+  default, any installed instrument instead; the band's parts are clips,
+  so they comp, quantize and edit like anything else, and "regenerate"
+  only replaces clips the band wrote and nobody has touched.
+- **M7**, replacing the drummer and bass players row item; the score view
+  (§2t) shows each part for players to read.
+
 ## 3. Repo layout (git repo `backline`; on AJ's PC at `~/backline` in WSL Ubuntu)
 
 ```
@@ -741,7 +790,7 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M5** | Browser: library index (SQLite) over Logic's loops where installed plus any folders (§2g), aubio analysis, in-key/in-tempo preview (follows song key, tempo and bar; `song.key`), drag-and-drop, patches, channel-strip presets, track/strip/session templates and the start browser (templates, recent projects, Versions; §2l) | Preview follows project key and tempo; 20k-file library searches in < 200 ms |
 | **= Alpha** | | |
 | **M6** | Takes/playlists and comping, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
-| **M7** | Chord track, Changes, Counterpart, drummer + bass players, The Riser, step sequencer, Lyrics pad | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI |
+| **M7** | Chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, step sequencer, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
 | **M8** | ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
 | **M8b** | Sync server, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |

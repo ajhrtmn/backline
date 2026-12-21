@@ -58,6 +58,9 @@ pub struct Frame {
     pub live_notes: Vec<bl_webui::live::LiveNote>,
     /// The instrument track live MIDI input plays now, if any.
     pub listen_node: Option<String>,
+    /// Installed plugins' windows to open: node id ("master") and slot
+    /// (-1 the instrument).
+    pub plugin_windows: Vec<(String, i32)>,
     /// MIDI inputs to switch: (device 1-based, 0 = all; on).
     pub midi_requests: Vec<(u16, bool)>,
 }
@@ -212,6 +215,7 @@ impl Canvas {
             live_notes: self.app.live.take(),
             listen_node: self.app.listen_node(),
             midi_requests: self.app.midi.take_requests(),
+            plugin_windows: self.app.take_plugin_windows(),
         }
     }
 }

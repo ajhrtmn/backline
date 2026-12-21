@@ -164,6 +164,7 @@ impl App {
                     fx,
                     &format!("midifx.bypass {path} {}", i + 1),
                     &format!("midifx.remove {path} {}", i + 1),
+                    None,
                     out,
                 );
             }
@@ -188,6 +189,10 @@ impl App {
                 ins,
                 &format!("instrument.bypass {path}"),
                 &format!("instrument.remove {path}"),
+                bl_dsp::hosted_id(&ins.kind)
+                    .is_some()
+                    .then(|| format!("instrument.open {path}"))
+                    .as_deref(),
                 out,
             ),
             None => {
@@ -218,6 +223,72 @@ impl App {
     }
 }
 
+impl App {
+    /// `insert.open` / `instrument.open`: an installed plugin's own window
+    /// (the shell opens it), or Backline's settings in the inspector.
+    pub(super) fn open_plugin(&mut self, track: &str, slot: Option<u16>) -> Result<String, String> {
+        let node = if track.eq_ignore_ascii_case("master") {
+            self.master_node()
+        } else {
+            let found: Vec<&NodeView> = self
+                .view
+                .nodes
+                .iter()
+                .filter(|n| n.path == track || n.id == track)
+                .chain(
+                    self.view
+                        .nodes
+                        .iter()
+                        .filter(|n| n.name.eq_ignore_ascii_case(track)),
+                )
+                .collect();
+            match found.first() {
+                Some(n) if found.iter().all(|m| m.id == n.id) || found[0].path == track => {
+                    (*n).clone()
+                }
+                Some(_) => {
+                    return Err(format!(
+                        "more than one track is called \"{track}\": use its path"
+                    ))
+                }
+                None => return Err(format!("there's no track called \"{track}\"")),
+            }
+        };
+        let (ins, index) = match slot {
+            None => match &node.instrument {
+                Some(i) => (i.clone(), -1),
+                None => return Err(format!("{} has no instrument", node.name)),
+            },
+            Some(s) => match node.inserts.get(usize::from(s).saturating_sub(1)) {
+                Some(i) => (i.clone(), i32::from(s) - 1),
+                None => return Err(format!("{} has no insert in slot {s}", node.name)),
+            },
+        };
+        self.edit.selected_track = Some(node.id.clone());
+        self.left = super::Left::Inspector;
+        if bl_dsp::hosted_id(&ins.kind).is_some() {
+            if self.plugin_windows.len() < 64 {
+                // The shell calls the master "master".
+                let id = if node.id == super::MASTER {
+                    "master".to_owned()
+                } else {
+                    node.id.clone()
+                };
+                self.plugin_windows.push((id, index));
+            }
+            return Ok(format!("Opening {}'s window", ins.name));
+        }
+        if index >= 0 {
+            self.open_insert = Some((node.id.clone(), index as usize));
+        }
+        Ok(format!("{}'s settings are in the inspector", ins.name))
+    }
+
+    pub fn take_plugin_windows(&mut self) -> Vec<(String, i32)> {
+        std::mem::take(&mut self.plugin_windows)
+    }
+}
+
 /// One slot: its name, bypass, remove.
 fn slot_row(
     ui: &mut egui::Ui,
@@ -225,6 +296,7 @@ fn slot_row(
     s: &InsertView,
     bypass: &str,
     remove: &str,
+    open: Option<&str>,
     out: &mut Vec<String>,
 ) {
     ui.horizontal(|ui| {
@@ -245,6 +317,15 @@ fn slot_row(
                 .clicked()
             {
                 out.push(bypass.to_owned());
+            }
+            if let Some(open) = open {
+                if ui
+                    .small_button("Open")
+                    .on_hover_text("Open its window")
+                    .clicked()
+                {
+                    out.push(open.to_owned());
+                }
             }
         });
     });
@@ -308,5 +389,60 @@ mod tests {
         app.run(&mut song, "instrument.set Keys \"ext:VST3:Big Pad\"", 0);
         let n = app.view.nodes.iter().find(|n| n.name == "Keys").unwrap();
         assert_eq!(n.instrument.as_ref().unwrap().name, "Big Pad");
+    }
+
+    #[test]
+    fn opening_a_plugin_asks_the_shell_for_installed_ones_only() {
+        use bl_web::Session;
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        for line in [
+            "track.add instrument Keys",
+            "instrument.set Keys \"ext:VST3:Big Pad\"",
+            "insert.add Keys eq",
+            "insert.add Keys \"ext:AU:Room\"",
+            "insert.add master \"ext:VST3:Glue\"",
+        ] {
+            app.run(&mut song, line, 0);
+            assert!(!app.answer.as_ref().unwrap().1, "{line}: {:?}", app.answer);
+        }
+        let keys = app
+            .view
+            .nodes
+            .iter()
+            .find(|n| n.name == "Keys")
+            .unwrap()
+            .id
+            .clone();
+        for line in [
+            "instrument.open Keys",
+            "insert.open keys 2",
+            "insert.open master 1",
+        ] {
+            app.run(&mut song, line, 0);
+            assert!(!app.answer.as_ref().unwrap().1, "{line}: {:?}", app.answer);
+        }
+        assert_eq!(
+            app.take_plugin_windows(),
+            [(keys.clone(), -1), (keys.clone(), 1), ("master".into(), 0)]
+        );
+        // Backline's own EQ opens in the inspector instead.
+        app.run(&mut song, "insert.open Keys 1", 0);
+        assert!(app.take_plugin_windows().is_empty());
+        assert_eq!(app.open_insert, Some((keys, 0)));
+        for bad in [
+            "insert.open Keys 9",
+            "insert.open Nobody 1",
+            "instrument.open master",
+            "instrument.open \"Lead Vox\"",
+        ] {
+            app.run(&mut song, bad, 0);
+            assert!(app.answer.as_ref().unwrap().1, "{bad}: {:?}", app.answer);
+        }
+        // A flood of requests is capped.
+        for _ in 0..500 {
+            app.run(&mut song, "instrument.open Keys", 0);
+        }
+        assert_eq!(app.take_plugin_windows().len(), 64);
     }
 }

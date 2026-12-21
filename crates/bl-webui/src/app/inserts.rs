@@ -319,6 +319,12 @@ impl App {
             .inner_margin(vec2(6.0, 4.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                if bl_dsp::hosted_id(&ins.kind).is_some() {
+                    if ui.button(format!("Open {}", ins.name)).on_hover_text("Its own window: its settings are kept with the song").clicked() {
+                        out.push(format!("insert.open {} {}", quote(&n.path), i + 1));
+                    }
+                    return;
+                }
                 if !ins.known {
                     ui.label(
                         RichText::new("Backline can't open this plugin here; the slot keeps it for computers that can.")

@@ -168,6 +168,11 @@ impl Canvas {
                     .into_iter()
                     .map(|(device, on)| crate::ffi::BridgeMidiRequest { device, on })
                     .collect(),
+                plugin_windows: f
+                    .plugin_windows
+                    .into_iter()
+                    .map(|(node_id, slot)| crate::ffi::BridgePluginWindow { node_id, slot })
+                    .collect(),
             },
             Err(_) => {
                 tracing::error!("the canvas GUI panicked; skipping this frame");
@@ -185,6 +190,7 @@ impl Canvas {
                     live_notes: Vec::new(),
                     listen_node: String::new(),
                     midi_requests: Vec::new(),
+                    plugin_windows: Vec::new(),
                 }
             }
         }

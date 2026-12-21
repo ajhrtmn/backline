@@ -591,6 +591,118 @@ int main (int argc, char** argv)
         CHECK (std::abs (off - dry) < 0.1);
     });
 
+    run ("ADR-0006: an installed plugin keeps its state and window across edits, saves and reopening (the engine's EQ stands in)", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        auto dir = juce::File::createTempFile ("") .getSiblingFile ("bl-state-" + juce::String (juce::Random::getSystemRandom().nextInt64()));
+        auto p = bl::project_create_at (bl::toRust (dir.getFullPathName()), "State");
+        for (auto line : { "track.add audio Vox", "insert.add Vox utility", "insert.add Vox eq", "insert.add master eq" })
+            p->run_command (line, 0);
+        const auto vox = bl::toJuce (p->nodes()[(size_t) nodeIndex (*p, "Vox")].id);
+        auto loadFrom = [&] (bl::Project& proj)
+        {
+            return [&proj] (const juce::String& hash)
+            {
+                juce::MemoryBlock mb;
+                try { auto v = proj.plugin_state (bl::toRust (hash)); mb.append (v.data(), v.size()); } catch (...) {}
+                return mb;
+            };
+        };
+        auto gain = [] (te::Plugin* pl)
+        {
+            return pl != nullptr ? (float) (double) pl->state.getProperty ("midGain1", 0.0) : -999.0f;
+        };
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        b.keepEngineEffectStates = true;
+        b.setStateLoader (loadFrom (*p));
+        b.rebuild (*p);
+        CHECK (b.getNumKeptPlugins() == 2);
+        // Turned in its own window: not in the song.
+        auto* eq = b.keptPlugin (vox, 1);
+        CHECK (eq != nullptr);
+        CHECK (b.keptPlugin ("master", 0) != nullptr);
+        if (eq == nullptr || b.keptPlugin ("master", 0) == nullptr)
+            return;
+        eq->state.setProperty ("midGain1", 7.0, nullptr);
+        b.keptPlugin ("master", 0)->state.setProperty ("midGain1", -4.0, nullptr);
+        // Any edit rebuilds the engine; a new plugin before it doesn't swap states.
+        p->run_command ("insert.add Vox eq 1", 0);
+        b.rebuild (*p);
+        std::cout << "  kept " << b.getNumKeptPlugins() << ": vox 0 " << gain (b.keptPlugin (vox, 0)) << ", vox 2 " << gain (b.keptPlugin (vox, 2))
+                  << ", master " << gain (b.keptPlugin ("master", 0)) << "\n";
+        CHECK (std::abs (gain (b.keptPlugin (vox, 2)) - 7.0f) < 0.01f);
+        CHECK (std::abs (gain (b.keptPlugin (vox, 0))) < 0.01f); // the new one is at its defaults
+        CHECK (std::abs (gain (b.keptPlugin ("master", 0)) + 4.0f) < 0.01f);
+        // Saved: kept in the song by hash, not as an undo step.
+        int kept = 0;
+        for (const auto& s : b.collectPluginStates())
+        {
+            auto h = p->save_plugin_state (bl::toRust (s.nodeId), s.slot,
+                rust::Slice<const std::uint8_t> ((const std::uint8_t*) s.bytes.getData(), s.bytes.getSize()));
+            b.noteKeptHash (s.nodeId, s.slot, bl::toJuce (h));
+            ++kept;
+        }
+        CHECK (kept == 3);
+        CHECK (dir.getChildFile ("Plugin States").getNumberOfChildFiles (juce::File::findFiles) >= 2);
+        p->save_to_disk();
+        p->undo();
+        CHECK (p->nodes()[(size_t) nodeIndex (*p, "Vox")].inserts.size() == 2); // undo took the added EQ, not a state
+        p->redo();
+        // A Version restored brings back its states, over what's in memory.
+        auto keepAll = [&]
+        {
+            for (const auto& s : b.collectPluginStates())
+                b.noteKeptHash (s.nodeId, s.slot, bl::toJuce (p->save_plugin_state (bl::toRust (s.nodeId), s.slot,
+                    rust::Slice<const std::uint8_t> ((const std::uint8_t*) s.bytes.getData(), s.bytes.getSize()))));
+        };
+        b.rebuild (*p);
+        const auto version = p->save_version ("seven", 0);
+        b.keptPlugin (vox, 2)->state.setProperty ("midGain1", 9.0, nullptr);
+        keepAll();
+        b.rebuild (*p);
+        CHECK (std::abs (gain (b.keptPlugin (vox, 2)) - 9.0f) < 0.01f);
+        p->restore_version (version, 0);
+        b.rebuild (*p);
+        CHECK (std::abs (gain (b.keptPlugin (vox, 2)) - 7.0f) < 0.01f);
+        p->save_to_disk();
+        p->close_session();
+        // Reopened on a fresh engine: states come from the song.
+        auto q = bl::project_open_at (bl::toRust (dir.getFullPathName()));
+        auto e2 = bl::createBindableEdit (engine);
+        bl::EditBinder b2 (*e2);
+        b2.keepEngineEffectStates = true;
+        b2.setStateLoader (loadFrom (*q));
+        b2.rebuild (*q);
+        CHECK (std::abs (gain (b2.keptPlugin (vox, 2)) - 7.0f) < 0.01f);
+        CHECK (std::abs (gain (b2.keptPlugin ("master", 0)) + 4.0f) < 0.01f);
+        // A damaged state file: the plugin opens at its defaults, nothing breaks.
+        for (auto f : dir.getChildFile ("Plugin States").findChildFiles (juce::File::findFiles, false))
+            f.replaceWithText ("not a state");
+        auto e3 = bl::createBindableEdit (engine);
+        bl::EditBinder b3 (*e3);
+        b3.keepEngineEffectStates = true;
+        b3.setStateLoader (loadFrom (*q));
+        b3.rebuild (*q);
+        CHECK (std::abs (gain (b3.keptPlugin (vox, 2))) < 0.01f);
+        // A loader handing back garbage or another plugin's tree is ignored.
+        b3.setStateLoader ([] (const juce::String&) { juce::MemoryBlock m; m.append ("\x01\x02garbage", 9); return m; });
+        auto e4 = bl::createBindableEdit (engine);
+        bl::EditBinder b4 (*e4);
+        b4.keepEngineEffectStates = true;
+        b4.setStateLoader ([] (const juce::String&)
+        {
+            juce::MemoryOutputStream mo; juce::ValueTree ("PLUGIN").setProperty ("type", "reverb", nullptr).writeToStream (mo);
+            return mo.getMemoryBlock();
+        });
+        b4.rebuild (*q);
+        CHECK (std::abs (gain (b4.keptPlugin (vox, 2))) < 0.01f);
+        b3.rebuild (*q);
+        CHECK (! b3.openPluginWindow ("nobody", 0));
+        dir.deleteRecursively();
+    });
+
     run ("the master's inserts play before its fader; a bypassed one passes", []
     {
         te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };

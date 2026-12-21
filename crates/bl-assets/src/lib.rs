@@ -7,6 +7,7 @@
 //! - sync uploads each blob once, keyed by hash.
 
 pub mod bwf;
+pub mod states;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

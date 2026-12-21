@@ -61,7 +61,44 @@ public:
         and the project inspector. */
     static juce::String describe (tracktion::Edit&);
 
+    //==============================================================================
+    /** Installed plugins' own state (ADR-0006). Each rebuild keeps every
+        installed plugin's state and open window across the rebuild; a slot
+        with nothing in memory gets the state the song keeps (by hash), from
+        this loader. An empty block means none. */
+    using StateLoader = std::function<juce::MemoryBlock (const juce::String& hash)>;
+    void setStateLoader (StateLoader l)   { stateLoader = std::move (l); }
+
+    /** One installed plugin's state now, to keep in the song: its node id
+        ("master" for the master), slot (-1 the instrument) and bytes. */
+    struct PluginState { juce::String nodeId; int slot = 0; juce::MemoryBlock bytes; };
+    std::vector<PluginState> collectPluginStates();
+    /** After a state is kept in the song: the hash it was kept as, so the
+        next rebuild knows the song and memory agree. */
+    void noteKeptHash (const juce::String& nodeId, int slot, const juce::String& hash);
+
+    /** Open an installed plugin's own window. False if that slot has none. */
+    bool openPluginWindow (const juce::String& nodeId, int slot);
+
+    /** The installed plugin in a slot, or nullptr (tests and windows). */
+    tracktion::Plugin* keptPlugin (const juce::String& nodeId, int slot) const;
+    size_t getNumKeptPlugins() const noexcept   { return keptSlots.size(); }
+
+    /** Tests only: treat Tracktion's own effects like installed plugins, so
+        the keep-and-restore path runs without a third-party plugin. */
+    bool keepEngineEffectStates = false;
+
 private:
+    /** `hash` is the song's state the plugin's memory matches ("" none). */
+    struct KeptSlot { juce::String key, nodeId; int slot = 0; tracktion::Plugin::Ptr plugin; juce::String hash; };
+    struct Kept { juce::ValueTree tree; bool windowOpen = false; juce::String hash; };
+    std::vector<KeptSlot> keptSlots;
+    std::map<juce::String, Kept> kept;
+    StateLoader stateLoader;
+    bool isKept (const BridgeInsert& ins) const noexcept   { return ins.host == 2 || (keepEngineEffectStates && ins.host == 1); }
+    void keepBeforeRebuild();
+    void keepPlugin (tracktion::Plugin::Ptr, const BridgeInsert&, const juce::String& nodeId, int slot, const juce::String& key);
+
     tracktion::Edit& edit;
     std::vector<tracktion::Track::Ptr> tracks;
     /** Each row's insert plugins by slot (null where none was made). */

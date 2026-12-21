@@ -68,6 +68,10 @@ mod ffi {
         ids: Vec<String>,
         gain_match: bool,
         delta: bool,
+        /// An installed plugin's kept state: its hash, or empty (ADR-0006).
+        state: String,
+        /// Which insert this is, kept as it moves ("" in old songs).
+        uid: String,
     }
 
     /// A send: `to` is the bus's index in `nodes()`.
@@ -178,6 +182,16 @@ mod ffi {
         listen_node: String,
         /// MIDI inputs to switch on this computer, oldest first.
         midi_requests: Vec<BridgeMidiRequest>,
+        /// Installed plugins' windows to open (ADR-0006).
+        plugin_windows: Vec<BridgePluginWindow>,
+    }
+
+    /// An installed plugin's window to open: a track's id or "master", and
+    /// the insert slot (0-based) or -1 for the instrument.
+    #[derive(Debug, Clone)]
+    struct BridgePluginWindow {
+        node_id: String,
+        slot: i32,
     }
 
     /// Switch a MIDI input: `device` is 1-based, 0 = all of them.
@@ -297,6 +311,18 @@ mod ffi {
         /// Returns its message; a mistake throws with a readable message.
         /// `now_ms` is wall-clock time, for Version timestamps.
         fn run_command(self: &mut Project, line: &str, now_ms: i64) -> Result<String>;
+        /// Keep an installed plugin's state (ADR-0006): `node_id` is a
+        /// track's id or "master"; `slot` is the insert (0-based) or -1 for
+        /// the instrument. Returns the state's hash. Not an undo step.
+        /// Needs the project in a folder.
+        fn save_plugin_state(
+            self: &mut Project,
+            node_id: &str,
+            slot: i32,
+            bytes: &[u8],
+        ) -> Result<String>;
+        /// A kept plugin state's bytes, checked against its hash.
+        fn plugin_state(self: &Project, hash: &str) -> Result<Vec<u8>>;
         /// This session's commands that changed the song, as replayable text.
         fn command_log(self: &Project) -> String;
         /// `help` for one command, or the list when `name` is empty.
@@ -536,9 +562,13 @@ fn bridge_insert(i: &bl_model::Insert) -> BridgeInsert {
             ids: Vec::new(),
             gain_match: i.gain_match,
             delta: i.delta,
+            state: i.state.clone().unwrap_or_default(),
+            uid: i.uid.clone(),
         };
     }
     BridgeInsert {
+        state: i.state.clone().unwrap_or_default(),
+        uid: i.uid.clone(),
         kind: i.kind.clone(),
         bypass: i.bypass,
         values: spec_of(&i.kind).map_or_else(Vec::new, |s| {
@@ -844,6 +874,34 @@ impl Project {
 
     fn is_on_disk(&self) -> bool {
         matches!(self.session, Session::Disk(_))
+    }
+
+    fn save_plugin_state(
+        &mut self,
+        node_id: &str,
+        slot: i32,
+        bytes: &[u8],
+    ) -> BridgeResult<String> {
+        let root = self.bundle()?.root().to_path_buf();
+        let strip = if node_id == "master" {
+            bl_model::Strip::Master
+        } else {
+            bl_model::Strip::Node(self.find(node_id)?)
+        };
+        let slot = match slot {
+            -1 => bl_model::Slot::Instrument,
+            i if i >= 0 => bl_model::Slot::Insert(i as usize),
+            _ => return Err("no such plugin slot".into()),
+        };
+        let hash = bl_assets::states::write_state(&root, bytes)?;
+        self.model_mut()
+            .set_plugin_state(strip, slot, Some(&hash))?;
+        Ok(hash)
+    }
+
+    fn plugin_state(&self, hash: &str) -> BridgeResult<Vec<u8>> {
+        let root = self.bundle()?.root().to_path_buf();
+        Ok(bl_assets::states::read_state(&root, hash)?)
     }
 
     fn root_path(&self) -> String {

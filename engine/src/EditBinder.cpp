@@ -114,6 +114,8 @@ static tracktion::Plugin::Ptr makeInsert (tracktion::Edit& edit, const BridgeIns
     }
 }
 
+static juce::String slotKey (const rust::Vec<BridgeInsert>& list, size_t slot);
+
 static void applySettings (te::Edit& edit, const BridgeSettings& s)
 {
     if (auto* tempo = edit.tempoSequence.getTempo (0))
@@ -142,10 +144,12 @@ static void applySettings (te::Edit& edit, const BridgeSettings& s)
     for (auto p : master.getPlugins())
         if (dynamic_cast<MonoPlugin*> (p) != nullptr || p->state.getProperty (ours, false))
             p->deleteFromParent();
-    for (const auto& ins : s.master_inserts)
-        if (auto p = makeInsert (edit, ins))
+    static const juce::Identifier slotId ("blSlot");
+    for (size_t k = 0; k < s.master_inserts.size(); ++k)
+        if (const auto& ins = s.master_inserts[k]; auto p = makeInsert (edit, ins))
         {
             p->state.setProperty (ours, true, nullptr);
+            p->state.setProperty (slotId, (int) k, nullptr);
             master.insertPlugin (p, -1, nullptr);
             p->setEnabled (! ins.bypass);
         }
@@ -166,7 +170,21 @@ static void applySettings (te::Edit& edit, const BridgeSettings& s)
 
 void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
 {
-    applySettings (edit, project.settings());
+    keepBeforeRebuild();
+    const auto settings = project.settings();
+    applySettings (edit, settings);
+    {
+        // The master's installed plugins, by the slot applySettings marked.
+        static const juce::Identifier slotId ("blSlot");
+        for (auto p : edit.getMasterPluginList().getPlugins())
+            if (p->state.hasProperty (slotId))
+            {
+                const int slot = p->state[slotId];
+                if (slot >= 0 && (size_t) slot < settings.master_inserts.size() && isKept (settings.master_inserts[(size_t) slot]))
+                    keepPlugin (p, settings.master_inserts[(size_t) slot], "master", slot,
+                                "master/" + slotKey (settings.master_inserts, (size_t) slot));
+            }
+    }
 
     // Remove the tracks we own (audio and folder tracks); keep Tracktion's
     // global tracks (tempo, markers, chords, arranger, master).
@@ -272,6 +290,12 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
                             list->insertPlugin (made, list->indexOf (vp), nullptr);
                             made->setEnabled (! ins.bypass);
                             addMatch (MatchPlugin::Role::trim);
+                            if (isKept (ins))
+                            {
+                                const auto slot = inserts[i].size();
+                                keepPlugin (made, ins, nodeIds[i], (int) slot,
+                                            nodeIds[i] + "/" + slotKey (n.inserts, slot));
+                            }
                         }
                         inserts[i].push_back (made);
                     }
@@ -284,6 +308,8 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
                             list->insertPlugin (made, 0, nullptr);
                             made->setEnabled (! n.instrument[0].bypass);
                             instruments[i] = made;
+                            if (isKept (n.instrument[0]))
+                                keepPlugin (made, n.instrument[0], nodeIds[i], -1, nodeIds[i] + "/inst");
                         }
                 if (n.mono)
                     if (auto* list = pluginListFor (*track))
@@ -470,6 +496,115 @@ te::Track* EditBinder::trackForNodeId (const juce::String& nodeId) const
         if (nodeIds[i] == nodeId)
             return tracks[i].get();
     return nullptr;
+}
+
+//==============================================================================
+/** A slot's key for keeping state across rebuilds (ADR-0006): the
+    insert's own id, which it keeps as it moves; in songs from before ids,
+    its kind and which of that kind it is on the strip. */
+static juce::String slotKey (const rust::Vec<BridgeInsert>& list, size_t slot)
+{
+    const auto uid = std::string (list[slot].uid);
+    const auto kind = std::string (list[slot].kind);
+    int nth = 0;
+    for (size_t k = 0; k < slot; ++k)
+        nth += (uid.empty() ? std::string (list[k].kind) == kind : std::string (list[k].uid) == uid) ? 1 : 0;
+    return (uid.empty() ? "kind:" + juce::String (kind) : "uid:" + juce::String (uid)) + "#" + juce::String (nth);
+}
+
+void EditBinder::keepBeforeRebuild()
+{
+    kept.clear();
+    for (auto& k : keptSlots)
+        if (k.plugin != nullptr)
+        {
+            k.plugin->flushPluginStateToValueTree();
+            Kept s;
+            s.tree = k.plugin->state.createCopy();
+            s.windowOpen = k.plugin->windowState != nullptr && k.plugin->windowState->isWindowShowing();
+            s.hash = k.hash;
+            kept[k.key] = s;
+        }
+    keptSlots.clear();
+}
+
+/** A state tree fits a plugin when it's the same type of plugin. */
+static bool fits (const juce::ValueTree& tree, const te::Plugin& p)
+{
+    return tree.isValid() && tree.hasType (p.state.getType())
+        && tree[te::IDs::type].toString() == p.state[te::IDs::type].toString();
+}
+
+void EditBinder::keepPlugin (te::Plugin::Ptr p, const BridgeInsert& ins, const juce::String& nodeId, int slot, const juce::String& key)
+{
+    if (p == nullptr)
+        return;
+    bool reopen = false;
+    juce::String known;
+    const auto hash = juce::String (std::string (ins.state));
+    auto it = kept.find (key);
+    if (it != kept.end())
+        reopen = it->second.windowOpen;
+    // Memory wins unless the song brings a different state (a Version
+    // restored, a collaborator's save).
+    if (it != kept.end() && (hash.isEmpty() || hash == it->second.hash))
+    {
+        if (fits (it->second.tree, *p))
+            p->restorePluginStateFromValueTree (it->second.tree);
+        known = it->second.hash;
+    }
+    else if (hash.isNotEmpty() && stateLoader)
+    {
+        known = hash;
+        const auto bytes = stateLoader (hash);
+        const auto tree = bytes.isEmpty() ? juce::ValueTree() : juce::ValueTree::readFromData (bytes.getData(), bytes.getSize());
+        if (fits (tree, *p))
+            p->restorePluginStateFromValueTree (tree);
+        else if (bytes.getSize() > 0)
+            log_warn (("a kept plugin state doesn't fit " + p->getName() + "; it opens at its defaults").toStdString());
+    }
+    keptSlots.push_back ({ key, nodeId, slot, p, known });
+    if (reopen)
+        p->showWindowExplicitly();
+}
+
+std::vector<EditBinder::PluginState> EditBinder::collectPluginStates()
+{
+    std::vector<PluginState> out;
+    for (auto& k : keptSlots)
+        if (k.plugin != nullptr)
+        {
+            k.plugin->flushPluginStateToValueTree();
+            juce::MemoryOutputStream mo;
+            k.plugin->state.writeToStream (mo);
+            out.push_back ({ k.nodeId, k.slot, mo.getMemoryBlock() });
+        }
+    return out;
+}
+
+void EditBinder::noteKeptHash (const juce::String& nodeId, int slot, const juce::String& hash)
+{
+    for (auto& k : keptSlots)
+        if (k.nodeId == nodeId && k.slot == slot)
+            k.hash = hash;
+}
+
+te::Plugin* EditBinder::keptPlugin (const juce::String& nodeId, int slot) const
+{
+    for (const auto& k : keptSlots)
+        if (k.nodeId == nodeId && k.slot == slot)
+            return k.plugin.get();
+    return nullptr;
+}
+
+bool EditBinder::openPluginWindow (const juce::String& nodeId, int slot)
+{
+    if (auto* p = keptPlugin (nodeId, slot))
+    {
+        p->showWindowExplicitly();
+        return true;
+    }
+    return false;
 }
 
 bool EditBinder::playLive (const juce::String& nodeId, int pitch, int velocity)

@@ -6,7 +6,7 @@
 use crate::{args::Args, registry::CommandSpec, tokenize, CommandError, Result};
 
 /// A change to the window that ran the command.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowChange {
     /// Musical typing on (`Some(true)`), off, or toggled (`None`).
     MusicalTyping(Option<bool>),
@@ -33,6 +33,9 @@ pub enum WindowChange {
         inversion: Option<u8>,
         octave: Option<i8>,
     },
+    /// Open a plugin's window (ADR-0006): `track` as typed ("master" for
+    /// the master), `slot` 1-based for an insert, `None` for the instrument.
+    OpenPlugin { track: String, slot: Option<u16> },
 }
 
 /// If `line` is a window command, what it asks the window to do (or why
@@ -75,6 +78,23 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 sevenths: a.flag("sevenths").map(|w| on_off(spec, w)).transpose()?,
                 inversion: small(spec, a.flag("inversion"), 0, 3, "an inversion")?.map(|n| n as u8),
                 octave: small(spec, a.flag("octave"), 0, 8, "an octave")?.map(|n| n as i8),
+            }),
+            "insert.open" => Ok(WindowChange::OpenPlugin {
+                track: a.at(0).to_owned(),
+                slot: Some(
+                    small(
+                        spec,
+                        Some(a.at(1)),
+                        1,
+                        bl_model::MAX_INSERTS as i64,
+                        "an insert slot",
+                    )?
+                    .unwrap_or(1) as u16,
+                ),
+            }),
+            "instrument.open" => Ok(WindowChange::OpenPlugin {
+                track: a.at(0).to_owned(),
+                slot: None,
             }),
             "roll" => Ok(WindowChange::PianoRoll(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
@@ -208,6 +228,32 @@ CommandSpec {
     },
 },
 CommandSpec {
+    name: "insert.open",
+    aliases: &[],
+    usage: "insert.open <track|master> <slot>",
+    summary: "Open an insert: an installed plugin's own window, or the settings of one of Backline's.",
+    positional: (2, 2),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "a plugin's window opens in a Backline window".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "instrument.open",
+    aliases: &[],
+    usage: "instrument.open <track>",
+    summary: "Open a track's instrument: an installed plugin's own window, or the inspector for Backline's.",
+    positional: (1, 1),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "a plugin's window opens in a Backline window".into(),
+        ))
+    },
+},
+CommandSpec {
     name: "step.input",
     aliases: &["stepinput"],
     usage: "step.input [on|off] [--length <beats>]",
@@ -225,6 +271,36 @@ CommandSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_windows_open_by_track_and_slot() {
+        use WindowChange::OpenPlugin;
+        assert_eq!(
+            window_command("insert.open \"Lead Vox\" 2")
+                .unwrap()
+                .unwrap(),
+            OpenPlugin {
+                track: "Lead Vox".into(),
+                slot: Some(2)
+            }
+        );
+        assert_eq!(
+            window_command("instrument.open Keys").unwrap().unwrap(),
+            OpenPlugin {
+                track: "Keys".into(),
+                slot: None
+            }
+        );
+        for bad in [
+            "insert.open Keys 0",
+            "insert.open Keys 13",
+            "insert.open Keys x",
+            "insert.open Keys",
+            "instrument.open",
+        ] {
+            assert!(window_command(bad).unwrap().is_err(), "{bad}");
+        }
+    }
 
     #[test]
     fn musical_typing_turns_on_off_and_toggles() {

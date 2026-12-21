@@ -53,6 +53,8 @@ impl Preset {
                         .collect()
                 });
                 Insert {
+                    state: None,
+                    uid: String::new(),
                     kind: s.kind.to_owned(),
                     bypass: s.bypass,
                     gain_match: s.gain_match,

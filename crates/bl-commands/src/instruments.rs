@@ -26,6 +26,8 @@ pub(crate) fn give_default(p: &mut Project, track: NodeId) -> bl_model::Result<(
 /// An instrument of `spec`'s kind with every setting at its default.
 fn fresh(spec: &PluginSpec) -> Insert {
     Insert {
+        state: None,
+        uid: String::new(),
         kind: spec.kind.to_owned(),
         bypass: false,
         gain_match: false,
@@ -73,6 +75,8 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let (t, path) = track(&*ws, a)?;
             if let Some(h) = bl_dsp::hosted_id(a.at(1).trim()) {
                 let ins = Insert {
+                    state: None,
+                    uid: String::new(),
                     kind: a.at(1).trim().to_owned(),
                     bypass: false,
                     gain_match: false,

@@ -109,6 +109,8 @@ mod tests {
 
     fn synth() -> Insert {
         Insert {
+            state: None,
+            uid: String::new(),
             kind: "synth".into(),
             bypass: false,
             gain_match: false,

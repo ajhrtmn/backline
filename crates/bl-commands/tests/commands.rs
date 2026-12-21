@@ -693,6 +693,12 @@ fn midi_fx_go_on_instrument_tracks_in_order_and_their_settings_are_checked() {
         .contains("instrument track"));
     assert!(ok(&mut p, "midifx.list").contains("arp (Arpeggiator)"));
     // A window command: refused here, understood by a window.
+    for line in ["insert.open master 1", "instrument.open Keys"] {
+        assert!(
+            err(&mut p, line).to_string().contains("Backline window"),
+            "{line}"
+        );
+    }
     assert!(err(&mut p, "pads on")
         .to_string()
         .contains("Backline window"));
