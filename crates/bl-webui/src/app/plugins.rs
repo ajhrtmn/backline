@@ -330,6 +330,7 @@ struct FxDrag {
 }
 
 /// One slot: its name, bypass, remove.
+#[allow(clippy::too_many_arguments)]
 fn slot_row(
     ui: &mut egui::Ui,
     t: &crate::theme::Theme,
