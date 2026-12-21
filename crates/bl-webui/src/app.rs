@@ -263,6 +263,15 @@ impl App {
                 Ok(bl_commands::WindowChange::StepInput { on, length }) => {
                     self.step_input(on, length)
                 }
+                Ok(bl_commands::WindowChange::Capture) => {
+                    match self
+                        .live
+                        .capture_line(self.view.tempo_bpm, self.edit.cursor)
+                    {
+                        Ok(line) => return self.run(song, &line, now_ms),
+                        Err(e) => (e, true),
+                    }
+                }
                 Err(e) => (e.to_string(), true),
             });
             return;
@@ -560,6 +569,15 @@ impl App {
                     .on_hover_text(
                         "Musical typing: Z/X octave, C/V velocity; keys.musical off to stop",
                     );
+                if ui
+                    .small_button("Capture")
+                    .on_hover_text(
+                        "Keep the last minute you played as a MIDI clip at the edit cursor (capture)",
+                    )
+                    .clicked()
+                {
+                    out.push("capture".into());
+                }
             }
             ui.add_space(t.gap(2));
             // Views come first, so a narrow window never hides them.

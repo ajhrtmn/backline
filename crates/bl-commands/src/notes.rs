@@ -119,6 +119,9 @@ fn beats(t: i64) -> String {
     }
 }
 
+/// Most notes one `clip.capture` writes.
+const MAX_CAPTURE_NOTES: usize = bl_edit::capture::MAX_EVENTS;
+
 /// Most pitches one `note.step` writes (step input's chord cap).
 const MAX_STEP_NOTES: usize = bl_edit::step::MAX_CHORD;
 
@@ -346,6 +349,83 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 format!("stepped {} at beat {}", names.join(" "), beats(at))
             };
             Ok(Outcome::changed(msg))
+        },
+    },
+    CommandSpec {
+        name: "clip.capture",
+        aliases: &[],
+        usage: "clip.capture <instrument track> <position> <pitch:start:length:vel,...>",
+        summary: "Make a MIDI clip from captured playing (the window's capture button runs this); times in ticks.",
+        positional: (3, 3),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let t = node(&s, a.at(0))?;
+            if t.kind != NodeKind::InstrumentTrack {
+                return Err(a.wrong(format!(
+                    "\"{}\" isn't an instrument track",
+                    path_of(&s, t.id)
+                )));
+            }
+            let (track, rate) = (t.id, s.sample_rate);
+            let start = position(a, 1, rate, "the position")?;
+            let mut notes = Vec::new();
+            for w in a.at(2).split(',').map(str::trim).filter(|w| !w.is_empty()) {
+                if notes.len() == MAX_CAPTURE_NOTES {
+                    return Err(a.wrong(format!(
+                        "a capture holds at most {MAX_CAPTURE_NOTES} notes"
+                    )));
+                }
+                let f: Vec<&str> = w.split(':').collect();
+                let n = match f.as_slice() {
+                    [p, st, l, v] => (|| {
+                        let start = st.parse::<i64>().ok().filter(|t| (0..MAX_TICK).contains(t))?;
+                        Some(Note::new(
+                            p.parse::<u8>().ok().filter(|p| *p <= 127)?,
+                            start,
+                            l.parse::<i64>()
+                                .ok()
+                                .filter(|t| (1..=MAX_TICK - start).contains(t))?,
+                            v.parse::<u8>().ok().filter(|v| (1..=127).contains(v))?,
+                        ))
+                    })(),
+                    _ => None,
+                };
+                let n = n.ok_or_else(|| {
+                    a.wrong(format!("\"{w}\" isn't pitch:start:length:velocity"))
+                })?;
+                let n = Note {
+                    pitch: crate::scale::snapped(&*ws, n.pitch),
+                    ..n
+                };
+                notes.push(n);
+            }
+            if notes.is_empty() {
+                return Err(a.wrong("nothing was captured"));
+            }
+            let end = notes.iter().map(Note::end).max().unwrap_or(1);
+            let tps = ticks_per_sample(s.tempo_bpm, rate);
+            let one = if tps > 0.0 { (1.0 / tps).ceil() as i64 } else { 1 };
+            let count = notes.len();
+            let id = ws.project_mut().together(|p| {
+                let id = p.add_clip(
+                    track,
+                    &Clip {
+                        start,
+                        length: one.max(1),
+                        ..Default::default()
+                    },
+                )?;
+                p.add_notes(&id, &notes)?;
+                grow(p, &id, end)?;
+                Ok(id)
+            })?;
+            Ok(Outcome::changed(format!(
+                "captured {count} note{} into {id} on \"{}\" at {}",
+                if count == 1 { "" } else { "s" },
+                path_of(&s, track),
+                format_position(start, rate)
+            )))
         },
     },
     CommandSpec {

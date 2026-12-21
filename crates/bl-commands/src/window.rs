@@ -15,6 +15,8 @@ pub enum WindowChange {
         on: Option<bool>,
         length: Option<i64>,
     },
+    /// Turn the last minute played into a MIDI clip at the edit cursor.
+    Capture,
 }
 
 /// If `line` is a window command, what it asks the window to do (or why
@@ -36,6 +38,7 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 None => None,
                 Some(w) => Some(on_off(spec, w)?),
             })),
+            "capture" => Ok(WindowChange::Capture),
             "step.input" => Ok(WindowChange::StepInput {
                 on: a.get(0).map(|w| on_off(spec, w)).transpose()?,
                 length: match a.flag("length") {
@@ -82,6 +85,19 @@ CommandSpec {
     run: |_, _, _| {
         Err(CommandError::Failed(
             "musical typing needs a Backline window to type into".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "capture",
+    aliases: &["keep"],
+    usage: "capture",
+    summary: "Keep what you just played: the last minute of notes on the selected instrument track becomes a MIDI clip at the edit cursor.",
+    positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "capture keeps what was played in a Backline window".into(),
         ))
     },
 },

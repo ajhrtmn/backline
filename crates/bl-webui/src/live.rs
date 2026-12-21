@@ -6,6 +6,7 @@
 //! off, the selection moving to another track, the command line taking the
 //! keyboard, or the window losing focus.
 
+use bl_edit::capture::Capture;
 use bl_edit::musical::{MusicalTyping, Played};
 use bl_edit::step::{StepInput, LENGTHS};
 use bl_model::TICKS_PER_QUARTER;
@@ -49,6 +50,10 @@ pub struct Live {
     step: Option<Stepping>,
     /// Commands for the window to run (step input's writes), oldest first.
     lines: Vec<String>,
+    /// The last minute played on `node`, for `capture`.
+    capture: Capture,
+    /// This frame's time, in seconds.
+    now: f64,
 }
 
 impl Live {
@@ -105,6 +110,29 @@ impl Live {
         Some(format!("Step length {}", length_name(s.input.length())))
     }
 
+    /// `capture`: the command that turns the last minute played into a
+    /// clip at `position` (samples), or why there's nothing to keep.
+    pub fn capture_line(&mut self, bpm: f64, position: i64) -> Result<String, String> {
+        let Some(node) = self.node.clone() else {
+            return Err("Select an instrument track and play something first".into());
+        };
+        let notes = self.capture.notes(self.now, bpm);
+        if notes.is_empty() {
+            return Err("Nothing played on this track in the last minute".into());
+        }
+        let spec: Vec<String> = notes
+            .iter()
+            .map(|n| format!("{}:{}:{}:{}", n.pitch, n.start, n.length, n.velocity))
+            .collect();
+        self.capture.clear();
+        Ok(format!(
+            "clip.capture {} {} {}",
+            crate::app::quote(&node),
+            position.max(0),
+            spec.join(",")
+        ))
+    }
+
     /// Commands for the window to run, oldest first.
     pub fn take_commands(&mut self) -> Vec<String> {
         std::mem::take(&mut self.lines)
@@ -144,6 +172,7 @@ impl Live {
             return;
         }
         self.lock = view.scale_lock;
+        self.now = ctx.input(|i| i.time);
         let target = selected
             .filter(|id| {
                 view.nodes
@@ -153,6 +182,10 @@ impl Live {
             .map(str::to_owned);
         if target != self.node {
             self.let_go();
+            if target.is_some() {
+                // Captured playing belongs to the track it was played on.
+                self.capture.clear();
+            }
             self.node = target;
         }
         if self
@@ -284,6 +317,7 @@ impl Live {
         let Some(node) = self.node.clone() else {
             return pitch;
         };
+        self.capture.note(self.now, pitch, p.velocity);
         if self.out.len() >= MAX_PENDING {
             // Full: no new notes, and a release only if that pitch isn't
             // already released, so the queue stays bounded.
@@ -558,6 +592,42 @@ mod tests {
         // Moving the selection away ends step input.
         run(&mut l, &v, None, vec![]);
         assert!(!l.stepping() && l.on());
+    }
+
+    #[test]
+    fn capture_keeps_what_was_played_as_a_clip() {
+        let (mut s, keys) = song();
+        let v = s.view();
+        let mut l = Live::default();
+        l.set(Some(true));
+        assert!(l.capture_line(120.0, 0).is_err(), "no track yet");
+        let at = |l: &mut Live, t: f64, events: Vec<Event>| {
+            let ctx = egui::Context::default();
+            let input = egui::RawInput {
+                time: Some(t),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |_| l.frame(&ctx, &v, Some(&keys)));
+            out.textures_delta.clear();
+        };
+        at(&mut l, 1.0, vec![]);
+        assert!(l.capture_line(120.0, 0).is_err(), "nothing played");
+        at(&mut l, 2.0, vec![key(Key::A, true)]);
+        at(&mut l, 2.5, vec![key(Key::A, false), key(Key::D, true)]);
+        at(&mut l, 3.0, vec![]);
+        let line = l.capture_line(120.0, 48_000).unwrap();
+        assert_eq!(
+            line,
+            format!(
+                "clip.capture {} 48000 60:0:960:100,64:960:960:100",
+                crate::app::quote(&keys)
+            ),
+            "D is still held: it ends now"
+        );
+        let m = s.run(&line, 0).unwrap();
+        assert!(m.contains("captured 2 notes"), "{m}");
+        assert!(l.capture_line(120.0, 0).is_err(), "taken once");
     }
 
     #[test]

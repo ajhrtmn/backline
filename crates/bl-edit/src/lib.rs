@@ -11,8 +11,10 @@
 //! | [`keys`] | Three keymaps (Backline, editor-first, arranger-first) and single-key mode |
 //! | [`timing`] | Quantize (with swing and strength), and seeded humanize, for notes |
 //! | [`musical`] | Musical typing: the computer keyboard as a small piano that never sticks a note |
+//! | [`capture`] | Capture: the last minute played, kept without recording, as notes |
 //! | [`step`] | Step input: a cursor in a MIDI clip, chords written a step at a time, rests and ties |
 
+pub mod capture;
 pub mod grid;
 pub mod keys;
 pub mod modes;

@@ -502,6 +502,41 @@ fn stepping_in_chords_rests_and_ties() {
 }
 
 #[test]
+fn capture_makes_one_clip_in_one_undo_step() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add instrument Keys");
+    ok(&mut p, "track.add audio Vox");
+    let m = ok(&mut p, "clip.capture Keys 2s 60:0:960:100,64:1920:480:70");
+    assert!(m.contains("captured 2 notes"), "{m}");
+    let c = p.snapshot().roots[0].clips[0].clone();
+    assert_eq!((c.start, c.notes.len()), (96_000, 2));
+    assert!(c.length >= 60_000, "fits the last note: {}", c.length);
+    ok(&mut p, "undo");
+    assert!(
+        p.snapshot().roots[0].clips.is_empty(),
+        "one undo takes it all"
+    );
+    for bad in [
+        "clip.capture Vox 0 60:0:960:100",
+        "clip.capture Keys 0 ,",
+        "clip.capture Keys 0 60:0:960",
+        "clip.capture Keys 0 128:0:960:100",
+        "clip.capture Keys 0 60:-1:960:100",
+        "clip.capture Keys 0 60:0:0:100",
+        "clip.capture Keys 0 60:0:960:0",
+        "clip.capture Keys 0 60:0:999999999999:100",
+        "clip.capture Keys -5 60:0:960:100",
+        "clip.capture Keys 0 x:y:z:w",
+    ] {
+        err(&mut p, bad);
+    }
+    assert!(
+        p.snapshot().roots[0].clips.is_empty(),
+        "refusals change nothing"
+    );
+}
+
+#[test]
 fn tightening_a_loose_part_then_loosening_it_again() {
     let mut p = Project::new(Some(1)).unwrap();
     ok(&mut p, "track.add instrument Keys");
