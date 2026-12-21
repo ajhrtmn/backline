@@ -111,6 +111,7 @@ mod tests {
         Insert {
             state: None,
             uid: String::new(),
+            sidechain: None,
             kind: "synth".into(),
             bypass: false,
             gain_match: false,

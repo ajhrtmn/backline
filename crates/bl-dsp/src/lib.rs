@@ -387,6 +387,17 @@ pub trait Processor: Send {
     /// Process up to [`MAX_BLOCK`] frames in place: one (mono) or two
     /// channels of equal length. Audio thread.
     fn process(&mut self, channels: &mut [&mut [f32]]);
+    /// As [`process`](Self::process), listening to `key` (another track's
+    /// sound, as long as `channels`) instead of its input: a sidechain.
+    /// Plugins without one ignore the key. Audio thread.
+    fn process_keyed(&mut self, channels: &mut [&mut [f32]], key: &[&[f32]]) {
+        let _ = key;
+        self.process(channels);
+    }
+    /// Whether [`process_keyed`](Self::process_keyed) listens to its key.
+    fn keyed(&self) -> bool {
+        false
+    }
     /// Samples of delay this adds (the engine compensates).
     fn latency(&self) -> usize {
         0

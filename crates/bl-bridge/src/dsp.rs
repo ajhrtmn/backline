@@ -18,6 +18,8 @@ pub struct Dsp {
     gain_match: AtomicBool,
     delta: AtomicBool,
     trim: AtomicU32,
+    /// The processor listens to a sidechain key.
+    keyed: bool,
 }
 
 // SAFETY: `proc` is only used from rt_process / rt_reset (the audio thread,
@@ -33,7 +35,9 @@ pub fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>, String> {
     let spec = bl_dsp::spec(kind).ok_or_else(|| format!("no built-in plugin \"{kind}\""))?;
     let proc = bl_dsp::make(kind, rate).ok_or_else(|| format!("couldn't make \"{kind}\""))?;
     let latency = proc.latency().min(u32::MAX as usize) as u32;
+    let keyed = proc.keyed();
     Ok(Box::new(Dsp {
+        keyed,
         proc: UnsafeCell::new(proc),
         values: spec
             .params
@@ -93,6 +97,25 @@ impl Dsp {
     /// Audio thread only, never two at once. `left` (and `right` unless
     /// null) point at `frames` writable samples for the call.
     pub unsafe fn rt_process(&self, left: *mut f32, right: *mut f32, frames: u32) {
+        // SAFETY: as the caller promised for rt_process; no key.
+        unsafe { self.rt_process_keyed(left, right, std::ptr::null(), std::ptr::null(), frames) }
+    }
+
+    pub fn keyed(&self) -> bool {
+        self.keyed
+    }
+
+    /// # Safety
+    /// As [`rt_process`](Self::rt_process); a non-null key pointer has
+    /// `frames` samples behind it.
+    pub unsafe fn rt_process_keyed(
+        &self,
+        left: *mut f32,
+        right: *mut f32,
+        key_left: *const f32,
+        key_right: *const f32,
+        frames: u32,
+    ) {
         if left.is_null() || frames == 0 {
             return;
         }
@@ -121,12 +144,28 @@ impl Dsp {
             // SAFETY: the caller promises `frames` samples behind each pointer.
             unsafe {
                 let l = std::slice::from_raw_parts_mut(left.add(done), len);
+                let kl: &[f32] = if key_left.is_null() {
+                    &[]
+                } else {
+                    std::slice::from_raw_parts(key_left.add(done), len)
+                };
+                let kr: &[f32] = if key_right.is_null() || key_left.is_null() {
+                    &[]
+                } else {
+                    std::slice::from_raw_parts(key_right.add(done), len)
+                };
+                let both = [kl, kr];
+                let key: &[&[f32]] = match (kl.is_empty(), kr.is_empty()) {
+                    (true, _) => &[],
+                    (false, true) => &both[..1],
+                    (false, false) => &both,
+                };
                 if right.is_null() || right == left {
                     let mut ch = [l];
                     if measure {
                         gm.before(&ch);
                     }
-                    p.process(&mut ch);
+                    p.process_keyed(&mut ch, key);
                     if measure {
                         gm.after(&mut ch, matching, delta);
                     }
@@ -136,7 +175,7 @@ impl Dsp {
                     if measure {
                         gm.before(&ch);
                     }
-                    p.process(&mut ch);
+                    p.process_keyed(&mut ch, key);
                     if measure {
                         gm.after(&mut ch, matching, delta);
                     }

@@ -73,6 +73,8 @@ mod ffi {
         delta: bool,
         /// An installed plugin's kept state: its hash, or empty (ADR-0006).
         state: String,
+        /// The node id a compressor or gate is keyed from, or empty.
+        sidechain: String,
         /// Which insert this is, kept as it moves ("" in old songs).
         uid: String,
     }
@@ -452,6 +454,18 @@ mod ffi {
         fn match_trim_db(self: &Dsp) -> f32;
         /// Audio thread: process in place. `right` may be null (mono).
         unsafe fn rt_process(self: &Dsp, left: *mut f32, right: *mut f32, frames: u32);
+        /// As rt_process, with a sidechain key (`key_left` null for none;
+        /// `key_right` null for a mono key).
+        unsafe fn rt_process_keyed(
+            self: &Dsp,
+            left: *mut f32,
+            right: *mut f32,
+            key_left: *const f32,
+            key_right: *const f32,
+            frames: u32,
+        );
+        /// Whether this plugin listens to a sidechain.
+        fn keyed(self: &Dsp) -> bool;
 
         // Smart meters: one slot per track and one for the master.
         type MeterBank;
@@ -585,11 +599,13 @@ fn bridge_insert(i: &bl_model::Insert) -> BridgeInsert {
             delta: i.delta,
             state: i.state.clone().unwrap_or_default(),
             uid: i.uid.clone(),
+            sidechain: i.sidechain.map(|k| k.to_string()).unwrap_or_default(),
         };
     }
     BridgeInsert {
         state: i.state.clone().unwrap_or_default(),
         uid: i.uid.clone(),
+        sidechain: i.sidechain.map(|k| k.to_string()).unwrap_or_default(),
         kind: i.kind.clone(),
         bypass: i.bypass,
         values: spec_of(&i.kind).map_or_else(Vec::new, |s| {

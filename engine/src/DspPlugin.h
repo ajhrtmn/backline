@@ -5,6 +5,7 @@
 // everything up (PDC).
 #pragma once
 
+#include <atomic>
 #include "BacklineEngine.h"
 
 namespace bl
@@ -37,6 +38,12 @@ public:
     bool canBeAddedToClip() override                 { return false; }
     bool needsConstantBufferSize() override          { return false; }
     double getLatencySeconds() override;
+    /** A compressor or gate takes a sidechain key on inputs 3 and 4. */
+    void getChannelNames (juce::StringArray* ins, juce::StringArray* outs) override;
+    bool isKeyable() const { return kind == "compressor" || kind == "gate"; }
+    /** Channels the last block arrived with, and whether it was keyed (tests, diagnostics). */
+    int getLastChannels() const { return lastChannels.load (std::memory_order_relaxed); }
+    bool wasKeyed() const { return keyedNow.load (std::memory_order_relaxed); }
 
     void initialise (const tracktion::PluginInitialisationInfo&) override;
     void deinitialise() override {}
@@ -49,6 +56,8 @@ private:
     bool gainMatch = false, deltaListen = false;
     std::optional<rust::Box<Dsp>> dsp;
     double rate = 0;
+    std::atomic<int> lastChannels { 0 };
+    std::atomic<bool> keyedNow { false };
 };
 
 } // namespace bl

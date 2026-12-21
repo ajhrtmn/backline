@@ -55,6 +55,7 @@ impl Preset {
                 Insert {
                     state: None,
                     uid: String::new(),
+                    sidechain: None,
                     kind: s.kind.to_owned(),
                     bypass: s.bypass,
                     gain_match: s.gain_match,

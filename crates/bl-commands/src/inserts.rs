@@ -200,6 +200,46 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "insert.sidechain",
+        aliases: &["sidechain", "insert.key"],
+        usage: "insert.sidechain <track> <slot> <source track|off>",
+        summary: "Key a compressor or gate from another track (it listens to that track instead of its own input), or stop with off.",
+        positional: (3, 3),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let i = slot(a, 1)?;
+            let ins = n
+                .inserts
+                .get(i)
+                .ok_or_else(|| a.wrong(format!("\"{}\" has no insert in slot {}", path_of(&s, n.id), i + 1)))?;
+            if !keyable(&ins.kind) {
+                return Err(a.wrong(format!(
+                    "only a compressor or gate takes a sidechain; slot {} is {}",
+                    i + 1,
+                    ins.kind
+                )));
+            }
+            let want = a.at(2).trim();
+            let source = if ["off", "none", "-"].iter().any(|w| want.eq_ignore_ascii_case(w)) {
+                None
+            } else {
+                Some(node(&s, want)?.id)
+            };
+            ws.project_mut().set_insert_sidechain(n.id, i, source)?;
+            Ok(Outcome::changed(match source {
+                Some(k) => format!(
+                    "\"{}\" insert {} listens to \"{}\"",
+                    path_of(&s, n.id),
+                    i + 1,
+                    path_of(&s, k)
+                ),
+                None => format!("\"{}\" insert {} listens to its own input", path_of(&s, n.id), i + 1),
+            }))
+        },
+    },
+    CommandSpec {
         name: "insert.bypass",
         aliases: &["bypass"],
         usage: "insert.bypass <track|master> <slot> [on|off]",
@@ -349,3 +389,8 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
 ];
+
+/// Whether a built-in kind listens to a sidechain key.
+pub(crate) fn keyable(kind: &str) -> bool {
+    bl_dsp::make(kind, 48_000.0).is_some_and(|p| p.keyed())
+}

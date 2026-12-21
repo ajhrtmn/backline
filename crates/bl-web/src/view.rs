@@ -75,6 +75,10 @@ pub struct InsertView {
     pub gain_match: bool,
     pub delta: bool,
     pub params: Vec<ParamView>,
+    /// Listens to a sidechain key (a compressor or gate).
+    pub keyed: bool,
+    /// The track it's keyed from (node id), if any.
+    pub sidechain: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -107,6 +111,8 @@ impl InsertView {
                 gain_match: ins.gain_match,
                 delta: ins.delta,
                 params: Vec::new(),
+                keyed: false,
+                sidechain: None,
             };
         }
         match spec {
@@ -142,6 +148,8 @@ impl InsertView {
                         }
                     })
                     .collect(),
+                keyed: bl_dsp::make(&ins.kind, 48_000.0).is_some_and(|p| p.keyed()),
+                sidechain: ins.sidechain.map(|k| k.to_string()),
             },
             None => InsertView {
                 kind: ins.kind.clone(),
@@ -152,6 +160,8 @@ impl InsertView {
                 gain_match: ins.gain_match,
                 delta: ins.delta,
                 params: Vec::new(),
+                keyed: false,
+                sidechain: None,
             },
         }
     }

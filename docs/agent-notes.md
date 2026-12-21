@@ -46,3 +46,5 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   `gh api --allow-escape-sequences repos/{owner}/{repo}/actions/jobs/<id>/logs`.
 - The Windows and Intel Mac CI runners have no usable OpenGL; the smoke test
   skips its canvas step there (`BL_SMOKE_NO_GL=skip`).
+
+- **For M6 export/bounce:** Tracktion's convenience `Renderer::renderToFile (edit, file, useThread)` unmutes and solo-isolates every track it renders (it's made for freezing). Export and bounce must build `Renderer::Parameters` themselves so mutes and solos count. The C++ tests' `render()` helper uses the convenience call, so tests can't rely on mute there.

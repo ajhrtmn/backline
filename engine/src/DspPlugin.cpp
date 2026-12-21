@@ -59,15 +59,43 @@ void DspPlugin::reset()
         (*dsp)->reset_soon();
 }
 
+void DspPlugin::getChannelNames (juce::StringArray* ins, juce::StringArray* outs)
+{
+    tracktion::Plugin::getChannelNames (ins, outs);
+    if (ins != nullptr && isKeyable())
+    {
+        while (ins->size() < 2)
+            ins->add (ins->isEmpty() ? "Left" : "Right");
+        ins->add ("Key left");
+        ins->add ("Key right");
+    }
+}
+
 void DspPlugin::applyToBuffer (const tracktion::PluginRenderContext& fc)
 {
     // Audio thread: the Rust processor never allocates, locks or panics.
     if (! dsp || fc.destBuffer == nullptr || fc.bufferNumSamples <= 0)
         return;
     auto& b = *fc.destBuffer;
-    float* left = b.getNumChannels() > 0 ? b.getWritePointer (0, fc.bufferStartSample) : nullptr;
-    float* right = b.getNumChannels() > 1 ? b.getWritePointer (1, fc.bufferStartSample) : nullptr;
-    (*dsp)->rt_process (left, right, (uint32_t) fc.bufferNumSamples);
+    const int chans = b.getNumChannels();
+    float* left = chans > 0 ? b.getWritePointer (0, fc.bufferStartSample) : nullptr;
+    float* right = chans > 1 ? b.getWritePointer (1, fc.bufferStartSample) : nullptr;
+    // A sidechain arrives on channels 3 and 4 (Tracktion sums it in when
+    // the plugin has a source); it is listened to, never passed on.
+    lastChannels.store (chans, std::memory_order_relaxed);
+    keyedNow.store (chans > 2 && getSidechainSourceID().isValid(), std::memory_order_relaxed);
+    if (chans > 2 && getSidechainSourceID().isValid())
+    {
+        const float* keyLeft = b.getReadPointer (2, fc.bufferStartSample);
+        const float* keyRight = chans > 3 ? b.getReadPointer (3, fc.bufferStartSample) : nullptr;
+        (*dsp)->rt_process_keyed (left, right, keyLeft, keyRight, (uint32_t) fc.bufferNumSamples);
+    }
+    else
+    {
+        (*dsp)->rt_process (left, right, (uint32_t) fc.bufferNumSamples);
+    }
+    for (int c = 2; c < chans; ++c)
+        b.clear (c, fc.bufferStartSample, fc.bufferNumSamples);
 }
 
 } // namespace bl

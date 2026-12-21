@@ -13,6 +13,7 @@
 #include "RealtimeGuard.h"
 #include "SessionState.h"
 #include "DevNotes.h"
+#include "DspPlugin.h"
 
 #include <functional>
 #include <iostream>
@@ -1217,6 +1218,65 @@ int main (int argc, char** argv)
         b.rebuild (*p, resolve);
         CHECK (b.getNumBoundClips() == 1);
         CHECK (pluginsOn ("Gtr") == gtrOn);
+    });
+
+    run ("M3 finish: a compressor keyed from another track ducks only while that track plays", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile kick (".wav"), bass (".wav");
+        writeTone (kick.getFile(), 48000, 100, 1.0);
+        writeTone (bass.getFile(), 48000, 1000, 2.0);
+        auto p = bl::project_new();
+        // The kick and the bass are told apart by pitch (100 Hz, 1 kHz).
+        // (This render helper unmutes every track, as Tracktion's freeze
+        // does, so muting can't take the kick out here.)
+        for (auto line : { "track.add audio Kick", "track.add audio Bass", "clip.add Kick k 0 48000", "clip.add Bass b 0 96000",
+                           "insert.add Bass utility", "insert.set Bass 1 gain -24", "insert.add Bass compressor",
+                           "insert.set Bass 2 threshold -20", "insert.set Bass 2 ratio 20", "insert.set Bass 2 auto 0" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        auto resolve = [&] (const juce::String& asset) { return asset == "k" ? kick.getFile() : bass.getFile(); };
+        // The level of one tone in a window (a single-bin DFT), so the
+        // bass and the kick can be told apart in the mix.
+        auto toneIn = [] (const juce::AudioBuffer<float>& buf, double hz, double from, double to)
+        {
+            const int a0 = (int) (from * lastRenderRate), a1 = juce::jmin (buf.getNumSamples(), (int) (to * lastRenderRate));
+            double re = 0, im = 0;
+            for (int i = a0; i < a1; ++i)
+            {
+                const double w = 2.0 * juce::MathConstants<double>::pi * hz * i / lastRenderRate;
+                re += buf.getSample (0, i) * std::cos (w);
+                im += buf.getSample (0, i) * std::sin (w);
+            }
+            return a1 > a0 ? (float) (2.0 * std::sqrt (re * re + im * im) / (a1 - a0)) : 0.0f;
+        };
+        auto rmsOf = [&] (const juce::AudioBuffer<float>& buf, double from, double to) { return toneIn (buf, 1000, from, to); };
+        double ms = 0;
+        b.rebuild (*p, resolve);
+        const auto plain = render (*e, ms);
+        p->run_command ("insert.sidechain Bass 2 Kick", 0);
+        b.rebuild (*p, resolve);
+        const auto keyed = render (*e, ms);
+        if (auto* d = dynamic_cast<bl::DspPlugin*> (b.insertPlugin ((size_t) nodeIndex (*p, "Bass"), 1)))
+            std::cout << "  compressor: " << d->getLastChannels() << " channels, keyed " << (int) d->wasKeyed()
+                      << ", source valid " << (int) d->getSidechainSourceID().isValid() << ", wires " << d->getNumWires() << "\n";
+        const float plainOn = rmsOf (plain, 0.3, 0.9), keyedOn = rmsOf (keyed, 0.3, 0.9);
+        const float plainOff = rmsOf (plain, 1.5, 1.9), keyedOff = rmsOf (keyed, 1.5, 1.9);
+        std::cout << "  bass while the kick plays: " << juce::Decibels::gainToDecibels (plainOn) << " dB alone, "
+                  << juce::Decibels::gainToDecibels (keyedOn) << " dB keyed; after: "
+                  << juce::Decibels::gainToDecibels (plainOff) << " / " << juce::Decibels::gainToDecibels (keyedOff) << " dB\n";
+        CHECK (plainOn > 0.001f);
+        CHECK (keyedOn < plainOn * 0.5f);                    // ducked by more than 6 dB
+        CHECK (std::abs (keyedOff - plainOff) < plainOff * 0.1f); // back once the kick stops
+        // The key itself isn't passed on: no more kick in the mix than without it.
+        CHECK (toneIn (keyed, 100, 0.3, 0.9) <= toneIn (plain, 100, 0.3, 0.9) * 1.1f + 1.0e-4f);
+        // The source gone: the compressor goes back to its own input.
+        p->run_command ("track.delete Kick", 0);
+        b.rebuild (*p, resolve);
+        const auto gone = render (*e, ms);
+        CHECK (std::abs (rmsOf (gone, 0.3, 0.9) - plainOn) < plainOn * 0.1f);
     });
 
     run ("session state survives a restart, tolerates bad files", []

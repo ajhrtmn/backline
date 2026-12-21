@@ -38,6 +38,10 @@ pub struct Insert {
     /// Which insert this is, kept as it moves (empty until first written).
     #[serde(default)]
     pub uid: String,
+    /// The track a compressor or gate listens to instead of its input: a
+    /// sidechain. It may be a track that has since gone (then it's unused).
+    #[serde(default)]
+    pub sidechain: Option<NodeId>,
 }
 
 /// Whether `h` looks like a plugin state's hash: 64 lowercase hex digits.
@@ -130,6 +134,7 @@ pub(crate) fn read_entry(e: &LoroMap) -> Option<Insert> {
         uid: get_str(e, "uid")
             .filter(|u| !u.is_empty() && u.len() <= 64)
             .unwrap_or_default(),
+        sidechain: get_str(e, "sidechain").and_then(|k| k.parse().ok()),
     })
 }
 
@@ -154,6 +159,9 @@ pub(crate) fn write_entry(e: &LoroMap, ins: &Insert) -> Result<()> {
     }
     if let Some(h) = ins.state.as_deref().filter(|h| is_state_hash(h)) {
         e.insert("state", h)?;
+    }
+    if let Some(k) = ins.sidechain {
+        e.insert("sidechain", k.to_string().as_str())?;
     }
     // A new insert takes its entry's id (unique per peer) as its own.
     let uid = if ins.uid.is_empty() || ins.uid.len() > 64 {
@@ -254,6 +262,7 @@ impl Project {
                 Insert {
                     state: None,
                     uid: String::new(),
+                    sidechain: None,
                     kind: kind.to_owned(),
                     bypass: false,
                     gain_match: false,
@@ -284,6 +293,39 @@ impl Project {
             let x = list.remove(from);
             let to = to.min(list.len());
             list.insert(to, x);
+            Ok(())
+        })
+    }
+
+    /// Key a track's insert from another track (a sidechain), or stop
+    /// (`None`). Refused if the source would hear this track's own sound
+    /// back (a loop), is the track itself, or is missing; the master's
+    /// inserts take no sidechain.
+    pub fn set_insert_sidechain(
+        &mut self,
+        track: NodeId,
+        index: usize,
+        source: Option<NodeId>,
+    ) -> Result<()> {
+        if let Some(src) = source {
+            let snap = self.snapshot();
+            if snap.find(src).is_none() || snap.find(track).is_none() {
+                return Err(bad("there's no such track"));
+            }
+            if src == track {
+                return Err(bad("a track can't key its own plugin: pick another track"));
+            }
+            if crate::routing::reaches(&snap, track, src) {
+                return Err(bad(
+                    "that track hears this one (through a stack, an output or a send), so keying from it would loop",
+                ));
+            }
+        }
+        self.edit_inserts(Strip::Node(track), |list| {
+            let ins = list
+                .get_mut(index)
+                .ok_or_else(|| bad(format!("there's no insert in slot {}", index + 1)))?;
+            ins.sidechain = source;
             Ok(())
         })
     }
@@ -431,6 +473,7 @@ mod tests {
             Insert {
                 state: None,
                 uid: String::new(),
+                sidechain: None,
                 kind: "gate".into(),
                 bypass: false,
                 gain_match: true,
@@ -440,6 +483,7 @@ mod tests {
             Insert {
                 state: None,
                 uid: String::new(),
+                sidechain: None,
                 kind: "compressor".into(),
                 bypass: false,
                 gain_match: false,
@@ -458,6 +502,7 @@ mod tests {
             .into_iter()
             .map(|i| Insert {
                 uid: String::new(),
+                sidechain: None,
                 ..i
             })
             .collect();

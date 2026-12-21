@@ -69,36 +69,33 @@ impl Gate {
     }
 }
 
-impl Processor for Gate {
-    fn set(&mut self, index: usize, value: f32) {
-        let v = clamped("gate", index, value);
-        match index {
-            0 => {
-                self.open_at = db_to_gain(v);
-                // 4 dB of hysteresis so a signal at the threshold doesn't chatter.
-                self.close_at = db_to_gain(v - 4.0);
-            }
-            1 => self.floor = db_to_gain(v),
-            2 => self.attack = coef(v, self.rate),
-            3 => self.hold_samples = (v * 0.001 * self.rate) as u32,
-            4 => self.release = coef(v, self.rate),
-            5 => self.hpf_r = 1.0 - std::f32::consts::TAU * v / self.rate,
-            _ => {}
+impl Gate {
+    /// The gate, opened by `key` when there is one (a sidechain), else by
+    /// its own input.
+    fn run(&mut self, channels: &mut [&mut [f32]], key: &[&[f32]]) {
+        let mut n = channels.iter().map(|c| c.len()).min().unwrap_or(0);
+        if !key.is_empty() {
+            n = n.min(key.iter().map(|c| c.len()).min().unwrap_or(0));
         }
-    }
-
-    fn process(&mut self, channels: &mut [&mut [f32]]) {
-        let n = channels.iter().map(|c| c.len()).min().unwrap_or(0);
         for i in 0..n {
-            // Sidechain: high-passed, so low end doesn't hold it open.
-            let mut key = 0.0f32;
-            for (c, s) in channels.iter().zip(self.hpf.iter_mut()) {
-                let x = clean(c[i]);
+            // Detector: high-passed, so low end doesn't hold it open.
+            let mut level = 0.0f32;
+            let mut listen = |x: f32, s: &mut (f32, f32)| {
+                let x = clean(x);
                 let y = x - s.0 + self.hpf_r * s.1;
                 *s = (x, y);
-                key = key.max(y.abs());
+                level = level.max(y.abs());
+            };
+            if key.is_empty() {
+                for (c, s) in channels.iter().zip(self.hpf.iter_mut()) {
+                    listen(c[i], s);
+                }
+            } else {
+                for (c, s) in key.iter().zip(self.hpf.iter_mut()) {
+                    listen(c[i], s);
+                }
             }
-            self.env = key.max(self.env * self.env_fall);
+            self.env = level.max(self.env * self.env_fall);
             if self.env >= self.open_at {
                 self.open = true;
                 self.held = self.hold_samples;
@@ -119,6 +116,37 @@ impl Processor for Gate {
                 ch[i] = clean(ch[i]) * self.gain;
             }
         }
+    }
+}
+
+impl Processor for Gate {
+    fn set(&mut self, index: usize, value: f32) {
+        let v = clamped("gate", index, value);
+        match index {
+            0 => {
+                self.open_at = db_to_gain(v);
+                // 4 dB of hysteresis so a signal at the threshold doesn't chatter.
+                self.close_at = db_to_gain(v - 4.0);
+            }
+            1 => self.floor = db_to_gain(v),
+            2 => self.attack = coef(v, self.rate),
+            3 => self.hold_samples = (v * 0.001 * self.rate) as u32,
+            4 => self.release = coef(v, self.rate),
+            5 => self.hpf_r = 1.0 - std::f32::consts::TAU * v / self.rate,
+            _ => {}
+        }
+    }
+
+    fn process(&mut self, channels: &mut [&mut [f32]]) {
+        self.run(channels, &[]);
+    }
+
+    fn process_keyed(&mut self, channels: &mut [&mut [f32]], key: &[&[f32]]) {
+        self.run(channels, key);
+    }
+
+    fn keyed(&self) -> bool {
+        true
     }
 
     fn reduction_db(&self) -> f32 {
@@ -219,10 +247,42 @@ impl Processor for Compressor {
     }
 
     fn process(&mut self, channels: &mut [&mut [f32]]) {
-        let n = channels.iter().map(|c| c.len()).min().unwrap_or(0);
+        self.run(channels, &[]);
+    }
+
+    fn process_keyed(&mut self, channels: &mut [&mut [f32]], key: &[&[f32]]) {
+        self.run(channels, key);
+    }
+
+    fn keyed(&self) -> bool {
+        true
+    }
+
+    fn reduction_db(&self) -> f32 {
+        self.gr
+    }
+
+    fn reset(&mut self) {
+        self.gr = 0.0;
+        self.level = 0.0;
+    }
+}
+
+impl Compressor {
+    /// Compress, listening to `key` when there is one (a sidechain).
+    fn run(&mut self, channels: &mut [&mut [f32]], key: &[&[f32]]) {
+        let mut n = channels.iter().map(|c| c.len()).min().unwrap_or(0);
+        if !key.is_empty() {
+            n = n.min(key.iter().map(|c| c.len()).min().unwrap_or(0));
+        }
         let makeup = self.makeup_db();
         for i in 0..n {
-            self.level = frame_peak(channels, i).max(self.level * self.fall);
+            let peak = if key.is_empty() {
+                frame_peak(channels, i)
+            } else {
+                key.iter().fold(0.0f32, |m, c| m.max(clean(c[i]).abs()))
+            };
+            self.level = peak.max(self.level * self.fall);
             let x = to_db(self.level);
             let target = self.curve(x);
             let c = if target < self.gr {
@@ -236,15 +296,6 @@ impl Processor for Compressor {
                 ch[i] = clean(ch[i]) * g;
             }
         }
-    }
-
-    fn reduction_db(&self) -> f32 {
-        self.gr
-    }
-
-    fn reset(&mut self) {
-        self.gr = 0.0;
-        self.level = 0.0;
     }
 }
 
@@ -525,5 +576,48 @@ mod tests {
             "an impulse under the ceiling comes out {d} samples late, unchanged"
         );
         assert_eq!(x.iter().filter(|v| **v != 0.0).count(), 1);
+    }
+
+    #[test]
+    fn a_key_drives_the_compressor_and_the_gate() {
+        let mut c = Compressor::new(48_000.0);
+        c.set(0, -30.0); // threshold
+        c.set(1, 10.0); // ratio
+        let quiet = vec![0.01f32; 4_800];
+        let loud = vec![0.9f32; 4_800];
+        let silent = vec![0.0f32; 4_800];
+        // Its own quiet input: nothing to do.
+        let mut a = quiet.clone();
+        c.process(&mut [&mut a]);
+        assert!(c.reduction_db() > -1.0);
+        // Keyed by a loud track: it ducks the quiet one.
+        let mut b = quiet.clone();
+        c.process_keyed(&mut [&mut b], &[&loud]);
+        assert!(c.reduction_db() < -6.0, "{}", c.reduction_db());
+        assert!(b[4_799] < a[4_799] * 0.5, "{} vs {}", b[4_799], a[4_799]);
+        // Garbage in the key changes nothing dangerous.
+        let mut d = quiet.clone();
+        c.process_keyed(
+            &mut [&mut d],
+            &[&[f32::NAN; 4_800], &[f32::INFINITY; 4_800]],
+        );
+        assert!(d.iter().all(|x| x.is_finite()));
+        // A short key: only as far as the key goes.
+        let mut e = quiet.clone();
+        c.process_keyed(&mut [&mut e], &[&loud[..10]]);
+        let mut g = Gate::new(48_000.0);
+        let mut h = quiet.clone();
+        g.process_keyed(&mut [&mut h], &[&silent]);
+        let closed = h[4_799].abs();
+        let mut h2 = quiet.clone();
+        // The gate's detector is high-passed: a tone, not a constant.
+        let tone: Vec<f32> = (0..4_800).map(|i| 0.9 * (i as f32 * 0.05).sin()).collect();
+        g.process_keyed(&mut [&mut h2], &[&tone]);
+        assert!(
+            h2[4_799].abs() > 0.009 && closed < 0.005,
+            "a loud key opens the gate: {} vs {closed}",
+            h2[4_799]
+        );
+        assert!(c.keyed() && g.keyed());
     }
 }

@@ -136,6 +136,7 @@ mod tests {
             params: Vec::new(),
             state: None,
             uid: String::new(),
+            sidechain: None,
         };
         p.set_instrument(t, Some(&synth)).unwrap();
         p.set_plugin_state(t, Slot::Instrument, Some(H2)).unwrap();

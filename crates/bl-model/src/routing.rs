@@ -191,7 +191,7 @@ fn feeds(snap: &ProjectSnapshot, from: NodeId) -> Vec<NodeId> {
 
 /// True if sound leaving `from` could arrive back at `to`'s input path, i.e.
 /// routing `to` into `from` would make a loop.
-fn reaches(snap: &ProjectSnapshot, from: NodeId, to: NodeId) -> bool {
+pub(crate) fn reaches(snap: &ProjectSnapshot, from: NodeId, to: NodeId) -> bool {
     let mut seen = std::collections::HashSet::new();
     let mut todo = vec![from];
     while let Some(n) = todo.pop() {

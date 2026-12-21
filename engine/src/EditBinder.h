@@ -52,6 +52,8 @@ public:
     float reductionFor (size_t index, size_t slot) const;
     /** The same for the master's insert in `slot`. */
     float masterReductionFor (size_t slot) const;
+    /** A track's insert plugin in `slot` (null if none was made). */
+    tracktion::Plugin* insertPlugin (size_t index, size_t slot) const;
     /** Forget peaks, holds and integrated loudness on every meter. */
     void resetMeters();
 

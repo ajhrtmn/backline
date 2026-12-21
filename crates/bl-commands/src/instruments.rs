@@ -28,6 +28,7 @@ fn fresh(spec: &PluginSpec) -> Insert {
     Insert {
         state: None,
         uid: String::new(),
+        sidechain: None,
         kind: spec.kind.to_owned(),
         bypass: false,
         gain_match: false,
@@ -77,6 +78,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 let ins = Insert {
                     state: None,
                     uid: String::new(),
+                    sidechain: None,
                     kind: a.at(1).trim().to_owned(),
                     bypass: false,
                     gain_match: false,

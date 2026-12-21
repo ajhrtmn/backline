@@ -73,6 +73,7 @@ impl Project {
                 Insert {
                     state: None,
                     uid: String::new(),
+                    sidechain: None,
                     kind: kind.to_owned(),
                     bypass: false,
                     gain_match: false,

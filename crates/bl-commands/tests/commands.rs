@@ -909,3 +909,55 @@ fn send_presets_add_wet_returns_and_sends_in_one_step() {
     }
     assert_eq!(p.snapshot().roots.len(), 2);
 }
+
+#[test]
+fn sidechains_key_compressors_and_gates_but_never_loop() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add stack Drums");
+    ok(&mut p, "track.add audio Kick --in Drums");
+    ok(&mut p, "track.add audio Bass");
+    ok(&mut p, "insert.add Bass compressor");
+    ok(&mut p, "insert.add Bass eq");
+    ok(&mut p, "insert.add Kick gate");
+    assert!(ok(&mut p, "insert.sidechain Bass 1 Drums/Kick").contains("listens to \"Drums/Kick\""));
+    let by = |p: &Project, name: &str| {
+        let s = p.snapshot();
+        let id = s
+            .walk()
+            .into_iter()
+            .find(|(_, n)| n.name == name)
+            .unwrap()
+            .1
+            .id;
+        s.find(id).unwrap().clone()
+    };
+    let key = |p: &Project| by(p, "Bass").inserts[0].sidechain;
+    let kick = by(&p, "Kick").id;
+    assert_eq!(key(&p), Some(kick));
+    // Saved and loaded.
+    let q = Project::load(&p.save().unwrap(), Some(2)).unwrap();
+    assert_eq!(key(&q), Some(kick));
+    // The kick's gate keyed from its own stack would hear itself.
+    assert!(err(&mut p, "insert.sidechain Kick 1 Drums")
+        .to_string()
+        .contains("loop"));
+    for bad in [
+        "insert.sidechain Bass 2 Kick",
+        "insert.sidechain Bass 1 Bass",
+        "insert.sidechain Bass 9 Kick",
+        "insert.sidechain Bass 1 Nobody",
+        "insert.sidechain master 1 Kick",
+    ] {
+        err(&mut p, bad);
+    }
+    assert_eq!(key(&p), Some(kick));
+    ok(&mut p, "insert.sidechain Bass 1 off");
+    assert_eq!(key(&p), None);
+    ok(&mut p, "undo");
+    assert_eq!(key(&p), Some(kick));
+    // The key moves with its insert, and a track that's gone leaves it unused.
+    ok(&mut p, "insert.move Bass 1 2");
+    assert_eq!(by(&p, "Bass").inserts[1].sidechain, Some(kick));
+    ok(&mut p, "track.delete Drums/Kick");
+    assert!(by(&p, "Bass").inserts[1].kind == "compressor");
+}

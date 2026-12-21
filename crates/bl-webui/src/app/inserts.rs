@@ -373,6 +373,29 @@ impl App {
                     {
                         out.push(format!("insert.delta {p} {} {}", i + 1, if ins.delta { "off" } else { "on" }));
                     }
+                    // Sidechain: listen to another track instead.
+                    if ins.keyed && n.id != MASTER {
+                        let name_of = |id: &str| self.view.nodes.iter().find(|x| x.id == id).map(|x| x.name.clone());
+                        let shown = match ins.sidechain.as_deref() {
+                            None => "own input".to_owned(),
+                            Some(id) => name_of(id).unwrap_or_else(|| "a track that's gone".to_owned()),
+                        };
+                        egui::ComboBox::from_id_salt(("key", &n.id, i))
+                            .selected_text(RichText::new(format!("Key: {shown}")).size(t.size(0)))
+                            .show_ui(ui, |ui| {
+                                if ui.selectable_label(ins.sidechain.is_none(), "Own input").clicked() {
+                                    out.push(format!("insert.sidechain {p} {} off", i + 1));
+                                }
+                                for x in self.view.nodes.iter().filter(|x| x.id != n.id && x.kind != "folder_stack") {
+                                    let on = ins.sidechain.as_deref() == Some(x.id.as_str());
+                                    if ui.selectable_label(on, &x.path).clicked() {
+                                        out.push(format!("insert.sidechain {p} {} {}", i + 1, quote(&x.path)));
+                                    }
+                                }
+                            })
+                            .response
+                            .on_hover_text("Sidechain: duck or open this plugin from another track's sound (a kick under a bass)");
+                    }
                 });
                 let set = |id: &str, v: String| {
                     format!("insert.set {} {} {id} {v}", quote(&n.path), i + 1)

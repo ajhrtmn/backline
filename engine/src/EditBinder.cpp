@@ -372,6 +372,25 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
                 out->setOutputToTrack (bus);
     }
 
+    // Sidechains: a compressor or gate keyed from another track. Tracktion
+    // sends the source's sound on a bus of its own into the plugin's inputs
+    // 3 and 4. (The model refuses sources that would loop.)
+    for (size_t i = 0; i < count; ++i)
+        for (size_t s = 0; s < nodes[i].inserts.size() && i < inserts.size() && s < inserts[i].size(); ++s)
+        {
+            const auto source = toJuce (nodes[i].inserts[s].sidechain);
+            auto* d = dynamic_cast<DspPlugin*> (inserts[i][s].get());
+            if (source.isEmpty() || d == nullptr || ! d->isKeyable())
+                continue;
+            for (size_t k = 0; k < count && k < nodeIds.size(); ++k)
+                if (k != i && nodeIds[k] == source && tracks[k] != nullptr)
+                {
+                    d->setSidechainSourceID (tracks[k]->itemID);
+                    d->guessSidechainRouting();
+                    break;
+                }
+        }
+
     // Sends: an aux return on each bus that's sent to, an aux send on each
     // sender, before the fader (pre) or after it (post).
     std::map<int, int> busNumbers;
@@ -523,6 +542,11 @@ float EditBinder::reductionFor (size_t index, size_t slot) const
     if (auto* d = dynamic_cast<DspPlugin*> (inserts[index][slot].get()))
         return d->getReductionDb();
     return 0.0f;
+}
+
+tracktion::Plugin* EditBinder::insertPlugin (size_t index, size_t slot) const
+{
+    return index < inserts.size() && slot < inserts[index].size() ? inserts[index][slot].get() : nullptr;
 }
 
 float EditBinder::masterReductionFor (size_t slot) const

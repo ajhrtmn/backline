@@ -722,6 +722,7 @@ pub fn demo_project(peer: Option<u64>) -> Result<Project> {
         Some(&Insert {
             state: None,
             uid: String::new(),
+            sidechain: None,
             kind: "synth".into(),
             bypass: false,
             gain_match: false,
