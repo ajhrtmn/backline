@@ -760,6 +760,8 @@ private:
                 changed.push_back (rust::String (s.toStdString()));
             c.set_low_latency_report ((float) r.beforeMs, (float) r.afterMs,
                                       rust::Slice<const rust::String> (changed.data(), changed.size()));
+            // The measured load, for the machine budget's notice (§2q).
+            c.set_live_load ((float) engine->getDeviceManager().getCpuUsage(), edit->getTransport().isPlaying());
         }
         if (binder == nullptr)
         {

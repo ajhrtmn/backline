@@ -29,6 +29,7 @@ mod gainmatch;
 mod multiband;
 pub use multiband::Multiband;
 mod airwindows;
+pub mod bench;
 mod hosted;
 pub use airwindows::AIRWINDOWS;
 pub use gainmatch::GainMatch;

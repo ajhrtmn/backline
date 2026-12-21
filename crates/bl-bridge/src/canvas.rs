@@ -105,6 +105,10 @@ impl Canvas {
         );
     }
 
+    pub fn set_live_load(&mut self, load: f32, playing: bool) {
+        self.0.app_mut().set_live_load(playing.then_some(load));
+    }
+
     pub fn set_reduction(&mut self, node_id: &str, slot: u32, db: f32) {
         self.0.app_mut().set_reduction(node_id, slot as usize, db);
     }

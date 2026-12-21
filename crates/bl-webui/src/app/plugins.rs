@@ -441,6 +441,71 @@ impl App {
     }
 }
 
+impl App {
+    /// The engine's measured load while playing (None when stopped).
+    pub fn set_live_load(&mut self, load: Option<f32>) {
+        self.live_load = load.filter(|l| l.is_finite()).map(|l| l.clamp(0.0, 1.0));
+    }
+
+    /// What this song asks of the machine, in budget units.
+    pub fn song_cost(&self) -> f32 {
+        crate::budget::song_cost(&self.view, self.view.master_inserts.len())
+    }
+
+    /// The machine notice (§2q) and the one-time big-song notice: calm
+    /// words in the transport bar with what to do, never a refusal.
+    pub(super) fn budget_notice(
+        &mut self,
+        ui: &mut egui::Ui,
+        t: &crate::theme::Theme,
+        out: &mut Vec<String>,
+    ) {
+        let near = crate::budget::advice(self.song_cost(), self.budget, self.live_load)
+            == crate::budget::Advice::Near;
+        let big = !self.big_song_seen && self.view.nodes.len() > 200;
+        if !(near && !self.budget_dismissed) && !big {
+            return;
+        }
+        let selected = self
+            .edit
+            .selected_track
+            .as_ref()
+            .and_then(|id| self.view.nodes.iter().find(|n| &n.id == id))
+            .filter(|n| n.kind != "stack")
+            .map(|n| crate::app::quote(&n.path));
+        let (label, words) = if near && !self.budget_dismissed {
+            (
+                "Near this computer's limit",
+                "This song is near what this computer can play live: freeze a track, bounce, or raise the buffer.",
+            )
+        } else {
+            (
+                "Over 200 tracks",
+                "A big song: stacks, folding and bouncing keep it easy to find your way and light to play.",
+            )
+        };
+        ui.menu_button(RichText::new(label).size(t.size(0)).color(t.accent), |ui| {
+            ui.label(words);
+            if let Some(p) = &selected {
+                if ui.button("Freeze the selected track").clicked() {
+                    out.push(format!("track.freeze {p} on"));
+                    ui.close();
+                }
+            }
+            if ui.button("OK").clicked() {
+                if near {
+                    self.budget_dismissed = true;
+                } else {
+                    self.big_song_seen = true;
+                }
+                ui.close();
+            }
+        })
+        .response
+        .on_hover_text(words);
+    }
+}
+
 /// A MIDI FX row being dragged to a new place.
 #[derive(Clone)]
 struct FxDrag {

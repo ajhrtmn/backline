@@ -403,6 +403,9 @@ mod ffi {
             after_ms: f32,
             changed: &[String],
         );
+        /// The engine's measured load (0..1) and whether it's playing,
+        /// for the machine budget's notice (§2q).
+        fn set_live_load(self: &mut Canvas, load: f32, playing: bool);
         fn clear_meters(self: &mut Canvas);
         /// This computer's MIDI inputs (names) and which are on.
         fn set_midi_inputs(self: &mut Canvas, names: &[String], on: &[bool]);

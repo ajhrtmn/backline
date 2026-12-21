@@ -63,6 +63,16 @@ pub struct App {
     /// while a track is armed (kept with the preferences).
     pub low_latency: bool,
     pub low_latency_auto: bool,
+    /// How much this computer plays live, in units (§2q): measured at the
+    /// start, or set with `budget`.
+    pub budget: f32,
+    pub budget_set: bool,
+    /// The engine's load while playing (None when stopped or unknown).
+    live_load: Option<f32>,
+    /// The machine notice put away for this session.
+    budget_dismissed: bool,
+    /// The one-time notice past 200 tracks, seen.
+    pub big_song_seen: bool,
     /// What the engine changed for it: latency before and after (ms) and
     /// the plugins it bypassed.
     pub low_latency_report: (f32, f32, Vec<String>),
@@ -265,6 +275,11 @@ impl App {
             roll_open: false,
             low_latency: false,
             low_latency_auto: false,
+            budget: crate::budget::measure(256, f64::from(song.view().sample_rate)),
+            budget_set: false,
+            live_load: None,
+            budget_dismissed: false,
+            big_song_seen: false,
             low_latency_report: (0.0, 0.0, Vec::new()),
             freeze_requests: Vec::new(),
             roll_state: Default::default(),
@@ -322,6 +337,29 @@ impl App {
                         Ok(plugins::FreezeStep::Said(m)) => (m, false),
                         Err(e) => (e, true),
                     }
+                }
+                Ok(bl_commands::WindowChange::Budget(units)) => {
+                    match units {
+                        Some(u) => {
+                            self.budget = u as f32;
+                            self.budget_set = true;
+                        }
+                        None => {
+                            self.budget =
+                                crate::budget::measure(256, f64::from(self.view.sample_rate));
+                            self.budget_set = false;
+                        }
+                    }
+                    self.budget_dismissed = false;
+                    (
+                        format!(
+                            "this computer plays about {:.0} units live ({}); this song needs {:.0}",
+                            self.budget,
+                            if self.budget_set { "set by you" } else { "measured" },
+                            self.song_cost()
+                        ),
+                        false,
+                    )
                 }
                 Ok(bl_commands::WindowChange::LowLatency { on, auto }) => {
                     if let Some(a) = auto {
@@ -545,6 +583,12 @@ impl App {
             e.division.as_str()
         ) + &format!("keep_fitting={}\n", e.keep_fitting)
             + &format!("low_latency_auto={}\n", self.low_latency_auto)
+            + &format!("big_song_seen={}\n", self.big_song_seen)
+            + &if self.budget_set {
+                format!("budget={}\n", self.budget)
+            } else {
+                String::new()
+            }
             + &{
                 let mut f: Vec<_> = e.folded.iter().map(String::as_str).collect();
                 f.sort();
@@ -573,6 +617,18 @@ impl App {
                 ("single_key", Some(b)) => self.edit.keymap.single_key = b,
                 ("keep_fitting", Some(b)) => self.edit.keep_fitting = b,
                 ("low_latency_auto", Some(b)) => self.low_latency_auto = b,
+                ("big_song_seen", Some(b)) => self.big_song_seen = b,
+                ("budget", _) => {
+                    if let Some(u) = v
+                        .trim()
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|u| u.is_finite() && (16.0..=1.0e6).contains(u))
+                    {
+                        self.budget = u;
+                        self.budget_set = true;
+                    }
+                }
                 ("folded", _) => {
                     self.edit.folded = v
                         .split(',')
@@ -826,6 +882,7 @@ impl App {
             );
             ui.add_space(t.gap(1));
             self.low_latency_badge(ui, &t, out);
+            self.budget_notice(ui, &t, out);
             let click_on = self.view.click != "off";
             let label = match self.view.click {
                 "always" => "Click: always",
@@ -2312,6 +2369,47 @@ mod tests {
         let mut out = ctx.run_ui(input, |ui| app.ui(ui, 0, song));
         assert!(!out.shapes.is_empty(), "the frame drew something");
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn the_machine_budget_is_measured_set_kept_and_warns_calmly() {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        assert!(app.budget >= 16.0 && !app.budget_set);
+        // Set it below what the song needs: the notice shows, nothing is refused.
+        app.run(&mut song, "budget 16", 0);
+        assert!(!app.answer.as_ref().unwrap().1, "{:?}", app.answer);
+        assert_eq!(app.budget, 16.0);
+        assert!(app.song_cost() > 14.4);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        app.run(&mut song, "track.add audio More", 0);
+        assert!(!app.answer.as_ref().unwrap().1);
+        // While it plays comfortably it says nothing; a strained engine says so.
+        app.set_live_load(Some(0.2));
+        assert_eq!(
+            crate::budget::advice(app.song_cost(), app.budget, app.live_load),
+            crate::budget::Advice::Fine
+        );
+        app.set_live_load(Some(f32::NAN));
+        assert_eq!(app.live_load, None);
+        app.set_live_load(Some(9.0));
+        assert_eq!(app.live_load, Some(1.0));
+        frame(&mut app, &mut song, &ctx, vec![]);
+        // Kept across a restart; bad values are refused or skipped.
+        let prefs = app.prefs();
+        let mut again = App::new(&song);
+        again.apply_prefs(&prefs);
+        assert!(again.budget_set && again.budget == 16.0);
+        for bad in ["budget 0", "budget -5", "budget lots", "budget 99999999999"] {
+            app.run(&mut song, bad, 0);
+            assert!(app.answer.as_ref().unwrap().1, "{bad} should be refused");
+        }
+        again.apply_prefs("budget=NaN\nbudget=1e30\nbudget=3\n");
+        assert_eq!(again.budget, 16.0);
+        // Measured again on request, and then not saved.
+        app.run(&mut song, "budget auto", 0);
+        assert!(!app.budget_set && !app.prefs().contains("budget="));
     }
 
     #[test]

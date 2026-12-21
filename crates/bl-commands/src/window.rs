@@ -44,6 +44,8 @@ pub enum WindowChange {
     },
     /// Freeze a track (render it through its plugins), unfreeze it, or flip.
     Freeze { track: String, on: Option<bool> },
+    /// Set how much this computer plays live (units), or measure it again.
+    Budget(Option<u32>),
 }
 
 /// If `line` is a window command, what it asks the window to do (or why
@@ -104,6 +106,18 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 track: a.at(0).to_owned(),
                 on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
             }),
+            "budget" => Ok(WindowChange::Budget(match a.get(0).map(str::trim) {
+                None | Some("auto") | Some("measure") => None,
+                Some(w) => Some(
+                    w.parse::<u32>()
+                        .ok()
+                        .filter(|u| (16..=1_000_000).contains(u))
+                        .ok_or_else(|| CommandError::Usage {
+                            message: "give a budget from 16 to 1000000 units, or auto".into(),
+                            usage: spec.usage.into(),
+                        })?,
+                ),
+            })),
             "lowlatency" => Ok(WindowChange::LowLatency {
                 on: a.get(0).map(|w| on_off(spec, w)).transpose()?,
                 auto: a.flag("auto").map(|w| on_off(spec, w)).transpose()?,
@@ -240,6 +254,19 @@ CommandSpec {
     run: |_, _, _| {
         Err(CommandError::Failed(
             "freezing renders in the Backline app; track.unfreeze works anywhere".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "budget",
+    aliases: &["machine.budget"],
+    usage: "budget [<units>|auto]",
+    summary: "How much this computer plays live, in units (one of Backline's plugins on a track): set it, or auto to measure the machine again. A song near it gets a calm notice, never a refusal.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "the machine budget is kept by a Backline window".into(),
         ))
     },
 },
