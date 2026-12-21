@@ -1496,6 +1496,55 @@ int main (int argc, char** argv)
         dir.deleteRecursively();
     });
 
+    run ("M3 finish: overlapping clips: the top one plays, an equal-gain join nulls, nothing doubles", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile a (".wav");
+        // At the rate the test engine renders (44.1 kHz), as the app runs
+        // the device at the song's rate (ADR-0003): a clip resampled on the
+        // way in starts its converter cold at a join, which a 10 ms
+        // crossfade is too short to hide.
+        writeTone (a.getFile(), 44100, 1000, 2.0); // 2 s of a -12 dBFS tone
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        auto resolve = [&] (const juce::String&) { return a.getFile(); };
+        double ms = 0;
+        auto renderSong = [&] (std::initializer_list<const char*> lines)
+        {
+            auto p = bl::project_new();
+            p->run_command ("track.add audio A", 0);
+            try { while (true) p->run_command ("insert.remove master 1", 0); } catch (const std::exception&) {}
+            for (auto line : lines)
+                p->run_command (line, 0);
+            b.rebuild (*p, resolve);
+            return render (*e, ms);
+        };
+        const auto one = renderSong ({ "clip.add A a 0 96000" });
+        // The same audio cut at 1 s and laid back over itself, the second
+        // half on top with a 10 ms equal-gain (linear) fade in: the join's
+        // crossfade must sum back to the one clip.
+        const auto spliced = renderSong ({ "clip.add A a 0 60000", "clip.add A a 48000 48000 --offset 48000",
+                                           "clip.fade A#2 in 480 --shape linear" });
+        // Overlapping, default (equal power) 10 ms join: no doubling where
+        // they overlap, only the top clip's level.
+        const auto overlap = renderSong ({ "clip.add A a 0 96000", "clip.add A a 24000 48000 --offset 24000" });
+        const int n = juce::jmin (one.getNumSamples(), spliced.getNumSamples(), overlap.getNumSamples());
+        float worst = 0.0f;
+        for (int c = 0; c < one.getNumChannels(); ++c)
+            for (int k = 0; k < juce::jmin (n, 95000); ++k)
+                worst = juce::jmax (worst, std::abs (one.getSample (c, k) - spliced.getSample (c, k)));
+        const auto rms = [&] (const juce::AudioBuffer<float>& buf, double from, double secs)
+        {
+            return juce::Decibels::gainToDecibels (buf.getRMSLevel (0, (int) (from * 48000), (int) (secs * 48000)));
+        };
+        std::cout << "  splice null: " << juce::Decibels::gainToDecibels (worst, -200.0f) << " dB; overlap level "
+                  << rms (overlap, 0.6, 0.3) << " dB vs one clip " << rms (one, 0.6, 0.3) << " dB\n";
+        CHECK (juce::Decibels::gainToDecibels (worst, -200.0f) < -60.0f);
+        CHECK (std::abs (rms (overlap, 0.6, 0.3) - rms (one, 0.6, 0.3)) < 0.1f);
+        CHECK (std::abs (rms (overlap, 0.2, 0.2) - rms (one, 0.2, 0.2)) < 0.1f);
+    });
+
     run ("session state survives a restart, tolerates bad files", []
     {
         bl::SessionState s;

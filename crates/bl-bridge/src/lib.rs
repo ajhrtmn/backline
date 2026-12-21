@@ -820,12 +820,12 @@ impl Project {
                     length: f.length,
                     ..Default::default()
                 };
-                clips.extend(xfade::engine_clips(me, &[c]));
+                clips.extend(xfade::engine_clips(me, &[c], snap.sample_rate));
             } else if on {
                 // Muted clips stay in the song; the engine skips them.
                 let playing: Vec<bl_model::Clip> =
                     n.clips.iter().filter(|c| !c.muted).cloned().collect();
-                clips.extend(xfade::engine_clips(me, &playing));
+                clips.extend(xfade::engine_clips(me, &playing, snap.sample_rate));
             }
             for ch in &n.children {
                 go(snap, ch, depth + 1, me as i32, on, nodes, clips);

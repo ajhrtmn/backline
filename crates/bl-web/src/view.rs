@@ -65,6 +65,8 @@ pub struct NodeView {
     pub instrument: Option<InsertView>,
     pub midi_fx: Vec<InsertView>,
     pub clips: Vec<ClipView>,
+    /// Where its audio clips overlap: the crossfades at the joins.
+    pub crossfades: Vec<CrossfadeView>,
 }
 
 /// One insert slot: the plugin, whether it's bypassed, and its settings
@@ -201,6 +203,18 @@ pub struct ClipView {
     pub muted: bool,
     /// 0 follows the track, 1–6 a band colour.
     pub colour: u8,
+    /// Its place in the track's pile: higher is on top (§2p).
+    pub layer: i64,
+}
+
+/// A crossfade at a join between two clips on a track (§2p).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CrossfadeView {
+    pub out_clip: String,
+    pub in_clip: String,
+    pub start: i64,
+    pub length: i64,
+    pub shape: &'static str,
 }
 
 /// One note of a MIDI clip; times in ticks from the clip's content origin.
@@ -228,6 +242,7 @@ impl ClipView {
             fade_out_shape: c.fade_out.shape.as_str(),
             muted: c.muted,
             colour: c.colour,
+            layer: c.layer,
             gain_points: c.gain_points.iter().map(|p| (p.at, p.db)).collect(),
             notes: c
                 .notes
@@ -327,6 +342,16 @@ impl SongView {
                 instrument: n.instrument.as_ref().map(InsertView::of),
                 midi_fx: n.midi_fx.iter().map(InsertView::of).collect(),
                 clips: n.clips.iter().map(ClipView::of).collect(),
+                crossfades: bl_model::crossfades(&n.clips, snap.sample_rate)
+                    .into_iter()
+                    .map(|x| CrossfadeView {
+                        out_clip: x.out_clip.0,
+                        in_clip: x.in_clip.0,
+                        start: x.start,
+                        length: x.length,
+                        shape: x.shape.as_str(),
+                    })
+                    .collect(),
             });
         }
         SongView {

@@ -2315,6 +2315,81 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_clips_draw_on_top_with_their_crossfade_and_undo() {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        let find = |app: &App| {
+            app.view
+                .nodes
+                .iter()
+                .find(|n| n.name == "Kick In")
+                .unwrap()
+                .clone()
+        };
+        let kick = find(&app).clips[0].clone();
+        assert!(find(&app).crossfades.is_empty() || find(&app).clips.len() > 1);
+        // A copy laid over the second half of it: it goes on top, and the
+        // join gets a crossfade.
+        app.run(&mut song, &format!("clip.duplicate {}", kick.id), 0);
+        let dup = find(&app)
+            .clips
+            .iter()
+            .find(|c| c.id != kick.id)
+            .unwrap()
+            .id
+            .clone();
+        app.run(
+            &mut song,
+            &format!("clip.move {dup} {}", kick.start + kick.length / 2),
+            0,
+        );
+        assert!(!app.answer.as_ref().unwrap().1, "{:?}", app.answer);
+        let n = find(&app);
+        let top = n.clips.iter().find(|c| c.id == dup).unwrap();
+        let under = n.clips.iter().find(|c| c.id == kick.id).unwrap();
+        assert!(top.layer > under.layer);
+        let x = n
+            .crossfades
+            .iter()
+            .find(|x| x.in_clip == dup)
+            .expect("a crossfade at the join");
+        assert_eq!(x.out_clip, kick.id);
+        assert_eq!(x.start, top.start);
+        assert_eq!(
+            x.length,
+            (f64::from(app.view.sample_rate) * bl_model::JOIN_CROSSFADE_MS / 1000.0).round() as i64
+        );
+        // Drawn, with the pointer over the zone and away.
+        frame(&mut app, &mut song, &ctx, vec![]);
+        frame(
+            &mut app,
+            &mut song,
+            &ctx,
+            vec![egui::Event::PointerMoved(egui::pos2(640.0, 300.0))],
+        );
+        // Moving the original puts it on top: the crossfade moves to its end.
+        app.run(
+            &mut song,
+            &format!("clip.move {} {}", kick.id, kick.start),
+            0,
+        );
+        let n = find(&app);
+        let x = n
+            .crossfades
+            .iter()
+            .find(|x| x.out_clip == kick.id)
+            .expect("a crossfade before the join");
+        assert_eq!(x.start + x.length, kick.end());
+        app.run(&mut song, "undo", 0);
+        app.run(&mut song, "undo", 0);
+        app.run(&mut song, "undo", 0);
+        assert_eq!(find(&app).clips.len(), 1);
+        assert!(find(&app).crossfades.is_empty());
+        frame(&mut app, &mut song, &ctx, vec![]);
+    }
+
+    #[test]
     fn a_folded_stack_shows_its_clips_and_moves_those_in_range_together() {
         let mut song = Session::demo().unwrap();
         let mut app = App::new(&song);

@@ -33,7 +33,8 @@ mod scale;
 mod song;
 mod versions;
 pub use clips::{
-    crossfades, db_to_gain, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, MAX_GAIN_POINTS,
+    crossfades, db_to_gain, layout, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, Layout,
+    Piece, JOIN_CROSSFADE_MS, MAX_GAIN_POINTS,
 };
 pub use inserts::{Insert, Strip, MAX_INSERTS};
 pub use midifx::MAX_MIDI_FX;
@@ -177,6 +178,12 @@ pub struct Clip {
     /// Its colour: 0 follows the track, 1–6 one of the band colours.
     #[serde(default)]
     pub colour: u8,
+    /// Where it sits in its track's pile (§2p): placing or moving a clip
+    /// puts it on top (one more than the highest there), and where clips
+    /// overlap the top one plays. 0 for clips from before this; equal
+    /// layers fall back to the later start.
+    #[serde(default)]
+    pub layer: i64,
 }
 
 /// The band colours a clip can take (1–6), by name.

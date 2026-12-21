@@ -82,6 +82,7 @@ impl App {
             instrument: None,
             midi_fx: Vec::new(),
             clips: Vec::new(),
+            crossfades: Vec::new(),
         }
     }
 

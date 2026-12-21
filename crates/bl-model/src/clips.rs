@@ -114,8 +114,10 @@ pub enum Edge {
 /// Most points one clip's gain line may hold.
 pub const MAX_GAIN_POINTS: usize = 4096;
 
-/// Where two clips on one track overlap: the earlier one fades out over the
-/// overlap while the later one fades in, with the later clip's fade-in shape.
+/// A crossfade at a join between overlapping clips on one track (§2p): over
+/// `[start, start + length)` the `out_clip` fades out and the `in_clip`
+/// fades in, in `shape`. It sits on the top clip's side of the join, where
+/// the clip underneath still has audio.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Crossfade {
     pub out_clip: ClipId,
@@ -125,29 +127,181 @@ pub struct Crossfade {
     pub shape: FadeShape,
 }
 
-/// The crossfades on one track's clips (as read from a snapshot).
-pub fn crossfades(clips: &[Clip]) -> Vec<Crossfade> {
-    let mut sorted: Vec<&Clip> = clips.iter().collect();
-    sorted.sort_by_key(|c| (c.start, c.id.clone()));
-    let mut out = Vec::new();
-    for (i, a) in sorted.iter().enumerate() {
-        for b in &sorted[i + 1..] {
-            if b.start >= a.end() {
-                break;
+/// How long a join's crossfade is unless the top clip's own fade at that
+/// edge says longer (§2p; a preference in M5).
+pub const JOIN_CROSSFADE_MS: f64 = 10.0;
+
+/// A stretch of one clip that plays: where clips overlap, the top one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Piece {
+    pub clip: ClipId,
+    pub start: i64,
+    pub end: i64,
+}
+
+/// What plays on one track's audio clips (§2p): the later-placed clip on
+/// top, the clips under it hidden there (not cut: move the top one and
+/// they come back), and a short crossfade at each join. MIDI clips and
+/// clips without audio aren't in it; they play as they are.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Layout {
+    /// In time order, not overlapping.
+    pub pieces: Vec<Piece>,
+    /// `crossfades[k]` is at the join between `pieces[k]` and
+    /// `pieces[k + 1]`, when they touch and one has audio under the other.
+    pub crossfades: Vec<Option<Crossfade>>,
+}
+
+/// Work out a track's layout at `rate` (for the default crossfade length).
+/// O(n log n) in the clips, so a hostile pile stays quick.
+pub fn layout(clips: &[Clip], rate: u32) -> Layout {
+    let audio: Vec<&Clip> = clips
+        .iter()
+        .filter(|c| c.notes.is_empty() && !c.asset.is_empty() && c.length > 0)
+        .collect();
+    // Bottom to top: layer, then the later start, then the id.
+    let mut order: Vec<usize> = (0..audio.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (x, y) = (audio[a], audio[b]);
+        (x.layer, x.start, &x.id).cmp(&(y.layer, y.start, &y.id))
+    });
+    let mut rank = vec![0usize; audio.len()];
+    for (r, &i) in order.iter().enumerate() {
+        rank[i] = r;
+    }
+    // Sweep the edges; the top clip at each moment plays.
+    let mut edges: Vec<(i64, bool, usize)> = Vec::with_capacity(audio.len() * 2);
+    for (i, c) in audio.iter().enumerate() {
+        edges.push((c.start, true, i));
+        edges.push((c.end(), false, i));
+    }
+    edges.sort_unstable_by_key(|&(t, starts, i)| (t, starts, i));
+    let mut on = std::collections::BTreeSet::new();
+    let mut spans: Vec<(usize, i64, i64)> = Vec::new();
+    let mut k = 0;
+    let mut prev = 0i64;
+    while k < edges.len() {
+        let t = edges[k].0;
+        if let Some(&(_, top)) = on.last() {
+            if t > prev {
+                match spans.last_mut() {
+                    Some((c, _, end)) if *c == top && *end == prev => *end = t,
+                    _ => spans.push((top, prev, t)),
+                }
             }
-            let end = a.end().min(b.end());
-            if end > b.start {
-                out.push(Crossfade {
-                    out_clip: a.id.clone(),
-                    in_clip: b.id.clone(),
-                    start: b.start,
-                    length: end - b.start,
-                    shape: b.fade_in.shape,
-                });
+        }
+        while k < edges.len() && edges[k].0 == t {
+            let (_, starts, i) = edges[k];
+            if starts {
+                on.insert((rank[i], i));
+            } else {
+                on.remove(&(rank[i], i));
+            }
+            k += 1;
+        }
+        prev = t;
+    }
+    // A crossfade at each join where one clip has audio under the other.
+    let default_len = ((f64::from(rate.max(1)) * JOIN_CROSSFADE_MS / 1000.0).round() as i64).max(1);
+    // (length, after the join?) per join
+    let mut joins: Vec<Option<(i64, bool, FadeShape)>> = Vec::with_capacity(spans.len());
+    for w in spans.windows(2) {
+        let ((pi, ps, pe), (qi, qs, qe)) = (w[0], w[1]);
+        if pe != qs || pi == qi {
+            joins.push(None);
+            continue;
+        }
+        let (p, q, t) = (audio[pi], audio[qi], pe);
+        let q_top = rank[qi] > rank[pi];
+        let (want, shape) = if q_top && t == q.start && q.fade_in.length > 0 {
+            (q.fade_in.length, q.fade_in.shape)
+        } else if !q_top && t == p.end() && p.fade_out.length > 0 {
+            (p.fade_out.length, p.fade_out.shape)
+        } else {
+            (default_len, FadeShape::Convex)
+        };
+        // After the join, P plays on under Q; before it, Q under P.
+        let after = (p.end() - t).min(qe - qs).max(0);
+        let before = (t - q.start).min(pe - ps).max(0);
+        let pick = if q_top {
+            if after > 0 {
+                Some((want.min(after), true))
+            } else if before > 0 {
+                Some((want.min(before), false))
+            } else {
+                None
+            }
+        } else if before > 0 {
+            Some((want.min(before), false))
+        } else if after > 0 {
+            Some((want.min(after), true))
+        } else {
+            None
+        };
+        joins.push(pick.map(|(x, a)| (x, a, shape)));
+    }
+    // A piece shorter than the crossfades inside it shares itself out.
+    for (k, &(_, s, e)) in spans.iter().enumerate() {
+        let len = e - s;
+        let into_start = k
+            .checked_sub(1)
+            .and_then(|j| joins[j])
+            .filter(|j| j.1)
+            .map_or(0, |j| j.0);
+        let into_end = joins
+            .get(k)
+            .copied()
+            .flatten()
+            .filter(|j| !j.1)
+            .map_or(0, |j| j.0);
+        let used = into_start + into_end;
+        if used > len && used > 0 {
+            if let Some(Some(j)) = k.checked_sub(1).map(|j| &mut joins[j]) {
+                if j.1 {
+                    j.0 = (j.0 as i128 * len as i128 / used as i128) as i64;
+                }
+            }
+            if let Some(Some(j)) = joins.get_mut(k) {
+                if !j.1 {
+                    j.0 = (j.0 as i128 * len as i128 / used as i128) as i64;
+                }
             }
         }
     }
-    out
+    let crossfades = spans
+        .windows(2)
+        .zip(&joins)
+        .map(|(w, j)| {
+            let (x, after, shape) = (*j)?;
+            (x > 0).then(|| Crossfade {
+                out_clip: audio[w[0].0].id.clone(),
+                in_clip: audio[w[1].0].id.clone(),
+                start: if after { w[0].2 } else { w[0].2 - x },
+                length: x,
+                shape,
+            })
+        })
+        .collect();
+    Layout {
+        pieces: spans
+            .into_iter()
+            .map(|(i, start, end)| Piece {
+                clip: audio[i].id.clone(),
+                start,
+                end,
+            })
+            .collect(),
+        crossfades,
+    }
+}
+
+/// The crossfades on one track's clips (as read from a snapshot).
+pub fn crossfades(clips: &[Clip], rate: u32) -> Vec<Crossfade> {
+    layout(clips, rate)
+        .crossfades
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 impl Clip {
@@ -357,6 +511,7 @@ fn clip_from_fields(v: &Fields, fallback_id: impl FnOnce() -> ClipId) -> Option<
             }
             _ => 0,
         },
+        layer: whole(v, "layer").unwrap_or(0).clamp(0, MAX_LAYER),
     };
     (c.length > 0 && c.start >= 0 && c.offset >= 0 && c.start.checked_add(c.length).is_some())
         .then_some(c)
@@ -428,7 +583,32 @@ fn write_clip(m: &LoroMap, c: &Clip) -> Result<()> {
     } else if m.get("colour").is_some() {
         m.delete("colour")?;
     }
+    if c.layer > 0 {
+        m.insert("layer", c.layer.min(MAX_LAYER))?;
+    } else if m.get("layer").is_some() {
+        m.delete("layer")?;
+    }
     Ok(())
+}
+
+/// Layers stay well inside i64 even after a lifetime of moves.
+const MAX_LAYER: i64 = 1 << 52;
+
+impl Project {
+    /// The next layer on a track: where a clip placed or moved there goes.
+    /// A counter kept with the track, so placing a clip doesn't read the
+    /// others (two people placing at once may share one; the later start
+    /// then wins).
+    fn next_layer(&self, track: NodeId) -> Result<i64> {
+        let m = self.meta(track)?;
+        let top = match m.get("clip_layer") {
+            Some(ValueOrContainer::Value(LoroValue::I64(v))) => v.clamp(0, MAX_LAYER),
+            _ => 0,
+        };
+        let next = top.saturating_add(1).min(MAX_LAYER);
+        m.insert("clip_layer", next)?;
+        Ok(next)
+    }
 }
 
 fn write_fade(m: &LoroMap, which: &str, f: Fade) -> Result<()> {
@@ -527,10 +707,12 @@ impl Project {
         }
         let notes = notes::with_ids(self, &clip.notes);
         let list = self.clip_list(track, true)?;
+        let mut clip = clip.clone();
+        clip.layer = self.next_layer(track)?;
         let m = list.push_container(LoroMap::new())?;
         let id = container_clip_id(&m);
         m.insert("id", id.0.as_str())?;
-        write_clip(&m, clip)?;
+        write_clip(&m, &clip)?;
         notes::write_all_notes(&m, &notes)?;
         self.doc.commit();
         Ok(id)
@@ -591,6 +773,7 @@ impl Project {
                 c.start = start;
                 check(&c)?;
                 let dest = self.clip_list(t, true)?;
+                c.layer = self.next_layer(t)?;
                 let m = dest.push_container(LoroMap::new())?;
                 m.insert("id", id.0.as_str())?;
                 write_clip(&m, &c)?;
@@ -599,12 +782,15 @@ impl Project {
                 self.doc.commit();
                 Ok(())
             }
-            _ => self
-                .update_clip(id, |c| {
+            _ => {
+                let top = self.next_layer(f.track)?;
+                self.update_clip(id, |c| {
                     c.start = start;
+                    c.layer = top;
                     Ok(())
                 })
-                .map(|_| ()),
+                .map(|_| ())
+            }
         }
     }
 
@@ -1189,17 +1375,205 @@ mod tests {
             },
         )
         .unwrap();
-        let x = crossfades(&p.snapshot().roots[0].clips);
+        // At 10 kHz the join's crossfade is 100 samples. B went on last, so
+        // it's on top: A plays on under it for the crossfade, after the join.
+        let clips = |p: &Project| p.snapshot().roots[0].clips.clone();
+        let x = crossfades(&clips(&p), 10_000);
         assert_eq!(
             x,
             vec![Crossfade {
-                out_clip: a,
-                in_clip: b,
+                out_clip: a.clone(),
+                in_clip: b.clone(),
                 start: 800,
-                length: 200,
+                length: 100,
                 shape: FadeShape::Convex
             }]
         );
+        let l = layout(&clips(&p), 10_000);
+        let spans: Vec<(i64, i64)> = l.pieces.iter().map(|q| (q.start, q.end)).collect();
+        assert_eq!(spans, [(0, 800), (800, 1800), (5000, 5010)]);
+        assert_eq!(l.crossfades.len(), 2);
+        assert!(l.crossfades[1].is_none(), "apart: no crossfade");
+        // Move A (in place): now it's on top, B shows only after it, and the
+        // crossfade sits before the join, where B has audio under A.
+        p.move_clip(&a, 0, None).unwrap();
+        let l = layout(&clips(&p), 10_000);
+        let spans: Vec<(i64, i64)> = l.pieces.iter().map(|q| (q.start, q.end)).collect();
+        assert_eq!(spans, [(0, 1000), (1000, 1800), (5000, 5010)]);
+        assert_eq!(
+            l.crossfades[0],
+            Some(Crossfade {
+                out_clip: a.clone(),
+                in_clip: b.clone(),
+                start: 900,
+                length: 100,
+                shape: FadeShape::Convex
+            })
+        );
+        // The top clip's own fade-in, where it starts over another, is the
+        // crossfade's length and shape (as long as there's audio under it).
+        p.move_clip(&b, 800, None).unwrap();
+        p.set_fade(&b, Edge::Start, 150, FadeShape::SCurve).unwrap();
+        let x = crossfades(&clips(&p), 10_000);
+        assert_eq!(
+            (x[0].start, x[0].length, x[0].shape),
+            (800, 150, FadeShape::SCurve)
+        );
+        p.set_fade(&b, Edge::Start, 900, FadeShape::SCurve).unwrap();
+        assert_eq!(
+            crossfades(&clips(&p), 10_000)[0].length,
+            200,
+            "only 200 of A under B"
+        );
+    }
+
+    #[test]
+    fn the_later_placed_clip_wins_and_hides_without_cutting() {
+        let mut p = Project::new(Some(1)).unwrap();
+        let t = p.add_node(None, NodeKind::AudioTrack, "Gtr").unwrap();
+        let add = |p: &mut Project, s: i64, l: i64| {
+            p.add_clip(
+                t,
+                &Clip {
+                    asset: "a".into(),
+                    start: s,
+                    length: l,
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+        };
+        let long = add(&mut p, 0, 3000);
+        let short = add(&mut p, 1000, 500);
+        let clips = |p: &Project| p.snapshot().roots[0].clips.clone();
+        // The short one on top splits what plays of the long one.
+        let l = layout(&clips(&p), 1000);
+        let who: Vec<(&str, i64, i64)> = l
+            .pieces
+            .iter()
+            .map(|q| {
+                (
+                    if q.clip == long { "long" } else { "short" },
+                    q.start,
+                    q.end,
+                )
+            })
+            .collect();
+        assert_eq!(
+            who,
+            [
+                ("long", 0, 1000),
+                ("short", 1000, 1500),
+                ("long", 1500, 3000)
+            ]
+        );
+        assert!(l
+            .crossfades
+            .iter()
+            .all(|x| x.as_ref().is_some_and(|x| x.length == 10)));
+        // Move the long one (in place): it goes on top; the short one is
+        // hidden, not cut, and comes back when the long one moves away.
+        p.move_clip(&long, 0, None).unwrap();
+        assert_eq!(layout(&clips(&p), 1000).pieces.len(), 1);
+        assert_eq!(clips(&p).len(), 2);
+        p.move_clip(&long, 4000, None).unwrap();
+        let l = layout(&clips(&p), 1000);
+        assert_eq!(l.pieces.len(), 2);
+        assert_eq!(l.pieces[0].clip, short);
+        // Layers survive save and load, and undo.
+        let again = Project::load(&p.save().unwrap(), Some(2)).unwrap();
+        assert_eq!(layout(&again.snapshot().roots[0].clips, 1000), l);
+        p.undo().unwrap();
+        p.undo().unwrap();
+        assert_eq!(layout(&clips(&p), 1000).pieces[1].clip, short);
+        // Butting clips: no audio under either, no crossfade.
+        let mut q = Project::new(Some(1)).unwrap();
+        let t2 = q.add_node(None, NodeKind::AudioTrack, "T").unwrap();
+        for s in [0, 100] {
+            q.add_clip(
+                t2,
+                &Clip {
+                    asset: "a".into(),
+                    start: s,
+                    length: 100,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        }
+        assert!(crossfades(&q.snapshot().roots[0].clips, 48_000).is_empty());
+    }
+
+    #[test]
+    fn layouts_of_hostile_piles_stay_sane_and_quick() {
+        let mut seed = 0x9e37_79b9u64;
+        let mut next = |m: i64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % m as u64) as i64
+        };
+        for round in 0..60 {
+            let clips: Vec<Clip> = (0..40)
+                .map(|i| Clip {
+                    id: ClipId(format!("c{i}")),
+                    asset: "a".into(),
+                    start: next(3000),
+                    length: 1 + next(800),
+                    layer: next(5),
+                    fade_in: Fade {
+                        length: next(2) * next(900),
+                        shape: FadeShape::Linear,
+                    },
+                    ..Default::default()
+                })
+                .collect();
+            let l = layout(&clips, 1000 + round as u32);
+            assert_eq!(l.crossfades.len(), l.pieces.len().saturating_sub(1));
+            for w in l.pieces.windows(2) {
+                assert!(w[0].start < w[0].end && w[0].end <= w[1].start, "{w:?}");
+            }
+            for (k, x) in l.crossfades.iter().enumerate() {
+                let Some(x) = x else { continue };
+                let (a, b) = (&l.pieces[k], &l.pieces[k + 1]);
+                assert!(
+                    x.length > 0 && x.start >= a.start && x.start + x.length <= b.end,
+                    "{x:?}"
+                );
+                // The hidden side has audio there.
+                let out = clips.iter().find(|c| c.id == x.out_clip).unwrap();
+                let inn = clips.iter().find(|c| c.id == x.in_clip).unwrap();
+                assert!(out.start <= x.start && x.start + x.length <= out.end());
+                assert!(inn.start <= x.start && x.start + x.length <= inn.end());
+            }
+            // Crossfades inside one piece don't overlap.
+            for k in 1..l.pieces.len().saturating_sub(1) {
+                if let (Some(a), Some(b)) = (&l.crossfades[k - 1], &l.crossfades[k]) {
+                    assert!(
+                        a.start + a.length <= b.start
+                            || b.start + b.length <= a.start
+                            || a.start + a.length <= l.pieces[k].start
+                            || b.start >= l.pieces[k].end,
+                        "{a:?} {b:?}"
+                    );
+                }
+            }
+        }
+        let many: Vec<Clip> = (0..20_000)
+            .map(|i| Clip {
+                id: ClipId(format!("c{i}")),
+                asset: "a".into(),
+                start: i * 100,
+                length: 250,
+                ..Default::default()
+            })
+            .collect();
+        let t = std::time::Instant::now();
+        let l = layout(&many, 48_000);
+        assert_eq!(l.pieces.len(), 20_000);
+        if !cfg!(debug_assertions) {
+            assert!(t.elapsed().as_millis() < 200);
+        }
     }
 }
 

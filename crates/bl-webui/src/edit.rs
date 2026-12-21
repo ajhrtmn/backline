@@ -188,6 +188,7 @@ pub fn model(c: &ClipView) -> Clip {
         notes: Vec::new(),
         muted: c.muted,
         colour: c.colour,
+        layer: c.layer,
     }
 }
 
@@ -635,7 +636,11 @@ pub fn lanes(
             painter.rect_filled(lane, CornerRadius::ZERO, t.raise.gamma_multiply(0.5));
         }
         let track_colour = t.track_colour(i);
-        for c in &n.clips {
+        // Bottom to top: where clips overlap the top one is drawn (and
+        // clicked) over what it hides (§2p).
+        let mut pile: Vec<&ClipView> = n.clips.iter().collect();
+        pile.sort_by_key(|c| (c.layer, c.start));
+        for c in pile {
             // Its own colour, else the track's.
             let colour = match usize::from(c.colour) {
                 0 => track_colour,
@@ -719,6 +724,45 @@ pub fn lanes(
                 }
             }
             st.hits.push(hit);
+        }
+        // Crossfades at the joins: the zone tinted, both curves across it,
+        // the shape named on hover (§2p).
+        for x in &n.crossfades {
+            let (x0, x1) = (x_of(x.start), x_of(x.start.saturating_add(x.length)));
+            if x1 < area.left() || x0 > area.right() || x1 - x0 < 1.0 {
+                continue;
+            }
+            let zone =
+                Rect::from_min_max(pos2(x0, lane.top() + 2.0), pos2(x1, lane.bottom() - 2.0));
+            painter.rect_filled(zone, CornerRadius::ZERO, t.accent.gamma_multiply(0.12));
+            let shape = FadeShape::parse(x.shape).unwrap_or_default();
+            let steps = ((x1 - x0) / 3.0).clamp(4.0, 200.0) as usize;
+            for fading_in in [false, true] {
+                let pts: Vec<Pos2> = (0..=steps)
+                    .map(|k| {
+                        let f = k as f64 / steps as f64;
+                        let g = if fading_in {
+                            shape.gain(f)
+                        } else {
+                            shape.gain(1.0 - f)
+                        };
+                        pos2(
+                            x0 + (x1 - x0) * f as f32,
+                            zone.bottom() - 2.0 - g as f32 * (zone.height() - 6.0),
+                        )
+                    })
+                    .collect();
+                painter.add(egui::Shape::line(pts, Stroke::new(1.5, t.line)));
+            }
+            if hover.is_some_and(|h| zone.contains(h)) {
+                painter.text(
+                    pos2(zone.center().x, zone.top() + 4.0),
+                    Align2::CENTER_TOP,
+                    format!("crossfade · {}", shape_name(shape)),
+                    FontId::proportional(t.size(0)),
+                    t.text,
+                );
+            }
         }
         if st.folded.contains(&n.id) {
             folded_lane(&painter, t, view, st, i, lane, &x_of, area);
@@ -1098,6 +1142,16 @@ pub(crate) fn clip_body(t: &Theme, colour: Color32) -> Color32 {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// A crossfade shape as the edit window names it (§2p).
+fn shape_name(s: FadeShape) -> &'static str {
+    match s {
+        FadeShape::Convex => "equal power",
+        FadeShape::Linear => "equal gain",
+        FadeShape::SCurve => "S-curve",
+        FadeShape::Concave => "slow start",
+    }
+}
+
 fn draw_clip(
     painter: &egui::Painter,
     t: &Theme,
