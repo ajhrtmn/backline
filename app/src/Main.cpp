@@ -1284,7 +1284,12 @@ private:
                 if (late)
                     return noGl ("no frames in 10 s (no OpenGL 3.2 context?)");
                 if (c.painted < 3)
+                {
+                    // An idle GUI asks for no more frames after it settles:
+                    // ask for them, as input would.
+                    view->requestFrame();
                     return;
+                }
                 st->nodesBefore = c.songNodes;
                 // Ctrl/Cmd+K opens the command bar. Focus moves on the next
                 // frame, as in egui anywhere, so each step waits for frames.

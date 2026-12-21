@@ -26,7 +26,7 @@ changing (so others stay out), traps found, results others can use.
   start** (its 4OSC treats them as samples; don't copy that). Offline renders
   in the C++ tests run at 44.1 kHz: use `lastRenderRate`, not 48,000.
 
-## Open for parallel chats (claim here first)
+## Next in M4 (done one at a time in m4-lead, per AJ; claim before starting elsewhere)
 
 - **Stock synth depth** (`crates/bl-dsp/src/synth*.rs`, new instrument files):
   more stock instruments per plan §2k; keep the `Instrument` rules.

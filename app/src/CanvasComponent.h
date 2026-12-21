@@ -53,6 +53,9 @@ public:
 
     /** Ask for a picture of the next painted frame; poll `takeSnapshot`. */
     void requestSnapshot();
+    /** Lay out and paint again soon, even with no input (an idle GUI asks
+        for no frames; the smoke test needs some). */
+    void requestFrame() { triggerAsyncUpdate(); }
     juce::Image takeSnapshot();
 
     void resized() override;
