@@ -27,7 +27,15 @@ pub fn budget_units(strip_secs: f64, frames: usize, rate: f64, cores: usize) -> 
     ((block * HEADROOM / unit) * spread).clamp(16.0, 1.0e6) as f32
 }
 
+/// The page has no engine, so nothing plays live there, and no clock std can
+/// read (asking for one stops the page): an ordinary computer's budget.
+#[cfg(target_arch = "wasm32")]
+pub fn measure(frames: usize, rate: f64) -> f32 {
+    budget_units(20e-6, frames, rate, 4)
+}
+
 /// Measure this machine now (a few milliseconds).
+#[cfg(not(target_arch = "wasm32"))]
 pub fn measure(frames: usize, rate: f64) -> f32 {
     let strip =
         bl_dsp::bench::strip_block_seconds(frames, rate, std::time::Duration::from_millis(8));

@@ -44,6 +44,40 @@ impl eframe::App for Shell {
     }
 }
 
+/// Called by the web smoke test: start the GUI on the demo song and draw
+/// it without a canvas, commands included. What only breaks in a browser
+/// (a clock, a thread) stops it here instead of on the page. Returns how
+/// many shapes the last frame drew.
+#[wasm_bindgen]
+pub fn self_test() -> usize {
+    let mut song = Session::demo().expect("the demo song opens");
+    let mut app = App::new(&song);
+    let ctx = egui::Context::default();
+    let mut shapes = 0;
+    for line in [
+        "budget",
+        "explain compressor.ratio",
+        "settings on",
+        "roll on",
+    ] {
+        app.run(&mut song, line, 0);
+        for tab in [crate::app::View::Tracks, crate::app::View::Mixer] {
+            app.tab = tab;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400.0, 900.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.ui(ui, 0, &mut song));
+            out.textures_delta.clear();
+            shapes = out.shapes.len();
+        }
+    }
+    shapes
+}
+
 /// Called by the page: draw Backline on the canvas with this id.
 #[wasm_bindgen]
 pub async fn start(canvas_id: String) -> Result<(), JsValue> {

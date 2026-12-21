@@ -49,4 +49,10 @@ for (const line of ["", " ", "x".repeat(100_000), '"unclosed', "\u0000\u0001", "
   core.run(line);
 assert.ok(core.run("tracks").ok, "still alive after hostile input");
 
+// The canvas GUI starts and draws (what a browser lacks, such as std's
+// clock, panics here rather than on the page).
+const ui = await import(pathToFileURL(resolve(dir, "backline_ui.js")).href);
+ui.initSync({ module: await readFile(join(dir, "backline_ui_bg.wasm")) });
+assert.ok(ui.self_test() > 100, "the canvas GUI draws");
+
 console.log("web smoke test: PASS");
