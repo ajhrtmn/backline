@@ -8,6 +8,7 @@
 pub mod app;
 pub mod budget;
 pub mod edit;
+mod explain;
 pub mod fader;
 pub mod knob;
 pub mod law;

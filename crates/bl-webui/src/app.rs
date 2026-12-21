@@ -4,6 +4,7 @@
 //! command bar at the bottom (plan §2j, Dec 20, 2026).
 
 use crate::edit::{self, EditState};
+use crate::explain::{self, Explains};
 use crate::fader::fader_with;
 use crate::knob::{knob, law_knob, Look, PanMode, Spec, Travel};
 use crate::meter::{meter, Reading, Readout};
@@ -14,6 +15,7 @@ use bl_web::{NodeView, Song, SongView};
 use egui::Rect;
 
 mod inserts;
+mod modulators;
 mod plugins;
 mod settings;
 use egui::{vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke};
@@ -78,6 +80,9 @@ pub struct App {
     /// The Settings window (§2s), the audio device as the shell reports
     /// it, and changes asked of it, oldest first.
     pub settings_open: bool,
+    /// The explainer card that's open (`compressor.ratio`; empty for the
+    /// list of everything explained).
+    explaining: Option<String>,
     pub audio: AudioSetup,
     audio_requests: Vec<AudioRequest>,
     /// What the engine changed for it: latency before and after (ms) and
@@ -114,6 +119,8 @@ pub struct App {
     pub(crate) plugin_windows: Vec<(String, i32)>,
     /// Latest gain reduction per node and slot, dB; the shell sets it.
     reductions: std::collections::HashMap<String, Vec<f32>>,
+    /// Where modulated settings stand now; the shell sets it.
+    modulation: modulators::Positions,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -177,8 +184,9 @@ impl App {
         let f = ui
             .horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
-                let f = fader_with(ui, &t, id, &mut db, height, labels);
-                meter(ui, &t, height, reading.as_ref());
+                let mut f = fader_with(ui, &t, id, &mut db, height, labels);
+                f.response = f.response.explains("mixer.fader");
+                meter(ui, &t, height, reading.as_ref()).explains("mixer.meter");
                 f
             })
             .inner;
@@ -249,7 +257,8 @@ impl App {
             .on_hover_text(format!(
                 "{}\nClick: next reading · Alt-click: reset meters",
                 self.readout.name()
-            ));
+            ))
+            .explains("mixer.readout");
         if b.clicked() {
             if ui.input(|i| i.modifiers.alt) {
                 self.reset_meters = true;
@@ -288,6 +297,7 @@ impl App {
             budget_dismissed: false,
             big_song_seen: false,
             settings_open: false,
+            explaining: None,
             audio: AudioSetup::default(),
             audio_requests: Vec::new(),
             low_latency_report: (0.0, 0.0, Vec::new()),
@@ -310,6 +320,7 @@ impl App {
             open_insert: None,
             plugin_windows: Vec::new(),
             reductions: Default::default(),
+            modulation: Default::default(),
         }
     }
 
@@ -347,6 +358,17 @@ impl App {
                         Ok(plugins::FreezeStep::Said(m)) => (m, false),
                         Err(e) => (e, true),
                     }
+                }
+                Ok(bl_commands::WindowChange::Explain(topic)) => {
+                    // With no topic, it closes, or lists everything.
+                    self.explaining = match (topic, &self.explaining) {
+                        (Some(t), _) => Some(t),
+                        (None, None) => Some(explain::CONTENTS.to_owned()),
+                        (None, Some(_)) => None,
+                    };
+                    let topic = self.explaining.as_deref().unwrap_or_default();
+                    let short = bl_explain::card(topic).map(|c| c.short().to_owned());
+                    (short.unwrap_or_default(), false)
                 }
                 Ok(bl_commands::WindowChange::Settings(on)) => {
                     self.settings_open = on.unwrap_or(!self.settings_open);
@@ -782,6 +804,9 @@ impl App {
         if self.settings_open {
             self.settings_window(ctx, &mut commands);
         }
+        if let Some(topic) = self.explaining.take() {
+            self.explaining = explain::window(ctx, &t, &topic);
+        }
         if self.prefs() != before {
             self.prefs_dirty = true;
         }
@@ -789,6 +814,11 @@ impl App {
         for c in commands {
             self.run(song, &c, now_ms);
         }
+    }
+
+    /// The explainer card that's open, if any.
+    pub fn explaining(&self) -> Option<&str> {
+        self.explaining.as_deref()
     }
 
     /// Keys go through the keymap (bl-edit): Backline's own, editor-first
@@ -848,6 +878,21 @@ impl App {
                 shift: m.shift,
                 alt: m.alt,
             };
+            if key == egui::Key::Escape && self.explaining.is_some() {
+                self.explaining = None;
+                continue;
+            }
+            // ? over a control explains it; anywhere else it shows the keys.
+            if self.edit.keymap.action(chord) == Some(bl_edit::Action::CheatSheet) {
+                if let Some(topic) = explain::over(ctx) {
+                    out.push(if self.explaining.as_ref() == Some(&topic) {
+                        "explain".into()
+                    } else {
+                        format!("explain {topic}")
+                    });
+                    continue;
+                }
+            }
             if let Some(note) = self.edit.key(chord, &self.view, out) {
                 self.note = Some(note);
             }
@@ -892,8 +937,8 @@ impl App {
             }
             ui.add_space(t.gap(3));
             // The song's numbers, as readouts.
-            readout(ui, &t, "TEMPO", &format!("{:.1}", self.view.tempo_bpm));
-            readout(ui, &t, "METER", &self.view.meter);
+            readout(ui, &t, "TEMPO", &format!("{:.1}", self.view.tempo_bpm), "song.tempo");
+            readout(ui, &t, "METER", &self.view.meter, "song.meter");
             readout(
                 ui,
                 &t,
@@ -903,6 +948,7 @@ impl App {
                 } else {
                     &self.view.key
                 },
+                "song.key",
             );
             ui.add_space(t.gap(1));
             self.low_latency_badge(ui, &t, out);
@@ -916,6 +962,7 @@ impl App {
             if ui
                 .selectable_label(click_on, label)
                 .on_hover_text("Metronome: off, while recording, or always")
+                .explains("song.click")
                 .clicked()
             {
                 let next = match self.view.click {
@@ -930,6 +977,7 @@ impl App {
                     self.view.count_in_bars > 0,
                     format!("Count-in {}", self.view.count_in_bars),
                 )
+                .explains("song.countin")
                 .clicked()
             {
                 out.push(format!("countin {}", (self.view.count_in_bars + 1) % 3));
@@ -942,6 +990,7 @@ impl App {
             if ui
                 .selectable_label(self.view.master_mono, master)
                 .on_hover_text("Sum the master to mono to check the mix (master.mono)")
+                .explains("mixer.mastermono")
                 .clicked()
             {
                 out.push(format!(
@@ -1168,7 +1217,8 @@ impl App {
                     let tr = ui
                         .interact(tri, ui.scope_id().with(("fold", &n.id)), Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text("Fold or open this stack; Alt-click for every stack");
+                        .on_hover_text("Fold or open this stack; Alt-click for every stack")
+                        .explains("mixer.stack");
                     ui.painter().text(
                         tri.center(),
                         Align2::CENTER_CENTER,
@@ -1324,7 +1374,8 @@ impl App {
             text: None,
         };
         let id = ui.scope_id().with(("pan", &n.id));
-        let k = knob(ui, &t, id, &mut v, &spec, size);
+        let mut k = knob(ui, &t, id, &mut v, &spec, size);
+        k.response = k.response.explains("mixer.pan");
         if k.response.dragged() {
             self.turning.insert(n.id.clone(), (id, v));
         } else if self.turning.get(&n.id).is_some_and(|d| d.0 == id) {
@@ -1406,7 +1457,9 @@ impl App {
                     .size(t.size(0))
                     .color(t.muted),
             );
-        });
+        })
+        .response
+        .explains("mixer.input");
     }
 
     /// Logic-style output: Main, or any bus.
@@ -1442,7 +1495,9 @@ impl App {
                     ui.close();
                 }
             },
-        );
+        )
+        .response
+        .explains("mixer.output");
     }
 
     /// Sends: each with a level knob, pre/post, and a way to remove it; then
@@ -1467,8 +1522,9 @@ impl App {
                     &travel,
                     30.0,
                 );
+                got.response.explains("mixer.sends");
                 let pre = if s.pre { " --pre" } else { "" };
-                if let Some(v) = got {
+                if let Some(v) = got.value {
                     out.push(format!("send.set {} {} {v:.1}{pre}", quote(&n.path), s.to));
                 }
                 ui.vertical(|ui| {
@@ -1479,6 +1535,7 @@ impl App {
                         if ui
                             .selectable_label(s.pre, label)
                             .on_hover_text("Take the send before or after the fader")
+                            .explains("mixer.prepost")
                             .clicked()
                         {
                             let flip = if s.pre { "" } else { " --pre" };
@@ -1548,6 +1605,7 @@ impl App {
         if ui
             .selectable_label(n.mono, label)
             .on_hover_text("Sum this track to mono, or back to stereo")
+            .explains("mixer.mono")
             .clicked()
         {
             out.push(format!(
@@ -1695,7 +1753,17 @@ impl App {
                 (&mut m.inserts, "Inserts", "Insert slots"),
                 (&mut m.sends, "Sends", "Sends to busses"),
             ] {
-                if ui.selectable_label(*on, name).on_hover_text(tip).clicked() {
+                let topic = match name {
+                    "I/O" => "mixer.input",
+                    "Inserts" => "mixer.inserts",
+                    _ => "mixer.sends",
+                };
+                if ui
+                    .selectable_label(*on, name)
+                    .on_hover_text(tip)
+                    .explains(topic)
+                    .clicked()
+                {
                     *on = !*on;
                 }
             }
@@ -2017,6 +2085,7 @@ impl App {
                     } else {
                         "Fold this stack's strips"
                     })
+                    .explains("mixer.stack")
                     .clicked()
                 {
                     if folded {
@@ -2129,7 +2198,12 @@ impl App {
                         );
                     })
                     .response
-                    .on_hover_text(tip);
+                    .on_hover_text(tip)
+                    .explains(if tag == "TP" {
+                        "mixer.truepeak"
+                    } else {
+                        "mixer.loudness"
+                    });
                 }
                 // The target, and how far integrated loudness is from it.
                 let target = self.view.loudness_target;
@@ -2143,7 +2217,8 @@ impl App {
                         .size(t.size(0))
                         .color(t.muted),
                 )
-                .on_hover_text("Loudness target (master.target); the number after it is how far integrated loudness is from it");
+                .on_hover_text("Loudness target (master.target); the number after it is how far integrated loudness is from it")
+                .explains("mixer.target");
                 if ui
                     .small_button("Reset")
                     .on_hover_text("Forget peaks, holds and integrated loudness")
@@ -2156,6 +2231,7 @@ impl App {
                 if ui
                     .selectable_label(mono, if mono { "● Mono" } else { "●● Stereo" })
                     .on_hover_text("Sum the master to mono to check how the mix holds up")
+                    .explains("mixer.mastermono")
                     .clicked()
                 {
                     out.push(format!("master.mono {}", if mono { "off" } else { "on" }));
@@ -2203,7 +2279,8 @@ impl App {
             )
             .on_hover_text(
                 "Meter reads before the fader (PRE) or after it (POST). Click to switch.",
-            );
+            )
+            .explains("mixer.meterpoint");
         if r.clicked() {
             out.push(format!(
                 "track.meter {} {}",
@@ -2300,7 +2377,7 @@ impl Default for MixSections {
     }
 }
 
-fn readout(ui: &mut egui::Ui, t: &Theme, caption: &str, value: &str) {
+fn readout(ui: &mut egui::Ui, t: &Theme, caption: &str, value: &str, topic: &str) {
     egui::Frame::new()
         .fill(t.bg)
         .corner_radius(CornerRadius::same(4))
@@ -2311,7 +2388,9 @@ fn readout(ui: &mut egui::Ui, t: &Theme, caption: &str, value: &str) {
                 ui.label(RichText::new(caption).size(t.size(0) - 1.0).color(t.muted));
                 ui.label(RichText::new(value).monospace().color(t.accent));
             });
-        });
+        })
+        .response
+        .explains(topic);
 }
 
 /// Stacks sum other tracks and hold no clips, so they have no arm button.

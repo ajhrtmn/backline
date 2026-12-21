@@ -4,8 +4,10 @@
 //! each setting's control law (plan §2p), with its gain-reduction readout.
 //! Every change is a command (`insert.*`), never a direct edit.
 
+use super::modulators::{dropped, ring, ModDrag, ModPlace};
 use super::{quote, App, MASTER};
-use crate::knob::{law_knob, Look, Travel};
+use crate::explain::{self, Explains};
+use crate::knob::{law_knob, mod_ring, Look, ModRing, Travel};
 use crate::law::{value_text, ControlLaw, Shape};
 use crate::theme::Theme;
 use bl_web::{InsertView, NodeView, ParamView};
@@ -204,6 +206,18 @@ impl App {
                             t.text
                         },
                     );
+                    if x.modulators.iter().any(|m| m.on && !m.targets.is_empty()) {
+                        // Something moves its settings: a small wave.
+                        let left = r.right_center() - vec2(if wide { 88.0 } else { 26.0 }, 0.0);
+                        let wave = (0..=12).map(|k| {
+                            let x = k as f32;
+                            left + vec2(x, -3.0 * (x / 12.0 * std::f32::consts::TAU).sin())
+                        });
+                        g.add(egui::Shape::line(
+                            wave.collect(),
+                            Stroke::new(1.5, t.modulation),
+                        ));
+                    }
                     if x.gain_match {
                         // The gain-match badge: an equals sign by the name's end.
                         let at = if wide {
@@ -253,7 +267,8 @@ impl App {
                 "Bypassed: click to bring back"
             } else {
                 "Playing: click to bypass"
-            });
+            })
+            .explains("mixer.bypass");
             resp.dnd_set_drag_payload(SlotDrag {
                 node: n.id.clone(),
                 from: i,
@@ -275,7 +290,9 @@ impl App {
                     x.name
                 )
             };
-            let resp = resp.on_hover_text(hover);
+            let resp = resp
+                .on_hover_text(hover)
+                .explains_with(|| explain::insert_topic(x));
             let last = n.inserts.len().saturating_sub(1);
             resp.context_menu(|ui| {
                 // Reordering without a drag (every list of plugins can be reordered both ways).
@@ -309,8 +326,9 @@ impl App {
                 }
             });
         } else {
-            let resp =
-                resp.on_hover_text(format!("Insert {}: empty, click to add a plugin", i + 1));
+            let resp = resp
+                .on_hover_text(format!("Insert {}: empty, click to add a plugin", i + 1))
+                .explains("mixer.inserts");
             egui::Popup::menu(&resp).show(|ui| plugin_picker(ui, &t, &path, n, out));
         }
         if let Some(p) = dropped {
@@ -360,11 +378,14 @@ impl App {
                     ui.label(RichText::new("No settings.").size(t.size(0)).color(t.muted));
                     return;
                 }
-                ui.horizontal(|ui| {
-                    let p = quote(&n.path);
+                // Wraps: a row wider than the inspector would push the
+                // buttons at the right of what follows out of sight.
+                let p = quote(&n.path);
+                ui.horizontal_wrapped(|ui| {
                     if ui
                         .selectable_label(ins.gain_match, RichText::new("Gain match").size(t.size(0)))
                         .on_hover_text("Trim the output to the input's loudness, so bypass compares fairly")
+                        .explains("mixer.gainmatch")
                         .clicked()
                     {
                         out.push(format!("insert.match {p} {} {}", i + 1, if ins.gain_match { "off" } else { "on" }));
@@ -372,11 +393,14 @@ impl App {
                     if ui
                         .selectable_label(ins.delta, RichText::new("Delta").size(t.size(0)))
                         .on_hover_text("Hear only what this plugin changes")
+                        .explains("mixer.delta")
                         .clicked()
                     {
                         out.push(format!("insert.delta {p} {} {}", i + 1, if ins.delta { "off" } else { "on" }));
                     }
-                    // Sidechain: listen to another track instead.
+                });
+                // Sidechain: listen to another track instead. On a row of its
+                // own: a track can have any name.
                     if ins.keyed && n.id != MASTER {
                         let name_of = |id: &str| self.view.nodes.iter().find(|x| x.id == id).map(|x| x.name.clone());
                         let shown = match ins.sidechain.as_deref() {
@@ -384,6 +408,7 @@ impl App {
                             Some(id) => name_of(id).unwrap_or_else(|| "a track that's gone".to_owned()),
                         };
                         egui::ComboBox::from_id_salt(("key", &n.id, i))
+                            .truncate()
                             .selected_text(RichText::new(format!("Key: {shown}")).size(t.size(0)))
                             .show_ui(ui, |ui| {
                                 if ui.selectable_label(ins.sidechain.is_none(), "Own input").clicked() {
@@ -397,57 +422,146 @@ impl App {
                                 }
                             })
                             .response
-                            .on_hover_text("Sidechain: duck or open this plugin from another track's sound (a kick under a bass)");
+                            .on_hover_text("Sidechain: duck or open this plugin from another track's sound (a kick under a bass)")
+                            .explains("mixer.sidechain");
                     }
-                });
                 let set = |id: &str, v: String| {
                     format!("insert.set {} {} {id} {v}", quote(&n.path), i + 1)
                 };
-                // Switches and choices on one row, knobs wrapped below.
-                ui.horizontal_wrapped(|ui| {
-                    for p in ins.params.iter().filter(|p| matches!(p.law, "switch" | "choice")) {
-                        if let Some(v) = choice_control(ui, t, p) {
-                            out.push(set(p.id, v));
-                        }
-                    }
-                });
-                // Knobs in rows that fit the panel (wrapping layouts can't
-                // know a knob's width before drawing it).
-                let knobs: Vec<&ParamView> = ins
-                    .params
-                    .iter()
-                    .filter(|p| matches!(p.law, "linear" | "log"))
-                    .collect();
-                let cell = KNOB_CELL + ui.spacing().item_spacing.x;
-                let cols = ((ui.available_width() / cell).floor() as usize).max(1);
-                for row in knobs.chunks(cols) {
-                    ui.horizontal(|ui| {
-                        for p in row {
-                            ui.vertical(|ui| {
-                                ui.set_width(KNOB_CELL);
-                                ui.label(RichText::new(p.name).size(t.size(0) - 1.0).color(t.muted));
-                                let law = law_of(p);
-                                let travel = Travel {
-                                    to_pos: &|v| law.to_pos(v),
-                                    from_pos: &|q| law.from_pos(q),
-                                    text: &|v| value_text(v, p.unit),
-                                };
-                                let id = ui.scope_id().with(("ins", &n.id, i, p.id));
-                                let look = if p.min < 0.0 && p.max > 0.0 {
-                                    Look::Bipolar
-                                } else {
-                                    Look::Plain
-                                };
-                                if let Some(v) =
-                                    law_knob(ui, t, id, p.value, p.default, p.name, look, &travel, 36.0)
-                                {
-                                    out.push(set(p.id, format!("{v:.4}")));
-                                }
-                            });
-                        }
-                    });
-                }
+                let place = ModPlace::insert(n, i);
+                self.plugin_settings(ui, t, ins, &place, &set, out);
             });
+    }
+
+    /// A plugin Backline runs: its knobs, with what its modulators do to
+    /// them, and the modulators below.
+    pub(super) fn plugin_settings(
+        &self,
+        ui: &mut egui::Ui,
+        t: &Theme,
+        plugin: &InsertView,
+        place: &ModPlace,
+        set: &dyn Fn(&str, String) -> String,
+        out: &mut Vec<String>,
+    ) {
+        let all: Vec<&ParamView> = plugin.params.iter().collect();
+        let at = |p: &ParamView| {
+            let i = plugin.params.iter().position(|q| q.id == p.id)?;
+            ring(plugin, p, self.modulated(place, i))
+        };
+        let drop = |d: &ModDrag, p: &ParamView| dropped(d, place, plugin, p);
+        let panel = SettingsPanel {
+            of: (&plugin.kind, &plugin.name),
+            set,
+            ring: &at,
+            drop: &drop,
+        };
+        knobs(ui, t, &all, &panel, out);
+        self.modulators(ui, t, place, plugin, out);
+    }
+}
+
+/// How a panel of settings talks to its plugin: the command that sets one,
+/// what modulators do to it, and what dropping a modulator on it runs.
+pub(super) struct SettingsPanel<'a> {
+    /// The plugin (or modulator), by kind and name: what explains them.
+    pub of: (&'a str, &'a str),
+    pub set: &'a dyn Fn(&str, String) -> String,
+    pub ring: &'a dyn Fn(&ParamView) -> Option<ModRing>,
+    pub drop: &'a dyn Fn(&ModDrag, &ParamView) -> Option<String>,
+}
+
+impl<'a> SettingsPanel<'a> {
+    /// Settings nothing modulates.
+    pub fn plain(of: (&'a str, &'a str), set: &'a dyn Fn(&str, String) -> String) -> Self {
+        SettingsPanel {
+            of,
+            set,
+            ring: &|_| None,
+            drop: &|_, _| None,
+        }
+    }
+}
+
+/// Settings as controls: switches and choices on one row, then knobs in
+/// rows that fit, each along its law.
+pub(super) fn knobs(
+    ui: &mut egui::Ui,
+    t: &Theme,
+    params: &[&ParamView],
+    panel: &SettingsPanel,
+    out: &mut Vec<String>,
+) {
+    let (knobs, others): (Vec<&ParamView>, Vec<&ParamView>) =
+        params.iter().partition(|p| p.is_knob());
+    if !others.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            for p in others {
+                let topic = || explain::setting_topic(panel.of.0, panel.of.1, p.id);
+                if let Some(v) = choice_control(ui, t, p, topic) {
+                    out.push((panel.set)(p.id, quote(&v)));
+                }
+            }
+        });
+    }
+    // Wrapping layouts can't know a knob's width before drawing it.
+    let cell = KNOB_CELL + ui.spacing().item_spacing.x;
+    let cols = ((ui.available_width() / cell).floor() as usize).max(1);
+    for row in knobs.chunks(cols) {
+        ui.horizontal(|ui| {
+            for p in row {
+                let cell = ui.vertical(|ui| {
+                    ui.set_width(KNOB_CELL);
+                    one_knob(ui, t, p, panel, out);
+                });
+                let r = cell.response;
+                if r.dnd_hover_payload::<ModDrag>()
+                    .is_some_and(|d| (panel.drop)(&d, p).is_some())
+                {
+                    ui.painter().rect_stroke(
+                        r.rect,
+                        CornerRadius::same(3),
+                        Stroke::new(1.5, t.modulation),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+                if let Some(d) = r.dnd_release_payload::<ModDrag>() {
+                    out.extend((panel.drop)(&d, p));
+                }
+            }
+        });
+    }
+}
+
+fn one_knob(
+    ui: &mut egui::Ui,
+    t: &Theme,
+    p: &ParamView,
+    panel: &SettingsPanel,
+    out: &mut Vec<String>,
+) {
+    ui.label(RichText::new(p.name).size(t.size(0) - 1.0).color(t.muted));
+    let law = law_of(p);
+    let travel = Travel {
+        to_pos: &|v| law.to_pos(v),
+        from_pos: &|q| law.from_pos(q),
+        text: &|v| value_text(v, p.unit),
+    };
+    let id = ui.scope_id().with(("setting", p.id));
+    let look = if p.min < 0.0 && p.max > 0.0 {
+        Look::Bipolar
+    } else {
+        Look::Plain
+    };
+    let mut k = law_knob(ui, t, id, p.value, p.default, p.name, look, &travel, 36.0);
+    k.response = k
+        .response
+        .explains_with(|| explain::setting_topic(panel.of.0, panel.of.1, p.id));
+    if let Some(ring) = (panel.ring)(p) {
+        mod_ring(ui, t, k.response.rect, law.to_pos(p.value) as f32, &ring);
+    }
+    if let Some(v) = k.value {
+        out.push((panel.set)(p.id, format!("{v:.4}")));
     }
 }
 
@@ -468,12 +582,18 @@ pub(crate) fn law_of(p: &ParamView) -> ControlLaw {
 
 /// A switch (a word that lights) or a choice (a short menu). Returns the
 /// new value, as the command takes it, when changed.
-fn choice_control(ui: &mut egui::Ui, t: &Theme, p: &ParamView) -> Option<String> {
+fn choice_control(
+    ui: &mut egui::Ui,
+    t: &Theme,
+    p: &ParamView,
+    topic: impl FnOnce() -> String,
+) -> Option<String> {
     if p.law == "switch" {
         let on = p.value >= 0.5;
         let r = ui
             .selectable_label(on, RichText::new(p.name).size(t.size(0)))
-            .on_hover_text(format!("{}: {}", p.name, if on { "on" } else { "off" }));
+            .on_hover_text(format!("{}: {}", p.name, if on { "on" } else { "off" }))
+            .explains_with(topic);
         return r
             .clicked()
             .then(|| if on { "off" } else { "on" }.to_owned());
@@ -489,7 +609,9 @@ fn choice_control(ui: &mut egui::Ui, t: &Theme, p: &ParamView) -> Option<String>
                     picked = Some(c.to_string());
                 }
             }
-        });
+        })
+        .response
+        .explains_with(topic);
     picked
 }
 

@@ -86,6 +86,61 @@ pub struct InsertView {
     pub keyed: bool,
     /// The track it's keyed from (node id), if any.
     pub sidechain: Option<String>,
+    /// Backline runs it, so modulators can move its knobs.
+    pub can_modulate: bool,
+    pub modulators: Vec<ModulatorView>,
+}
+
+/// A modulator on a plugin: its own settings, and the plugin's settings it
+/// moves.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ModulatorView {
+    pub kind: String,
+    /// As shown ("LFO"); the kind itself when unknown.
+    pub name: String,
+    pub known: bool,
+    pub on: bool,
+    pub params: Vec<ParamView>,
+    pub targets: Vec<ModTargetView>,
+}
+
+/// A setting a modulator moves, by a share of its travel (-1..=1).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ModTargetView {
+    pub id: String,
+    pub name: String,
+    pub depth: f64,
+}
+
+impl ModulatorView {
+    fn of(m: &bl_model::Modulator, plugin: &bl_dsp::PluginSpec) -> Self {
+        let spec = bl_dsp::modulator_spec(&m.kind);
+        ModulatorView {
+            kind: m.kind.clone(),
+            name: spec.map_or(m.kind.as_str(), |s| s.name).to_owned(),
+            known: spec.is_some(),
+            on: m.on,
+            params: spec.map_or_else(Vec::new, |s| param_views(s, |id| m.param(id))),
+            targets: m
+                .targets
+                .iter()
+                .map(|(id, depth)| ModTargetView {
+                    id: id.clone(),
+                    name: plugin
+                        .param(id)
+                        .map_or(id.as_str(), |(_, p)| p.name)
+                        .to_owned(),
+                    depth: *depth,
+                })
+                .collect(),
+        }
+    }
+
+    /// It swings either side of the knob (an LFO set both ways), rather
+    /// than away from it one way.
+    pub fn both_ways(&self) -> bool {
+        self.params.iter().any(|p| p.id == "way" && p.value < 0.5)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -100,6 +155,43 @@ pub struct ParamView {
     /// linear | log | switch | choice
     pub law: &'static str,
     pub choices: &'static [&'static str],
+}
+
+impl ParamView {
+    /// Turned like a knob (not a switch or a choice).
+    pub fn is_knob(&self) -> bool {
+        matches!(self.law, "linear" | "log")
+    }
+}
+
+/// A plugin's settings for its panel; `stored` gives the song's values.
+fn param_views(
+    spec: &'static bl_dsp::PluginSpec,
+    stored: impl Fn(&str) -> Option<f64>,
+) -> Vec<ParamView> {
+    spec.params
+        .iter()
+        .map(|p| {
+            let (law, choices) = match p.law {
+                bl_dsp::Law::Linear => ("linear", &[][..]),
+                bl_dsp::Law::Log => ("log", &[][..]),
+                bl_dsp::Law::Switch => ("switch", &[][..]),
+                bl_dsp::Law::Choice(c) => ("choice", c),
+            };
+            let value = stored(p.id).map_or(p.default, |v| p.clamp(v as f32));
+            ParamView {
+                id: p.id,
+                name: p.name,
+                value: value as f64,
+                min: p.min as f64,
+                max: p.max as f64,
+                default: p.default as f64,
+                unit: p.unit,
+                law,
+                choices,
+            }
+        })
+        .collect()
 }
 
 impl InsertView {
@@ -120,6 +212,8 @@ impl InsertView {
                 params: Vec::new(),
                 keyed: false,
                 sidechain: None,
+                can_modulate: false,
+                modulators: Vec::new(),
             };
         }
         match spec {
@@ -131,32 +225,16 @@ impl InsertView {
                 bypass: ins.bypass,
                 gain_match: ins.gain_match,
                 delta: ins.delta,
-                params: spec
-                    .params
-                    .iter()
-                    .map(|p| {
-                        let (law, choices) = match p.law {
-                            bl_dsp::Law::Linear => ("linear", &[][..]),
-                            bl_dsp::Law::Log => ("log", &[][..]),
-                            bl_dsp::Law::Switch => ("switch", &[][..]),
-                            bl_dsp::Law::Choice(c) => ("choice", c),
-                        };
-                        let stored = ins.param(p.id).map_or(p.default, |v| p.clamp(v as f32));
-                        ParamView {
-                            id: p.id,
-                            name: p.name,
-                            value: stored as f64,
-                            min: p.min as f64,
-                            max: p.max as f64,
-                            default: p.default as f64,
-                            unit: p.unit,
-                            law,
-                            choices,
-                        }
-                    })
-                    .collect(),
+                params: param_views(spec, |id| ins.param(id)),
                 keyed: bl_dsp::make(&ins.kind, 48_000.0).is_some_and(|p| p.keyed()),
                 sidechain: ins.sidechain.map(|k| k.to_string()),
+                can_modulate: spec.host == bl_dsp::Host::Backline
+                    && bl_dsp::midi_fx_spec(&ins.kind).is_none(),
+                modulators: ins
+                    .modulators
+                    .iter()
+                    .map(|m| ModulatorView::of(m, spec))
+                    .collect(),
             },
             None => InsertView {
                 kind: ins.kind.clone(),
@@ -169,6 +247,8 @@ impl InsertView {
                 params: Vec::new(),
                 keyed: false,
                 sidechain: None,
+                can_modulate: false,
+                modulators: Vec::new(),
             },
         }
     }

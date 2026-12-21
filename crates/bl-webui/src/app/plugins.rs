@@ -8,7 +8,10 @@
 //! the list is capped, names cleaned, and only names that make a valid id
 //! (`bl_dsp::hosted_kind`) are kept.
 
+use super::inserts::{knobs, SettingsPanel};
+use super::modulators::ModPlace;
 use super::{quote, section, App};
+use crate::explain::{self, Explains};
 use bl_web::{InsertView, NodeView};
 use egui::RichText;
 
@@ -198,6 +201,20 @@ impl App {
                         )
                     },
                 );
+                if fx.known && !fx.params.is_empty() {
+                    let set =
+                        |id: &str, v: String| format!("midifx.param {path} {} {id} {v}", i + 1);
+                    settings_fold(ui, &t, ("midifx settings", &n.id, i), |ui| {
+                        let all: Vec<_> = fx.params.iter().collect();
+                        knobs(
+                            ui,
+                            &t,
+                            &all,
+                            &SettingsPanel::plain((&fx.kind, &fx.name), &set),
+                            out,
+                        );
+                    });
+                }
                 let r = drag.response.on_hover_text("Drag to reorder");
                 if r.dnd_hover_payload::<FxDrag>()
                     .is_some_and(|p| p.node == n.id && p.from != i)
@@ -229,19 +246,28 @@ impl App {
             }
         });
         section(ui, &t, "INSTRUMENT").show(ui, |ui| match &n.instrument {
-            Some(ins) => slot_row(
-                ui,
-                &t,
-                ins,
-                &format!("instrument.bypass {path}"),
-                &format!("instrument.remove {path}"),
-                bl_dsp::hosted_id(&ins.kind)
-                    .is_some()
-                    .then(|| format!("instrument.open {path}"))
-                    .as_deref(),
-                [None, None],
-                out,
-            ),
+            Some(ins) => {
+                slot_row(
+                    ui,
+                    &t,
+                    ins,
+                    &format!("instrument.bypass {path}"),
+                    &format!("instrument.remove {path}"),
+                    bl_dsp::hosted_id(&ins.kind)
+                        .is_some()
+                        .then(|| format!("instrument.open {path}"))
+                        .as_deref(),
+                    [None, None],
+                    out,
+                );
+                if ins.known && !ins.params.is_empty() {
+                    let set = |id: &str, v: String| format!("instrument.param {path} {id} {v}");
+                    settings_fold(ui, &t, ("instrument settings", &n.id), |ui| {
+                        let place = ModPlace::instrument(n);
+                        self.plugin_settings(ui, &t, ins, &place, &set, out);
+                    });
+                }
+            }
             None => {
                 ui.label(
                     RichText::new("Empty: its notes play nothing")
@@ -431,7 +457,12 @@ impl App {
         } else {
             text
         };
-        if ui.selectable_label(on, text).on_hover_text(hover).clicked() {
+        if ui
+            .selectable_label(on, text)
+            .on_hover_text(hover)
+            .explains("song.lowlatency")
+            .clicked()
+        {
             out.push(if on {
                 "lowlatency off".into()
             } else {
@@ -502,8 +533,21 @@ impl App {
             }
         })
         .response
-        .on_hover_text(words);
+        .on_hover_text(words)
+        .explains(if near { "song.budget" } else { "mixer.freeze" });
     }
+}
+
+/// A plugin's settings under its row, folded until you open them.
+fn settings_fold(
+    ui: &mut egui::Ui,
+    t: &crate::theme::Theme,
+    salt: impl std::hash::Hash + std::fmt::Debug,
+    add: impl FnOnce(&mut egui::Ui),
+) {
+    egui::CollapsingHeader::new(RichText::new("Settings").size(t.size(0)).color(t.muted))
+        .id_salt(salt)
+        .show(ui, add);
 }
 
 /// A MIDI FX row being dragged to a new place.
@@ -529,10 +573,11 @@ fn slot_row(
         let colour = if s.bypass { t.muted } else { t.text };
         ui.label(RichText::new(&s.name).color(colour))
             .on_hover_text(if s.known {
-                "Settings: instrument.param / midifx.param".to_owned()
+                "Its settings are below".to_owned()
             } else {
                 format!("{}: its settings live in the plugin", s.kind)
-            });
+            })
+            .explains_with(|| explain::insert_topic(s));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.small_button("×").on_hover_text("Remove").clicked() {
                 out.push(remove.to_owned());
@@ -548,6 +593,7 @@ fn slot_row(
             if ui
                 .selectable_label(s.bypass, "Byp")
                 .on_hover_text("Bypass")
+                .explains("mixer.bypass")
                 .clicked()
             {
                 out.push(bypass.to_owned());

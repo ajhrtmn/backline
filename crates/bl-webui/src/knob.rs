@@ -286,6 +286,43 @@ pub struct Travel<'a> {
     pub text: &'a dyn Fn(f64) -> String,
 }
 
+/// How far modulators can move a knob's setting, as shares of its travel
+/// from where the knob stands, and where the setting is now (0..=1).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ModRing {
+    pub down: f32,
+    pub up: f32,
+    pub now: Option<f32>,
+}
+
+/// Draw a knob's modulation: a violet ring outside the value arc over the
+/// stretch it can move through, and a dot riding it where it is now.
+/// `rect` is the knob's (size and readout), `stands` its own place (0..=1).
+pub fn mod_ring(ui: &Ui, t: &Theme, rect: egui::Rect, stands: f32, ring: &ModRing) {
+    let size = rect.width();
+    let c = pos2(rect.center().x, rect.top() + size / 2.0);
+    let r = size / 2.0 + 0.5;
+    let place = |by: f32| angle((stands + by).clamp(0.0, 1.0));
+    let g = ui.painter();
+    g.add(arc(
+        c,
+        r,
+        place(ring.down),
+        place(ring.up),
+        Stroke::new(2.0, t.modulation),
+    ));
+    if let Some(now) = ring.now.filter(|n| n.is_finite()) {
+        g.circle_filled(at(c, r, angle(now)), 2.5, t.modulation);
+    }
+}
+
+/// What a [`law_knob`] did: the new value once a gesture changed it, and
+/// its response (for its place, hovering and drops).
+pub struct LawKnob {
+    pub value: Option<f64>,
+    pub response: egui::Response,
+}
+
 /// A knob that turns along a control law. It holds the live value while
 /// dragged (so the readout follows the hand before the song changes) and
 /// returns the new value once a gesture changed it.
@@ -300,7 +337,7 @@ pub fn law_knob(
     look: Look,
     travel: &Travel,
     size: f32,
-) -> Option<f64> {
+) -> LawKnob {
     let live = id.with("live");
     let mut pos = ui
         .data(|d| d.get_temp::<f64>(live))
@@ -320,7 +357,10 @@ pub fn law_knob(
     } else {
         ui.data_mut(|d| d.remove::<f64>(live));
     }
-    k.committed.then(|| (travel.from_pos)(pos))
+    LawKnob {
+        value: k.committed.then(|| (travel.from_pos)(pos)),
+        response: k.response,
+    }
 }
 
 #[cfg(test)]

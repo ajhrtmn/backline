@@ -2,6 +2,7 @@
 //! its letter, its shape (arm is round, mute and solo square), filled when
 //! on and outlined when off, heavier text when on, and its own colour.
 
+use crate::explain::Explains;
 use crate::theme::Theme;
 use egui::{vec2, Align2, Color32, CornerRadius, FontId, Sense, Stroke, StrokeKind, Ui};
 
@@ -27,7 +28,14 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, kind: Kind, on: bool, what: &str) -> b
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("{what} {name}"))
     });
-    let response = response.on_hover_text(format!("{name} {}", if on { "on" } else { "off" }));
+    let response = response
+        .on_hover_text(format!("{name} {}", if on { "on" } else { "off" }))
+        .explains(match kind {
+            Kind::Arm => "mixer.arm",
+            Kind::Mute => "mixer.mute",
+            Kind::Solo => "mixer.solo",
+            Kind::Power => "mixer.power",
+        });
     if ui.is_rect_visible(rect) {
         let g = ui.painter();
         let hover = response.hovered();

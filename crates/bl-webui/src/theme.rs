@@ -18,6 +18,8 @@ pub struct Theme {
     pub clip: Color32,
     pub solo: Color32,
     pub frozen: Color32,
+    /// Modulation: what moves a knob by itself (COL-02).
+    pub modulation: Color32,
     pub accent_deep: Color32,
     pub accent_dim: Color32,
     pub accent: Color32,
@@ -70,6 +72,7 @@ impl Theme {
             clip: c("clip"),
             solo: c("solo"),
             frozen: c("frozen"),
+            modulation: c("mod"),
             accent_deep: c("accentDeep"),
             accent_dim: c("accentDim"),
             accent: c("accent"),

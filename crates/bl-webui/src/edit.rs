@@ -6,6 +6,7 @@
 //! Monochrome by default (BL-MON-01): clips are grey, the track colour is a
 //! chip and an edge, and the accent marks selection and what you're adjusting.
 
+use crate::explain::Explains;
 use crate::theme::Theme;
 use bl_edit::keys::{Action, Chord, Keymap};
 use bl_edit::zones::{self, ClipBox, Tool, Zone};
@@ -412,7 +413,14 @@ impl EditState {
                 let name = tool.as_str();
                 let r = ui
                     .selectable_label(self.tool == tool, capital(name))
-                    .on_hover_text("T cycles tools");
+                    .on_hover_text("T cycles tools")
+                    .explains(match tool {
+                        Tool::Smart => "edit.smart",
+                        Tool::Trim => "edit.trim",
+                        Tool::Select => "edit.select",
+                        Tool::Gain => "edit.gain",
+                        Tool::Pencil => "edit.pencil",
+                    });
                 if r.clicked() {
                     self.tool = tool;
                 }
@@ -422,6 +430,12 @@ impl EditState {
                 if ui
                     .selectable_label(self.mode == mode, capital(mode.as_str()))
                     .on_hover_text("E cycles edit modes")
+                    .explains(match mode {
+                        EditMode::Slip => "edit.slip",
+                        EditMode::Grid => "edit.grid",
+                        EditMode::Shuffle => "edit.shuffle",
+                        EditMode::Spot => "edit.spot",
+                    })
                     .clicked()
                 {
                     self.mode = mode;
@@ -436,7 +450,9 @@ impl EditState {
                     for d in Division::ALL {
                         ui.selectable_value(&mut self.division, d, d.as_str());
                     }
-                });
+                })
+                .response
+                .explains("edit.division");
             ui.add_space(t.gap(2));
             egui::ComboBox::from_id_salt("keymap")
                 .selected_text(match self.keymap.preset {
@@ -456,13 +472,14 @@ impl EditState {
             if ui
                 .selectable_label(self.keymap.single_key, "1-key")
                 .on_hover_text("Single-key mode: letters run commands (Alt+K)")
+                .explains("edit.singlekey")
                 .clicked()
             {
                 self.keymap.single_key = !self.keymap.single_key;
             }
             if ui
                 .selectable_label(self.cheat_sheet, "?")
-                .on_hover_text("Keys (?)")
+                .on_hover_text("Keys (?). Over a control, ? explains it")
                 .clicked()
             {
                 self.cheat_sheet = !self.cheat_sheet;
@@ -488,6 +505,8 @@ impl EditState {
             .open(&mut open)
             .collapsible(false)
             .show(ctx, |ui| {
+                ui.label("Point at a control and press ? to see what it does.");
+                ui.add_space(t.gap(0));
                 egui::Grid::new("keys").striped(true).show(ui, |ui| {
                     for (key, what) in self.keymap.cheat_sheet(mac) {
                         ui.label(egui::RichText::new(key).monospace().color(t.accent));
@@ -806,6 +825,14 @@ pub fn lanes(
         .map(|d| d.zone)
         .or(hover_zone.as_ref().map(|h| h.1));
     if let Some(z) = zone_now {
+        let topic = match z {
+            Zone::FadeIn | Zone::FadeOut => "edit.fades",
+            Zone::TrimStart | Zone::TrimEnd => "edit.trim",
+            Zone::Gain => "edit.gain",
+            Zone::Select => "edit.select",
+            Zone::Loop | Zone::Move => "edit.smart",
+        };
+        crate::explain::here(ui.ctx(), topic);
         ui.ctx().set_cursor_icon(match z {
             Zone::FadeIn => CursorIcon::ResizeNeSw,
             Zone::FadeOut => CursorIcon::ResizeNwSe,
@@ -911,6 +938,7 @@ pub fn lanes(
                 && ui
                     .button("Normalize")
                     .on_hover_text("Clip gain so its loudest sample reaches -1 dBFS")
+                    .explains("edit.normalize")
                     .clicked()
             {
                 out.push(format!("clip.normalize {id}"));
