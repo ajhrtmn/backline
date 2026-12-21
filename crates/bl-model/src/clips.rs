@@ -350,6 +350,13 @@ fn clip_from_fields(v: &Fields, fallback_id: impl FnOnce() -> ClipId) -> Option<
         fade_out: fade_from(v, "fade_out"),
         gain_points: points_from(v),
         notes: notes::read_notes(v.get("notes")),
+        muted: matches!(v.get("muted"), Some(LoroValue::Bool(true))),
+        colour: match v.get("colour") {
+            Some(LoroValue::I64(k)) if (1..=crate::CLIP_COLOURS.len() as i64).contains(k) => {
+                *k as u8
+            }
+            _ => 0,
+        },
     };
     (c.length > 0 && c.start >= 0 && c.offset >= 0 && c.start.checked_add(c.length).is_some())
         .then_some(c)
@@ -411,6 +418,16 @@ fn write_clip(m: &LoroMap, c: &Clip) -> Result<()> {
     write_fade(m, "fade_in", c.fade_in)?;
     write_fade(m, "fade_out", c.fade_out)?;
     write_points(m, &c.gain_points)?;
+    if c.muted {
+        m.insert("muted", true)?;
+    } else if m.get("muted").is_some() {
+        m.delete("muted")?;
+    }
+    if c.colour > 0 && usize::from(c.colour) <= crate::CLIP_COLOURS.len() {
+        m.insert("colour", i64::from(c.colour))?;
+    } else if m.get("colour").is_some() {
+        m.delete("colour")?;
+    }
     Ok(())
 }
 
@@ -712,6 +729,58 @@ impl Project {
             Ok(())
         })
         .map(|_| ())
+    }
+
+    /// Mute or unmute clips (§2m): one undo step for them all. Unknown ids
+    /// are refused before anything changes.
+    pub fn set_clips_muted(&mut self, ids: &[ClipId], muted: bool) -> Result<()> {
+        self.set_clips_flag(ids, "muted", muted.then_some(LoroValue::Bool(true)))
+    }
+
+    /// Colour clips: 0 follows the track, 1–6 a band colour. One undo step.
+    pub fn set_clips_colour(&mut self, ids: &[ClipId], colour: u8) -> Result<()> {
+        if usize::from(colour) > crate::CLIP_COLOURS.len() {
+            return Err(ModelError::Invalid(format!(
+                "clip colours are 0 to {}",
+                crate::CLIP_COLOURS.len()
+            )));
+        }
+        self.set_clips_flag(
+            ids,
+            "colour",
+            (colour > 0).then_some(LoroValue::I64(i64::from(colour))),
+        )
+    }
+
+    /// Set (or clear, with `None`) one field on several clips, refusing
+    /// unknown ids before anything changes. One undo step.
+    fn set_clips_flag(
+        &mut self,
+        ids: &[ClipId],
+        key: &str,
+        value: Option<LoroValue>,
+    ) -> Result<()> {
+        const AT_ONCE: usize = 10_000;
+        if ids.len() > AT_ONCE {
+            return Err(ModelError::Invalid(format!(
+                "at most {AT_ONCE} clips at once"
+            )));
+        }
+        for id in ids {
+            self.find_clip(id)?;
+        }
+        for id in ids {
+            let (_, m) = self.clip_map(id)?;
+            match &value {
+                Some(v) => {
+                    m.insert(key, v.clone())?;
+                }
+                None if m.get(key).is_some() => m.delete(key)?,
+                None => {}
+            }
+        }
+        self.doc.commit();
+        Ok(())
     }
 
     /// Replace a clip's gain line. Points are sorted, kept inside the clip,

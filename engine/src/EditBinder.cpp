@@ -280,7 +280,8 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
             jassert (track != nullptr);
             track->setName (juce::String (std::string (n.name)));
 
-            if (auto vp = volumePluginFor (*track))
+            // An off track is built empty and silent: no plugins (§2m).
+            if (auto vp = n.active ? volumePluginFor (*track) : nullptr)
             {
                 vp->setVolumeDb ((float) n.fader_db);
                 vp->setPan ((float) n.pan);
@@ -346,8 +347,9 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
                         if (auto mono = edit.getPluginCache().createNewPlugin (MonoPlugin::xmlTypeName, {}))
                             list->insertPlugin (mono, list->indexOf (vp), nullptr);
             }
-            if (auto at = dynamic_cast<te::AudioTrack*> (track.get()))  { at->setMute (n.mute); at->setSolo (n.solo); }
-            if (auto ft = dynamic_cast<te::FolderTrack*> (track.get())) { ft->setMute (n.mute); ft->setSolo (n.solo); }
+            const bool silent = n.mute || ! n.active;
+            if (auto at = dynamic_cast<te::AudioTrack*> (track.get()))  { at->setMute (silent); at->setSolo (n.solo && n.active); }
+            if (auto ft = dynamic_cast<te::FolderTrack*> (track.get())) { ft->setMute (silent); ft->setSolo (n.solo && n.active); }
 
             lastChild[p] = track.get();
             tracks[i] = track;
@@ -385,7 +387,7 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
 
     for (size_t i = 0; i < count; ++i)
     {
-        auto* list = tracks[i] != nullptr ? pluginListFor (*tracks[i]) : nullptr;
+        auto* list = tracks[i] != nullptr && nodes[i].active ? pluginListFor (*tracks[i]) : nullptr;
         if (list == nullptr)
             continue;
         for (const auto& snd : nodes[i].sends)
@@ -421,7 +423,7 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
         // A plain folder carries no audio of its own, and Tracktion would
         // treat a folder with any plugin as a summing one: no tap there.
         auto ft = dynamic_cast<te::FolderTrack*> (tracks[i].get());
-        if (tracks[i] == nullptr || (ft != nullptr && ! ft->isSubmixFolder()))
+        if (tracks[i] == nullptr || ! nodes[i].active || (ft != nullptr && ! ft->isSubmixFolder()))
             continue;
         if (auto* list = pluginListFor (*tracks[i]))
             addMeter (*list, (uint32_t) i, false);

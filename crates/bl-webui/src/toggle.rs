@@ -10,6 +10,8 @@ pub enum Kind {
     Arm,
     Mute,
     Solo,
+    /// On/off (§2m): lit when the track is on.
+    Power,
 }
 
 /// Returns true when clicked.
@@ -20,6 +22,7 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, kind: Kind, on: bool, what: &str) -> b
         Kind::Arm => ("R", theme.clip, "record arm"),
         Kind::Mute => ("M", theme.frozen, "mute"),
         Kind::Solo => ("S", theme.solo, "solo"),
+        Kind::Power => ("", theme.accent, "power"),
     };
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("{what} {name}"))
@@ -48,6 +51,23 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, kind: Kind, on: bool, what: &str) -> b
             FontId::new(theme.size(1), egui::FontFamily::Monospace)
         };
         match kind {
+            Kind::Power => {
+                // A power symbol: a broken ring and a bar through its gap.
+                let c = rect.center();
+                let r = size / 2.0 - 5.0;
+                let ink = if on { colour } else { edge };
+                let ring: Vec<egui::Pos2> = (0..=24)
+                    .map(|k| {
+                        let a = (-60.0_f32 + 300.0 * k as f32 / 24.0 - 90.0).to_radians();
+                        egui::pos2(c.x + r * a.cos(), c.y + r * a.sin())
+                    })
+                    .collect();
+                g.add(egui::Shape::line(ring, Stroke::new(1.6, ink)));
+                g.line_segment(
+                    [egui::pos2(c.x, c.y - r - 1.5), egui::pos2(c.x, c.y)],
+                    Stroke::new(1.6, ink),
+                );
+            }
             Kind::Arm => {
                 let r = size / 2.0 - 1.0;
                 if on {

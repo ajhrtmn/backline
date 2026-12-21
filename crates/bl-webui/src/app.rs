@@ -1074,7 +1074,9 @@ impl App {
                     )),
                     |ui| {
                         ui.horizontal(|ui| {
-                            let name = RichText::new(&n.name).color(if selected {
+                            let name = RichText::new(&n.name).color(if !n.on {
+                                t.muted.gamma_multiply(0.5) // off: dimmed (§2m)
+                            } else if selected {
                                 t.text
                             } else {
                                 t.muted
@@ -1858,6 +1860,11 @@ impl App {
                 }
             }
             let name = RichText::new(&n.name).size(t.size(1));
+            let name = if n.on {
+                name
+            } else {
+                name.color(t.muted.gamma_multiply(0.5))
+            };
             ui.add(egui::Label::new(if is_stack(n) { name.strong() } else { name }).truncate())
                 .on_hover_text(&n.path);
         });
@@ -2012,6 +2019,9 @@ impl App {
     pub(crate) fn rms(&self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
         let t = &self.theme;
         let p = quote(&n.path);
+        if toggle(ui, t, Kind::Power, n.active, &n.name) {
+            out.push(format!("track.active {p} {}", on_off(!n.active)));
+        }
         if toggle(ui, t, Kind::Solo, n.solo, &n.name) {
             out.push(format!("solo {p} {}", on_off(!n.solo)));
         }
@@ -2185,6 +2195,53 @@ mod tests {
         let mut out = ctx.run_ui(input, |ui| app.ui(ui, 0, song));
         assert!(!out.shapes.is_empty(), "the frame drew something");
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn a_folded_stack_shows_its_clips_and_moves_those_in_range_together() {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        let find = |app: &App, name: &str| {
+            app.view
+                .nodes
+                .iter()
+                .find(|n| n.name == name)
+                .unwrap()
+                .clone()
+        };
+        let kick = find(&app, "Kick In").clips[0].id.clone();
+        // A second clip, on the snare, over the kick's range.
+        app.run(&mut song, &format!("clip.duplicate {kick}"), 0);
+        let dup = find(&app, "Kick In").clips[1].id.clone();
+        app.run(
+            &mut song,
+            &format!("clip.move {dup} 0 --to \"Drums/Snare Top\""),
+            0,
+        );
+        assert!(!app.answer.as_ref().unwrap().1, "{:?}", app.answer);
+        let drums = find(&app, "Drums").id;
+        app.edit.folded.insert(drums);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        let hit = app
+            .edit
+            .hits
+            .iter()
+            .find(|h| h.clip.id == kick)
+            .expect("the kick's clip is on the folded lane");
+        assert_eq!(hit.group, std::slice::from_ref(&dup));
+        // A muted, coloured clip still draws there.
+        app.run(&mut song, &format!("clip.mute {dup} on"), 0);
+        app.run(&mut song, &format!("clip.colour {dup} green"), 0);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        // Moving them together: one command, both move, one undo.
+        app.run(&mut song, &format!("clip.move {kick},{dup} 48000"), 0);
+        assert!(!app.answer.as_ref().unwrap().1, "{:?}", app.answer);
+        assert_eq!(find(&app, "Kick In").clips[0].start, 48_000);
+        assert_eq!(find(&app, "Snare Top").clips[0].start, 48_000);
+        app.run(&mut song, "undo", 0);
+        assert_eq!(find(&app, "Snare Top").clips[0].start, 0);
+        assert_eq!(find(&app, "Kick In").clips[0].start, 0);
     }
 
     #[test]
@@ -2645,13 +2702,12 @@ mod tests {
         let open = app.edit.hits.len();
         app.edit.folded.insert(drums.clone());
         frame(&mut app, &mut song, &ctx, vec![]);
-        assert!(
-            app.edit
-                .hits
-                .iter()
-                .all(|h| !app.view.nodes[1..6].iter().any(|n| n.id == h.track)),
-            "folded tracks take no clicks"
-        );
+        // Their clips show on the stack's own lane (§2p), each once.
+        let mut ids: Vec<&str> = app.edit.hits.iter().map(|h| h.clip.id.as_str()).collect();
+        let n = ids.len();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), n, "a folded stack's clip is hit once");
         assert!(app.edit.hits.len() <= open);
         let mut again = App::new(&Session::demo().unwrap());
         again.apply_prefs(&app.prefs());

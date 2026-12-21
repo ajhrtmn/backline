@@ -33,6 +33,9 @@ pub struct ClipHit {
     pub track: String,
     pub track_path: String,
     pub rect: Rect,
+    /// Clips that move with it: on a folded stack, every child clip in its
+    /// range (§2p).
+    pub group: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -183,6 +186,8 @@ pub fn model(c: &ClipView) -> Clip {
         // Only the gain and fades are drawn from this; notes come with the
         // piano roll.
         notes: Vec::new(),
+        muted: c.muted,
+        colour: c.colour,
     }
 }
 
@@ -371,6 +376,7 @@ impl EditState {
                         self.selected_clip = None;
                         format!("clip.delete {}{flags}", c.id)
                     }
+                    Action::MuteClip => format!("clip.mute {}", c.id),
                     Action::NudgeLeft => format!("clip.nudge {} left{flags}", c.id),
                     Action::NudgeRight => format!("clip.nudge {} right{flags}", c.id),
                     Action::DefaultFades => {
@@ -627,8 +633,13 @@ pub fn lanes(
         if st.selected_track.as_deref() == Some(n.id.as_str()) {
             painter.rect_filled(lane, CornerRadius::ZERO, t.raise.gamma_multiply(0.5));
         }
-        let colour = t.track_colour(i);
+        let track_colour = t.track_colour(i);
         for c in &n.clips {
+            // Its own colour, else the track's.
+            let colour = match usize::from(c.colour) {
+                0 => track_colour,
+                k => t.tracks.get(k - 1).copied().unwrap_or(track_colour),
+            };
             let x0 = x_of(c.start);
             let x1 = x_of(c.end()).max(x0 + 1.0);
             if x1 < area.left()
@@ -644,6 +655,7 @@ pub fn lanes(
                 track: n.id.clone(),
                 track_path: n.path.clone(),
                 rect: r,
+                group: Vec::new(),
             };
             let m = model(c);
             let selected = st.selected_clip.as_deref() == Some(c.id.as_str());
@@ -706,6 +718,13 @@ pub fn lanes(
                 }
             }
             st.hits.push(hit);
+        }
+        if st.folded.contains(&n.id) {
+            folded_lane(&painter, t, view, st, i, lane, &x_of, area);
+        }
+        if !n.on {
+            // Off (or in a stack that's off): dimmed, still editable (§2m).
+            painter.rect_filled(lane, CornerRadius::ZERO, t.bg.gamma_multiply(0.55));
         }
     }
 
@@ -823,6 +842,55 @@ pub fn lanes(
             }
         }
     }
+    // Right-click a clip: select it, then mute or colour it.
+    if resp.secondary_clicked() {
+        if let Some((hit, _)) = resp.interact_pointer_pos().and_then(|p| hit_at(st, p)) {
+            st.selected_clip = Some(hit.clip.id.clone());
+            st.selected_track = Some(hit.track.clone());
+        }
+    }
+    let menu_clip = st
+        .selected_clip
+        .as_ref()
+        .and_then(|id| {
+            view.nodes
+                .iter()
+                .flat_map(|n| &n.clips)
+                .find(|c| &c.id == id)
+        })
+        .map(|c| (c.id.clone(), c.muted, c.colour));
+    if let Some((id, muted, colour)) = menu_clip {
+        resp.context_menu(|ui| {
+            if ui
+                .button(if muted { "Unmute clip" } else { "Mute clip" })
+                .on_hover_text("Ctrl/Cmd+M")
+                .clicked()
+            {
+                out.push(format!(
+                    "clip.mute {id} {}",
+                    if muted { "off" } else { "on" }
+                ));
+                ui.close();
+            }
+            ui.menu_button("Colour", |ui| {
+                if ui.selectable_label(colour == 0, "Track's colour").clicked() {
+                    out.push(format!("clip.colour {id} auto"));
+                    ui.close();
+                }
+                for (k, name) in bl_model::CLIP_COLOURS.iter().enumerate() {
+                    let swatch = t.tracks.get(k).copied().unwrap_or(t.muted);
+                    let label = egui::RichText::new(format!("■ {name}")).color(swatch);
+                    if ui
+                        .selectable_label(usize::from(colour) == k + 1, label)
+                        .clicked()
+                    {
+                        out.push(format!("clip.colour {id} {name}"));
+                        ui.close();
+                    }
+                }
+            });
+        });
+    }
 
     // The edit cursor.
     let cx = x_of(st.cursor);
@@ -917,6 +985,108 @@ fn draw_gain_line(
     }
 }
 
+/// The tracks inside stack `i` that hold clips: (row index, node), in order.
+fn stack_tracks(view: &SongView, i: usize) -> Vec<(usize, &NodeView)> {
+    let depth = view.nodes[i].depth;
+    view.nodes[i + 1..]
+        .iter()
+        .take_while(|n| n.depth > depth)
+        .enumerate()
+        .map(|(k, n)| (i + 1 + k, n))
+        .filter(|(_, n)| n.kind == "audio_track" || n.kind == "instrument_track")
+        .collect()
+}
+
+/// A folded stack's lane: its tracks' clips in thin rows, one per track in
+/// each one's colour (§2p). A clip can be selected, muted and coloured as
+/// usual; dragging one moves every clip of the stack in its range.
+#[allow(clippy::too_many_arguments)]
+fn folded_lane(
+    painter: &egui::Painter,
+    t: &Theme,
+    view: &SongView,
+    st: &mut EditState,
+    i: usize,
+    lane: Rect,
+    x_of: &dyn Fn(i64) -> f32,
+    area: Rect,
+) {
+    let tracks = stack_tracks(view, i);
+    if tracks.is_empty() {
+        return;
+    }
+    let inner = lane.shrink2(vec2(0.0, 3.0));
+    // At most one point apart; very many tracks share rows.
+    let rows = tracks
+        .len()
+        .min(((inner.height() / 3.0).floor() as usize).max(1));
+    let h = inner.height() / rows as f32;
+    for (k, &(ti, child)) in tracks.iter().enumerate() {
+        let row = k * rows / tracks.len();
+        let y0 = inner.top() + row as f32 * h;
+        let track_colour = t.track_colour(ti);
+        for c in &child.clips {
+            let (x0, x1) = (x_of(c.start), x_of(c.end()).max(x_of(c.start) + 1.0));
+            if x1 < area.left() || x0 > area.right() {
+                continue;
+            }
+            let r = Rect::from_min_max(pos2(x0, y0 + 0.5), pos2(x1, y0 + h - 0.5));
+            let colour = match usize::from(c.colour) {
+                0 => track_colour,
+                k => t.tracks.get(k - 1).copied().unwrap_or(track_colour),
+            };
+            let selected = st.selected_clip.as_deref() == Some(c.id.as_str());
+            if c.muted {
+                painter.rect_stroke(
+                    r,
+                    CornerRadius::same(1),
+                    Stroke::new(1.0, colour),
+                    StrokeKind::Inside,
+                );
+            } else {
+                painter.rect_filled(r, CornerRadius::same(1), colour.gamma_multiply(0.75));
+            }
+            if selected {
+                painter.rect_stroke(
+                    r.expand(1.0),
+                    CornerRadius::same(2),
+                    Stroke::new(1.5, t.accent),
+                    StrokeKind::Outside,
+                );
+            }
+            let group = tracks
+                .iter()
+                .flat_map(|(_, n)| &n.clips)
+                .filter(|o| o.id != c.id && o.start < c.end() && o.end() > c.start)
+                .map(|o| o.id.clone())
+                .collect();
+            st.hits.push(ClipHit {
+                clip: c.clone(),
+                track: child.id.clone(),
+                track_path: child.path.clone(),
+                // The whole row's height, so thin rows are easy to grab.
+                rect: Rect::from_x_y_ranges(r.x_range(), y0..=y0 + h.max(4.0)),
+                group,
+            });
+        }
+    }
+}
+
+/// A clip's body: lighter than the lane, with a soft tint of its colour.
+pub(crate) fn clip_body(t: &Theme, colour: Color32) -> Color32 {
+    let lift = |a: u8, b: u8, f: f32| (a as f32 + (b as f32 - a as f32) * f).round() as u8;
+    let base = Color32::from_rgb(
+        lift(t.raise.r(), t.text.r(), 0.07),
+        lift(t.raise.g(), t.text.g(), 0.07),
+        lift(t.raise.b(), t.text.b(), 0.07),
+    );
+    Color32::from_rgb(
+        lift(base.r(), colour.r(), 0.24),
+        lift(base.g(), colour.g(), 0.24),
+        lift(base.b(), colour.b(), 0.24),
+    )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_clip(
     painter: &egui::Painter,
@@ -928,19 +1098,38 @@ fn draw_clip(
     tl: &Timeline,
     left: f32,
 ) {
-    // Grey body; the track colour is the top edge only (BL-MON-02).
-    painter.rect_filled(r, CornerRadius::same(3), t.raise);
-    painter.rect_filled(
-        Rect::from_min_size(r.min, vec2(r.width(), 3.0)),
-        CornerRadius::same(2),
-        colour,
-    );
-    let edge = if selected {
-        Stroke::new(1.5, t.accent)
+    if c.muted {
+        // Muted: hollow, outlined in the track's colour (§2m).
+        painter.rect_stroke(
+            r,
+            CornerRadius::same(3),
+            Stroke::new(1.5, colour),
+            StrokeKind::Inside,
+        );
+        if selected {
+            painter.rect_stroke(
+                r.shrink(2.0),
+                CornerRadius::same(2),
+                Stroke::new(1.0, t.accent),
+                StrokeKind::Inside,
+            );
+        }
     } else {
-        Stroke::new(1.0, t.line)
-    };
-    painter.rect_stroke(r, CornerRadius::same(3), edge, StrokeKind::Inside);
+        // A body lighter than the lanes, tinted with the clip's colour, and
+        // that colour full on the top edge (BL-MON-02 as amended Dec 21, 2026).
+        painter.rect_filled(r, CornerRadius::same(3), clip_body(t, colour));
+        painter.rect_filled(
+            Rect::from_min_size(r.min, vec2(r.width(), 3.0)),
+            CornerRadius::same(2),
+            colour,
+        );
+        let edge = if selected {
+            Stroke::new(1.5, t.accent)
+        } else {
+            Stroke::new(1.0, t.line)
+        };
+        painter.rect_stroke(r, CornerRadius::same(3), edge, StrokeKind::Inside);
+    }
     // Fades: the region darkened, and the curve.
     let (fi, fo) = c.fade_lengths();
     let px = |s: i64| left + tl.x_of((c.start + s) as f64) as f32;
@@ -1039,8 +1228,16 @@ impl Gesture {
         let flags = st.mode_flags();
         Some(match self {
             Gesture::Move { start, to } => {
-                if *start == c.start && to.is_none() {
+                if *start == c.start && (to.is_none() || !d.hit.group.is_empty()) {
                     return None;
+                }
+                if !d.hit.group.is_empty() {
+                    // A folded stack's clips in range move together.
+                    return Some(format!(
+                        "clip.move {},{} {start}{flags}",
+                        c.id,
+                        d.hit.group.join(",")
+                    ));
                 }
                 match to {
                     Some((path, _)) => {

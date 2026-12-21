@@ -112,6 +112,26 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "track.active",
+        aliases: &["track.on", "active"],
+        usage: "track.active <track> [on|off]",
+        summary: "Turn a track or stack on or off: off keeps its clips, routing and inserts but loads nothing and costs no CPU; a stack turns off everything in it. With no on/off it flips.",
+        positional: (1, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let on = switch(a, 1, n.active)?;
+            ws.project_mut().set_active(n.id, on)?;
+            let scope = if n.children.is_empty() { "" } else { " (and everything in it)" };
+            Ok(Outcome::changed(format!(
+                "\"{}\" {}{scope}",
+                path_of(&s, n.id),
+                if on { "on" } else { "off" }
+            )))
+        },
+    },
+    CommandSpec {
         name: "mono",
         aliases: &["track.mono"],
         usage: "mono <track> [on|off]",

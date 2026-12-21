@@ -43,6 +43,10 @@ pub struct NodeView {
     pub solo: bool,
     pub mono: bool,
     pub armed: bool,
+    /// Its own on/off switch, and whether it plays (it and every stack
+    /// above it on); off tracks are dimmed (§2m).
+    pub active: bool,
+    pub on: bool,
     /// A bus: a summing stack or an aux track (sends and outputs can go here).
     pub is_bus: bool,
     /// Where it listens, as shown ("In 1-2", "No input").
@@ -178,6 +182,10 @@ pub struct ClipView {
     pub gain_points: Vec<(i64, f64)>,
     /// A MIDI clip's notes, by start (empty for audio clips).
     pub notes: Vec<NoteView>,
+    /// Muted: drawn hollow, not played (§2m).
+    pub muted: bool,
+    /// 0 follows the track, 1–6 a band colour.
+    pub colour: u8,
 }
 
 /// One note of a MIDI clip; times in ticks from the clip's content origin.
@@ -203,6 +211,8 @@ impl ClipView {
             fade_in_shape: c.fade_in.shape.as_str(),
             fade_out: fo,
             fade_out_shape: c.fade_out.shape.as_str(),
+            muted: c.muted,
+            colour: c.colour,
             gain_points: c.gain_points.iter().map(|p| (p.at, p.db)).collect(),
             notes: c
                 .notes
@@ -246,9 +256,14 @@ impl SongView {
         };
         let mut nodes = Vec::new();
         let mut stack: Vec<String> = Vec::new();
+        // Whether each depth's stack is on, down to this node's parent.
+        let mut on_at: Vec<bool> = Vec::new();
         for (depth, n) in snap.walk() {
             stack.truncate(depth);
             stack.push(n.name.clone());
+            on_at.truncate(depth);
+            let on = n.on(on_at.last().copied().unwrap_or(true));
+            on_at.push(on);
             nodes.push(NodeView {
                 id: n.id.to_string(),
                 kind: n.kind.as_str(),
@@ -261,6 +276,8 @@ impl SongView {
                 solo: n.solo,
                 mono: n.mono,
                 armed: n.armed,
+                active: n.active,
+                on,
                 is_bus: bl_model::is_bus(n.kind),
                 input: if n.kind.holds_clips() {
                     n.input.to_string()

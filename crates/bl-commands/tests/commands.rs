@@ -743,3 +743,80 @@ fn installed_plugins_go_in_by_a_readable_id() {
         err(&mut p, bad);
     }
 }
+
+#[test]
+fn clips_mute_and_take_colours_and_tracks_turn_off() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add audio Vox");
+    ok(&mut p, "track.add folder Band");
+    ok(&mut p, "track.add audio Gtr --in Band");
+    let vox = p.snapshot().roots[0].id;
+    for start in [0, 96_000] {
+        p.add_clip(
+            vox,
+            &bl_model::Clip {
+                asset: "a1".into(),
+                start,
+                length: 48_000,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    let ids: Vec<String> = p.snapshot().roots[0]
+        .clips
+        .iter()
+        .map(|c| c.id.to_string())
+        .collect();
+    // Mute: both, then flip back (all muted -> unmute), one undo step each.
+    ok(&mut p, &format!("clip.mute {},{} on", ids[0], ids[1]));
+    assert!(p.snapshot().roots[0].clips.iter().all(|c| c.muted));
+    ok(&mut p, &format!("clip.mute {},{}", ids[0], ids[1]));
+    assert!(p.snapshot().roots[0].clips.iter().all(|c| !c.muted));
+    ok(&mut p, &format!("clip.mute {}", ids[0]));
+    assert!(p.snapshot().roots[0].clips[0].muted);
+    assert!(p.undo().unwrap());
+    assert!(!p.snapshot().roots[0].clips[0].muted);
+    // Moving or trimming a muted clip keeps it muted.
+    ok(&mut p, &format!("clip.mute {} on", ids[0]));
+    ok(&mut p, &format!("clip.gain {} -3", ids[0]));
+    assert!(p.snapshot().roots[0].clips[0].muted);
+    // Colours by name, number or auto.
+    ok(&mut p, &format!("clip.colour {} violet", ids[1]));
+    assert_eq!(p.snapshot().roots[0].clips[1].colour, 5);
+    ok(&mut p, &format!("clip.color {} 2", ids[1]));
+    assert_eq!(p.snapshot().roots[0].clips[1].colour, 2);
+    ok(&mut p, &format!("clip.colour {} auto", ids[1]));
+    assert_eq!(p.snapshot().roots[0].clips[1].colour, 0);
+    for bad in [
+        "clip.colour nope red",
+        &format!("clip.colour {} mauve", ids[1]),
+        &format!("clip.colour {} 7", ids[1]),
+        &format!("clip.mute {},nope on", ids[1]),
+    ] {
+        err(&mut p, bad);
+    }
+    assert_eq!(
+        p.snapshot().roots[0].clips[1].colour,
+        0,
+        "a refused list changes nothing"
+    );
+    // Track on/off: a stack off turns off what's in it.
+    ok(&mut p, "track.active Band off");
+    let s = p.snapshot();
+    assert!(!s.roots[1].active && s.roots[1].children[0].active);
+    assert!(!s.roots[1].children[0].on(s.roots[1].on(true)));
+    ok(&mut p, "track.active Vox");
+    assert!(!p.snapshot().roots[0].active, "flips");
+    ok(&mut p, "track.active Vox on");
+    ok(&mut p, "track.active Band on");
+    assert!(p.snapshot().roots.iter().all(|n| n.active));
+    err(&mut p, "track.active Nobody off");
+    err(&mut p, "track.active Vox maybe");
+    // Saved and loaded, all of it stays.
+    ok(&mut p, "track.active Band off");
+    ok(&mut p, &format!("clip.colour {} red", ids[1]));
+    let q = Project::load(&p.save().unwrap(), Some(2)).unwrap();
+    let s = q.snapshot();
+    assert!(!s.roots[1].active && s.roots[0].clips[0].muted && s.roots[0].clips[1].colour == 6);
+}

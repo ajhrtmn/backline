@@ -1167,6 +1167,54 @@ int main (int argc, char** argv)
         }
     });
 
+    run ("M4 finish: an off track loads nothing and plays nothing; a muted clip isn't placed", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile a (".wav");
+        writeTone (a.getFile(), 48000, 1000, 2.0);
+        auto p = bl::project_new();
+        for (auto line : { "track.add stack Band", "track.add audio Gtr --in Band", "clip.add Gtr a 0 48000",
+                           "clip.add Gtr a 48000 48000", "insert.add Gtr compressor", "insert.add Gtr eq",
+                           "track.add instrument Keys", "instrument.set Keys synth" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        auto resolve = [&] (const juce::String&) { return a.getFile(); };
+        auto pluginsOn = [&] (const char* name)
+        {
+            int count = 0;
+            if (auto* t = b.trackForNode ((size_t) nodeIndex (*p, name)))
+                if (auto* at = dynamic_cast<te::AudioTrack*> (t))
+                    for (auto* pl : at->pluginList)
+                        count += dynamic_cast<te::VolumeAndPanPlugin*> (pl) == nullptr && dynamic_cast<te::LevelMeterPlugin*> (pl) == nullptr ? 1 : 0;
+            return count;
+        };
+        b.rebuild (*p, resolve);
+        CHECK (b.getNumBoundClips() == 2);
+        const int gtrOn = pluginsOn ("Gtr");
+        CHECK (gtrOn >= 3); // compressor, EQ, meter
+        CHECK (pluginsOn ("Keys") >= 2); // synth, meter
+        // The stack off: everything in it builds nothing, but stays in the song.
+        p->run_command ("track.active Band off", 0);
+        p->run_command ("track.active Keys off", 0);
+        b.rebuild (*p, resolve);
+        CHECK (b.getNumBoundClips() == 0);
+        CHECK (pluginsOn ("Gtr") == 0);
+        CHECK (pluginsOn ("Keys") == 0);
+        CHECK (! b.playLive (bl::toJuce (p->nodes()[(size_t) nodeIndex (*p, "Keys")].id), 60, 100));
+        CHECK (p->nodes()[(size_t) nodeIndex (*p, "Gtr")].inserts.size() == 2);
+        double ms = 0;
+        render (*e, ms);
+        CHECK (b.meterForNode ((size_t) nodeIndex (*p, "Gtr")).peak_hold_db < -100.0);
+        // Back on, one clip muted: one placed.
+        p->run_command ("track.active Band on", 0);
+        p->run_command ("clip.mute Gtr#1 on", 0);
+        b.rebuild (*p, resolve);
+        CHECK (b.getNumBoundClips() == 1);
+        CHECK (pluginsOn ("Gtr") == gtrOn);
+    });
+
     run ("session state survives a restart, tolerates bad files", []
     {
         bl::SessionState s;

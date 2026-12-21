@@ -67,6 +67,8 @@ impl App {
             solo: false,
             mono: self.view.master_mono,
             armed: false,
+            active: true,
+            on: true,
             is_bus: false,
             input: String::new(),
             output: None,

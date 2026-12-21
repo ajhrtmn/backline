@@ -29,7 +29,7 @@ Backline's accent is orchid, in four shades from `design/tokens.json`:
 ## Monochrome by default
 
 - **BL-MON-01** · MUST · Structure is greys: panels, clips, rails and grid lines use `bg`, `panel`, `raise`, `line`, `muted` and `text`. A colour on screen means something.
-- **BL-MON-02** · MUST · Colours keep one meaning each: accent is focus, selection and the thing being adjusted; `clip` (red) is record and overload; `solo` and mute keep their own colours; `signal` is level. Track colour appears only as a chip or edge, never as a filled clip body.
+- **BL-MON-02** · MUST · Colours keep one meaning each: accent is focus, selection and the thing being adjusted; `clip` (red) is record and overload; `solo` and mute keep their own colours; `signal` is level. Track colour appears as a chip or edge, and as a soft tint of a clip's body (about a quarter strength over a body a little lighter than the lane, so clips stand off the grid); a clip may take one of the six band colours instead (`clip.colour`), and a muted clip is drawn hollow in its colour. *Amended Dec 21, 2026 (AJ): was "never as a filled clip body".*
 - **BL-MON-03** · SHOULD · Show a colour by adding it to a grey element (an outline, an edge, a letter), not by replacing the grey.
 
 ## Knobs

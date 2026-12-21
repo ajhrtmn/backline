@@ -169,7 +169,16 @@ pub struct Clip {
     /// A MIDI clip's notes, sorted by start (empty for audio clips).
     #[serde(default)]
     pub notes: Vec<Note>,
+    /// Muted: kept and editable, drawn hollow, not played (§2m).
+    #[serde(default)]
+    pub muted: bool,
+    /// Its colour: 0 follows the track, 1–6 one of the band colours.
+    #[serde(default)]
+    pub colour: u8,
 }
+
+/// The band colours a clip can take (1–6), by name.
+pub const CLIP_COLOURS: [&str; 6] = ["amber", "blue", "yellow", "green", "violet", "red"];
 
 /// A plain, read-only copy of a node and everything under it.
 /// This is what the engine binding and the UI read; it never touches the CRDT.
@@ -184,6 +193,11 @@ pub struct NodeSnapshot {
     pub solo: bool,
     /// Summed to mono after its inserts (stereo when false).
     pub mono: bool,
+    /// On (the default) or off: an off track keeps everything in the song
+    /// but the engine builds nothing for it (§2m). Its own switch; a
+    /// stack that's off turns off its whole scope (see [`NodeSnapshot::on`]).
+    #[serde(default = "yes")]
+    pub active: bool,
     /// Armed to record (tracks only).
     pub armed: bool,
     /// Where it listens (tracks), where it goes, and its sends.
@@ -201,6 +215,18 @@ pub struct NodeSnapshot {
     pub midi_fx: Vec<Insert>,
     pub clips: Vec<Clip>,
     pub children: Vec<NodeSnapshot>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl NodeSnapshot {
+    /// Whether the engine builds this node: its own switch and every
+    /// stack above it on. `parents_on` is that of its parent.
+    pub fn on(&self, parents_on: bool) -> bool {
+        parents_on && self.active
+    }
 }
 
 /// The project at one point in time, as plain data.
@@ -479,6 +505,20 @@ impl Project {
         Ok(())
     }
 
+    /// Turn a track or stack on or off (§2m). One undo step.
+    pub fn set_active(&mut self, id: NodeId, on: bool) -> Result<()> {
+        let m = self.meta(id)?;
+        if on {
+            if m.get("off").is_some() {
+                m.delete("off")?;
+            }
+        } else {
+            m.insert("off", true)?;
+        }
+        self.doc.commit();
+        Ok(())
+    }
+
     /// Arm a track to record. Stacks can't be armed.
     pub fn set_armed(&mut self, id: NodeId, on: bool) -> Result<()> {
         let k = self.kind(id)?;
@@ -524,7 +564,11 @@ impl Project {
     /// song is as it was.
     pub fn together<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
         let before = self.doc.oplog_frontiers();
-        self.undo.group_start()?;
+        if self.undo.group_start().is_err() {
+            // Already inside one (a command made of other grouped edits):
+            // the outer group is the undo step and takes back a failure.
+            return f(self);
+        }
         let out = f(self);
         self.doc.commit();
         self.undo.group_end();
@@ -609,6 +653,7 @@ fn node_snapshot(
         mute: get_bool(&m, "mute").unwrap_or(false),
         solo: get_bool(&m, "solo").unwrap_or(false),
         mono: get_bool(&m, "mono").unwrap_or(false),
+        active: !get_bool(&m, "off").unwrap_or(false),
         armed: kind.holds_clips() && get_bool(&m, "armed").unwrap_or(false),
         input: routing::read_input(&m, kind),
         output: routing::read_output(&m),

@@ -192,12 +192,16 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "clip.move",
         aliases: &["clipmove"],
-        usage: "clip.move <clip> <position> [--to <track>] [--mode slip|grid|shuffle|spot] [--grid 1/4]",
-        summary: "Move a clip to a new start (and onto another track with --to); grid mode snaps, shuffle mode ripples.",
+        usage: "clip.move <clip>[,<clip>...] <position> [--to <track>] [--mode slip|grid|shuffle|spot] [--grid 1/4]",
+        summary: "Move a clip to a new start (and onto another track with --to); grid mode snaps, shuffle mode ripples. With several clips, the first lands at the position and the rest move with it, as one step.",
         positional: (2, 2),
         flags: &[("to", true), ("mode", true), ("grid", true)],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
+            let parts: Vec<&str> = a.at(0).split(',').filter(|p| !p.trim().is_empty()).collect();
+            if parts.len() > 1 {
+                return move_together(ws, a, &s, &parts);
+            }
             let (_, c) = clip(&s, a.at(0))?;
             let start = position(a, 1, s.sample_rate, "the position")?;
             let to = a.flag("to").map(|t| node(&s, t).map(|n| n.id)).transpose()?;
@@ -274,6 +278,62 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let plan = modes::plan_delete(&s, &c.id, mode).map_err(failed)?;
             plan.apply(ws.project_mut()).map_err(failed)?;
             Ok(Outcome::changed(format!("removed {} from \"{}\"{}", c.id, path_of(&s, track), rippled(&plan))))
+        },
+    },
+    CommandSpec {
+        name: "clip.mute",
+        aliases: &["clipmute"],
+        usage: "clip.mute <clip>[,<clip>...] [on|off]",
+        summary: "Mute clips (kept and editable, drawn hollow, not played) or bring them back; with no on/off, mutes unless all are muted.",
+        positional: (1, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let mut ids = Vec::new();
+            let mut all_muted = true;
+            for part in a.at(0).split(',').filter(|p| !p.trim().is_empty()) {
+                let c = clip(&s, part)?.1;
+                all_muted &= c.muted;
+                ids.push(c.id);
+            }
+            if ids.is_empty() {
+                return Err(a.wrong("name at least one clip"));
+            }
+            let on = crate::mixer::switch(a, 1, all_muted)?;
+            ws.project_mut().set_clips_muted(&ids, on)?;
+            let what = if ids.len() == 1 { ids[0].to_string() } else { format!("{} clips", ids.len()) };
+            Ok(Outcome::changed(format!("{what} {}", if on { "muted" } else { "playing" })))
+        },
+    },
+    CommandSpec {
+        name: "clip.colour",
+        aliases: &["clip.color", "clipcolour", "clipcolor"],
+        usage: "clip.colour <clip>[,<clip>...] <auto|amber|blue|yellow|green|violet|red|1-6>",
+        summary: "Colour clips with one of the band colours, or auto to follow the track's.",
+        positional: (2, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let mut ids = Vec::new();
+            for part in a.at(0).split(',').filter(|p| !p.trim().is_empty()) {
+                ids.push(clip(&s, part)?.1.id);
+            }
+            if ids.is_empty() {
+                return Err(a.wrong("name at least one clip"));
+            }
+            let w = a.at(1).trim().to_ascii_lowercase();
+            let colour = match w.as_str() {
+                "auto" | "track" | "0" => 0,
+                _ => bl_model::CLIP_COLOURS
+                    .iter()
+                    .position(|c| *c == w || w.parse::<usize>().ok() == Some(1 + bl_model::CLIP_COLOURS.iter().position(|x| x == c).unwrap_or(99)))
+                    .map(|k| k as u8 + 1)
+                    .ok_or_else(|| a.wrong(format!("say auto, a colour ({}) or 1-6, not \"{w}\"", bl_model::CLIP_COLOURS.join(", "))))?,
+            };
+            ws.project_mut().set_clips_colour(&ids, colour)?;
+            let what = if ids.len() == 1 { ids[0].to_string() } else { format!("{} clips", ids.len()) };
+            let name = if colour == 0 { "the track's colour" } else { bl_model::CLIP_COLOURS[usize::from(colour) - 1] };
+            Ok(Outcome::changed(format!("{what}: {name}")))
         },
     },
     CommandSpec {
@@ -438,4 +498,53 @@ pub fn clip_ids(snap: &ProjectSnapshot) -> Vec<ClipId> {
         .into_iter()
         .flat_map(|(_, n)| n.clips.iter().map(|c| c.id.clone()).collect::<Vec<_>>())
         .collect()
+}
+
+/// `clip.move a,b,c <position>`: `a` lands at the position (snapped in
+/// grid mode) and the others move by as much, keeping their places; one
+/// undo step. Never before the song's start.
+fn move_together(
+    ws: &mut dyn crate::Workspace,
+    a: &crate::Args,
+    s: &bl_model::ProjectSnapshot,
+    parts: &[&str],
+) -> crate::Result<Outcome> {
+    if a.flag("to").is_some() {
+        return Err(a.wrong("several clips move along their own tracks: leave out --to"));
+    }
+    if parts.len() > 10_000 {
+        return Err(a.wrong("at most 10,000 clips at once"));
+    }
+    let mut clips = Vec::new();
+    for p in parts {
+        let c = clip(s, p)?.1;
+        if !clips.iter().any(|x: &bl_model::Clip| x.id == c.id) {
+            clips.push(c);
+        }
+    }
+    let start = position(a, 1, s.sample_rate, "the position")?;
+    let (mode, grid) = mode_and_grid(a, s)?;
+    let lead = clips[0].clone();
+    let earliest = clips.iter().map(|c| c.start).min().unwrap_or(0);
+    ws.project_mut()
+        .together(|p| {
+            let now = p.snapshot();
+            let plan = modes::plan_move(&now, &lead.id, start, None, mode, &grid)
+                .map_err(|e| bl_model::ModelError::Invalid(e.to_string()))?;
+            plan.apply(p)
+                .map_err(|e| bl_model::ModelError::Invalid(e.to_string()))?;
+            let moved = p.clip(&lead.id)?.1.start;
+            // The others keep their distance; none goes before zero.
+            let delta = (moved - lead.start).max(-earliest);
+            for c in &clips[1..] {
+                p.move_clip(&c.id, c.start + delta, None)?;
+            }
+            Ok(())
+        })
+        .map_err(|e| CommandError::Failed(e.to_string()))?;
+    Ok(Outcome::changed(format!(
+        "moved {} clips to {}",
+        clips.len(),
+        format_position(start, s.sample_rate)
+    )))
 }

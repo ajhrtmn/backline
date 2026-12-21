@@ -14,9 +14,9 @@ changing (so others stay out), traps found, results others can use.
 ## Finishing M1–M4 (Dec 21, 2026, chat: m4-lead; AJ: "finish all unfinished M4 and previous unfinished work")
 
 In this order; tick each off here as it lands (move lasting notes out at the end):
-1. Installed plugins' state and windows: ADR, then build.
-2. MIDI FX in front of installed instruments.
-3. M4 leftovers: clip mute and track on/off (§2m), folded stacks drawing their children's clips (§2p).
+1. ✓ Installed plugins' state and windows: ADR-0006, built (2467d5f).
+2. ✓ MIDI FX in front of installed instruments (4d87db0).
+3. ✓ M4 leftovers: clip mute and track on/off (§2m), folded stacks drawing their children's clips (§2p); plus AJ's clip colours (BL-MON-02 amended).
 4. M3 leftovers, engine: sidechain, freeze, low-latency mode and the render-ahead ADR, gain reduction for master inserts, preset effect sends, a new song starting with the master preset (off).
 5. M3 leftovers, stock plugins: Airwindows (`TRACKTION_AIR_WINDOWS`, MIT) in the catalogue and Plugins tab.
 6. M3 leftovers, editing and meters: clip normalize, pre/post-fader metering, crossfades drawn in the edit window, later-clip-wins with short join crossfades (§2p).

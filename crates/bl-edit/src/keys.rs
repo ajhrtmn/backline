@@ -38,6 +38,8 @@ pub enum Action {
     TrimEndToCursor,
     Solo,
     Mute,
+    /// Mute or unmute the selected clip (§2m).
+    MuteClip,
     GridFiner,
     GridCoarser,
     CheatSheet,
@@ -73,6 +75,7 @@ impl Action {
             Action::TrimEndToCursor => "Trim end to the cursor".into(),
             Action::Solo => "Solo selected tracks".into(),
             Action::Mute => "Mute selected tracks".into(),
+            Action::MuteClip => "Mute / unmute the selected clip".into(),
             Action::GridFiner => "Finer grid".into(),
             Action::GridCoarser => "Coarser grid".into(),
             Action::CheatSheet => "Show these keys".into(),
@@ -220,6 +223,7 @@ impl Preset {
 const COMMON: &[(Chord, Action)] = &[
     (Chord::key("Space"), Action::PlayStop),
     (Chord::cmd("Z"), Action::Undo),
+    (Chord::cmd("M"), Action::MuteClip),
     (Chord::cmd_shift("Z"), Action::Redo),
     (Chord::key("Delete"), Action::Delete),
     (Chord::key("Backspace"), Action::Delete),

@@ -22,6 +22,9 @@ mod ffi {
         armed: bool,
         /// Summed to mono after its inserts.
         mono: bool,
+        /// On: off nodes (or ones in a stack that's off) get nothing built,
+        /// and their clips aren't listed (§2m).
+        active: bool,
         /// Index in `nodes()` of the bus it outputs to, or -1 for Main.
         output: i32,
         sends: Vec<BridgeSend>,
@@ -724,10 +727,12 @@ impl Project {
             n: &bl_model::NodeSnapshot,
             depth: u32,
             parent: i32,
+            parents_on: bool,
             nodes: &mut Vec<BridgeNode>,
             clips: &mut Vec<BridgeClip>,
         ) {
             let me = nodes.len() as u32;
+            let on = n.on(parents_on);
             nodes.push(BridgeNode {
                 id: n.id.to_string(),
                 kind: kind_str(n.kind).into(),
@@ -740,21 +745,27 @@ impl Project {
                 solo: n.solo,
                 armed: n.armed,
                 mono: n.mono,
+                active: on,
                 output: -1,
                 sends: Vec::new(),
                 inserts: n.inserts.iter().map(bridge_insert).collect(),
                 instrument: n.instrument.iter().map(bridge_insert).collect(),
                 midi_fx: n.midi_fx.iter().map(bridge_insert).collect(),
             });
-            clips.extend(xfade::engine_clips(me, &n.clips));
+            if on {
+                // Muted clips stay in the song; the engine skips them.
+                let playing: Vec<bl_model::Clip> =
+                    n.clips.iter().filter(|c| !c.muted).cloned().collect();
+                clips.extend(xfade::engine_clips(me, &playing));
+            }
             for ch in &n.children {
-                go(ch, depth + 1, me as i32, nodes, clips);
+                go(ch, depth + 1, me as i32, on, nodes, clips);
             }
         }
         let s = self.model().snapshot();
         let (mut nodes, mut clips) = (Vec::new(), Vec::new());
         for r in &s.roots {
-            go(r, 0, -1, &mut nodes, &mut clips);
+            go(r, 0, -1, true, &mut nodes, &mut clips);
         }
         // Routing by index; a route to a bus that no longer exists is dropped.
         let index: std::collections::HashMap<String, i32> = nodes
