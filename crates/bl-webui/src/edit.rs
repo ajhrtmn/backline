@@ -1141,7 +1141,6 @@ pub(crate) fn clip_body(t: &Theme, colour: Color32) -> Color32 {
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 /// A crossfade shape as the edit window names it (§2p).
 fn shape_name(s: FadeShape) -> &'static str {
     match s {
@@ -1152,6 +1151,7 @@ fn shape_name(s: FadeShape) -> &'static str {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_clip(
     painter: &egui::Painter,
     t: &Theme,
