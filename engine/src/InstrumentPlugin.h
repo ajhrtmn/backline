@@ -36,6 +36,12 @@ public:
         track; values may change later with setValue. */
     void setup (const juce::String& kind, std::vector<float> values,
                 std::vector<MidiFx> midiFx = {}, double bpm = 120.0);
+    /** MIDI FX alone, in front of an instrument Backline doesn't run (an
+        installed plugin): the block's notes go through them and on to it;
+        other MIDI (controllers, pitch bend) passes untouched; the audio
+        isn't touched. */
+    void setupMidiOnly (std::vector<MidiFx> midiFx, double bpm);
+    bool isMidiOnly() const noexcept { return midiOnly; }
     void setValue (size_t index, float value);
     juce::String getKind() const { return kind; }
 
@@ -53,10 +59,10 @@ public:
     bool canBeAddedToClip() override                 { return false; }
     bool needsConstantBufferSize() override          { return false; }
     bool takesMidiInput() override                   { return true; }
-    bool takesAudioInput() override                  { return false; }
-    bool isSynth() override                          { return true; }
-    bool producesAudioWhenNoAudioInput() override    { return true; }
-    int getNumOutputChannelsGivenInputs (int) override { return 2; }
+    bool takesAudioInput() override                  { return midiOnly; }
+    bool isSynth() override                          { return ! midiOnly; }
+    bool producesAudioWhenNoAudioInput() override    { return ! midiOnly; }
+    int getNumOutputChannelsGivenInputs (int n) override { return midiOnly ? n : 2; }
 
     void initialise (const tracktion::PluginInitialisationInfo&) override;
     void deinitialise() override {}
@@ -76,6 +82,18 @@ private:
     double rate = 0;
     /** This block's note events; audio thread only. */
     std::array<BridgeNoteEvent, 1024> events {};
+    /** MIDI-only mode, audio thread only: the MIDI FX's notes, the block's
+        MIDI being rebuilt (reserved when set up, so it never grows while
+        playing) and the notes the instrument after it is holding. */
+    bool midiOnly = false;
+    std::array<BridgeNoteEvent, 1024> outEvents {};
+    tracktion::MidiMessageArray outMidi;
+    std::array<bool, 128> downHeld {};
+    /** A note-off didn't fit, or "all notes off" came after this block's
+        notes: release everything once the block has played. */
+    bool releaseAfterBlock = false;
+    size_t gather (const tracktion::PluginRenderContext&);
+    void applyMidi (const tracktion::PluginRenderContext&);
 };
 
 } // namespace bl

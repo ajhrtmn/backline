@@ -14,6 +14,15 @@ void InstrumentPlugin::setup (const juce::String& k, std::vector<float> v,
     bpm = tempo;
 }
 
+void InstrumentPlugin::setupMidiOnly (std::vector<MidiFx> fx, double tempo)
+{
+    midiOnly = true;
+    kind = {};
+    displayName = "MIDI FX";
+    midiFx = std::move (fx);
+    bpm = tempo;
+}
+
 void InstrumentPlugin::setValue (size_t index, float value)
 {
     const std::lock_guard<std::mutex> hold (lifetime);
@@ -33,7 +42,8 @@ void InstrumentPlugin::initialise (const tracktion::PluginInitialisationInfo& in
     instr.reset();
     try
     {
-        auto made = instrument_new (kind.toStdString(), rate);
+        outMidi.reserve (4096);
+        auto made = midiOnly ? midi_fx_new (rate) : instrument_new (kind.toStdString(), rate);
         for (const auto& fx : midiFx)
         {
             try
@@ -80,20 +90,10 @@ void InstrumentPlugin::midiPanic()
         (*instr)->silence_soon();
 }
 
-void InstrumentPlugin::applyToBuffer (const tracktion::PluginRenderContext& fc)
+size_t InstrumentPlugin::gather (const tracktion::PluginRenderContext& fc)
 {
-    // Audio thread: no allocation, locks or logging; the Rust side never
-    // panics. Output replaces whatever is in the buffer.
-    if (fc.destBuffer == nullptr || fc.bufferNumSamples <= 0)
-        return;
-    auto& b = *fc.destBuffer;
-    if (! instr)
-    {
-        b.clear (fc.bufferStartSample, fc.bufferNumSamples);
-        return;
-    }
-
     size_t n = 0;
+    releaseAfterBlock = false;
     if (auto* midi = fc.bufferForMidiMessages)
     {
         if (midi->isAllNotesOff)
@@ -109,18 +109,113 @@ void InstrumentPlugin::applyToBuffer (const tracktion::PluginRenderContext& fc)
                 if (n < events.size())
                     events[n++] = BridgeNoteEvent { frame, (uint8_t) m.getNoteNumber(),
                                                     (uint8_t) (m.isNoteOn() ? m.getVelocity() : 0) };
+                else if (m.isNoteOff())
+                    releaseAfterBlock = true; // a lost off must not leave a note held
             }
+            // Before any of the block's notes, a stop applies first; after
+            // them, once the block has played (they'd otherwise stay held).
             else if (m.isAllSoundOff() || m.isResetAllControllers())
-                (*instr)->silence_soon();
+            {
+                if (n == 0) (*instr)->silence_soon(); else releaseAfterBlock = true;
+            }
             else if (m.isAllNotesOff())
-                (*instr)->all_notes_off_soon();
+            {
+                if (n == 0) (*instr)->all_notes_off_soon(); else releaseAfterBlock = true;
+            }
         }
     }
+    return n;
+}
 
+void InstrumentPlugin::applyToBuffer (const tracktion::PluginRenderContext& fc)
+{
+    // Audio thread: no allocation, locks or logging; the Rust side never
+    // panics. Output replaces whatever is in the buffer.
+    if (fc.bufferNumSamples <= 0)
+        return;
+    if (midiOnly)
+    {
+        applyMidi (fc);
+        return;
+    }
+    if (fc.destBuffer == nullptr)
+        return;
+    auto& b = *fc.destBuffer;
+    if (! instr)
+    {
+        b.clear (fc.bufferStartSample, fc.bufferNumSamples);
+        return;
+    }
+
+    const auto n = gather (fc);
     float* left = b.getNumChannels() > 0 ? b.getWritePointer (0, fc.bufferStartSample) : nullptr;
     float* right = b.getNumChannels() > 1 ? b.getWritePointer (1, fc.bufferStartSample) : nullptr;
     (*instr)->rt_render (rust::Slice<const BridgeNoteEvent> (events.data(), n), left, right,
                          (uint32_t) fc.bufferNumSamples);
+    if (releaseAfterBlock)
+        (*instr)->all_notes_off_soon();
+}
+
+void InstrumentPlugin::applyMidi (const tracktion::PluginRenderContext& fc)
+{
+    // The engine's MIDI array is rebuilt in `outMidi` (reserved) and copied
+    // back message by message: it only grows if it never held this many
+    // before, as it does for clips.
+    auto* midi = fc.bufferForMidiMessages;
+    if (! instr || midi == nullptr)
+        return;
+    const auto n = gather (fc);
+    const auto r = (*instr)->rt_midi (rust::Slice<const BridgeNoteEvent> (events.data(), n),
+                                      rust::Slice<BridgeNoteEvent> (outEvents.data(), outEvents.size()),
+                                      (uint32_t) fc.bufferNumSamples);
+    const bool allOff = midi->isAllNotesOff;
+    outMidi.clear();
+    auto releaseAll = [this] (double t)
+    {
+        for (int k = 0; k < 128; ++k)
+            if (downHeld[(size_t) k])
+            {
+                outMidi.addMidiMessage (juce::MidiMessage::noteOff (1, k), t, {});
+                downHeld[(size_t) k] = false;
+            }
+        outMidi.addMidiMessage (juce::MidiMessage::allNotesOff (1), t, {});
+    };
+    if (r.release_first)
+        releaseAll (0.0);
+    const auto count = std::min<size_t> (r.count, outEvents.size());
+    size_t next = 0;
+    auto notesUpTo = [&] (double t)
+    {
+        for (; next < count && outEvents[next].frame / rate <= t; ++next)
+        {
+            const auto& e = outEvents[next];
+            const auto pitch = (int) juce::jmin<uint8_t> (e.pitch, 127);
+            if (e.velocity > 0)
+                outMidi.addMidiMessage (juce::MidiMessage::noteOn (1, pitch, (juce::uint8) juce::jmin<uint8_t> (e.velocity, 127)),
+                                        e.frame / rate, {});
+            else
+                outMidi.addMidiMessage (juce::MidiMessage::noteOff (1, pitch), e.frame / rate, {});
+            downHeld[(size_t) pitch] = e.velocity > 0;
+        }
+    };
+    for (auto& m : *midi)
+    {
+        if (m.isNoteOnOrOff())
+            continue;
+        notesUpTo (m.getTimeStamp());
+        const auto t = m.getTimeStamp();
+        outMidi.add (std::move (m), t);
+    }
+    notesUpTo (1.0e30);
+    if (r.release_after || releaseAfterBlock)
+        releaseAll ((fc.bufferNumSamples - 1) / rate);
+    if (releaseAfterBlock)
+        (*instr)->all_notes_off_soon(); // the MIDI FX forget what they hold too
+    midi->clear();
+    for (auto& m : outMidi)
+        midi->add (std::move (m));
+    midi->isAllNotesOff = allOff;
+    outMidi.clear();
 }
 
 } // namespace bl

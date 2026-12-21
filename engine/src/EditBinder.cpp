@@ -51,22 +51,49 @@ static tracktion::Plugin::Ptr findInstalled (tracktion::Edit& edit, const rust::
     return {};
 }
 
-static tracktion::Plugin::Ptr makeInstrument (tracktion::Edit& edit, const BridgeNode& n)
+/** A track's MIDI FX that play; bypassed ones are left out, so their
+    notes pass untouched. */
+static std::vector<InstrumentPlugin::MidiFx> midiFxOf (const BridgeNode& n)
 {
-    const auto& ins = n.instrument[0];
-    if (ins.host == 2)
-        return findInstalled (edit, ins.host_name, true); // MIDI FX don't reach it yet (M4 report)
-    if (ins.host != 0)
-        return {};
-    // Bypassed MIDI FX are left out: their notes pass untouched.
     std::vector<InstrumentPlugin::MidiFx> fx;
     for (const auto& f : n.midi_fx)
         if (! f.bypass)
             fx.push_back ({ juce::String (std::string (f.kind)),
                             std::vector<float> (f.values.begin(), f.values.end()) });
-    double bpm = 120.0;
+    return fx;
+}
+
+static double bpmOf (tracktion::Edit& edit)
+{
     if (auto* t = edit.tempoSequence.getTempo (0))
-        bpm = t->getBpm();
+        return t->getBpm();
+    return 120.0;
+}
+
+/** MIDI FX in front of an installed instrument, or null if none play. */
+static tracktion::Plugin::Ptr makeMidiFx (tracktion::Edit& edit, const BridgeNode& n)
+{
+    auto fx = midiFxOf (n);
+    if (fx.empty())
+        return {};
+    if (auto p = edit.getPluginCache().createNewPlugin (InstrumentPlugin::xmlTypeName, {}))
+        if (auto* i = dynamic_cast<InstrumentPlugin*> (p.get()))
+        {
+            i->setupMidiOnly (std::move (fx), bpmOf (edit));
+            return p;
+        }
+    return {};
+}
+
+static tracktion::Plugin::Ptr makeInstrument (tracktion::Edit& edit, const BridgeNode& n)
+{
+    const auto& ins = n.instrument[0];
+    if (ins.host == 2)
+        return findInstalled (edit, ins.host_name, true); // its MIDI FX: makeMidiFx
+    if (ins.host != 0)
+        return {};
+    auto fx = midiFxOf (n);
+    const auto bpm = bpmOf (edit);
     if (auto p = edit.getPluginCache().createNewPlugin (InstrumentPlugin::xmlTypeName, {}))
         if (auto* i = dynamic_cast<InstrumentPlugin*> (p.get()))
         {
@@ -308,6 +335,9 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
                             list->insertPlugin (made, 0, nullptr);
                             made->setEnabled (! n.instrument[0].bypass);
                             instruments[i] = made;
+                            if (n.instrument[0].host == 2)
+                                if (auto fx = makeMidiFx (edit, n))
+                                    list->insertPlugin (fx, 0, nullptr); // in front of it
                             if (isKept (n.instrument[0]))
                                 keepPlugin (made, n.instrument[0], nodeIds[i], -1, nodeIds[i] + "/inst");
                         }

@@ -1077,6 +1077,96 @@ int main (int argc, char** argv)
         CHECK (plug->getHeld() == 0);
     });
 
+    run ("M4 finish: MIDI FX play in front of an installed instrument (a stock synth stands in)", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        auto e = bl::createBindableEdit (engine);
+        auto made = e->getPluginCache().createNewPlugin (bl::InstrumentPlugin::xmlTypeName, {});
+        auto synthP = e->getPluginCache().createNewPlugin (bl::InstrumentPlugin::xmlTypeName, {});
+        auto* fx = dynamic_cast<bl::InstrumentPlugin*> (made.get());
+        auto* synth = dynamic_cast<bl::InstrumentPlugin*> (synthP.get());
+        CHECK (fx != nullptr && synth != nullptr);
+        if (fx == nullptr || synth == nullptr)
+            return;
+        fx->setupMidiOnly ({ { "chord", {} } }, 120.0);
+        synth->setup ("synth", {});
+        CHECK (fx->isMidiOnly() && ! fx->isSynth() && fx->takesAudioInput());
+        const int block = 128;
+        fx->initialise ({ te::TimePosition(), 48000.0, block });
+        synth->initialise ({ te::TimePosition(), 48000.0, block });
+        juce::AudioBuffer<float> buf (2, block);
+        te::MidiMessageArray midi;
+        int controllers = 0, maxMessages = 0;
+        auto runBlock = [&]
+        {
+            buf.clear();
+            buf.setSample (0, 5, 0.25f); // the MIDI FX leave audio alone
+            te::PluginRenderContext rc (&buf, juce::AudioChannelSet::stereo(), 0, block, &midi, 0.0,
+                                        te::TimeRange(), true, false, false, false);
+            fx->applyToBuffer (rc);
+            CHECK (buf.getSample (0, 5) == 0.25f);
+            double last = -1;
+            for (auto& m : midi)
+            {
+                CHECK (m.getTimeStamp() >= last); // still in time order
+                last = m.getTimeStamp();
+                controllers += m.isController() && ! m.isAllNotesOff() ? 1 : 0;
+            }
+            maxMessages = std::max (maxMessages, midi.size());
+            synth->applyToBuffer (rc);
+            midi.clear();
+        };
+        // One note in, a chord out; a controller passes through.
+        midi.addMidiMessage (juce::MidiMessage::controllerEvent (1, 1, 64), 0.0, {});
+        midi.addMidiMessage (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 10 / 48000.0, {});
+        runBlock();
+        CHECK (synth->getHeld() == 3);
+        CHECK (controllers == 1);
+        midi.addMidiMessage (juce::MidiMessage::noteOff (1, 60), 0.0, {});
+        runBlock();
+        CHECK (synth->getHeld() == 0);
+        // A stop while notes are held: the installed synth gets their offs.
+        midi.addMidiMessage (juce::MidiMessage::noteOn (1, 62, (juce::uint8) 100), 0.0, {});
+        runBlock();
+        CHECK (synth->getHeld() == 3);
+        fx->reset();
+        runBlock();
+        CHECK (synth->getHeld() == 0);
+        // A flood: whatever doesn't fit is released, nothing stays held.
+        for (int k = 0; k < 900; ++k)
+            midi.addMidiMessage (juce::MidiMessage::noteOn (1, 20 + k % 100, (juce::uint8) 100), k / 48000.0 / 8, {});
+        for (int k = 0; k < 900; ++k)
+            midi.addMidiMessage (juce::MidiMessage::noteOff (1, 20 + k % 100), 0.002 + k / 48000.0 / 8, {});
+        runBlock();
+        runBlock();
+        std::cout << "  flood: at most " << maxMessages << " messages in a block; held after: " << synth->getHeld() << "\n";
+        CHECK (synth->getHeld() == 0);
+        // Playing allocates nothing once the engine's array has held a block this big.
+        if (bl::rt::isEnabled())
+        {
+            bl::rt::setAssertOnViolation (false);
+            const auto before = bl::rt::getViolationCount();
+            for (int round = 0; round < 3; ++round)
+            {
+                midi.addMidiMessage (juce::MidiMessage::controllerEvent (1, 74, round), 0.0, {});
+                for (int k = 0; k < 200; ++k)
+                    midi.addMidiMessage (juce::MidiMessage::noteOn (1, 30 + k % 60, (juce::uint8) 90), k / 48000.0 / 2, {});
+                te::PluginRenderContext rc (&buf, juce::AudioChannelSet::stereo(), 0, block, &midi, 0.0,
+                                            te::TimeRange(), true, false, false, false);
+                {
+                    bl::rt::ScopedNoAlloc guard;
+                    fx->applyToBuffer (rc);
+                }
+                midi.clear();
+            }
+            const auto made = bl::rt::getViolationCount() - before;
+            std::cout << "  allocations while playing MIDI FX in front of an installed synth: " << made << "\n";
+            CHECK (made == 0);
+            bl::rt::setAssertOnViolation (true);
+        }
+    });
+
     run ("session state survives a restart, tolerates bad files", []
     {
         bl::SessionState s;

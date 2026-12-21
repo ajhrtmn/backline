@@ -17,14 +17,39 @@
 //! `cargo test --release -p bl-bridge stuck_notes -- --ignored --nocapture`);
 //! a short case of the same stream runs in CI.
 
-use super::instrument::{instrument_new, Instr};
+use super::instrument::{instrument_new, midi_fx_new, Instr};
 use crate::ffi::BridgeNoteEvent;
 
 const RATE: f64 = 48_000.0;
 /// Longest possible tail: the synth's 10 s release falls to silence in
 /// under 14 s; drums' longest cymbal at 400% decay in about 6 s.
 const TAIL_SECONDS: usize = 16;
-const KINDS: &[&str] = &["synth", "keys", "drums"];
+/// "installed": MIDI FX alone in front of an installed synth, modelled
+/// here by the notes it was sent.
+const KINDS: &[&str] = &["synth", "keys", "drums", "installed"];
+
+/// The engine notes go to: Backline's instrument, or the MIDI FX alone
+/// with `down` the notes an installed synth would be holding.
+struct Player {
+    i: Box<Instr>,
+    down: Option<std::cell::Cell<[bool; 128]>>,
+}
+
+impl std::ops::Deref for Player {
+    type Target = Instr;
+    fn deref(&self) -> &Instr {
+        &self.i
+    }
+}
+
+impl Player {
+    fn held_now(&self) -> u32 {
+        match &self.down {
+            Some(d) => d.get().iter().filter(|h| **h).count() as u32,
+            None => self.i.held(),
+        }
+    }
+}
 /// MIDI FX chains to play through (empty: straight to the instrument).
 const CHAINS: &[&[&str]] = &[
     &[],
@@ -79,7 +104,7 @@ struct Run {
 }
 
 fn render(
-    i: &Instr,
+    i: &Player,
     events: &[BridgeNoteEvent],
     frames: usize,
     buf: &mut [Vec<f32>; 2],
@@ -94,6 +119,38 @@ fn render(
     } else {
         (l.as_mut_ptr(), r.as_mut_ptr())
     };
+    if let Some(d) = &i.down {
+        // As the engine's MIDI FX plugin: the notes go on to the synth.
+        let mut out = [BridgeNoteEvent {
+            frame: 0,
+            pitch: 0,
+            velocity: 0,
+        }; 1024];
+        // SAFETY: this thread is the only "audio thread".
+        let r = unsafe { i.rt_midi(events, &mut out, frames as u32) };
+        let out = &out[..r.count as usize];
+        assert!(
+            out.windows(2).all(|w| w[0].frame <= w[1].frame),
+            "notes out of order"
+        );
+        assert!(
+            out.iter()
+                .all(|e| e.frame < frames.max(1) as u32 && e.pitch < 128),
+            "a note past the block"
+        );
+        let mut h = d.get();
+        if r.release_first {
+            h = [false; 128];
+        }
+        for e in out {
+            h[usize::from(e.pitch)] = e.velocity > 0;
+        }
+        if r.release_after {
+            h = [false; 128];
+        }
+        d.set(h);
+        return;
+    }
     // SAFETY: this thread is the only "audio thread"; both buffers hold
     // at least `frames` samples.
     unsafe { i.rt_render(events, lp, rp, frames as u32) };
@@ -110,7 +167,7 @@ fn render(
 
 /// Release everything pressed, as the engine would, then check.
 fn checkpoint(
-    i: &Instr,
+    i: &Player,
     rng: &mut Rng,
     p: &mut Pressed,
     buf: &mut [Vec<f32>; 2],
@@ -148,7 +205,7 @@ fn checkpoint(
     for _ in 0..(RATE as usize / 2 / 256) {
         render(i, &[], 256, buf, false);
     }
-    assert_eq!(i.held(), 0, "{what}: a note stayed held after release");
+    assert_eq!(i.held_now(), 0, "{what}: a note stayed held after release");
     for _ in 0..(TAIL_SECONDS * RATE as usize / 4_096) {
         render(i, &[], 4_096, buf, false);
     }
@@ -163,11 +220,21 @@ fn checkpoint(
 /// `seconds` of hostile MIDI through `kind` behind `chain`.
 fn fuzz(kind: &str, chain: &[&str], seconds: u64, every: u64, seed: u64) -> Run {
     let what = format!("{kind} behind {chain:?} (seed {seed:#x})");
-    let mut i = instrument_new(kind, RATE).unwrap();
+    let mut i = if kind == "installed" {
+        Player {
+            i: midi_fx_new(RATE),
+            down: Some(std::cell::Cell::new([false; 128])),
+        }
+    } else {
+        Player {
+            i: instrument_new(kind, RATE).unwrap(),
+            down: None,
+        }
+    };
     for fx in chain {
-        i.add_midi_fx(fx, &[]).unwrap();
+        i.i.add_midi_fx(fx, &[]).unwrap();
     }
-    let spec = bl_dsp::instrument_spec(kind).unwrap();
+    let params = bl_dsp::instrument_spec(kind).map_or(0, |s| s.params.len() as u64);
     let fx_specs: Vec<_> = chain
         .iter()
         .map(|k| bl_dsp::midi_fx_spec(k).unwrap())
@@ -252,7 +319,7 @@ fn fuzz(kind: &str, chain: &[&str], seconds: u64, every: u64, seed: u64) -> Run 
         }
         // Knobs turned while notes play.
         if rng.chance(300) {
-            i.set_param(rng.below(spec.params.len() as u64 + 2) as u32, rng.value());
+            i.set_param(rng.below(params + 2) as u32, rng.value());
         }
         if !fx_specs.is_empty() && rng.chance(200) {
             let slot = rng.below(fx_specs.len() as u64 + 1);

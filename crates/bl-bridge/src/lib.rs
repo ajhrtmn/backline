@@ -186,6 +186,15 @@ mod ffi {
         plugin_windows: Vec<BridgePluginWindow>,
     }
 
+    /// What [`Instr::rt_midi`] wrote: `count` notes; release every note
+    /// before them / after them.
+    #[derive(Debug, Clone, Copy, Default)]
+    struct BridgeMidiOut {
+        count: u32,
+        release_first: bool,
+        release_after: bool,
+    }
+
     /// An installed plugin's window to open: a track's id or "master", and
     /// the insert slot (0-based) or -1 for the instrument.
     #[derive(Debug, Clone)]
@@ -393,6 +402,15 @@ mod ffi {
         /// Not the audio thread: play (velocity > 0) or release a note at
         /// the next block. False if the queue was full.
         fn play_live(self: &Instr, pitch: u8, velocity: u8) -> bool;
+        /// MIDI FX alone, in front of an installed instrument.
+        fn midi_fx_new(rate: f64) -> Box<Instr>;
+        /// Audio thread: the block's notes through the MIDI FX into `out`.
+        unsafe fn rt_midi(
+            self: &Instr,
+            events: &[BridgeNoteEvent],
+            out: &mut [BridgeNoteEvent],
+            frames: u32,
+        ) -> BridgeMidiOut;
         /// Before it plays: add a MIDI FX (settings in catalogue order).
         fn add_midi_fx(self: &mut Instr, kind: &str, values: &[f32]) -> Result<()>;
         /// Any thread: a MIDI FX setting, or the song's tempo, next block.
@@ -493,7 +511,7 @@ mod xfade;
 use canvas::{canvas_new, Canvas, CanvasPainter};
 use dsp::{dsp_new, Dsp};
 use ffi::{BridgeClip, BridgeInsert, BridgeNode, BridgeSettings, BridgeVersion, MetricsSnapshot};
-use instrument::{instrument_new, Instr};
+use instrument::{instrument_new, midi_fx_new, Instr};
 use matcher::{matcher_new, Matcher};
 use meters::{meter_bank_new, MeterBank};
 

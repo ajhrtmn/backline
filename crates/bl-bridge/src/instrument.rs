@@ -60,19 +60,55 @@ pub struct Instr {
 unsafe impl Sync for Instr {}
 unsafe impl Send for Instr {}
 
+/// No sound: for MIDI FX in front of an instrument Backline doesn't run
+/// (an installed plugin). Counts held notes, for tests.
+struct Through {
+    held: [bool; 128],
+}
+
+impl Instrument for Through {
+    fn set(&mut self, _: usize, _: f32) {}
+    fn render(&mut self, events: &[NoteEvent], _: &mut [&mut [f32]]) {
+        for e in events {
+            self.held[e.pitch.min(127) as usize] = e.is_on();
+        }
+    }
+    fn all_notes_off(&mut self) {
+        self.held = [false; 128];
+    }
+    fn silence(&mut self) {
+        self.held = [false; 128];
+    }
+    fn sounding(&self) -> usize {
+        0
+    }
+    fn held(&self) -> usize {
+        self.held.iter().filter(|h| **h).count()
+    }
+}
+
+/// MIDI FX alone, for an installed instrument: add them with
+/// [`Instr::add_midi_fx`] and run [`Instr::rt_midi`] each block.
+pub fn midi_fx_new(rate: f64) -> Box<Instr> {
+    make(Box::new(Through { held: [false; 128] }), &[], rate)
+}
+
 pub fn instrument_new(kind: &str, rate: f64) -> Result<Box<Instr>, String> {
     let spec = bl_dsp::instrument_spec(kind).ok_or_else(|| format!("no instrument \"{kind}\""))?;
     let inst =
         bl_dsp::make_instrument(kind, rate).ok_or_else(|| format!("couldn't make \"{kind}\""))?;
+    Ok(make(inst, spec.params, rate))
+}
+
+fn make(inst: Box<dyn Instrument>, params: &[bl_dsp::ParamSpec], rate: f64) -> Box<Instr> {
     let (live_in, live_out) = rtrb::RingBuffer::new(LIVE_QUEUE);
-    Ok(Box::new(Instr {
+    Box::new(Instr {
         rate,
         live_in: Mutex::new(live_in),
         live_out: UnsafeCell::new(live_out),
         inst: UnsafeCell::new(inst),
         scratch: UnsafeCell::new(vec![NoteEvent::off(0, 0); MAX_EVENTS].into_boxed_slice()),
-        values: spec
-            .params
+        values: params
             .iter()
             .map(|p| AtomicU32::new(p.default.to_bits()))
             .collect(),
@@ -86,7 +122,7 @@ pub fn instrument_new(kind: &str, rate: f64) -> Result<Box<Instr>, String> {
         fx_values: Vec::new(),
         fx_dirty: AtomicBool::new(false),
         tempo: AtomicU32::new(0),
-    }))
+    })
 }
 
 impl Instr {
@@ -176,16 +212,14 @@ impl Instr {
         self.dropped.load(Ordering::Relaxed)
     }
 
+    /// Audio thread: settings, requests, this block's events (live first,
+    /// capped, sorted) and the MIDI FX; the notes to play end up in
+    /// `scratch[..n]`. Returns `n`, whether every note was released before
+    /// them, and whether note-offs were lost (release all after them).
+    ///
     /// # Safety
-    /// Audio thread only, never two at once. `left` (and `right` unless
-    /// null) point at `frames` writable samples for the call.
-    pub unsafe fn rt_render(
-        &self,
-        events: &[BridgeNoteEvent],
-        left: *mut f32,
-        right: *mut f32,
-        frames: u32,
-    ) {
+    /// As [`Instr::rt_render`].
+    unsafe fn rt_prepare(&self, events: &[BridgeNoteEvent], frames: u32) -> (usize, bool, bool) {
         // SAFETY: only the audio thread gets here (see the type's note).
         let inst = unsafe { &mut *self.inst.get() };
         // SAFETY: as `inst`.
@@ -208,13 +242,16 @@ impl Instr {
                 chain.set_tempo(bpm);
             }
         }
+        let mut release_first = false;
         if self.silence.swap(false, Ordering::Relaxed) {
             chain.reset();
             inst.silence();
+            release_first = true;
         }
         if self.notes_off.swap(false, Ordering::Relaxed) {
             chain.all_notes_off();
             inst.all_notes_off();
+            release_first = true;
         }
 
         // This block's events, capped; note-offs that don't fit release all.
@@ -258,6 +295,73 @@ impl Instr {
             n = out.as_slice().len().min(scratch.len());
             scratch[..n].copy_from_slice(&out.as_slice()[..n]);
         }
+        (n, release_first, lost_offs)
+    }
+
+    /// Audio thread, for MIDI FX in front of an instrument Backline doesn't
+    /// run: the block's notes through the MIDI FX, into `out` (frame
+    /// order). Returns how many, and when every note should be released.
+    ///
+    /// # Safety
+    /// Audio thread only, never two at once.
+    pub unsafe fn rt_midi(
+        &self,
+        events: &[BridgeNoteEvent],
+        out: &mut [BridgeNoteEvent],
+        frames: u32,
+    ) -> crate::ffi::BridgeMidiOut {
+        // SAFETY: the caller's promise.
+        let (n, release_first, lost_offs) = unsafe { self.rt_prepare(events, frames) };
+        // SAFETY: as in rt_prepare.
+        let scratch = unsafe { &*self.scratch.get() };
+        let mut count = 0;
+        let mut release_after = lost_offs;
+        for e in &scratch[..n] {
+            match out.get_mut(count) {
+                Some(slot) => {
+                    *slot = BridgeNoteEvent {
+                        frame: e.frame,
+                        pitch: e.pitch,
+                        velocity: e.velocity,
+                    };
+                    count += 1;
+                }
+                None if e.is_on() => {
+                    self.dropped.fetch_add(1, Ordering::Relaxed);
+                }
+                None => release_after = true,
+            }
+        }
+        if lost_offs {
+            // SAFETY: as in rt_prepare.
+            unsafe { &mut *self.chain.get() }.all_notes_off();
+        }
+        crate::ffi::BridgeMidiOut {
+            count: count as u32,
+            release_first,
+            release_after,
+        }
+    }
+
+    /// # Safety
+    /// Audio thread only, never two at once. `left` (and `right` unless
+    /// null) point at `frames` writable samples for the call.
+    pub unsafe fn rt_render(
+        &self,
+        events: &[BridgeNoteEvent],
+        left: *mut f32,
+        right: *mut f32,
+        frames: u32,
+    ) {
+        // SAFETY: only the audio thread gets here (see the type's note).
+        let (n, release_first, lost_offs) = unsafe { self.rt_prepare(events, frames) };
+        // SAFETY: as in rt_prepare.
+        let inst = unsafe { &mut *self.inst.get() };
+        // SAFETY: as `inst`.
+        let scratch = unsafe { &mut *self.scratch.get() };
+        // SAFETY: as `inst`.
+        let chain = unsafe { &mut *self.chain.get() };
+        let _ = release_first; // already applied to the instrument
         let evs = &mut scratch[..n];
 
         let total = frames as usize;
@@ -414,6 +518,47 @@ mod tests {
         assert!(j.add_midi_fx("transpose", &[]).is_err(), "capped");
         j.set_fx_param(9, 9, 1.0); // ignored
         j.set_tempo(f64::NAN); // ignored
+    }
+
+    fn midi(
+        i: &Instr,
+        events: &[BridgeNoteEvent],
+        frames: u32,
+    ) -> (Vec<BridgeNoteEvent>, crate::ffi::BridgeMidiOut) {
+        let mut out = [ev(0, 0, 0); 16];
+        // SAFETY: the test is the only "audio thread".
+        let r = unsafe { i.rt_midi(events, &mut out, frames) };
+        (out[..r.count as usize].to_vec(), r)
+    }
+
+    #[test]
+    fn midi_fx_alone_send_their_notes_on_for_an_installed_synth() {
+        let mut i = midi_fx_new(48_000.0);
+        // No MIDI FX: the notes pass through, in order, clamped to the block.
+        let (out, r) = midi(&i, &[ev(9, 60, 100), ev(3, 200, 90), ev(99, 61, 0)], 64);
+        assert_eq!(
+            out.iter().map(|e| (e.frame, e.pitch)).collect::<Vec<_>>(),
+            [(3, 127), (9, 60), (63, 61)]
+        );
+        assert!(!r.release_first && !r.release_after);
+        i.add_midi_fx("chord", &[]).unwrap();
+        let (out, _) = midi(&i, &[ev(0, 60, 100)], 64);
+        assert!(out.len() >= 3, "a chord from one note: {out:?}");
+        assert!(out.iter().all(|e| e.velocity > 0));
+        // Stop: every note is released before this block's.
+        i.all_notes_off_soon();
+        let (_, r) = midi(&i, &[], 64);
+        assert!(r.release_first);
+        // More notes than the engine's array holds: the rest are released.
+        let flood: Vec<_> = (0..40)
+            .map(|k| ev(k, 30 + (k % 20) as u8, if k < 20 { 100 } else { 0 }))
+            .collect();
+        let (out, r) = midi(&i, &flood, 64);
+        assert_eq!(out.len(), 16);
+        assert!(
+            r.release_after,
+            "note-offs that didn't fit release everything"
+        );
     }
 
     #[test]
