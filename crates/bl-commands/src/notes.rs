@@ -17,7 +17,7 @@ use bl_model::{
 };
 
 /// Ticks from a beat count ("1.5", "3/4") or ticks ("480t").
-fn parse_ticks(s: &str) -> Option<i64> {
+pub(crate) fn parse_ticks(s: &str) -> Option<i64> {
     let s = s.trim();
     let ticks = if let Some(t) = s.strip_suffix('t') {
         t.parse::<i64>().ok()?
@@ -62,7 +62,11 @@ fn velocity(a: &Args, s: &str) -> Result<u8> {
 }
 
 /// A MIDI clip by reference: its id and its notes.
-fn midi_clip(ws: &dyn crate::Workspace, a: &Args, what: &str) -> Result<(ClipId, Vec<Note>)> {
+pub(crate) fn midi_clip(
+    ws: &dyn crate::Workspace,
+    a: &Args,
+    what: &str,
+) -> Result<(ClipId, Vec<Note>)> {
     let s = ws.project().snapshot();
     let (track, c) = clip(&s, what)?;
     match s.find(track).map(|n| n.kind) {
@@ -75,7 +79,7 @@ fn midi_clip(ws: &dyn crate::Workspace, a: &Args, what: &str) -> Result<(ClipId,
 }
 
 /// A note by id, or as `#n`, the nth note from the clip's start.
-fn note_by_id<'a>(a: &Args, notes: &'a [Note], id: &str) -> Result<&'a Note> {
+pub(crate) fn note_by_id<'a>(a: &Args, notes: &'a [Note], id: &str) -> Result<&'a Note> {
     let found = match id.strip_prefix('#') {
         Some(n) => n
             .parse::<usize>()

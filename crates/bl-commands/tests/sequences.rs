@@ -91,8 +91,33 @@ fn note_command() -> impl Strategy<Value = String> {
         " --vel 0",
         " --vel 300",
     ]);
+    let timing = prop_oneof![
+        Just(String::new()),
+        prop::sample::select(vec![" 1/8", " 1/16t", " bar", " 1/7", " 0"]).prop_map(String::from),
+        prop::sample::select(vec![
+            " --strength 50",
+            " --strength 101",
+            " --swing 66",
+            " --swing 40",
+            " --ends",
+            " --notes #1,#2",
+            " --notes #99"
+        ])
+        .prop_map(String::from),
+        prop::sample::select(vec![
+            " --time 30t",
+            " --time 2",
+            " --vel 20",
+            " --vel 200",
+            " --seed 5",
+            " --seed x"
+        ])
+        .prop_map(String::from),
+    ];
     prop_oneof![
         2 => (pos(), pos()).prop_map(|(at, len)| format!("clip.new Keys {} {}", quote(&at), quote(&len))),
+        1 => (clip.clone(), timing.clone()).prop_map(|(c, f)| format!("note.quantize {c}{f}")),
+        1 => (clip.clone(), timing).prop_map(|(c, f)| format!("note.humanize {c}{f}")),
         6 => (clip.clone(), pitch.clone(), beat(), beat(), vel.clone())
             .prop_map(|(c, p, b, l, v)| format!("note.add {c} {} {} {}{v}", quote(&p), quote(&b), quote(&l))),
         3 => (clip.clone(), note.clone(), pitch, beat(), vel)

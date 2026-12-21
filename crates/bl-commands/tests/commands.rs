@@ -468,6 +468,37 @@ fn writing_a_bassline_by_typing() {
 }
 
 #[test]
+fn tightening_a_loose_part_then_loosening_it_again() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add instrument Keys");
+    ok(&mut p, "clip.new Keys 0 4s");
+    ok(&mut p, "note.add Keys#1 C4 0.07 1/2");
+    ok(&mut p, "note.add Keys#1 E4 1.1 1/2");
+    ok(&mut p, "note.add Keys#1 G4 1.9 1/2");
+    assert!(ok(&mut p, "note.quantize Keys#1 1/4").contains("quantized 3 of 3"));
+    let list = ok(&mut p, "note.list Keys#1");
+    for at in ["at 0 ", "at 1 ", "at 2 "] {
+        assert!(list.contains(at), "{at} in {list}");
+    }
+    assert!(ok(&mut p, "note.quantize Keys#1 1/4").contains("quantized 0 of 3"));
+    let once = ok(&mut p, "note.humanize Keys#1 --seed 3 --notes #2,#3");
+    assert!(once.contains("of 2 notes"), "{once}");
+    let a = ok(&mut p, "note.list Keys#1");
+    ok(&mut p, "undo");
+    ok(&mut p, "note.humanize Keys#1 --seed 3 --notes #2,#3");
+    assert_eq!(ok(&mut p, "note.list Keys#1"), a, "same seed, same notes");
+    for bad in [
+        "note.quantize Keys#1 1/7",
+        "note.quantize Keys#1 --swing 80",
+        "note.quantize Keys#1 --strength -1",
+        "note.humanize Keys#1 --time 2",
+        "note.humanize Keys#1 --notes #9",
+    ] {
+        err(&mut p, bad);
+    }
+}
+
+#[test]
 fn notes_are_refused_where_they_cant_go() {
     let mut p = Project::new(Some(1)).unwrap();
     ok(&mut p, "track.add audio Gtr");

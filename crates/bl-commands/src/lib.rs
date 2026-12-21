@@ -35,6 +35,7 @@ mod song;
 mod strips;
 mod syntax;
 mod time;
+mod timing;
 mod tracks;
 mod versions;
 mod window;

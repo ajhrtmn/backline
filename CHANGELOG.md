@@ -110,4 +110,5 @@
 - `bl-dsp`: the `Instrument` trait and the stock **Synth** (two band-limited oscillators, resonant low-pass with its own envelope, amp envelope, 16 voices).
 - Engine: MIDI clips and an instrument plugin on instrument tracks; notes sound from their own sample.
 - Musical typing (`keys.musical [on|off]`): the computer keyboard plays the selected instrument track (A to ; white keys from C, W to P black keys, Z/X octave, C/V velocity); held notes are let go whenever a release could be missed. Live notes reach the synth through a lock-free queue at the start of the next block.
+- `note.quantize` (grid, strength, swing 50–75 %, optional ends, `--notes`) and `note.humanize` (seeded nudges to start and velocity; the same seed always gives the same notes, and each note's nudge depends only on its own id).
 - CI: the smoke test script runs on macOS runners without `timeout(1)` (bash 3.2 empty-array fix).

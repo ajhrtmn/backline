@@ -9,6 +9,7 @@
 //! | [`zones`] | What the smart tool does where the pointer is (fade, trim, gain, select, move) |
 //! | [`modes`] | Slip, grid, shuffle and spot: an edit as a checked plan, applied as one undo step |
 //! | [`keys`] | Three keymaps (Backline, editor-first, arranger-first) and single-key mode |
+//! | [`timing`] | Quantize (with swing and strength), and seeded humanize, for notes |
 //! | [`musical`] | Musical typing: the computer keyboard as a small piano that never sticks a note |
 
 pub mod grid;
@@ -17,6 +18,7 @@ pub mod modes;
 pub mod musical;
 pub mod peaks;
 pub mod timeline;
+pub mod timing;
 pub mod zones;
 
 pub use grid::{Division, Grid};
