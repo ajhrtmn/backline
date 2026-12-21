@@ -572,6 +572,7 @@ dependencies = [
  "bl-assets",
  "bl-dsp",
  "bl-edit",
+ "bl-explain",
  "bl-model",
  "bl-privacy",
  "bl-project",
@@ -594,6 +595,14 @@ name = "bl-edit"
 version = "0.0.1"
 dependencies = [
  "bl-model",
+ "proptest",
+]
+
+[[package]]
+name = "bl-explain"
+version = "0.0.1"
+dependencies = [
+ "bl-dsp",
  "proptest",
 ]
 
@@ -666,6 +675,7 @@ dependencies = [
  "bl-commands",
  "bl-dsp",
  "bl-edit",
+ "bl-explain",
  "bl-model",
  "bl-privacy",
  "bl-web",

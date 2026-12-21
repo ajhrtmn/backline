@@ -55,7 +55,8 @@ impl Project {
         Ok(true)
     }
 
-    fn slot_entry(&self, strip: Strip, slot: Slot) -> Result<LoroMap> {
+    /// The document entry of the plugin in a slot.
+    pub(crate) fn slot_entry(&self, strip: Strip, slot: Slot) -> Result<LoroMap> {
         let (m, key) = match strip {
             Strip::Node(id) => (self.meta(id)?, "inserts"),
             Strip::Master => (self.doc.get_map("song"), MASTER_KEY),
@@ -137,6 +138,7 @@ mod tests {
             state: None,
             uid: String::new(),
             sidechain: None,
+            modulators: Vec::new(),
         };
         p.set_instrument(t, Some(&synth)).unwrap();
         p.set_plugin_state(t, Slot::Instrument, Some(H2)).unwrap();

@@ -74,6 +74,7 @@ impl Project {
                     state: None,
                     uid: String::new(),
                     sidechain: None,
+                    modulators: Vec::new(),
                     kind: kind.to_owned(),
                     bypass: false,
                     gain_match: false,

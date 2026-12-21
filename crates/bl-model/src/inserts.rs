@@ -7,7 +7,8 @@
 //! Anything damaged reads as safe: unreadable entries are skipped, names
 //! are cut to length, non-finite values dropped, and the list capped.
 
-use crate::{get_bool, get_str, ModelError, NodeId, Project, Result};
+use crate::modulators::{read_modulators, write_modulators};
+use crate::{get_bool, get_str, ModelError, Modulator, NodeId, Project, Result};
 use loro::{LoroList, LoroMap, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
 
@@ -18,7 +19,7 @@ pub const MAX_INSERTS: usize = 12;
 pub const MAX_PARAMS: usize = 256;
 pub const MAX_ID_CHARS: usize = 128;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Insert {
     /// What it is: a built-in kind ("compressor") or, later, a plugin id.
     pub kind: String,
@@ -42,6 +43,30 @@ pub struct Insert {
     /// sidechain. It may be a track that has since gone (then it's unused).
     #[serde(default)]
     pub sidechain: Option<NodeId>,
+    /// What moves its settings by itself (an LFO, an envelope, a follower).
+    #[serde(default)]
+    pub modulators: Vec<Modulator>,
+}
+
+/// As derived, with the modulators only when there are any: a freeze's
+/// fingerprint is made from this text, so a track frozen before modulators
+/// existed must still read the same.
+impl std::fmt::Debug for Insert {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let mut s = f.debug_struct("Insert");
+        s.field("kind", &self.kind)
+            .field("bypass", &self.bypass)
+            .field("gain_match", &self.gain_match)
+            .field("delta", &self.delta)
+            .field("params", &self.params)
+            .field("state", &self.state)
+            .field("uid", &self.uid)
+            .field("sidechain", &self.sidechain);
+        if !self.modulators.is_empty() {
+            s.field("modulators", &self.modulators);
+        }
+        s.finish()
+    }
 }
 
 /// Whether `h` looks like a plugin state's hash: 64 lowercase hex digits.
@@ -52,6 +77,21 @@ pub fn is_state_hash(h: &str) -> bool {
 }
 
 impl Insert {
+    /// A plugin of `kind` with these settings, playing, and nothing else set.
+    pub fn new(kind: &str, params: Vec<(String, f64)>) -> Self {
+        Insert {
+            kind: kind.to_owned(),
+            bypass: false,
+            gain_match: false,
+            delta: false,
+            params,
+            state: None,
+            uid: String::new(),
+            sidechain: None,
+            modulators: Vec::new(),
+        }
+    }
+
     pub fn param(&self, id: &str) -> Option<f64> {
         self.params.iter().find(|(k, _)| k == id).map(|(_, v)| *v)
     }
@@ -103,8 +143,27 @@ pub(crate) fn read_inserts_at(m: &LoroMap, key: &str) -> Vec<Insert> {
 /// One slot's map (an insert, or an instrument), or `None` if damaged.
 pub(crate) fn read_entry(e: &LoroMap) -> Option<Insert> {
     let kind = get_str(e, "kind").filter(|k| !k.trim().is_empty())?;
-    let mut params: Vec<(String, f64)> = Vec::new();
-    if let Some(ValueOrContainer::Container(loro::Container::Map(p))) = e.get("params") {
+    let params = numbers_in(e, "params", MAX_PARAMS);
+    Some(Insert {
+        kind: short(&kind),
+        bypass: get_bool(e, "bypass").unwrap_or(false),
+        gain_match: get_bool(e, "match").unwrap_or(false),
+        delta: get_bool(e, "delta").unwrap_or(false),
+        params,
+        state: get_str(e, "state").filter(|h| is_state_hash(h)),
+        uid: get_str(e, "uid")
+            .filter(|u| !u.is_empty() && u.len() <= 64)
+            .unwrap_or_default(),
+        sidechain: get_str(e, "sidechain").and_then(|k| k.parse().ok()),
+        modulators: read_modulators(e),
+    })
+}
+
+/// The finite numbers in a map kept under `key`, by id: sorted, ids cut to
+/// length, at most `cap`.
+pub(crate) fn numbers_in(e: &LoroMap, key: &str, cap: usize) -> Vec<(String, f64)> {
+    let mut out: Vec<(String, f64)> = Vec::new();
+    if let Some(ValueOrContainer::Container(loro::Container::Map(p))) = e.get(key) {
         for (k, v) in p
             .get_value()
             .into_map()
@@ -117,25 +176,16 @@ pub(crate) fn read_entry(e: &LoroMap) -> Option<Insert> {
                 LoroValue::Bool(b) => b as u8 as f64,
                 _ => continue,
             };
-            if v.is_finite() && params.len() < MAX_PARAMS {
-                params.push((short(&k), v));
+            if v.is_finite() {
+                out.push((short(&k), v));
             }
         }
     }
-    params.sort_by(|a, b| a.0.cmp(&b.0));
-    params.dedup_by(|a, b| a.0 == b.0);
-    Some(Insert {
-        kind: short(&kind),
-        bypass: get_bool(e, "bypass").unwrap_or(false),
-        gain_match: get_bool(e, "match").unwrap_or(false),
-        delta: get_bool(e, "delta").unwrap_or(false),
-        params,
-        state: get_str(e, "state").filter(|h| is_state_hash(h)),
-        uid: get_str(e, "uid")
-            .filter(|u| !u.is_empty() && u.len() <= 64)
-            .unwrap_or_default(),
-        sidechain: get_str(e, "sidechain").and_then(|k| k.parse().ok()),
-    })
+    // Sorted before the cap, so every computer keeps the same ones.
+    out.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+    out.dedup_by(|a, b| a.0 == b.0);
+    out.truncate(cap);
+    out
 }
 
 pub(crate) fn write_inserts(m: &LoroMap, key: &str, inserts: &[Insert]) -> Result<()> {
@@ -177,7 +227,7 @@ pub(crate) fn write_entry(e: &LoroMap, ins: &Insert) -> Result<()> {
     for (k, v) in &ins.params {
         p.insert(k, *v)?;
     }
-    Ok(())
+    write_modulators(e, &ins.modulators)
 }
 
 pub(crate) fn bad(msg: impl Into<String>) -> ModelError {
@@ -263,6 +313,7 @@ impl Project {
                     state: None,
                     uid: String::new(),
                     sidechain: None,
+                    modulators: Vec::new(),
                     kind: kind.to_owned(),
                     bypass: false,
                     gain_match: false,
@@ -474,6 +525,7 @@ mod tests {
                 state: None,
                 uid: String::new(),
                 sidechain: None,
+                modulators: Vec::new(),
                 kind: "gate".into(),
                 bypass: false,
                 gain_match: true,
@@ -484,6 +536,7 @@ mod tests {
                 state: None,
                 uid: String::new(),
                 sidechain: None,
+                modulators: Vec::new(),
                 kind: "compressor".into(),
                 bypass: false,
                 gain_match: false,

@@ -10,6 +10,7 @@ publish.workspace = true
 bl-model.workspace = true
 bl-dsp.workspace = true
 bl-edit.workspace = true
+bl-explain.workspace = true
 bl-project.workspace = true
 bl-assets.workspace = true
 bl-privacy.workspace = true

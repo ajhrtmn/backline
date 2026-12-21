@@ -46,6 +46,8 @@ pub enum WindowChange {
     Freeze { track: String, on: Option<bool> },
     /// Set how much this computer plays live (units), or measure it again.
     Budget(Option<u32>),
+    /// Open the explainer card for a topic (`compressor.ratio`), or close it.
+    Explain(Option<String>),
     /// The Settings window open, closed or flipped.
     Settings(Option<bool>),
     /// Change the audio device setup; every part left out stays.
@@ -130,6 +132,10 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 track: a.at(0).to_owned(),
                 on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
             }),
+            "explain" => match a.get(0) {
+                None => Ok(WindowChange::Explain(None)),
+                Some(_) => Ok(WindowChange::Explain(Some(explained(&a)?.topic()))),
+            },
             "settings" => Ok(WindowChange::Settings(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
@@ -226,6 +232,28 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
     }))
 }
 
+/// The one card the words name; if several do, which they are.
+fn explained(a: &Args) -> Result<bl_explain::Card<'static>> {
+    let words = (0..4)
+        .filter_map(|i| a.get(i))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let found = bl_explain::search(&words);
+    match found.as_slice() {
+        [one] => Ok(*one),
+        [] => Err(CommandError::Failed(format!(
+            "nothing explains \"{words}\"; explain lists what there is"
+        ))),
+        many => {
+            let topics: Vec<String> = many.iter().map(bl_explain::Card::topic).collect();
+            Err(CommandError::Failed(format!(
+                "\"{words}\" is in several places; pick one: {}",
+                topics.join(", ")
+            )))
+        }
+    }
+}
+
 /// A whole number from `lo` to `hi`, if the flag was given.
 fn small(spec: &CommandSpec, w: Option<&str>, lo: i64, hi: i64, what: &str) -> Result<Option<i64>> {
     let Some(w) = w else { return Ok(None) };
@@ -252,6 +280,24 @@ fn on_off(spec: &CommandSpec, w: &str) -> Result<bool> {
 }
 
 pub(crate) const SPECS: &[CommandSpec] = &[
+CommandSpec {
+    name: "explain",
+    aliases: &["what"],
+    usage: "explain [topic…]",
+    summary: "What is this doing? A plain-words explanation of a plugin setting, mixer control or edit tool (explain compressor ratio). In a window, ? over a control shows its card.",
+    positional: (0, 4),
+    flags: &[],
+    run: |_, a, _| {
+        if a.get(0).is_none() {
+            let topics: Vec<&str> = bl_explain::pages().iter().map(|p| p.key.as_str()).collect();
+            return Ok(crate::Outcome::said(format!(
+                "Explained: {}. Try explain mixer, or explain compressor ratio.",
+                topics.join(", ")
+            )));
+        }
+        Ok(crate::Outcome::said(explained(a)?.plain()))
+    },
+},
 CommandSpec {
     name: "keys.musical",
     aliases: &["musical"],
@@ -439,6 +485,29 @@ CommandSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn explain_opens_a_card_by_topic_or_by_plain_words() {
+        let topic = |l: &str| match window_command(l).unwrap() {
+            Ok(WindowChange::Explain(t)) => t,
+            other => panic!("{l}: {other:?}"),
+        };
+        assert_eq!(
+            topic("explain compressor.ratio").unwrap(),
+            "compressor.ratio"
+        );
+        assert_eq!(
+            topic("explain Compressor Ratio").unwrap(),
+            "compressor.ratio"
+        );
+        assert_eq!(topic("what fader").unwrap(), "mixer.fader");
+        assert_eq!(topic("explain"), None);
+        let refused = |l: &str| window_command(l).unwrap().unwrap_err().to_string();
+        assert!(refused("explain attack").contains("compressor.attack"));
+        assert!(refused("explain wobblefish").contains("nothing explains"));
+        assert!(refused("explain \"\"").contains("nothing explains"));
+        assert!(refused("explain a b c d e").contains("more than it expected"));
+    }
 
     #[test]
     fn plugin_windows_open_by_track_and_slot() {

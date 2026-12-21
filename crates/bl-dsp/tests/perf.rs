@@ -32,3 +32,115 @@ fn every_built_in_runs_a_second_of_stereo_in_under_ten_ms() {
         assert!(ms < 10.0, "{} took {ms:.2} ms", s.kind);
     }
 }
+
+/// The worst case a song can hold: every built-in with four modulators
+/// moving eight settings each, looked at every control step. Same budget as
+/// without them (10 ms per second of stereo).
+#[test]
+fn every_built_in_stays_in_budget_with_all_its_modulators_running() {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    use bl_dsp::{peak_of, ModRack, MODULATORS};
+    for s in bl_dsp::CATALOG
+        .iter()
+        .filter(|s| s.host == bl_dsp::Host::Backline)
+    {
+        let mut p = bl_dsp::make(s.kind, 48_000.0).unwrap();
+        let mut rack = ModRack::new(48_000.0);
+        let all: Vec<(usize, f32)> = (0..s.params.len()).map(|i| (i, 0.3)).take(8).collect();
+        for k in 0..4 {
+            rack.add(s.params, MODULATORS[k % 3].kind, &[], &all);
+        }
+        let base = s.defaults();
+        let mut l = vec![0.0f32; 512];
+        let mut r = vec![0.0f32; 512];
+        let mut phase = 0.0f32;
+        let start = Instant::now();
+        for block in 0..(48_000 / 512) {
+            for (a, b) in l.iter_mut().zip(r.iter_mut()) {
+                *a = 0.5 * phase.sin();
+                *b = *a;
+                phase += 0.13;
+            }
+            rack.place(block * 512);
+            let mut done = 0;
+            while done < 512 {
+                let len = rack.step_len(512 - done);
+                let mut ch = [&mut l[done..done + len], &mut r[done..done + len]];
+                rack.hear(peak_of(&ch), len);
+                rack.step(len, |i| base[i], |i, v| p.set(i, v));
+                p.process(&mut ch);
+                done += len;
+            }
+        }
+        let ms = start.elapsed().as_secs_f64() * 1e3;
+        println!("{} modulated: {ms:.2} ms per second of stereo", s.kind);
+        assert!(ms < 10.0, "{} took {ms:.2} ms", s.kind);
+    }
+}
+
+/// Every instrument with a full 16 notes held, with and without all its
+/// modulators: a second of stereo in 4% of a core (40 ms), slow CI included.
+#[test]
+fn every_instrument_plays_sixteen_modulated_notes_in_budget() {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    use bl_dsp::{peak_of, ModRack, NoteEvent, MODULATORS};
+    for s in bl_dsp::INSTRUMENTS {
+        let movable: Vec<(usize, f32)> = (0..s.params.len())
+            .filter(|i| s.params[*i].can_modulate())
+            .map(|i| (i, 0.3))
+            .collect();
+        for modulated in [false, true] {
+            let mut inst = bl_dsp::make_instrument(s.kind, 48_000.0).unwrap();
+            let mut rack = ModRack::new(48_000.0);
+            if modulated {
+                for k in 0..4 {
+                    let some: Vec<_> = movable
+                        .iter()
+                        .copied()
+                        .cycle()
+                        .skip(k * 4)
+                        .take(8)
+                        .collect();
+                    rack.add(s.params, MODULATORS[k % 3].kind, &[], &some);
+                }
+            }
+            let notes: Vec<NoteEvent> =
+                (0..16).map(|k| NoteEvent::on(0, 36 + k * 2, 100)).collect();
+            let base = s.defaults();
+            let (mut l, mut r) = (vec![0.0f32; 512], vec![0.0f32; 512]);
+            let start = Instant::now();
+            for block in 0..(48_000 / 512) {
+                rack.place(block * 512);
+                let mut done = 0;
+                while done < 512 {
+                    let len = if modulated {
+                        rack.step_len(512 - done)
+                    } else {
+                        512
+                    };
+                    let events = if block == 0 && done == 0 {
+                        &notes[..]
+                    } else {
+                        &[]
+                    };
+                    let mut ch = [&mut l[done..done + len], &mut r[done..done + len]];
+                    rack.step(len, |i| base[i], |i, v| inst.set(i, v));
+                    inst.render(events, &mut ch);
+                    rack.hear(peak_of(&ch), len);
+                    done += len;
+                }
+            }
+            let ms = start.elapsed().as_secs_f64() * 1e3;
+            let how = if modulated { "modulated" } else { "plain" };
+            println!(
+                "{} {how}: {ms:.2} ms per second of stereo, 16 notes",
+                s.kind
+            );
+            assert!(ms < 40.0, "{} {how} took {ms:.2} ms", s.kind);
+        }
+    }
+}

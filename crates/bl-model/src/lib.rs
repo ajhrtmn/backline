@@ -24,6 +24,7 @@ pub mod freeze;
 mod inserts;
 mod instrument;
 mod midifx;
+mod modulators;
 mod plugin_state;
 pub use freeze::Frozen;
 pub use plugin_state::{Slot, STATE_ORIGIN};
@@ -38,6 +39,7 @@ pub use clips::{
 };
 pub use inserts::{Insert, Strip, MAX_INSERTS};
 pub use midifx::MAX_MIDI_FX;
+pub use modulators::{Modulator, MAX_MODULATORS, MAX_MOD_TARGETS};
 pub use notes::{
     parse_pitch, pitch_name, ticks_per_sample, Note, NoteId, MAX_NOTES_PER_CLIP, MAX_TICK,
     TICKS_PER_QUARTER,
@@ -755,6 +757,7 @@ pub fn demo_project(peer: Option<u64>) -> Result<Project> {
             state: None,
             uid: String::new(),
             sidechain: None,
+            modulators: Vec::new(),
             kind: "synth".into(),
             bypass: false,
             gain_match: false,

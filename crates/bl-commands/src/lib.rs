@@ -28,6 +28,7 @@ mod lookup;
 mod media;
 mod midifx;
 mod mixer;
+mod modulators;
 mod notes;
 mod recording;
 mod registry;

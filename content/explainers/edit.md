@@ -1,0 +1,164 @@
+# Editing
+
+Tools decide what the pointer does to a clip. Modes decide where things land when you let go. Nothing here changes the recording itself: trims and fades can always be undone or pulled back out.
+
+Try: Stay on the Smart tool. It does most jobs, depending on where you point.
+
+## smart: Smart tool
+
+Picks the right tool by where you point in a clip: edges trim, top corners fade, the line sets gain, the top half selects and the bottom half moves.
+
+```figure
+caption Corners fade, edges trim, top selects, bottom moves
+line 6,4 6,46 94,46 94,4 6,4
+line faint 16,4 16,46
+line faint 84,4 84,46
+line faint 16,25 84,25
+label 50,36 select
+label 50,14 move
+label 11,40 fade
+label 11,14 trim
+```
+
+Try: Move slowly over a clip and watch the pointer change.
+
+## trim: Trim tool
+
+Moves the start or end of a clip, to hide or show more of the recording. The hidden part isn't lost.
+
+```figure
+caption Pulling an edge hides sound without deleting it
+line faint 6,10 6,40 94,40 94,10 6,10
+line 26,10 26,40 74,40 74,10 26,10
+wave 28,25 72,25 6 9
+wave faint 8,25 24,25 2 9
+wave faint 76,25 92,25 2 9
+```
+
+Try: Trim to just before the first note, then add a tiny fade so the edge doesn't click.
+
+## select: Select tool
+
+Marks a stretch of time, to cut, copy, delete or loop it.
+
+Try: Mark one bar and press the key for split or delete.
+
+## gain: Gain tool
+
+Turns the clip itself up or down, before any plugins. The waveform grows or shrinks to match.
+
+Try: Even out loud and quiet phrases here first. The compressor then has much less to do.
+
+## pencil: Pencil tool
+
+Draws: gain points in audio clips, notes in MIDI clips.
+
+Try: Draw a dip in the gain line over one loud breath.
+
+## slip: Slip mode
+
+Clips land exactly where you drop them, with no snapping.
+
+Try: Nudge a late snare hit until it feels right rather than looks right.
+
+## grid: Grid mode
+
+Clips jump to the nearest grid line, so they stay in time.
+
+```figure
+caption A clip lands on the nearest line
+line faint 10,2 10,48
+line faint 30,2 30,48
+line faint 50,2 50,48
+line faint 70,2 70,48
+line faint 90,2 90,48
+line faint 36,30 36,42 74,42 74,30 36,30
+line 30,8 30,20 68,20 68,8 30,8
+```
+
+Try: Use it for loops and beats. Switch to Slip for played parts, or you'll iron out the feel.
+
+## shuffle: Shuffle mode
+
+Keeps clips end to end. Take one out and the rest close the gap; put one in and they move along.
+
+```figure
+caption Remove the middle clip and the next one moves up
+line 6,30 6,44 30,44 30,30 6,30
+line faint 32,30 32,44 56,44 56,30 32,30
+line 58,30 58,44 82,44 82,30 58,30
+line 6,6 6,20 30,20 30,6 6,6
+line 32,6 32,20 56,20 56,6 32,6
+```
+
+Try: Great for cutting a pause out of speech. Take care in music: everything after it moves.
+
+## spot: Spot mode
+
+Asks for the exact time to put the clip, instead of dragging.
+
+Try: Use it when someone gives you a time for a sound effect.
+
+## division: Grid size
+
+How far apart the grid lines are, in notes or bars.
+
+Try: 1/16 for drums, 1 bar for moving whole sections.
+
+## fades: Fades
+
+Brings a clip in from silence at its start, or out at its end. A few milliseconds stop clicks; seconds make an ending.
+
+```figure
+caption Quiet at both ends
+curve 4,4 18,30 30,42 70,42 82,30 96,4
+wave faint 4,12 96,12 14 6
+```
+
+Try: Put a very short fade on every cut. You won't hear it, and you won't hear a click either.
+
+## fadeshape: Fade shape
+
+How the fade moves. Linear is steady, convex rises fast then levels off, concave starts slowly, and an S-curve is slow at both ends.
+
+```figure
+caption Four ways from quiet to loud
+line faint 10,5 90,45
+curve 10,5 30,27 55,40 90,45
+curve 10,5 45,10 70,23 90,45
+curve 10,5 28,9 50,25 72,41 90,45
+label 34,40 convex
+label 70,10 concave
+```
+
+Try: Concave often sounds most natural at the end of a song.
+
+## crossfade: Crossfade
+
+Fades one clip out while the next fades in, so the join can't be heard.
+
+```figure
+caption One goes down as the other comes up
+curve 4,42 36,42 50,33 64,4
+curve 36,4 50,33 64,42 96,42
+```
+
+Try: Put it on a breath or a drum hit, where a small change goes unnoticed.
+
+## clipgain: Clip gain
+
+How much louder or quieter this clip plays, before the track's plugins.
+
+Try: Match two takes here, so both hit the compressor equally hard.
+
+## normalize: Normalise
+
+Sets the clip's gain so its loudest sample reaches -1 dBFS. It changes the level only, not the sound.
+
+Try: It matches peaks, not how loud things feel, so check by ear.
+
+## singlekey: Single-key mode
+
+Lets plain letters run commands: no Ctrl or Cmd needed. Press ? with the pointer over nothing to see them all.
+
+Try: Learn trim, split and fade first. Editing becomes much quicker.

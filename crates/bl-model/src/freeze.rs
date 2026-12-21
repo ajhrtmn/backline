@@ -33,7 +33,7 @@ pub(crate) fn read_frozen(m: &LoroMap) -> Option<Frozen> {
 /// What a freeze of `n` depends on: everything that shapes its sound
 /// before the fader, and the song's rate and tempo. Stable across runs.
 pub fn fingerprint(snap: &ProjectSnapshot, n: &NodeSnapshot) -> String {
-    let what = format!(
+    let mut what = format!(
         "{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}",
         snap.sample_rate,
         snap.tempo_bpm,
@@ -44,6 +44,12 @@ pub fn fingerprint(snap: &ProjectSnapshot, n: &NodeSnapshot) -> String {
         n.midi_fx,
         n.mono
     );
+    // A modulator can be timed in bars, so the meter shapes the sound too
+    // (left out without any, so older freezes still match).
+    let modulated = n.inserts.iter().chain(&n.instrument);
+    if modulated.into_iter().any(|i| !i.modulators.is_empty()) {
+        what.push_str(&format!("|{}", snap.settings.meter));
+    }
     // FNV-1a, 64-bit: enough to notice a change, the same everywhere.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in what.bytes() {
@@ -100,6 +106,40 @@ impl Project {
 mod tests {
     use super::*;
     use crate::{Clip, NodeKind};
+
+    #[test]
+    fn freezes_made_before_modulators_still_match_and_modulated_ones_follow_the_meter() {
+        let mut p = Project::new(Some(1)).unwrap();
+        let t = p.add_node(None, NodeKind::AudioTrack, "Gtr").unwrap();
+        p.add_insert(t, None, "utility", &[("gain".into(), -3.0)])
+            .unwrap();
+        let meter = |beats| crate::Meter { beats, unit: 4 };
+        let of = |p: &Project| {
+            let s = p.snapshot();
+            fingerprint(&s, s.find(t).unwrap())
+        };
+        // The text an insert is fingerprinted by, as freezes in songs
+        // already have it: a new field here would make them all stale.
+        let s = p.snapshot();
+        let text = format!("{:?}", s.find(t).unwrap().inserts[0]);
+        assert!(!text.contains("modulators"), "{text}");
+        // Without modulators the meter doesn't matter; with one it does.
+        let plain = of(&p);
+        p.set_meter(meter(3)).unwrap();
+        assert_eq!(of(&p), plain);
+        let mut lfo = crate::Modulator::new("lfo", vec![("rate".into(), 2.0)]);
+        lfo.targets.push(("gain".into(), 0.25));
+        let slot = crate::Slot::Insert(0);
+        p.add_modulator(t, slot, &lfo).unwrap();
+        let modulated = of(&p);
+        assert_ne!(modulated, plain);
+        p.set_meter(meter(4)).unwrap();
+        assert_ne!(of(&p), modulated);
+        p.set_meter(meter(3)).unwrap();
+        assert_eq!(of(&p), modulated);
+        p.remove_modulator(t, slot, 0).unwrap();
+        assert_eq!(of(&p), plain);
+    }
 
     #[test]
     fn a_freeze_holds_until_the_track_changes_and_undoes() {

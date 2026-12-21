@@ -1,0 +1,11 @@
+[package]
+name = "bl-explain"
+description = "\"What is this doing?\": plain-words explainers from content/explainers, with small drawn figures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dev-dependencies]
+bl-dsp.workspace = true
+proptest.workspace = true

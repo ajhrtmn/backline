@@ -198,6 +198,12 @@ fn command() -> impl Strategy<Value = String> {
         1 => (name(), prop::sample::select(vec!["1 2", "2 1", "1 12", "5 0"])).prop_map(|(n, m)| format!("insert.move {} {m}", quote(&n))),
         1 => (name(), prop::sample::select(vec!["1", "1 on", "2 off", "9 maybe"])).prop_map(|(n, b)| format!("insert.bypass {} {b}", quote(&n))),
         2 => (name(), prop::sample::select(vec!["1 ratio 8", "1 threshold -999", "1 colour pink", "1 on off", "2 level nan", "1 nope 1", "1 shape sweep", "1 ceiling 1e30"])).prop_map(|(n, x)| format!("insert.set {} {x}", quote(&n))),
+        4 => (prop::sample::select(vec!["Kick 1", "Vox 1", "Bass 2", "master 1", "Keys instrument", "Keys inst", "Vox instrument", "Kick 13", "Kick x", ""]), prop::sample::select(vec![
+            "add", "add", "add", "remove", "on", "set", "set", "target", "target", "list",
+        ]), prop::sample::select(vec![
+            "lfo gain", "lfo cutoff -80", "envelope level 1e30", "follower threshold nan", "lfo swap", "lfo", "wobble", "1", "2", "5", "0",
+            "1 on", "1 off", "1 rate 1e30", "1 shape random", "1 length bar", "1 trigger notes", "1 attack nan", "1 gain 50", "1 gain -999", "1 cutoff off", "1 level 20%", "2 ratio x",
+        ])).prop_map(|(at, verb, rest)| format!("mod.{verb} {at} {rest}")),
         1 => (name(), prop::sample::select(vec!["1", "1 on", "2 off", "13 on", "1 sideways"])).prop_map(|(n, x)| format!("insert.match {} {x}", quote(&n))),
         1 => (name(), prop::sample::select(vec!["1", "1 on", "3 off", "0"])).prop_map(|(n, x)| format!("insert.delta {} {x}", quote(&n))),
         1 => (name(), prop::sample::select(vec!["on", "off", "maybe"])).prop_map(|(n, x)| format!("strip.match {} {x}", quote(&n))),
@@ -252,6 +258,26 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
         prop_assert!((limits::FADER_MIN_DB..=limits::FADER_MAX_DB).contains(&n.fader_db));
         prop_assert!((-1.0..=1.0).contains(&n.pan));
         prop_assert!(n.inserts.len() <= bl_model::MAX_INSERTS);
+        for ins in n.inserts.iter().chain(&n.instrument) {
+            // Modulators stay within their caps, their own settings in
+            // range, and move only knobs the plugin has.
+            prop_assert!(ins.modulators.len() <= bl_model::MAX_MODULATORS);
+            let spec = bl_dsp::spec(&ins.kind).or_else(|| bl_dsp::instrument_spec(&ins.kind));
+            for m in &ins.modulators {
+                prop_assert!(m.targets.len() <= bl_model::MAX_MOD_TARGETS);
+                for (id, d) in &m.targets {
+                    let p = spec.and_then(|s| s.param(id));
+                    prop_assert!(p.is_some_and(|(_, p)| p.can_modulate()), "{id}");
+                    prop_assert!((-1.0..=1.0).contains(d));
+                }
+                let own = bl_dsp::modulator_spec(&m.kind);
+                prop_assert!(own.is_some());
+                for (id, v) in &m.params {
+                    let p = own.and_then(|s| s.param(id));
+                    prop_assert!(p.is_some_and(|(_, p)| f64::from(p.clamp(*v as f32)) == *v));
+                }
+            }
+        }
         for ins in &n.inserts {
             // Every built-in setting stays in its range.
             if let Some(spec) = bl_dsp::spec(&ins.kind) {

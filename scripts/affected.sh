@@ -19,6 +19,7 @@ crates=()
 while IFS= read -r f; do
   case "$f" in
     Cargo.toml|Cargo.lock|.cargo/*|rust-toolchain*|deny.toml) echo all-rust ;;
+    content/explainers/*) crates+=(bl-explain) ;; # built into it
     crates/*) crates+=("$(echo "$f" | cut -d/ -f2)") ;;
   esac
   case "$f" in

@@ -112,6 +112,7 @@ mod tests {
             state: None,
             uid: String::new(),
             sidechain: None,
+            modulators: Vec::new(),
             kind: "synth".into(),
             bypass: false,
             gain_match: false,

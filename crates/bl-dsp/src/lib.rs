@@ -40,6 +40,11 @@ pub use midifx::{
     CHORD_SHAPES, MAX_MIDI_FX, MIDI_FX,
 };
 
+mod modulate;
+pub use modulate::{
+    modulator_spec, peak_of, ModRack, MODULATORS, MOD_LENGTHS, MOD_STEP, MOD_TRIGGERS,
+};
+
 /// Who runs a plugin.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Host {
