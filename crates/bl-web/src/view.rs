@@ -285,6 +285,9 @@ pub struct ClipView {
     pub colour: u8,
     /// Its place in the track's pile: higher is on top (§2p).
     pub layer: i64,
+    /// Its speed (1 = as recorded) and semitones, when it follows the song.
+    pub speed: f64,
+    pub transpose: i8,
 }
 
 /// A crossfade at a join between two clips on a track (§2p).
@@ -323,6 +326,8 @@ impl ClipView {
             muted: c.muted,
             colour: c.colour,
             layer: c.layer,
+            speed: c.stretch.speed,
+            transpose: c.stretch.transpose,
             gain_points: c.gain_points.iter().map(|p| (p.at, p.db)).collect(),
             notes: c
                 .notes

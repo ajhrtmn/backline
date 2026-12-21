@@ -190,6 +190,7 @@ pub fn model(c: &ClipView) -> Clip {
         muted: c.muted,
         colour: c.colour,
         layer: c.layer,
+        stretch: bl_model::Stretch::new(c.speed, c.transpose),
     }
 }
 

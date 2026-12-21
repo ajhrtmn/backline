@@ -7,6 +7,8 @@
 //! - sync uploads each blob once, keyed by hash.
 
 pub mod bwf;
+pub mod decode;
+pub mod loops;
 pub mod states;
 
 use serde::{Deserialize, Serialize};

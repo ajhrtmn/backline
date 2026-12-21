@@ -123,6 +123,7 @@ mod ffi {
     #[derive(Debug, Clone)]
     struct BridgeClip {
         node: u32,
+        /// What to ask `playable_path` for: the asset, and how it's stretched.
         asset: String,
         start: i64,
         length: i64,
@@ -671,7 +672,7 @@ fn bridge_clip(node: u32, c: &bl_model::Clip) -> ffi::BridgeClip {
         gain_line_step: step,
         gain_line_origin: c.start,
         node,
-        asset: c.asset.clone(),
+        asset: bl_project::media::playable_id(&c.asset, c.stretch),
         start: c.start,
         length: c.length,
         offset: c.offset,

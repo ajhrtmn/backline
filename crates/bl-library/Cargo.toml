@@ -1,0 +1,23 @@
+[package]
+name = "bl-library"
+description = "The sound library: folders of loops and samples, indexed in SQLite and searched"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bl-assets.workspace = true
+bl-commands.workspace = true
+bl-loops.workspace = true
+blake3.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+bl-model.workspace = true
+hound.workspace = true
+proptest.workspace = true
+tempfile.workspace = true

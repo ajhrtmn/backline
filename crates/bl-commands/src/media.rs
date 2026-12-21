@@ -3,17 +3,71 @@
 use crate::lookup::{node, path_of};
 use crate::registry::CommandSpec;
 use crate::time::{format_position, parse_position};
-use crate::{CommandError, Outcome};
+use crate::{args::parse_number, Args, CommandError, Outcome, Result};
 use bl_assets::AssetProblem;
+use bl_model::Stretch;
+
+/// What the song asks of a loop.
+pub(crate) fn song_for_loops(s: &bl_model::ProjectSnapshot) -> bl_loops::Song {
+    bl_loops::Song {
+        tempo: s.tempo_bpm,
+        key: s.settings.key,
+    }
+}
+
+/// How `--fit`, `--speed` and `--transpose` say an import plays.
+fn stretch_asked(a: &Args, s: &bl_model::ProjectSnapshot) -> Result<Stretch> {
+    use bl_model::limits::{CLIP_SPEED_MAX, CLIP_SPEED_MIN, CLIP_TRANSPOSE_MAX};
+    let mut how = Stretch::NONE;
+    if a.has("fit") {
+        if a.has("speed") || a.has("transpose") {
+            return Err(a.wrong(
+                "--fit works out the speed and pitch itself: leave out --speed and --transpose",
+            ));
+        }
+        let path = std::path::Path::new(a.at(1));
+        let look = bl_assets::loops::listen(path)
+            .map_err(|e| CommandError::Failed(format!("{}: {e}", path.display())))?;
+        return Ok(bl_loops::fit(
+            &look.facts,
+            &song_for_loops(s),
+            bl_loops::Follow::default(),
+        ));
+    }
+    if let Some(v) = a.flag("speed") {
+        let (lo, hi) = (CLIP_SPEED_MIN * 100.0, CLIP_SPEED_MAX * 100.0);
+        how.speed = parse_number(v.trim_end_matches('%'))
+            .filter(|p| (lo..=hi).contains(p))
+            .ok_or_else(|| {
+                a.wrong(format!(
+                    "--speed is a percentage from {lo} to {hi}, not \"{v}\""
+                ))
+            })?
+            / 100.0;
+    }
+    if let Some(v) = a.flag("transpose") {
+        let most = i32::from(CLIP_TRANSPOSE_MAX);
+        how.transpose = v
+            .parse::<i32>()
+            .ok()
+            .filter(|t| (-most..=most).contains(t))
+            .ok_or_else(|| {
+                a.wrong(format!(
+                    "--transpose is whole semitones from -{most} to {most}, not \"{v}\""
+                ))
+            })? as i8;
+    }
+    Ok(how)
+}
 
 pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "audio.import",
         aliases: &["import"],
-        usage: "audio.import <track> <file> [--at <2.5s | 1:02.5 | samples>]",
-        summary: "Copy an audio file into the project and place it on a track (at the start unless --at).",
+        usage: "audio.import <track> <file> [--at <2.5s | 1:02.5 | samples>] [--fit] [--speed <percent>] [--transpose <semitones>]",
+        summary: "Copy an audio file into the project and place it on a track (at the start unless --at). --fit plays a loop in the song's tempo and key; --speed and --transpose say how yourself.",
         positional: (2, 2),
-        flags: &[("at", true)],
+        flags: &[("at", true), ("fit", false), ("speed", true), ("transpose", true)],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let n = node(&s, a.at(0))?;
@@ -24,13 +78,19 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                     a.wrong(format!("--at should look like 2.5s, 1:02.5 or a sample count, not \"{v}\""))
                 })?,
             };
+            let how = stretch_asked(a, &s)?;
             let b = ws.bundle_mut().ok_or_else(|| {
                 CommandError::Failed("save the song to a project folder before importing audio".into())
             })?;
-            let imported = b.import_audio(a.at(1), id, start)?;
+            let imported = b.import_stretched(a.at(1), id, start, how)?;
             let c = imported.clip;
+            let played = if how.is_none() {
+                String::new()
+            } else {
+                format!(" ({how})")
+            };
             Ok(Outcome::changed(format!(
-                "placed {} of audio on \"{}\" at {}",
+                "placed {} of audio on \"{}\" at {}{played}",
                 format_position(c.length, s.sample_rate),
                 path_of(&s, id),
                 format_position(c.start, s.sample_rate)

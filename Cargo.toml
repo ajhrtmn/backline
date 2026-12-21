@@ -26,6 +26,11 @@ tempfile = "3"
 proptest = "1.12"
 hound = "3.5"
 rubato = "5.1"
+# The sound library's index, only inside bl-library (ADR-0009). SQLite is
+# built from its bundled source.
+rusqlite = { version = "0.40", default-features = false, features = ["bundled", "cache", "functions"] }
+# Every audio format but WAV, only inside bl-assets (ADR-0009).
+symphonia = { version = "0.6.1", default-features = false, features = ["wav", "aiff", "caf", "alac", "aac", "mp3", "flac", "ogg", "vorbis", "pcm", "adpcm", "isomp4"] }
 bl-model = { path = "crates/bl-model" }
 bl-edit = { path = "crates/bl-edit" }
 bl-explain = { path = "crates/bl-explain" }
@@ -37,6 +42,8 @@ bl-metrics = { path = "crates/bl-metrics" }
 bl-project = { path = "crates/bl-project" }
 bl-commands = { path = "crates/bl-commands" }
 bl-privacy = { path = "crates/bl-privacy" }
+bl-loops = { path = "crates/bl-loops" }
+bl-library = { path = "crates/bl-library" }
 
 # Debug builds keep line tables (backtraces and panics still point at the
 # line) but not full variable info: the bridge library shrinks several times

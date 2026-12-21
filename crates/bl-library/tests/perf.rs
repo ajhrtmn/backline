@@ -1,0 +1,144 @@
+//! M5's exit test, the search half: a library of 20,000 files answers any
+//! search in under 200 ms. The files are real ones on disk, found by a scan.
+//!
+//!     cargo test --release -p bl-library --test perf -- --ignored --nocapture --test-threads=1
+
+use bl_commands::library::{SoundLibrary, SoundQuery};
+use bl_library::Library;
+use bl_loops::{LoopKey, Song};
+use std::time::{Duration, Instant};
+
+const FILES: usize = 20_000;
+/// The exit test's limit is 200; the browser searches on every key press, so
+/// it should be far below. Times `BL_PERF_SLACK`, but never over 200.
+const SEARCH_MS: f64 = 50.0;
+
+fn slack() -> f64 {
+    std::env::var("BL_PERF_SLACK")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s >= 1.0)
+        .unwrap_or(1.0)
+}
+
+#[test]
+#[ignore = "run in release mode"]
+fn twenty_thousand_files_are_searched_as_you_type() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("Sounds");
+    // A tenth of a second of quiet 8 kHz audio, named like real packs.
+    let mut wav = Vec::new();
+    {
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 8_000,
+            bits_per_sample: 8,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::new(std::io::Cursor::new(&mut wav), spec).unwrap();
+        (0..800).for_each(|i| w.write_sample((i % 9) as i8).unwrap());
+        w.finalize().unwrap();
+    }
+    let kinds = [
+        "Bass", "Keys", "Guitar", "Beat", "Pad", "Vocal", "Shaker", "Strings",
+    ];
+    let moods = [
+        "Dusty", "Bright", "Wide", "Lonely", "Golden", "Slow", "Broken",
+    ];
+    let keys = ["Am", "C", "F#m", "Eb", "Gm", "D", "Bbm", "E"];
+    for dir in 0..200 {
+        std::fs::create_dir_all(root.join(format!("Pack {}/{}", dir / 8, kinds[dir % 8]))).unwrap();
+    }
+    for i in 0..FILES {
+        let dir = i % 200;
+        let name = format!(
+            "{} {} {i:05}_{}_{}.wav",
+            moods[i % 7],
+            kinds[dir % 8],
+            60 + i % 120,
+            keys[(i / 7) % 8]
+        );
+        // One byte apart, so no two are the same file.
+        let n = wav.len();
+        wav[n - 4..].copy_from_slice(&(i as u32).to_le_bytes());
+        std::fs::write(
+            root.join(format!("Pack {}/{}/{name}", dir / 8, kinds[dir % 8])),
+            &wav,
+        )
+        .unwrap();
+    }
+
+    let app = d.path().join("App");
+    let mut l = Library::open(&app, &[]).unwrap();
+    let t = Instant::now();
+    l.add_folder(root.to_str().unwrap()).unwrap();
+    assert!(l.settle(Duration::from_secs(300)));
+    println!("first look at {FILES} files: {:.1?}", t.elapsed());
+    assert_eq!(l.state().sounds, FILES);
+
+    let song = Song {
+        tempo: 120.0,
+        key: "A minor".parse().ok(),
+    };
+    let text = |t: &str| SoundQuery {
+        text: t.into(),
+        limit: 100,
+        ..SoundQuery::default()
+    };
+    let searches = [
+        ("everything", text("")),
+        ("one letter", text("b")),
+        ("three words", text("golden bass pack")),
+        ("nothing matches", text("zither quartet")),
+        (
+            "the last page",
+            SoundQuery {
+                offset: FILES - 100,
+                ..text("")
+            },
+        ),
+        (
+            "what fits the song",
+            SoundQuery {
+                fits: Some(song),
+                ..text("")
+            },
+        ),
+        (
+            "every filter at once",
+            SoundQuery {
+                fits: Some(song),
+                loops: Some(true),
+                tempo: Some((90.0, 150.0)),
+                key: Some(LoopKey::new(9, Some(true))),
+                folder: root.to_str().map(str::to_owned),
+                ..text("b")
+            },
+        ),
+    ];
+    let limit = (SEARCH_MS * slack()).min(200.0);
+    for (what, q) in searches {
+        // The worst of several: a search that is only usually quick isn't.
+        let (mut worst, mut total) = (Duration::ZERO, 0);
+        for _ in 0..20 {
+            let t = Instant::now();
+            total = l.search(&q).unwrap().total;
+            worst = worst.max(t.elapsed());
+        }
+        let ms = worst.as_secs_f64() * 1e3;
+        println!("{what}: {total} found, {ms:.1} ms at worst (limit {limit:.0} ms)");
+        assert!(ms < limit, "{what} took {ms:.1} ms");
+    }
+
+    // Nothing changed: the next start must be quick.
+    let t = Instant::now();
+    l.rescan().unwrap();
+    // Searching doesn't wait for a scan.
+    let s = Instant::now();
+    assert_eq!(l.search(&text("bass")).unwrap().total, FILES / 8);
+    let during = s.elapsed().as_secs_f64() * 1e3;
+    println!("a search during a scan: {during:.1} ms");
+    assert!(during < 200.0);
+    assert!(l.settle(Duration::from_secs(60)));
+    println!("looking again with nothing new: {:.1?}", t.elapsed());
+}

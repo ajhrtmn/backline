@@ -30,6 +30,7 @@ pub fn all_commands() -> impl Iterator<Item = &'static CommandSpec> {
         crate::mixer::SPECS,
         crate::versions::SPECS,
         crate::media::SPECS,
+        crate::library::SPECS,
         crate::recording::SPECS,
         crate::edit::SPECS,
         crate::notes::SPECS,

@@ -186,6 +186,57 @@ pub struct Clip {
     /// layers fall back to the later start.
     #[serde(default)]
     pub layer: i64,
+    /// Faster, slower, higher or lower than its file (§2g): a loop dropped
+    /// in follows the song this way. Positions, lengths and offsets count
+    /// the sound as it plays, after the stretch.
+    #[serde(default)]
+    pub stretch: Stretch,
+}
+
+/// How a clip plays its file: `speed` 1 is as recorded, 2 twice as fast at
+/// the same pitch; `transpose` moves the pitch at the same speed.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Stretch {
+    pub speed: f64,
+    /// Semitones.
+    pub transpose: i8,
+}
+
+impl Stretch {
+    pub const NONE: Stretch = Stretch {
+        speed: 1.0,
+        transpose: 0,
+    };
+
+    /// Kept inside what Backline plays; nonsense becomes "as recorded".
+    pub fn new(speed: f64, transpose: i8) -> Stretch {
+        Stretch {
+            speed: limits::clip_speed(speed),
+            transpose: limits::clip_transpose(f64::from(transpose)),
+        }
+    }
+
+    pub fn is_none(&self) -> bool {
+        *self == Stretch::NONE
+    }
+
+    /// How many samples `frames` samples of the file last as played.
+    pub fn frames(&self, frames: u64) -> u64 {
+        (frames as f64 / limits::clip_speed(self.speed)).round() as u64
+    }
+}
+
+impl Default for Stretch {
+    fn default() -> Self {
+        Stretch::NONE
+    }
+}
+
+impl std::fmt::Display for Stretch {
+    /// "+2 st · 104 %".
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{:+} st · {:.0} %", self.transpose, self.speed * 100.0)
+    }
 }
 
 /// The band colours a clip can take (1–6), by name.

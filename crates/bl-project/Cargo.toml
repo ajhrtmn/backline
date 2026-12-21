@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 bl-model.workspace = true
 bl-assets.workspace = true
+bl-dsp.workspace = true
 thiserror.workspace = true
 hound.workspace = true
 tracing.workspace = true

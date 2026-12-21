@@ -504,7 +504,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let mut peaks = Vec::new();
             for c in &clips {
                 let p = bundle
-                    .peak_of(&c.asset, c.offset.max(0) as u64, c.length.max(0) as u64)
+                    .peak_of(&c.asset, c.stretch, c.offset.max(0) as u64, c.length.max(0) as u64)
                     .map_err(|e| a.wrong(format!("couldn't read {}'s audio: {e}", c.id)))?;
                 peaks.push(p);
             }

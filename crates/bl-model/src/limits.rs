@@ -57,3 +57,25 @@ pub fn name(s: &str) -> String {
         .take(NAME_MAX_CHARS)
         .collect()
 }
+
+/// How much faster or slower a clip may play, and how far it may be
+/// transposed (§2g: a loop follows the song's tempo and key).
+pub const CLIP_SPEED_MIN: f64 = 0.25;
+pub const CLIP_SPEED_MAX: f64 = 4.0;
+pub const CLIP_TRANSPOSE_MAX: i8 = 24;
+
+pub fn clip_speed(v: f64) -> f64 {
+    if v.is_finite() && v > 0.0 {
+        v.clamp(CLIP_SPEED_MIN, CLIP_SPEED_MAX)
+    } else {
+        1.0
+    }
+}
+pub fn clip_transpose(v: f64) -> i8 {
+    if v.is_finite() {
+        let max = f64::from(CLIP_TRANSPOSE_MAX);
+        v.clamp(-max, max).round() as i8
+    } else {
+        0
+    }
+}

@@ -11,6 +11,8 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
+- M5 (Dec 21, 2026, chat: m5): new crates `bl-loops`, `bl-library`; `bl-dsp/stretch.rs`, `bl-assets/decode.rs`; clip `speed`/`transpose` in bl-model; the right pane in bl-webui. Decisions in `docs/milestones/M5-ux.md` and ADR-0009 (proposed).
+
 ## Finishing M1–M4 (Dec 21, 2026, chat: m4-lead; AJ: "finish all unfinished M4 and previous unfinished work")
 
 In this order; tick each off here as it lands (move lasting notes out at the end):

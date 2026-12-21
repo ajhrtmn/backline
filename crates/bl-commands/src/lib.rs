@@ -23,6 +23,7 @@ mod args;
 mod edit;
 mod inserts;
 mod instruments;
+pub mod library;
 mod log;
 mod lookup;
 mod media;
@@ -79,6 +80,10 @@ pub trait Workspace {
         None
     }
     fn bundle_mut(&mut self) -> Option<&mut ProjectBundle> {
+        None
+    }
+    /// The sound library, where there is one.
+    fn library(&mut self) -> Option<&mut dyn library::SoundLibrary> {
         None
     }
 }

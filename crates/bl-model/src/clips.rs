@@ -512,6 +512,10 @@ fn clip_from_fields(v: &Fields, fallback_id: impl FnOnce() -> ClipId) -> Option<
             _ => 0,
         },
         layer: whole(v, "layer").unwrap_or(0).clamp(0, MAX_LAYER),
+        stretch: crate::Stretch {
+            speed: limits::clip_speed(num(v, "speed").unwrap_or(1.0)),
+            transpose: limits::clip_transpose(num(v, "transpose").unwrap_or(0.0)),
+        },
     };
     (c.length > 0 && c.start >= 0 && c.offset >= 0 && c.start.checked_add(c.length).is_some())
         .then_some(c)
@@ -544,6 +548,14 @@ fn check(c: &Clip) -> Result<()> {
         || c.start.checked_add(c.length).is_none()
     {
         return Err(ModelError::Invalid(format!("not a valid clip: {c:?}")));
+    }
+    if c.stretch != crate::Stretch::new(c.stretch.speed, c.stretch.transpose) {
+        return Err(ModelError::Invalid(format!(
+            "a clip plays {} to {} times as fast, up to {} semitones up or down",
+            limits::CLIP_SPEED_MIN,
+            limits::CLIP_SPEED_MAX,
+            limits::CLIP_TRANSPOSE_MAX
+        )));
     }
     if c.fade_in.length < 0 || c.fade_out.length < 0 {
         return Err(ModelError::Invalid("a fade can't be negative".into()));
@@ -587,6 +599,16 @@ fn write_clip(m: &LoroMap, c: &Clip) -> Result<()> {
         m.insert("layer", c.layer.min(MAX_LAYER))?;
     } else if m.get("layer").is_some() {
         m.delete("layer")?;
+    }
+    if c.stretch.speed != 1.0 {
+        m.insert("speed", limits::clip_speed(c.stretch.speed))?;
+    } else if m.get("speed").is_some() {
+        m.delete("speed")?;
+    }
+    if c.stretch.transpose != 0 {
+        m.insert("transpose", i64::from(c.stretch.transpose))?;
+    } else if m.get("transpose").is_some() {
+        m.delete("transpose")?;
     }
     Ok(())
 }

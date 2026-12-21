@@ -205,6 +205,25 @@ fn files_through_a_project_folder() {
     assert!(err(&mut b, "audio.import Loop x.wav --at -3s")
         .to_string()
         .contains("--at should"));
+    // The same second of audio, half as fast and lower.
+    let src = bl_commands::quote(src.to_str().unwrap());
+    assert_eq!(
+        ok(
+            &mut b,
+            &format!("audio.import Loop {src} --at 10s --speed 50 --transpose -2")
+        ),
+        "placed 0:02.000 of audio on \"Loop\" at 0:10.000 (-2 st · 50 %)"
+    );
+    ok(&mut b, &format!("audio.import Loop {src} --at 20s --fit"));
+    for bad in [
+        "--speed 5",
+        "--speed fast",
+        "--transpose 40",
+        "--transpose 1.5",
+        "--fit --speed 90",
+    ] {
+        err(&mut b, &format!("audio.import Loop {src} {bad}"));
+    }
     ok(&mut b, "save");
 }
 
