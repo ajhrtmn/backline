@@ -1104,7 +1104,7 @@ fn meters_read_pre_or_post_fader_and_undo_passes_over_it() {
     ok(&mut p, "fader.set Vox -6");
     assert!(ok(&mut p, "track.meter Vox pre").contains("before the fader"));
     assert!(pre(&p, 0));
-    ok(&mut p, "meter Vox");
+    ok(&mut p, "meter.point Vox");
     assert!(!pre(&p, 0), "no word flips it");
     ok(&mut p, "track.meter Band pre-fader");
     assert!(pre(&p, 1), "stacks too");

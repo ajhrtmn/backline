@@ -113,7 +113,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "track.meter",
-        aliases: &["meter"],
+        aliases: &["meter.point", "meterpoint"],
         usage: "track.meter <track> [pre|post]",
         summary: "Read a track's or stack's meter before its fader (pre) or after it (post, the default). With neither it flips. Changes no sound; not an undo step.",
         positional: (1, 2),
