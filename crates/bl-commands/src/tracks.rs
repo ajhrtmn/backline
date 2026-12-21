@@ -19,7 +19,7 @@ fn kind(word: &str) -> Option<NodeKind> {
 }
 
 /// `--in <stack>` as a node id, or the top level.
-fn parent(ws: &dyn Workspace, a: &Args) -> Result<Option<NodeId>> {
+pub(crate) fn parent(ws: &dyn Workspace, a: &Args) -> Result<Option<NodeId>> {
     match a.flag("in") {
         None => Ok(None),
         Some(name) => {
@@ -52,17 +52,27 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 ))
             })?;
             let p = parent(ws, a)?;
-            let id = ws.project_mut().add_node(p, k, a.at(1))?;
-            let strip = crate::strips::apply_default(ws.project_mut(), id, k)?;
-            if k == NodeKind::InstrumentTrack {
-                crate::instruments::give_default(ws.project_mut(), id)?;
-            }
+            let strip = crate::strips::default_for(ws, k);
+            let id = ws.project_mut().together(|p2| {
+                let id = p2.add_node(p, k, a.at(1))?;
+                if let Some(Ok((_, list))) = &strip {
+                    p2.set_inserts(id, list)?;
+                }
+                if k == NodeKind::InstrumentTrack {
+                    crate::instruments::give_default(p2, id)?;
+                }
+                Ok(id)
+            })?;
             let s = ws.project().snapshot();
             Ok(Outcome::changed(format!(
                 "added {} \"{}\" (id {id}){}",
                 k.as_str().replace('_', " "),
                 path_of(&s, id),
-                strip.map_or(String::new(), |p| format!(" with the {p} strip"))
+                match strip {
+                    None => String::new(),
+                    Some(Ok((name, _))) => format!(" with the {name} strip"),
+                    Some(Err(name)) => format!(", without its usual strip: \"{name}\" isn't here"),
+                }
             )))
         },
     },

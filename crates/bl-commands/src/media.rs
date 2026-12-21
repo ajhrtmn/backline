@@ -126,15 +126,17 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let start = start_asked(a, s.sample_rate)?;
             let file = Path::new(a.at(0));
             let how = stretch_asked(a, file, &s)?;
+            let strip = crate::strips::default_for(ws, bl_model::NodeKind::AudioTrack);
             let b = saved(ws)?;
             let name = file
                 .file_stem()
                 .map_or("Audio".into(), |n| n.to_string_lossy().into_owned());
             // The file first: if it can't be read, no track is made.
             let (id, c) = b.import_on_new_track(file, &name, start, how, |p, id| {
-                crate::strips::apply_default(p, id, bl_model::NodeKind::AudioTrack)
-                    .map(|_| ())
-                    .map_err(|e| bl_model::ModelError::Invalid(e.to_string()))
+                match &strip {
+                    Some(Ok((_, list))) => p.set_inserts(id, list),
+                    _ => Ok(()),
+                }
             })?;
             let s = ws.project().snapshot();
             Ok(Outcome::changed(placed(&s, id, &c, how)))

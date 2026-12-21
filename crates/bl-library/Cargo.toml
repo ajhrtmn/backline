@@ -10,6 +10,9 @@ publish.workspace = true
 bl-assets.workspace = true
 bl-commands.workspace = true
 bl-loops.workspace = true
+bl-model.workspace = true
+bl-privacy.workspace = true
+bl-templates.workspace = true
 blake3.workspace = true
 rusqlite.workspace = true
 serde.workspace = true
@@ -17,7 +20,6 @@ serde_json.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-bl-model.workspace = true
 hound.workspace = true
 proptest.workspace = true
 tempfile.workspace = true

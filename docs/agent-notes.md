@@ -11,7 +11,7 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- M5 (Dec 21, 2026, chat: m5): new crates `bl-loops`, `bl-library`; `bl-dsp/stretch.rs`, `bl-assets/decode.rs`; clip `speed`/`transpose` in bl-model; the right pane in bl-webui. Decisions in `docs/milestones/M5-ux.md` and ADR-0009 (proposed).
+- Nobody. M5 is done (`docs/milestones/M5.md`); M6 waits for AJ.
 
 ## Finishing M1–M4 (Dec 21, 2026, chat: m4-lead; AJ: "finish all unfinished M4 and previous unfinished work")
 
@@ -43,6 +43,13 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   (`wsl.exe bash -lc "bash /mnt/c/.../x.sh"`); `$(...)` and nested quotes in
   an inline `wsl.exe bash -lc '...'` get expanded by the Windows-side shell
   first and break.
+- Read `exit N` in a build log, not the wrapper's own exit code: a script
+  that ends in `grep` or `tail` always says it worked.
+- `cmake --build` alone can leave C++ compiled against an old bridge header
+  after a change to `bl-bridge/src/lib.rs` (crash: "stack smashing").
+  `wsl-check.sh app` builds `cargo-build_bl_bridge` first; do the same by hand.
+- The web page borrows missing symbols from the browser; the desktop app has
+  only our fonts. New symbol: `scripts/gen_symbols.py` (a test says when).
 - CI status for HEAD: `gh run list --commit "$(git rev-parse HEAD)"` inside
   a script file, then `gh run view <id> --json jobs`. Job logs need
   `gh api --allow-escape-sequences repos/{owner}/{repo}/actions/jobs/<id>/logs`.

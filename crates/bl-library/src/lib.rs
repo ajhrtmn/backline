@@ -2,6 +2,9 @@
 //! SQLite and searched while you type. The adapter behind
 //! `bl_commands::library::SoundLibrary`.
 //!
+//! Saved strips, patches and song templates ([`Templates`]) and the list of
+//! recent songs ([`Recents`]) are kept in the same folder.
+//!
 //! Two files in the app's folder: `library.json` holds what you chose
 //! (folders, favourites) and is looked after; `index.db` is a cache and can
 //! be deleted at any time. One background thread looks through folders and
@@ -9,8 +12,13 @@
 
 mod choices;
 mod index;
+mod recents;
+mod templates;
 mod walk;
 mod worker;
+
+pub use recents::Recents;
+pub use templates::Templates;
 
 use bl_commands::library::{LibraryFolder, LibraryState, SoundLibrary, SoundPage, SoundQuery};
 use choices::Choices;

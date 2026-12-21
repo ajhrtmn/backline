@@ -43,6 +43,7 @@ bl-project = { path = "crates/bl-project" }
 bl-commands = { path = "crates/bl-commands" }
 bl-privacy = { path = "crates/bl-privacy" }
 bl-loops = { path = "crates/bl-loops" }
+bl-templates = { path = "crates/bl-templates" }
 bl-library = { path = "crates/bl-library" }
 
 # Debug builds keep line tables (backtraces and panics still point at the

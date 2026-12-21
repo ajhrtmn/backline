@@ -198,6 +198,9 @@ public:
             openProjectAt (juce::File (arg));
         else if (! commandLine.contains ("--fresh"))
             restoreSession (session);
+        // With no song to come back to, the start page.
+        if (canvasWindow != nullptr && ! project->is_on_disk())
+            canvasWindow->view->showStart (true);
 
         lastSavedSession = captureSession();
         sessionTimer.startTimer (2000);
@@ -246,6 +249,7 @@ public:
        #endif
         if (index == 0)
         {
+            m.addItem (menuStart, "Start Page", canvasWindow != nullptr);
             m.addItem (menuNew,  "New Project..." + juce::String ("\t") + mod + "+N");
             m.addItem (menuOpen, "Open Project..." + juce::String ("\t") + mod + "+O");
             m.addSeparator();
@@ -290,6 +294,7 @@ public:
     {
         switch (id)
         {
+            case menuStart:   if (canvasWindow != nullptr) { canvasWindow->setVisible (true); canvasWindow->toFront (true); canvasWindow->view->showStart (true); } break;
             case menuNew:         newProject(); break;
             case menuOpen:        openProject(); break;
             case menuSave:        saveProject(); break;
@@ -326,7 +331,7 @@ public:
     }
 
 private:
-    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart, menuVersions, menuAudioSettings, menuDevNote, menuCommandBar, menuStreamSafe, menuActionOverlay, menuPlay, menuRecord, menuPlugins };
+    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart, menuVersions, menuAudioSettings, menuDevNote, menuCommandBar, menuStreamSafe, menuActionOverlay, menuPlay, menuRecord, menuPlugins, menuStart };
 
     BacklineLookAndFeel lookAndFeel;
     std::unique_ptr<te::Engine> engine;
@@ -392,6 +397,8 @@ private:
     {
         if (! project->is_on_disk())
             return;
+        keepPluginStates(); // what was turned since the last autosave
+        project->note_recent (nowMs());
         try { project->close_session(); }
         catch (const std::exception& e) { showError ("Couldn't save the project before closing", e); }
     }
@@ -749,6 +756,8 @@ private:
     {
         try
         {
+            if (line.contains (".save")) // a strip, patch or template keeps installed plugins' settings
+                keepPluginStates();
             auto said = toJuce (project->run_command (toRust (line), nowMs()));
             log_info (toRust ("command: " + line));
             rebind();
@@ -991,8 +1000,37 @@ private:
         audioDirty = true;
     }
 
+    /** The start page's requests: begin or open a song, or read installed
+        plugins' settings before something is saved. Opening waits for this
+        frame to end: it replaces the project the canvas is drawing. */
+    void followStartPage (const rust::Vec<BridgeSongRequest>& asked)
+    {
+        for (const auto& r : asked)
+        {
+            const auto what = toJuce (r.what), value = toJuce (r.value), version = toJuce (r.version);
+            if (what == "keep_plugins")
+            {
+                keepPluginStates();
+                canvasWindow->view->requestFrame();
+                continue;
+            }
+            juce::MessageManager::callAsync ([alive = juce::WeakReference<BacklineApplication> (this), what, value, version]
+            {
+                if (alive == nullptr)
+                    return;
+                if (what == "new")
+                    alive->newProject (value);
+                else if (value.isEmpty())
+                    alive->openProject();
+                else
+                    alive->leaveSong ([alive, value, version] { if (alive != nullptr) alive->openProjectAt (juce::File (value), version); });
+            });
+        }
+    }
+
     void followMidi (const CanvasFrame& f)
     {
+        followStartPage (f.song_requests);
         applyAudio (f.audio_requests);
         if (f.choose_folder)
             chooseLibraryFolder();
@@ -1169,6 +1207,9 @@ private:
         rebind();
         updateWindowTitle();
         menuItemsChanged();
+        project->note_recent (nowMs());
+        if (canvasWindow != nullptr)
+            canvasWindow->view->showStart (false);
         log_info (toRust ("now showing \"" + toJuce (project->title()) + "\" ("
                           + juce::String ((int) binder->getNumBoundTracks()) + " tracks)"));
     }
@@ -1192,12 +1233,47 @@ private:
                               });
     }
 
-    void newProject()
+    /** Before another song replaces this one: a song that's in no folder yet
+        would be lost, so ask first. Songs in a folder save as they close. */
+    void leaveSong (std::function<void()> then)
     {
-        chooseProjectLocation ("New Backline project", [this] (juce::File folder)
+        // The log's first line is its heading.
+        const bool changed = juce::StringArray::fromLines (toJuce (project->command_log()).trim()).size() > 1;
+        if (project->is_on_disk() || ! changed)
+            return then();
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                          .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                          .withTitle ("Save this song first?")
+                                          .withMessage ("\"" + toJuce (project->title()) + "\" isn't in a folder yet, so opening another song would lose it.")
+                                          .withButton ("Save...")
+                                          .withButton ("Don't save")
+                                          .withButton ("Cancel"),
+                                      [alive = juce::WeakReference<BacklineApplication> (this), then = std::move (then)] (int button)
+                                      {
+                                          if (alive == nullptr)
+                                              return;
+                                          if (button == 1)
+                                              alive->saveProject (then);
+                                          else if (button == 2)
+                                              then();
+                                      });
+    }
+
+    void newProject (const juce::String& fromTemplate = {})
+    {
+        leaveSong ([this, fromTemplate]
         {
-            try { adopt (project_create_at (toRust (folder.getFullPathName()), toRust (folder.getFileNameWithoutExtension()))); }
-            catch (const std::exception& e) { showError ("Couldn't create the project", e); }
+            chooseProjectLocation ("New Backline project", [this, fromTemplate] (juce::File folder)
+            {
+                const auto path = toRust (folder.getFullPathName()), title = toRust (folder.getFileNameWithoutExtension());
+                try
+                {
+                    adopt (fromTemplate.isEmpty() || ! sounds.has_value()
+                               ? project_create_at (path, title)
+                               : project_create_from (path, title, toRust (fromTemplate), **sounds));
+                }
+                catch (const std::exception& e) { showError ("Couldn't create the project", e); }
+            });
         });
     }
 
@@ -1210,32 +1286,51 @@ private:
                               {
                                   auto f = fc.getResult();
                                   if (f != juce::File())
-                                      openProjectAt (f);
+                                      leaveSong ([this, f] { openProjectAt (f); });
                               });
     }
 
-    void openProjectAt (const juce::File& folder)
+    void openProjectAt (const juce::File& folder, const juce::String& version = {})
     {
+        // The song that's open already only goes back to its Version.
+        const bool here = project->is_on_disk() && juce::File (toJuce (project->root_path())) == folder;
         try
         {
-            adopt (project_open_at (toRust (folder.getFullPathName())));
-            offerRecovery();
+            if (! here)
+                adopt (project_open_at (toRust (folder.getFullPathName())));
+            else if (canvasWindow != nullptr)
+                canvasWindow->view->showStart (false);
+            if (version.isNotEmpty())
+                restoreVersion (version, versionName (version));
+            if (! here)
+                offerRecovery();
         }
         catch (const std::exception& e) { showError ("Couldn't open " + folder.getFileName(), e); }
     }
 
-    void saveProject()
+    juce::String versionName (const juce::String& id) const
+    {
+        for (const auto& v : project->versions())
+            if (toJuce (v.id) == id)
+                return toJuce (v.name);
+        return id;
+    }
+
+    /** `then` runs once the song is safely in its folder. */
+    void saveProject (std::function<void()> then = {})
     {
         mainComponent->showAction ("save", shortcut ("S"));
         if (project->is_on_disk())
         {
-            try { keepPluginStates(); project->save_to_disk(); log_info ("saved"); }
-            catch (const std::exception& e) { showError ("Couldn't save", e); }
+            try { keepPluginStates(); project->save_to_disk(); project->note_recent (nowMs()); log_info ("saved"); }
+            catch (const std::exception& e) { showError ("Couldn't save", e); return; }
+            if (then)
+                then();
             return;
         }
 
         // An untitled project: choose a folder and keep everything in it.
-        chooseProjectLocation ("Save Backline project", [this] (juce::File folder)
+        chooseProjectLocation ("Save Backline project", [this, then = std::move (then)] (juce::File folder)
         {
             try
             {
@@ -1243,10 +1338,13 @@ private:
                 // Now there's a folder for installed plugins' states.
                 if (keepPluginStates())
                     project->save_to_disk();
+                project->note_recent (nowMs());
                 updateWindowTitle();
                 menuItemsChanged();
             }
-            catch (const std::exception& e) { showError ("Couldn't save the project", e); }
+            catch (const std::exception& e) { showError ("Couldn't save the project", e); return; }
+            if (then)
+                then();
         });
     }
 
@@ -1536,6 +1634,21 @@ private:
             expect (edit->getTransport().getPosition().inSeconds() == 0.0, "return to start didn't");
             autosaveNow();
             closeCurrentSession();
+
+            // A new song from a stock template: every track plays in the engine.
+            juce::TemporaryFile tmp2 (".backline");
+            const auto from = tmp2.getFile();
+            expect (sounds.has_value(), "no library folder for templates");
+            if (sounds.has_value())
+            {
+                adopt (project_create_from (toRust (from.getFullPathName()), "From Band", "Band", **sounds));
+                expect (project->nodes().size() > 4, "the Band template made no tracks");
+                expect (binder->getNumBoundTracks() == project->nodes().size(), "a template's tracks didn't reach the engine");
+                closeCurrentSession();
+                adopt (project_open_at (toRust (folder.getFullPathName())));
+                closeCurrentSession();
+            }
+            from.deleteRecursively();
         }
         catch (const std::exception& e) { failures.add (juce::String ("disk round trip threw: ") + e.what()); }
         folder.deleteRecursively();
@@ -1720,12 +1833,32 @@ private:
                     return finish ({ "canvas: typed command didn't reach the GUI (tracks "
                                      + juce::String ((int) st->nodesBefore) + " -> " + juce::String ((int) c.songNodes) + ")" });
             }
-            else if (st->stage == 2) // a frame reads back
+            else if (st->stage == 3) // the start page has been laid out
+            {
+                if (late)
+                    return finish ({ "canvas: the start page never drew" });
+                view->requestFrame();
+                if (c.frames < st->frameMark + 3)
+                    return;
+                view->requestSnapshot();
+                st->stage = 4;
+                st->since = now;
+            }
+            else if (st->stage == 2 || st->stage == 4) // a frame reads back
             {
                 auto img = view->takeSnapshot();
                 if (img.isValid())
                 {
-                    saveImage ("7-canvas", img);
+                    saveImage (st->stage == 2 ? "7-canvas" : "8-start-page", img);
+                    // Then the start page, drawn the same way.
+                    if (st->stage == 2)
+                    {
+                        view->showStart (true);
+                        st->stage = 3;
+                        st->frameMark = c.frames;
+                        st->since = now;
+                        return;
+                    }
                     juce::StringArray extra;
                     if (c.failedFrames > 0)
                         extra.add ("canvas: " + juce::String (c.failedFrames) + " frames failed");
@@ -1737,6 +1870,8 @@ private:
         };
         canvasPoll->startTimer (50);
     }
+
+    JUCE_DECLARE_WEAK_REFERENCEABLE (BacklineApplication)
 };
 
 } // namespace bl

@@ -50,6 +50,18 @@ pub enum WindowChange {
         track: String,
         on: Option<bool>,
     },
+    /// The start page open, closed or flipped.
+    Start(Option<bool>),
+    /// Begin a new song, from a template if one is named.
+    NewSong(Option<String>),
+    /// Open a song's folder (`None`: ask which), going back to a Version
+    /// (id or name) if given.
+    OpenSong {
+        path: Option<String>,
+        version: Option<String>,
+    },
+    /// Take a song off the start page's list.
+    ForgetSong(String),
     /// Hear a sound in the song's key and tempo.
     PreviewPlay(String),
     PreviewStop,
@@ -125,6 +137,17 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 },
                 on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
             }),
+            "start" => Ok(WindowChange::Start(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
+            "song.new" => Ok(WindowChange::NewSong(
+                a.flag("template").map(|t| t.trim().to_owned()),
+            )),
+            "song.open" => Ok(WindowChange::OpenSong {
+                path: a.get(0).map(str::to_owned),
+                version: a.flag("version").map(str::to_owned),
+            }),
+            "song.forget" => Ok(WindowChange::ForgetSong(a.at(0).to_owned())),
             "loop.play" => Ok(WindowChange::PreviewPlay(a.at(0).to_owned())),
             "loop.stop" => Ok(WindowChange::PreviewStop),
             "loop.level" => {
@@ -272,6 +295,10 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
     }))
 }
 
+fn no_window() -> CommandError {
+    CommandError::Failed("this opens in a Backline window".into())
+}
+
 fn no_preview() -> CommandError {
     CommandError::Failed("previews play in a Backline window".into())
 }
@@ -324,6 +351,42 @@ fn on_off(spec: &CommandSpec, w: &str) -> Result<bool> {
 }
 
 pub(crate) const SPECS: &[CommandSpec] = &[
+CommandSpec {
+    name: "start",
+    aliases: &["start.page"],
+    usage: "start [on|off]",
+    summary: "Open or close the start page: templates, recent songs and their Versions.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "song.new",
+    aliases: &["new"],
+    usage: "song.new [--template <template>]",
+    summary: "Begin a new song in its own folder, empty or from a template (see templates).",
+    positional: (0, 0),
+    flags: &[("template", true)],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "song.open",
+    aliases: &["open"],
+    usage: "song.open [<folder>] [--version <name or id>]",
+    summary: "Open a song's folder, or choose one. With --version it goes back to that Version, keeping the song as it was as another.",
+    positional: (0, 1),
+    flags: &[("version", true)],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "song.forget",
+    aliases: &[],
+    usage: "song.forget <folder>",
+    summary: "Take a song off the start page's list of recent songs. The song itself stays.",
+    positional: (1, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
 CommandSpec {
     name: "loop.play",
     aliases: &["preview"],

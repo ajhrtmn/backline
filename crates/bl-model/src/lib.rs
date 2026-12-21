@@ -37,7 +37,7 @@ pub use clips::{
     crossfades, db_to_gain, layout, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, Layout,
     Piece, JOIN_CROSSFADE_MS, MAX_GAIN_POINTS,
 };
-pub use inserts::{Insert, Strip, MAX_INSERTS};
+pub use inserts::{is_state_hash, Insert, Strip, MAX_INSERTS, MAX_PARAMS};
 pub use midifx::MAX_MIDI_FX;
 pub use modulators::{Modulator, MAX_MODULATORS, MAX_MOD_TARGETS};
 pub use notes::{
@@ -387,12 +387,23 @@ impl Project {
     }
 
     fn wrap(doc: LoroDoc) -> Self {
-        let mut undo = UndoManager::new(&doc);
+        let undo = Self::undo_for(&doc);
+        let cache = cache::ClipCache::new(&doc);
+        Project { doc, undo, cache }
+    }
+
+    fn undo_for(doc: &LoroDoc) -> UndoManager {
+        let mut undo = UndoManager::new(doc);
         undo.set_max_undo_steps(10_000);
         // A plugin's state being saved isn't something you did (ADR-0006).
         undo.add_exclude_origin_prefix(plugin_state::STATE_ORIGIN);
-        let cache = cache::ClipCache::new(&doc);
-        Project { doc, undo, cache }
+        undo
+    }
+
+    /// Everything up to now is how the song starts: Undo stops here.
+    pub fn forget_undo(&mut self) {
+        self.doc.commit();
+        self.undo = Self::undo_for(&self.doc);
     }
 
     /// Load from bytes saved by [`Project::save`].

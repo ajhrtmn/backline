@@ -1,13 +1,14 @@
 //! Strip presets: a whole insert chain in one go (plan §2l). The stock
 //! presets are built in, so a command log means the same song everywhere;
-//! your own saved presets arrive with templates (M5). Each song keeps which
+//! your own are saved with `strip.save` (see `templates.rs`). Each song keeps which
 //! preset new tracks of each kind start with, and the master's loudness
 //! target.
 
 use crate::inserts::target;
 use crate::registry::CommandSpec;
-use crate::{Args, Outcome, Result};
-use bl_model::{Insert, NodeKind, Project};
+use crate::{Args, CommandError, Outcome, Result, Workspace};
+use bl_model::{Insert, NodeKind};
+use bl_templates::{apply, Kind};
 
 /// One insert of a preset: the plugin, settings that differ from its
 /// defaults, and whether it starts bypassed or gain-matched.
@@ -224,20 +225,14 @@ fn free_name(s: &bl_model::ProjectSnapshot, base: &str) -> String {
         .unwrap_or_default()
 }
 
+/// Backline's own strips: name and what it's for.
+pub fn stock_strips() -> impl Iterator<Item = (&'static str, &'static str)> {
+    PRESETS.iter().map(|p| (p.name, p.summary))
+}
+
 pub(crate) fn preset(name: &str) -> Option<&'static Preset> {
     let want = name.trim();
     PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(want))
-}
-
-fn preset_arg(a: &Args, i: usize) -> Result<&'static Preset> {
-    preset(a.at(i)).ok_or_else(|| {
-        let names: Vec<&str> = PRESETS.iter().map(|p| p.name).collect();
-        a.wrong(format!(
-            "there's no strip preset \"{}\"; there are {}",
-            a.at(i),
-            names.join(", ")
-        ))
-    })
 }
 
 /// Kinds of track that can have a default strip, as people say them.
@@ -251,21 +246,58 @@ fn strip_kind(word: &str) -> Option<NodeKind> {
     }
 }
 
-/// Give a new track its kind's default strip, if the song has one.
-/// Returns the preset's name when one was applied.
-pub(crate) fn apply_default(
-    project: &mut Project,
-    id: bl_model::NodeId,
+/// A strip by name: Backline's own, else one of yours. Its inserts are
+/// ready to use, with what couldn't come along in words.
+fn strip_named(ws: &mut dyn Workspace, name: &str) -> Result<(String, Vec<Insert>, String)> {
+    if let Some(p) = preset(name) {
+        return Ok((p.name.to_owned(), p.inserts(), String::new()));
+    }
+    let mut t = crate::templates::load(ws, Kind::Strip, name)?;
+    let lost = crate::templates::bring_states(ws, &mut t);
+    let (list, missing) = apply::inserts(&t.inserts, &ws.project().snapshot());
+    let said = format!("{lost}{}", crate::templates::unrouted(&missing));
+    Ok((t.name, list, said))
+}
+
+/// The strip new tracks of `kind` start with in this song: its name and
+/// inserts, or (`Err`) the name of one that isn't on this computer.
+pub(crate) fn default_for(
+    ws: &mut dyn Workspace,
     kind: NodeKind,
-) -> Result<Option<&'static str>> {
-    let Some(name) = project.strip_default(kind.as_str()) else {
-        return Ok(None);
+) -> Option<std::result::Result<(String, Vec<Insert>), String>> {
+    let name = ws.project().strip_default(kind.as_str())?;
+    Some(match strip_named(ws, &name) {
+        Ok((name, list, _)) => Ok((name, list)),
+        Err(_) => Err(name),
+    })
+}
+
+/// The strip `a` names, or an answer that lists what there is.
+fn strip_arg(ws: &mut dyn Workspace, a: &Args, i: usize) -> Result<(String, Vec<Insert>, String)> {
+    let e = match strip_named(ws, a.at(i)) {
+        Ok(s) => return Ok(s),
+        Err(e) => e,
     };
-    let Some(p) = preset(&name) else {
-        return Ok(None); // a preset this build doesn't know: start empty
-    };
-    project.set_inserts(id, &p.inserts())?;
-    Ok(Some(p.name))
+    let own = ws
+        .templates()
+        .and_then(|s| s.load(Kind::Strip, a.at(i)).err());
+    if let Some(broken) = own {
+        return Err(CommandError::Failed(broken));
+    }
+    drop(e);
+    let mut names: Vec<String> = PRESETS.iter().map(|p| p.name.to_owned()).collect();
+    names.extend(yours(ws).into_iter().take(12).map(|e| e.name));
+    Err(a.wrong(format!(
+        "there's no strip preset \"{}\"; there are {}",
+        a.at(i),
+        names.join(", ")
+    )))
+}
+
+fn yours(ws: &mut dyn Workspace) -> Vec<bl_templates::Entry> {
+    ws.templates()
+        .and_then(|s| s.list(Kind::Strip).ok())
+        .unwrap_or_default()
 }
 
 pub(crate) const SPECS: &[CommandSpec] = &[
@@ -347,14 +379,15 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         name: "strips",
         aliases: &["strip.list", "presets"],
         usage: "strips",
-        summary: "List the strip presets.",
+        summary: "List the strip presets: Backline's own, then the ones you saved.",
         positional: (0, 0),
         flags: &[],
-        run: |_, _, _| {
-            let lines: Vec<String> = PRESETS
+        run: |ws, _, _| {
+            let mut lines: Vec<String> = PRESETS
                 .iter()
                 .map(|p| format!("{:<10} {}", p.name, p.summary))
                 .collect();
+            lines.extend(crate::templates::lines(&yours(ws)));
             Ok(Outcome::said(lines.join("\n")))
         },
     },
@@ -368,11 +401,11 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let t = target(ws.project(), &s, a.at(0))?;
-            let p = preset_arg(a, 1)?;
-            ws.project_mut().set_inserts(t.strip, &p.inserts())?;
+            let (name, list, said) = strip_arg(ws, a, 1)?;
+            ws.project_mut().set_inserts(t.strip, &list)?;
             Ok(Outcome::changed(format!(
-                "\"{}\" strip: {}",
-                t.path, p.name
+                "\"{}\" strip: {name}{said}",
+                t.path
             )))
         },
     },
@@ -398,13 +431,12 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                     k.as_str().replace('_', " ")
                 )));
             }
-            let p = preset_arg(a, 1)?;
+            let (name, ..) = strip_arg(ws, a, 1)?;
             ws.project_mut()
-                .set_strip_default(k.as_str(), Some(p.name))?;
+                .set_strip_default(k.as_str(), Some(&name))?;
             Ok(Outcome::changed(format!(
-                "new {}s start with the {} strip",
-                k.as_str().replace('_', " "),
-                p.name
+                "new {}s start with the {name} strip",
+                k.as_str().replace('_', " ")
             )))
         },
     },
@@ -435,6 +467,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
 mod tests {
     use super::*;
     use crate::{run, Context};
+    use bl_model::Project;
 
     const CTX: Context = Context { now_ms: 0 };
 

@@ -18,7 +18,9 @@ Kept current with each milestone. Decisions are recorded in `docs/decisions/`. T
  │ bl-model   CRDT project document (Loro): scopes, clips, Versions, undo  │
  │ bl-assets  content-addressed manifest, readable project folder          │
  │ bl-loops   what a loop is (tempo, key, tags) and how it follows a song  │
- │ bl-library the sound library: folders, SQLite index, background scan    │
+ │ bl-library the library folder: sounds (SQLite index), saved strips,     │
+ │            patches and templates, recent songs                          │
+ │ bl-templates  the saved-setup file format, and putting one on a song    │
  │ bl-metrics lock-free audio-thread metrics + event ring, log files       │
  │ bl-bridge  the only crate C++ sees                                      │
  └─────────────────────────────────────────────────────────────────────────┘
@@ -65,6 +67,9 @@ Kept current with each milestone. Decisions are recorded in `docs/decisions/`. T
 - **Stretched clips:** `Clip.stretch` = {speed, transpose}; positions, lengths and offsets count the sound as it plays. `bl_project::media::conform` (decode, resample, `bl_dsp::stretch`) makes a cached WAV per asset, rate and stretch; the bridge sends `asset@speed,transpose` as the clip's asset, so `EditBinder` places it like any other file.
 - **Sound library:** `bl_commands::library::SoundLibrary` is the port, `bl-library` the adapter: `library.json` (your folders and favourites, never thrown away) and `index.db` (a cache). One thread scans and listens; searches run on the GUI thread. The shell opens it once and hands it to each project (`Project::use_library`); commands reach it through `Workspace::library`. The web page has a pretend one (`bl-web/src/sounds.rs`), so rusqlite stays out of WebAssembly.
 - **Previews:** `bl_dsp::preview::Player` decides when and where a sound plays (real-time safe). `bl-bridge/src/preview.rs` is the deck: its thread conforms the file with the same code a drop uses, a lock-free queue hands it over, and finished sounds come back to be freed. `engine/src/PreviewPlugin` adds the deck to the master after its meter and does nothing in a render. The browser asks through the canvas frame (`PreviewAsk`), and the bridge answers without C++.
+- **Strips, patches and templates (M5):** one readable JSON format (`bl-templates`, pure): a strip is inserts, a patch is one track or stack, a template is a song's tracks and settings; never clips or audio. `capture` reads one from a song and `apply` puts one on, with new ids; sends and outputs to tracks outside it are kept by name and joined up again if the song has them. `TemplateStore` is the port; `bl_library::Templates` the adapter (`Strips/`, `Patches/`, `Templates/`, replaced files in `Old Copies/`, installed plugins' settings by hash in `Plugin States/`). Stock song templates are short command scripts in `bl-commands/src/templates.rs`.
+- **Start page:** `bl-webui/src/app/saved.rs` draws it. Templates and recent songs come through the `Song` trait (`with_templates`, `recent_songs`), so they are read only when something changed. What only the shell can do (`song.new`, `song.open`) leaves the frame as `song_requests`; `Main.cpp` acts after the frame, since that replaces the project being drawn. `project_create_from` builds the whole song before the open one is let go, and removes its folder if the template fails. `recent.json` keeps a card per song (tempo, key, length, Versions), so the page never opens songs to draw itself.
+- **Saving a setup with installed plugins:** their settings live in the plugin until asked. The canvas holds the save for one frame and asks the shell to read them first (`keep_plugins`).
 - **Engine limits:** every engine is made with `bl::EngineBehaviour` (`engine/src/BuiltInPlugins.h`). Tracktion's defaults (4 master plugins, 400 tracks) drop what goes over without an error.
 - **Stuck-note fuzz** (`bl-bridge/src/stuck_notes.rs`): every stock instrument behind four MIDI FX chains, through the same `rt_render` and `play_live` calls the engine makes, for an hour of simulated time from a seed; a short run of the same stream in CI.
 

@@ -30,6 +30,9 @@ public:
     /** The browser's previews play on this deck from now on. */
     void usePreview (const Preview& deck) { canvas->use_preview (deck); }
 
+    /** The start page (templates, recent songs) open or closed. */
+    void showStart (bool on) { canvas->show_start (on); requestFrame(); }
+
     /** A command from the canvas changed the project: rebind the engine. */
     std::function<void()> onSongChanged;
     /** Called before each frame is laid out, to hand the GUI live state

@@ -6,9 +6,65 @@
 
 use bl_assets::{decode, loops};
 use proptest::prelude::*;
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 const LIMIT: u64 = 64 << 20;
+
+/// Remembers the largest single request for memory, so a damaged file that
+/// makes a decoder reserve gigabytes fails a test instead of ending the app
+/// on a computer with less room.
+struct Watch;
+static LARGEST: AtomicUsize = AtomicUsize::new(0);
+/// More than any file here could need at once.
+const FAIR: usize = 64 << 20;
+
+// SAFETY: every call goes to the system allocator unchanged.
+unsafe impl GlobalAlloc for Watch {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        LARGEST.fetch_max(l.size(), Ordering::Relaxed);
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        LARGEST.fetch_max(l.size(), Ordering::Relaxed);
+        unsafe { System.alloc_zeroed(l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
+        LARGEST.fetch_max(size, Ordering::Relaxed);
+        unsafe { System.realloc(p, l, size) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        unsafe { System.dealloc(p, l) }
+    }
+}
+
+#[global_allocator]
+static WATCH: Watch = Watch;
+
+/// A CAF header can claim billions of frames in each packet, and a decoder
+/// that believed it would take the whole app down (found by the test below).
+#[test]
+fn a_header_claiming_giant_packets_is_refused_before_memory_is_reserved() {
+    let d = tempfile::tempdir().unwrap();
+    for frames in [0xBB00_0040_u32, u32::MAX, 65_537] {
+        let mut b = b"caff\0\x01\0\0desc".to_vec();
+        b.extend(32u64.to_be_bytes());
+        b.extend(44_100f64.to_be_bytes());
+        b.extend(b"ima4");
+        // Flags, bytes per packet, frames per packet, channels, bits.
+        for v in [0, 34, frames, 1, 0] {
+            b.extend(v.to_be_bytes());
+        }
+        b.extend(b"data");
+        b.extend((4u64 + 340).to_be_bytes());
+        b.extend([0; 344]);
+        let p = d.path().join("x.caf");
+        std::fs::write(&p, &b).unwrap();
+        assert_eq!(decode::head(&p).unwrap_err(), "its header is damaged");
+        assert!(LARGEST.load(Ordering::Relaxed) < FAIR);
+    }
+}
 
 /// How far `b` lags `a` (samples) where they match best, and how well (0-1).
 fn lag(a: &[f32], b: &[f32], most: i64) -> (i64, f64) {
@@ -210,5 +266,7 @@ proptest! {
             prop_assert!(a.rate > 0 && a.channels > 0);
         }
         let _ = loops::listen(&p);
+        let most = LARGEST.load(Ordering::Relaxed);
+        prop_assert!(most < FAIR, "{} asked for {} bytes at once", ext, most);
     }
 }

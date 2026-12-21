@@ -15,6 +15,7 @@ Every dependency must be compatible with GPLv3. Add each new one here when you a
 | rtrb | 0.4 | MIT or Apache-2.0 | Lock-free audio-thread event ring | crates.io |
 | Symphonia | 0.6.1 | MPL-2.0 | Reading MP3, FLAC, OGG, AAC, ALAC, CAF and AIFF (`bl-assets`); used unmodified | crates.io |
 | rusqlite / SQLite | 0.40 / bundled | MIT / public domain | The sound library's search index (`bl-library`) | crates.io, SQLite compiled in |
+| RustFFT | 6.4 | MIT or Apache-2.0 | Finding a loop's tempo and key (`bl-loops`) | crates.io |
 | BLAKE3 | 1.8 | CC0-1.0 or Apache-2.0 | Asset content hashes | crates.io |
 | serde, serde_json | 1 | MIT or Apache-2.0 | Manifest and snapshots | crates.io |
 | thiserror | 2 | MIT or Apache-2.0 | Error types | crates.io |

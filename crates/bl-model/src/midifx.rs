@@ -42,6 +42,36 @@ impl Project {
         Ok(out)
     }
 
+    /// Replace an instrument track's whole MIDI FX chain (a patch).
+    pub fn set_midi_fx(&mut self, track: NodeId, fx: &[Insert]) -> Result<()> {
+        if fx.len() > MAX_MIDI_FX {
+            return Err(bad(format!(
+                "an instrument track has at most {MAX_MIDI_FX} MIDI FX"
+            )));
+        }
+        if fx.iter().any(|i| {
+            i.kind.trim().is_empty()
+                || i.params.len() > MAX_PARAMS
+                || i.params.iter().any(|(k, v)| k.is_empty() || !v.is_finite())
+        }) {
+            return Err(bad("plugin settings need names and numbers"));
+        }
+        let new = fx
+            .iter()
+            .map(|i| Insert {
+                bypass: i.bypass,
+                ..Insert::new(
+                    &short(i.kind.trim()),
+                    i.params.iter().map(|(k, v)| (short(k), *v)).collect(),
+                )
+            })
+            .collect();
+        self.edit_midi_fx(track, |list| {
+            *list = new;
+            Ok(())
+        })
+    }
+
     /// Add a MIDI FX at `index` (0-based; `None` = last). Returns where it went.
     pub fn add_midi_fx(
         &mut self,

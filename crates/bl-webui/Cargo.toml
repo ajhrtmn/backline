@@ -13,6 +13,7 @@ crate-type = ["cdylib", "rlib"]
 bl-web = { path = "../bl-web" }
 bl-commands = { path = "../bl-commands" }
 bl-loops.workspace = true
+bl-templates.workspace = true
 bl-model = { path = "../bl-model" }
 bl-dsp = { path = "../bl-dsp" }
 bl-edit = { path = "../bl-edit" }

@@ -278,7 +278,10 @@ mod tests {
                         continue;
                     }
                     seen += 1;
-                    assert!(bl_explain::card(topic).is_some(), "{f:?}: {topic}");
+                    // A command can share the first word: "song.open".
+                    let known = bl_explain::card(topic).is_some()
+                        || bl_commands::find_command(topic).is_some();
+                    assert!(known, "{f:?}: {topic}");
                 }
             }
         }

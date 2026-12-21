@@ -1255,9 +1255,23 @@ int main (int argc, char** argv)
     {
         te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
-        juce::TemporaryFile loop (".wav");
-        writeTone (loop.getFile(), 48000, 440, 1.0);
+        juce::TemporaryFile home (".library");
+        const auto sound = home.getFile().getChildFile ("Sounds/Tone Loop_120.wav");
+        sound.getParentDirectory().createDirectory();
+        writeTone (sound, 48000, 440, 2.0); // four beats at 120: a loop
         auto p = bl::project_new();
+        // In the library, so it's known to be a loop and goes round.
+        auto library = bl::library_open (home.getFile().getChildFile ("App").getFullPathName().toStdString(), "");
+        p->use_library (*library);
+        const auto typed = [] (const juce::File& f) { return ("\"" + f.getFullPathName().replace ("\\", "\\\\") + "\"").toStdString(); };
+        p->run_command ("library.add " + typed (sound.getParentDirectory()), 0);
+        bool known = false;
+        for (int i = 0; i < 1000 && ! known; ++i)
+        {
+            juce::Thread::sleep (10);
+            known = std::string (p->run_command ("find Tone", 0)).find ("120") != std::string::npos;
+        }
+        CHECK (known);
         while (p->settings().master_inserts.size() < 12) // the default strip has some
             p->run_command ("insert.add master utility", 0);
         auto e = bl::createBindableEdit (engine);
@@ -1292,7 +1306,7 @@ int main (int argc, char** argv)
         };
         canvas->run_frame (*p, 1280, 800, 1.0f, 0);
         send (3, "K", {}, 8);
-        send (4, "", "loop.play \"" + loop.getFile().getFullPathName().replace ("\\", "\\\\") + "\"", 0);
+        send (4, "", "loop.play " + juce::String (typed (sound)), 0);
         send (3, "Enter", {}, 0);
 
         juce::AudioBuffer<float> buffer (2, 512);
@@ -1314,6 +1328,49 @@ int main (int argc, char** argv)
         }
         CHECK (heard > 0.05f);
         CHECK (juce::exactlyEqual (levelOf (true), 0.0f));
+        // Playing, stopping and starting again never asks for memory on the audio thread.
+        if (bl::rt::isEnabled())
+        {
+            bl::rt::setAssertOnViolation (false);
+            const auto before = bl::rt::getViolationCount();
+            int silent = 0, loud = 0;
+            auto play = [&] (int blocks)
+            {
+                for (int i = 0; i < blocks; ++i)
+                {
+                    float level = 0;
+                    {
+                        bl::rt::ScopedNoAlloc guard;
+                        level = levelOf (false);
+                    }
+                    ++(level > 0.05f ? loud : silent);
+                }
+            };
+            auto command = [&] (const juce::String& line)
+            {
+                send (3, "K", {}, 8);
+                send (4, "", line, 0);
+                send (3, "Enter", {}, 0);
+            };
+            play (400); // round the two-second loop twice
+            command ("loop.stop");
+            play (50);
+            std::cout << "  preview blocks heard: " << loud << ", silent: " << silent << "\n";
+            CHECK (loud > 300 && silent > 10);
+            command ("loop.play " + juce::String (typed (sound)));
+            loud = 0;
+            for (int i = 0; i < 400 && loud == 0; ++i)
+            {
+                canvas->run_frame (*p, 1280, 800, 1.0f, 0);
+                juce::Thread::sleep (5);
+                play (1);
+            }
+            const auto made = bl::rt::getViolationCount() - before;
+            std::cout << "  allocations while a preview plays, stops and starts: " << made << "\n";
+            CHECK (loud > 0);
+            CHECK (made == 0);
+            bl::rt::setAssertOnViolation (true);
+        }
         // The song changes under it: it plays on.
         p->run_command ("track.add audio More", 0);
         b.rebuild (*p);
@@ -1324,6 +1381,7 @@ int main (int argc, char** argv)
             pre->initialise ({ te::TimePosition(), 48000.0, 512 });
             CHECK (levelOf (false) > 0.05f);
         }
+        home.getFile().deleteRecursively(); // made by this test
     });
 
     run ("M3 finish: a compressor keyed from another track ducks only while that track plays", []

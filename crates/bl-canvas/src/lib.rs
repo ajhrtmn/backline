@@ -20,7 +20,7 @@ pub use input::{Input, Mods};
 pub use painter::{Painted, Painter};
 
 use bl_web::Song;
-pub use bl_webui::app::AudioSetup;
+pub use bl_webui::app::{AudioSetup, SongRequest};
 pub use bl_webui::browser::{
     PreviewAsk, PreviewRequest, PreviewStatus, LEVEL_MAX as PREVIEW_LEVEL_MAX,
     LEVEL_MIN as PREVIEW_LEVEL_MIN,
@@ -78,6 +78,8 @@ pub struct Frame {
     pub previews: Vec<PreviewAsk>,
     /// The user wants to pick a folder for the sound library.
     pub choose_folder: bool,
+    /// Songs to begin, open or forget, oldest first.
+    pub song_requests: Vec<SongRequest>,
 }
 
 pub struct Canvas {
@@ -236,6 +238,7 @@ impl Canvas {
             audio_requests: self.app.take_audio_requests(),
             previews: self.app.browser.take_asks(),
             choose_folder: self.app.browser.take_choose_folder(),
+            song_requests: self.app.saved.take_requests(),
         }
     }
 }

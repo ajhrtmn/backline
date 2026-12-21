@@ -36,8 +36,10 @@ mod registry;
 mod routing;
 mod scale;
 mod song;
+pub mod start;
 mod strips;
 mod syntax;
+pub mod templates;
 mod time;
 mod timing;
 mod tracks;
@@ -49,6 +51,7 @@ pub use edit::clip_ids;
 pub use log::{CommandLog, ReplayError};
 pub use notes::note_ids;
 pub use registry::{all_commands, find_command, help_text, CommandSpec};
+pub use strips::stock_strips;
 pub use syntax::{quote, tokenize};
 pub use window::{window_command, AudioChange, WindowChange};
 
@@ -86,13 +89,18 @@ pub trait Workspace {
     fn library(&mut self) -> Option<&mut dyn library::SoundLibrary> {
         None
     }
+    /// Where saved strips, patches and song templates are, if anywhere.
+    fn templates(&mut self) -> Option<&mut dyn bl_templates::TemplateStore> {
+        None
+    }
 }
 
-/// A song with a sound library beside it, for running commands that use
-/// both.
+/// A song with the sound library and the saved templates beside it, for
+/// running commands that use them.
 pub struct WithLibrary<'a> {
     pub song: &'a mut dyn Workspace,
     pub library: Option<&'a mut dyn library::SoundLibrary>,
+    pub templates: Option<&'a mut dyn bl_templates::TemplateStore>,
 }
 
 impl Workspace for WithLibrary<'_> {
@@ -111,6 +119,12 @@ impl Workspace for WithLibrary<'_> {
     fn library(&mut self) -> Option<&mut dyn library::SoundLibrary> {
         match &mut self.library {
             Some(l) => Some(&mut **l),
+            None => None,
+        }
+    }
+    fn templates(&mut self) -> Option<&mut dyn bl_templates::TemplateStore> {
+        match &mut self.templates {
+            Some(t) => Some(&mut **t),
             None => None,
         }
     }

@@ -25,6 +25,9 @@ pub const EXTENSIONS: [&str; 13] = [
 pub const MAX_CHANNELS: usize = 64;
 pub const MIN_RATE: u32 = 1_000;
 pub const MAX_RATE: u32 = 768_000;
+/// Decoders reserve room for one packet up front, as large as the header
+/// claims. No real format goes past this (FLAC and ALAC come closest).
+const MAX_PACKET_FRAMES: u64 = 65_536;
 /// Every MP3 decoder starts this many frames late. Files that say how much
 /// padding they have are trimmed by Symphonia; the rest need this.
 const MP3_DECODER_DELAY: usize = 529;
@@ -126,6 +129,11 @@ fn open(path: &Path) -> Result<Open, String> {
         let channels = p.channels.as_ref().map_or(0, |c| c.count());
         if channels > MAX_CHANNELS {
             return Err(format!("Backline can't use {channels} channels"));
+        }
+        if p.max_frames_per_packet
+            .is_some_and(|f| f > MAX_PACKET_FRAMES)
+        {
+            return Err("its header is damaged".into());
         }
         let decoder = symphonia::default::get_codecs()
             .make_audio_decoder(p, &AudioDecoderOptions::default())

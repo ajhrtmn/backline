@@ -61,11 +61,19 @@ to CI.
   starring and removing during a scan; 20,000 files searched in `perf.rs`.
 - **Audio formats** (`crates/bl-assets/tests/formats.rs`): the same sounds as
   MP3 and CAF line up; Apple's own encoder on the CI Macs; damaged files of
-  every kind never crash the reader. FLAC and OGG have only been read as
+  every kind never crash the reader or make it ask for more than 64 MB at
+  once (the test watches every memory request). FLAC and OGG have only been read as
   damaged files so far, not yet as good ones.
 - **Previews** (`bl-dsp/src/preview.rs`, `bl-bridge/src/preview.rs`,
   `bl-bridge/src/canvas.rs`): on the bar, in time for hours, and sample for
   sample what the drop places; a C++ test checks they aren't in renders.
+- **Strips, patches and templates** (`bl-templates/tests`,
+  `bl-commands/tests/templates.rs`, `bl-library/tests/templates.rs`): saved
+  from one song and used in another, hostile and damaged files, names that
+  try to leave the folder, replacing keeps the old copy.
+- **Start page** (`bl-webui/src/app/saved.rs`, `bl-bridge/src/sounds.rs`, the
+  smoke test): keys, search, hostile recent songs, a song made from a
+  template plays in the engine, a failed one leaves no folder.
 - **Golden files** (`tests/golden/`): the demo song builds the same Tracktion
   edit on every platform.
 

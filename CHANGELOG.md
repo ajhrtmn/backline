@@ -134,7 +134,7 @@
 - Two more stock instruments: **Keys** (an FM electric piano) and **Drums** (a synthesized kit on the usual drum notes).
 - Exit test: an hour of hostile MIDI through every stock instrument and MIDI FX chain leaves no note stuck (`bl-bridge/src/stuck_notes.rs`; a short run in CI).
 
-## M5 — Browser and library (in progress)
+## M5 — Browser and library (report in docs/milestones/M5.md)
 
 - Opening UX pass: `docs/milestones/M5-ux.md`. ADR-0009: the library's index, and Backline's own loop analysis in place of aubio.
 - `bl-loops`: a loop's tempo, key, beats and tags from its own chunks (Apple Loops, ACID), its name, or analysis; and the one rule for how it follows a song, used by the list, the preview and the drop.
@@ -144,4 +144,11 @@
 - The Loops tab is a browser: search, loops or one-shots, what fits the song, favourites, folders. Click a sound to hear it, use the arrow keys to walk the list, drag it to a track or to empty space.
 - Previews (`loop.play`, `.stop`, `.level`, `.follow`) play in the song's key and tempo and start on the next bar. They are heard after the master, and are never metered or exported. What you drop is sample for sample what you heard.
 - KEY and TEMPO at the top can be changed there. The right pane resizes, and in a narrow window the side pane you opened last is the one that shows. Long track names are cut short instead of running under the buttons.
+- Strips, patches and templates: save a track's inserts (`strip.save`), a whole track or stack (`patch.save`) or a song's setup (`template.save`), and use them in any song. They are plain files in your library folder; saving over one asks first and keeps the old copy. A saved strip can be the default for new tracks. Patch and Strip menus are in the inspector.
+- A start page (`start`): new songs from templates (Songwriter, Band, Beat, Voices and yours), recent songs with their tempo, key, length and Versions, and one search across all of it. A Version opens directly; the song as it was is kept.
+- Opening or starting another song asks first when the open one isn't in a folder yet.
+- Adding a track with its default strip is one undo step.
 - Fixed: the engine silently dropped plugins past the fourth on the master, and tracks past 400.
+- Fixed: arrows, dots, stars and the pane buttons showed as empty boxes in the desktop app. They come from a small symbol font of Backline's own (`scripts/gen_symbols.py`).
+- Fixed: a damaged audio file could make the reader ask for gigabytes and take the app down.
+- Fixed: a new preview waited for the one before it to finish loading.

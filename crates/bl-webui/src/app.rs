@@ -17,8 +17,10 @@ use egui::Rect;
 mod inserts;
 mod modulators;
 mod plugins;
+mod saved;
 mod settings;
 use egui::{vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke};
+pub use saved::{Saved, SongRequest};
 pub use settings::{AudioRequest, AudioSetup};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -101,6 +103,8 @@ pub struct App {
     right: Right,
     /// The library, its previews and drags (the Loops tab).
     pub browser: crate::browser::Browser,
+    /// The start page, saved strips and patches, and recent songs.
+    pub saved: Saved,
     /// In a window too narrow for both side panes, the one opened last
     /// shows: the right one if set.
     right_last: bool,
@@ -319,6 +323,7 @@ impl App {
             left: Left::Inspector,
             right: Right::Loops,
             browser: Default::default(),
+            saved: Saved::default(),
             right_last: false,
             tempo_draft: None,
             note: None,
@@ -336,6 +341,12 @@ impl App {
 
     /// Run one command line (from a click, a drag or the command bar).
     pub fn run(&mut self, song: &mut dyn Song, line: &str, now_ms: i64) {
+        if !self.wait_for_plugins(line) {
+            self.run_now(song, line, now_ms);
+        }
+    }
+
+    fn run_now(&mut self, song: &mut dyn Song, line: &str, now_ms: i64) {
         // Window commands change this window, not the song.
         if let Some(r) = bl_commands::window_command(line) {
             self.answer = Some(match r {
@@ -441,6 +452,21 @@ impl App {
                     };
                     (msg.into(), false)
                 }
+                Ok(bl_commands::WindowChange::Start(on)) => {
+                    let on = on.unwrap_or(!self.saved.open);
+                    self.saved.show_start(on);
+                    (
+                        format!("start page {}", if on { "open" } else { "closed" }),
+                        false,
+                    )
+                }
+                Ok(bl_commands::WindowChange::NewSong(t)) => self.song_request(SongRequest::New(t)),
+                Ok(bl_commands::WindowChange::OpenSong { path, version }) => {
+                    self.song_request(SongRequest::Open { path, version })
+                }
+                Ok(bl_commands::WindowChange::ForgetSong(p)) => {
+                    self.song_request(SongRequest::Forget(p))
+                }
                 Ok(bl_commands::WindowChange::PreviewPlay(path)) => {
                     let mut found = None;
                     song.with_library(&mut |lib| found = lib.sound(&path).ok().flatten());
@@ -490,6 +516,10 @@ impl App {
             Ok(msg) if bl_commands::library::is_library_command(line) => {
                 self.answer = Some((msg, false));
                 self.browser.stale();
+            }
+            Ok(msg) if bl_commands::templates::is_store_command(line) => {
+                self.answer = Some((msg, false));
+                self.saved.stale();
             }
             Ok(msg) => {
                 self.answer = Some((msg, false));
@@ -808,9 +838,15 @@ impl App {
             .frame(ctx, &self.view, self.edit.selected_track.as_deref());
         commands.extend(self.live.take_commands());
         self.shortcuts(ctx, &mut commands);
+        self.saved_frame(ctx, song, now_ms);
         let now = ctx.input(|i| i.time);
         self.browser.follow_song(&self.view, now);
-        let (left_shown, right_shown) = self.sides(ctx.content_rect().width());
+        let start = self.saved.open;
+        let (left_shown, right_shown) = if start {
+            (false, false)
+        } else {
+            self.sides(ctx.content_rect().width())
+        };
         if right_shown && self.right == Right::Loops && self.browser.wants_library(&self.view, now)
         {
             let (browser, view) = (&mut self.browser, &self.view);
@@ -875,12 +911,14 @@ impl App {
                     .inner_margin(self.theme.gap(1)),
             )
             .show(root, |ui| match self.tab {
+                _ if start => self.start_page(ui, now_ms, &mut commands),
                 View::Tracks => self.tracks(ui, &mut commands),
                 View::Mixer => self.mixer(ui, &mut commands),
             });
         let t = self.theme.clone();
         self.edit.cheat_sheet_window(ctx, &t);
-        if self.tab == View::Tracks {
+        self.naming_window(ctx, &mut commands);
+        if self.tab == View::Tracks && !start {
             let (browser, rows) = (&mut self.browser, &self.edit.rows);
             browser.drag(ctx, &t, &self.view, &self.edit, rows, &mut commands);
         }
@@ -1021,6 +1059,13 @@ impl App {
             if self.live.takes(key, m) {
                 continue;
             }
+            if self.saved.open {
+                // The song's keys rest while the page covers it.
+                if m.is_none() {
+                    self.saved.key(key, out);
+                }
+                continue;
+            }
             if m.is_none() && self.browser.key(key, &self.view, &self.edit, out) {
                 continue;
             }
@@ -1100,12 +1145,22 @@ impl App {
             }
             ui.add_space(t.gap(2));
             // Views come first, so a narrow window never hides them.
+            let start = self.saved.open;
+            if ui
+                .selectable_label(start, "Start")
+                .on_hover_text("Templates, recent songs and their Versions (start)")
+                .explains("song.start")
+                .clicked()
+            {
+                out.push(if start { "start off" } else { "start on" }.into());
+            }
             for (tab, name) in [(View::Tracks, "Tracks"), (View::Mixer, "Mixer")] {
                 if ui
-                    .selectable_label(self.tab == tab, name)
+                    .selectable_label(!start && self.tab == tab, name)
                     .on_hover_text("X switches views")
                     .clicked()
                 {
+                    self.saved.open = false;
                     self.tab = tab;
                 }
             }
@@ -1832,9 +1887,15 @@ impl App {
                 };
                 ui.label(RichText::new(&n.name).strong().size(t.size(3)));
                 ui.label(RichText::new(&n.path).size(t.size(0)).color(t.muted));
+                if n.id != MASTER {
+                    self.patch_menu(ui, &n, out);
+                }
                 ui.add_space(t.gap(1));
                 self.instrument_sections(ui, &n, out);
-                section(ui, &t, "INSERTS").show(ui, |ui| self.inspector_inserts(ui, &n, out));
+                section(ui, &t, "INSERTS").show(ui, |ui| {
+                    self.strip_menu(ui, &n, out);
+                    self.inspector_inserts(ui, &n, out);
+                });
                 if n.id == MASTER {
                     // The master's fader, mono and loudness live on its strip.
                     return;

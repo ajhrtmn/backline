@@ -473,7 +473,7 @@ being shared under GPLv3.
   Presets are versioned like songs, and saving over one asks first.
 - **Plugin management in the left pane (M3–M4).** The Plugins tab manages plugins as well as browsing them: scan and rescan (out of process, with the crash list), enable or hide a plugin, favourites, and your own groups and folders by type, maker or tag (stock, Stripline and third-party alike). It's all searchable, and you drag from it onto a track or a slot.
 - **Every pane collapses.** Left, right, the command bar and each inspector section can be folded away, and stay that way between sessions.
-- **Start browser (M5).** Opening Backline shows a browser, as Logic does: templates (yours and stock), recent projects with their artwork and length, and each project's Versions to open directly. Search across all of it. Opening never blocks on a missing plugin; the song opens with that slot marked.
+- **Start browser (M5).** Opening Backline shows a browser, as Logic does: templates (yours and stock), recent projects with their artwork and length, and each project's Versions to open directly. Search across all of it. Opening never blocks on a missing plugin; the song opens with that slot marked. *Built in M5, without artwork (songs have none yet); it shows when there is no song to come back to (§2e) and is one click away otherwise.*
 
 ## 2m. Clips that follow the song (Dec 20, 2026, AJ)
 

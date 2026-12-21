@@ -46,18 +46,69 @@ impl bl_web::Song for Project {
         &mut self,
         look: &mut dyn FnMut(&mut dyn bl_commands::library::SoundLibrary),
     ) -> bool {
-        match &self.sounds {
-            Some(s) => {
-                look(&mut *s.borrow_mut());
+        match &self.kept {
+            Some(k) => {
+                look(&mut *k.sounds.borrow_mut());
                 true
             }
             None => false,
         }
     }
+
+    fn with_templates(
+        &mut self,
+        look: &mut dyn FnMut(&mut dyn bl_templates::TemplateStore),
+    ) -> bool {
+        match &self.kept {
+            Some(k) => {
+                look(&mut k.templates.clone());
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn recent_songs(&mut self) -> Vec<bl_commands::start::RecentSong> {
+        self.kept.as_ref().map_or(Vec::new(), |k| k.recents.list())
+    }
+}
+
+/// What the start page asks, as the shell reads it. Forgetting a song is
+/// done here: the list isn't the shell's.
+fn song_requests(
+    asked: Vec<bl_canvas::SongRequest>,
+    project: &Project,
+) -> Vec<crate::ffi::BridgeSongRequest> {
+    use bl_canvas::SongRequest::*;
+    let request = |what: &str, value: Option<String>, version: Option<String>| {
+        Some(crate::ffi::BridgeSongRequest {
+            what: what.into(),
+            value: value.unwrap_or_default(),
+            version: version.unwrap_or_default(),
+        })
+    };
+    asked
+        .into_iter()
+        .filter_map(|r| match r {
+            New(template) => request("new", template, None),
+            Open { path, version } => request("open", path, version),
+            KeepPlugins => request("keep_plugins", None, None),
+            Forget(folder) => {
+                if let Some(k) = &project.kept {
+                    if let Err(e) = k.recents.forget(&folder) {
+                        tracing::warn!("{e}");
+                    }
+                }
+                None
+            }
+        })
+        .collect()
 }
 
 pub fn canvas_new(project: &Project) -> Box<Canvas> {
-    Box::new(Canvas(bl_canvas::Canvas::new(project), None))
+    let mut c = bl_canvas::Canvas::new(project);
+    c.app_mut().saved.desktop = true;
+    Box::new(Canvas(c, None))
 }
 
 /// The bridge's plain event as a canvas input.
@@ -151,6 +202,10 @@ impl Canvas {
         self.0.app_mut().open_settings(true);
     }
 
+    pub fn show_start(&mut self, on: bool) {
+        self.0.app_mut().saved.show_start(on);
+    }
+
     pub fn set_live_load(&mut self, load: f32, playing: bool) {
         self.0.app_mut().set_live_load(playing.then_some(load));
     }
@@ -216,6 +271,7 @@ impl Canvas {
                     }
                     f.choose_folder
                 },
+                song_requests: song_requests(f.song_requests, project),
                 cursor: f.cursor,
                 has_copied: f.copied.is_some(),
                 copied: f.copied.unwrap_or_default(),
@@ -276,6 +332,7 @@ impl Canvas {
                     freeze_requests: Vec::new(),
                     audio_requests: Vec::new(),
                     choose_folder: false,
+                    song_requests: Vec::new(),
                 }
             }
         }

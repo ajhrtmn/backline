@@ -219,6 +219,19 @@ mod ffi {
         audio_requests: Vec<BridgeAudioRequest>,
         /// Ask for a folder and add it to the sound library.
         choose_folder: bool,
+        /// Songs to begin or open, oldest first.
+        song_requests: Vec<BridgeSongRequest>,
+    }
+
+    /// What the start page asks for. `what` is new (`value`: the template,
+    /// or empty), open (`value`: the folder, or empty to choose one;
+    /// `version`: a Version's id or name, or empty) or keep_plugins (read
+    /// installed plugins' settings into the song now).
+    #[derive(Debug, Clone)]
+    struct BridgeSongRequest {
+        what: String,
+        value: String,
+        version: String,
     }
 
     /// One audio device change: `what` is driver, input, output, rate,
@@ -411,6 +424,15 @@ mod ffi {
         fn library_open(dir: &str, home: &str) -> Result<Box<Sounds>>;
         /// This project's commands can use the library from now on.
         fn use_library(self: &mut Project, sounds: &Sounds);
+        /// Put this song at the top of the start page's recent songs.
+        fn note_recent(self: &Project, now_ms: i64);
+        /// A new song at `path` from a template, yours or stock.
+        fn project_create_from(
+            path: &str,
+            title: &str,
+            from_template: &str,
+            sounds: &Sounds,
+        ) -> Result<Box<Project>>;
         type Preview;
         fn preview_new() -> Box<Preview>;
         /// The canvas plays its previews on this deck.
@@ -478,6 +500,8 @@ mod ffi {
         fn set_audio_setup(self: &mut Canvas, setup: &BridgeAudioSetup);
         /// Open the Settings window (the shell's menu).
         fn open_settings(self: &mut Canvas);
+        /// The start page open or closed.
+        fn show_start(self: &mut Canvas, on: bool);
         fn clear_meters(self: &mut Canvas);
         /// This computer's MIDI inputs (names) and which are on.
         fn set_midi_inputs(self: &mut Canvas, names: &[String], on: &[bool]);
@@ -654,7 +678,7 @@ use instrument::{instrument_new, midi_fx_new, Instr};
 use matcher::{matcher_new, Matcher};
 use meters::{meter_bank_new, MeterBank};
 use preview::{preview_new, Preview};
-use sounds::{library_open, Sounds};
+use sounds::{library_open, project_create_from, Sounds};
 
 /// Errors crossing the bridge become C++ exceptions (`rust::Error`) carrying this text.
 type BridgeResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -667,7 +691,8 @@ pub struct Project {
     /// Every command that changed the song this session (ADR-0004).
     log: bl_commands::CommandLog,
     /// The app's sound library, once the shell has handed it over.
-    sounds: Option<sounds::Shelf>,
+    /// The library's folder, once the shell has handed it over.
+    kept: Option<sounds::Kept>,
 }
 
 enum Session {
@@ -791,7 +816,7 @@ impl Project {
             session: Session::Memory(p),
             report: Default::default(),
             log: Default::default(),
-            sounds: None,
+            kept: None,
         })
     }
 
@@ -840,7 +865,7 @@ fn project_create_at(path: &str, title: &str) -> BridgeResult<Box<Project>> {
         session: Session::Disk(b),
         report: Default::default(),
         log: Default::default(),
-        sounds: None,
+        kept: None,
     }))
 }
 
@@ -855,7 +880,7 @@ fn project_open_at(path: &str) -> BridgeResult<Box<Project>> {
         session: Session::Disk(b),
         report,
         log: Default::default(),
-        sounds: None,
+        kept: None,
     }))
 }
 
@@ -1334,20 +1359,31 @@ impl bl_commands::Workspace for Session {
 impl Project {
     fn run_command(&mut self, line: &str, now_ms: i64) -> BridgeResult<String> {
         let ctx = bl_commands::Context { now_ms };
-        let mut shelf = self.sounds.as_ref().map(|s| s.borrow_mut());
-        let mut desk = bl_commands::WithLibrary {
-            song: &mut self.session,
-            library: shelf
-                .as_deref_mut()
-                .map(|l| l as &mut dyn bl_commands::library::SoundLibrary),
-        };
-        match self.log.run(&mut desk, line, &ctx) {
+        let mut log = std::mem::take(&mut self.log);
+        let ran = self.with_desk(|desk| log.run(desk, line, &ctx));
+        self.log = log;
+        match ran {
             Ok(o) => Ok(o.message),
             Err(e) => {
                 tracing::info!("command refused: {line}: {e}");
                 Err(e.to_string().into())
             }
         }
+    }
+
+    /// The song with the library's folder beside it, as commands need it.
+    fn with_desk<T>(&mut self, f: impl FnOnce(&mut dyn bl_commands::Workspace) -> T) -> T {
+        let mut templates = self.kept.as_ref().map(|k| k.templates.clone());
+        let mut shelf = self.kept.as_ref().map(|k| k.sounds.borrow_mut());
+        f(&mut bl_commands::WithLibrary {
+            song: &mut self.session,
+            library: shelf
+                .as_deref_mut()
+                .map(|l| l as &mut dyn bl_commands::library::SoundLibrary),
+            templates: templates
+                .as_mut()
+                .map(|t| t as &mut dyn bl_templates::TemplateStore),
+        })
     }
 
     fn command_log(&self) -> String {

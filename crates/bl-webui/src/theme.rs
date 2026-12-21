@@ -196,15 +196,94 @@ fn fonts() -> FontDefinitions {
         "cinzel",
         include_bytes!("../../../design/fonts/cinzel-600.ttf"),
     );
-    f.families
-        .entry(FontFamily::Proportional)
-        .or_default()
-        .insert(0, "inter".into());
-    f.families
-        .entry(FontFamily::Monospace)
-        .or_default()
-        .insert(0, "mono".into());
-    f.families
-        .insert(display(), vec!["cinzel".into(), "inter".into()]);
+    // Arrows, dots and stars the three don't have (scripts/gen_symbols.py).
+    add(&mut f, "symbols", include_bytes!("../assets/symbols.ttf"));
+    for (family, name) in [
+        (FontFamily::Proportional, "inter"),
+        (FontFamily::Monospace, "mono"),
+    ] {
+        let list = f.families.entry(family).or_default();
+        list.insert(0, name.into());
+        list.insert(1, "symbols".into());
+    }
+    f.families.insert(
+        display(),
+        vec!["cinzel".into(), "inter".into(), "symbols".into()],
+    );
     f
+}
+
+#[cfg(test)]
+mod symbol_tests {
+    use super::*;
+
+    /// Text the GUI can show: this crate's code and the messages of the
+    /// crates under it (not comments, not tests), and the explainers.
+    fn shown() -> Vec<(String, String)> {
+        fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for f in std::fs::read_dir(dir).unwrap() {
+                let p = f.unwrap().path();
+                if p.is_dir() {
+                    files(&p, out);
+                } else {
+                    out.push(p);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut all = Vec::new();
+        for dir in [
+            "crates/bl-webui/src",
+            "crates/bl-web/src",
+            "crates/bl-commands/src",
+            "crates/bl-dsp/src",
+            "crates/bl-model/src",
+            "crates/bl-library/src",
+            "crates/bl-templates/src",
+            "content/explainers",
+        ] {
+            files(&root.join(dir), &mut all);
+        }
+        all.into_iter()
+            .filter(|p| !p.to_string_lossy().contains("_tests") && !p.ends_with("README.md"))
+            .map(|p| {
+                let text = std::fs::read_to_string(&p).unwrap();
+                let code = text.split("#[cfg(test)]").next().unwrap();
+                let kept = code
+                    .lines()
+                    .map(|l| l.split("// ").next().unwrap())
+                    .filter(|l| !l.trim_start().starts_with("//"))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (p.display().to_string(), kept)
+            })
+            .collect()
+    }
+
+    /// The desktop app has only the fonts we give it: anything else is an
+    /// empty box. Draw a missing one in scripts/gen_symbols.py.
+    #[test]
+    fn every_symbol_the_gui_writes_can_be_drawn_without_other_fonts() {
+        let ctx = egui::Context::default();
+        Theme::from_tokens().install(&ctx);
+        ctx.run_ui(Default::default(), |_| {})
+            .textures_delta
+            .clear();
+        let mut seen = std::collections::BTreeSet::new();
+        for (file, text) in shown() {
+            for c in text.chars().filter(|c| !c.is_ascii() && !c.is_control()) {
+                for family in [FontFamily::Proportional, FontFamily::Monospace, display()] {
+                    let font = egui::FontId::new(14.0, family);
+                    assert!(
+                        ctx.fonts_mut(|f| f.has_glyph(&font, c)),
+                        "{file}: {c:?} (U+{:04X}) in {:?}",
+                        c as u32,
+                        font.family
+                    );
+                }
+                seen.insert(c);
+            }
+        }
+        assert!(seen.contains(&'●') && seen.contains(&'▾'), "{seen:?}");
+    }
 }

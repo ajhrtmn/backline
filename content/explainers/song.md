@@ -55,3 +55,21 @@ Try: Turn it on if your playing feels like it's dragging, and off again to mix.
 How much of what this computer can play live the song needs. Near the limit, sound may crackle.
 
 Try: Freeze the heaviest tracks first.
+
+## start: Start page
+
+Begins a new song from a template, or opens one you worked on lately. Each song's Versions open from here too.
+
+Try: Type part of a name, press the down arrow, then Enter.
+
+## patch: Patch
+
+A track's whole setup (instrument, plugins, sends), saved to use in any song. A stack is saved with everything in it.
+
+Try: Get one vocal sounding right, save it as a patch, and start the next song with it.
+
+## strip: Strip
+
+A set of inserts you can put on any track in one go. Backline has a few of its own, and you can save yours.
+
+Try: Apply a strip, then bypass each insert in turn to hear what it does.

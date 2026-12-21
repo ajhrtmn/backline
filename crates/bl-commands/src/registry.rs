@@ -42,6 +42,7 @@ pub fn all_commands() -> impl Iterator<Item = &'static CommandSpec> {
         crate::midifx::SPECS,
         crate::modulators::SPECS,
         crate::strips::SPECS,
+        crate::templates::SPECS,
         crate::window::SPECS,
     ]
     .into_iter()

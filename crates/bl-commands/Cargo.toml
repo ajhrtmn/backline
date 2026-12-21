@@ -15,6 +15,7 @@ bl-explain.workspace = true
 bl-project.workspace = true
 bl-assets.workspace = true
 bl-privacy.workspace = true
+bl-templates.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

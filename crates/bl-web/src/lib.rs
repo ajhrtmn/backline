@@ -18,8 +18,9 @@ pub use view::{
     SongView, VersionView,
 };
 
-use bl_commands::{library::SoundLibrary, CommandLog, Context};
+use bl_commands::{library::SoundLibrary, start::RecentSong, CommandLog, Context};
 use bl_model::Project;
+use bl_templates::{MemoryStore, TemplateStore};
 
 /// What a GUI needs from a song: run a command line, and a view to draw.
 /// The page and the native window use [`Session`]; the desktop app uses its
@@ -32,6 +33,14 @@ pub trait Song {
     /// Look something up in the sound library, where there is one.
     fn with_library(&mut self, _look: &mut dyn FnMut(&mut dyn SoundLibrary)) -> bool {
         false
+    }
+    /// Look at the saved strips, patches and templates, where they're kept.
+    fn with_templates(&mut self, _look: &mut dyn FnMut(&mut dyn TemplateStore)) -> bool {
+        false
+    }
+    /// Songs opened lately, newest first.
+    fn recent_songs(&mut self) -> Vec<RecentSong> {
+        Vec::new()
     }
 }
 
@@ -46,6 +55,10 @@ impl Song for Session {
         look(&mut self.sounds);
         true
     }
+    fn with_templates(&mut self, look: &mut dyn FnMut(&mut dyn TemplateStore)) -> bool {
+        look(&mut self.templates);
+        true
+    }
 }
 
 /// One song open in the page.
@@ -53,6 +66,8 @@ pub struct Session {
     project: Project,
     log: CommandLog,
     sounds: sounds::DemoSounds,
+    /// Kept until the page closes.
+    templates: MemoryStore,
 }
 
 impl Session {
@@ -81,6 +96,7 @@ impl Session {
             project,
             log: CommandLog::default(),
             sounds: Default::default(),
+            templates: Default::default(),
         }
     }
 
@@ -93,6 +109,7 @@ impl Session {
         let mut desk = bl_commands::WithLibrary {
             song: &mut self.project,
             library: Some(&mut self.sounds),
+            templates: Some(&mut self.templates),
         };
         self.log
             .run(&mut desk, line, &Context { now_ms })

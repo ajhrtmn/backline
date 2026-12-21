@@ -550,6 +550,7 @@ dependencies = [
  "bl-model",
  "bl-privacy",
  "bl-project",
+ "bl-templates",
  "bl-web",
  "cxx",
  "cxx-build",
@@ -582,6 +583,7 @@ dependencies = [
  "bl-model",
  "bl-privacy",
  "bl-project",
+ "bl-templates",
  "hound",
  "proptest",
  "tempfile",
@@ -620,6 +622,8 @@ dependencies = [
  "bl-commands",
  "bl-loops",
  "bl-model",
+ "bl-privacy",
+ "bl-templates",
  "blake3",
  "hound",
  "proptest",
@@ -691,6 +695,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "bl-templates"
+version = "0.0.1"
+dependencies = [
+ "bl-model",
+ "proptest",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "bl-web"
 version = "0.0.1"
 dependencies = [
@@ -699,6 +713,7 @@ dependencies = [
  "bl-loops",
  "bl-model",
  "bl-privacy",
+ "bl-templates",
  "serde",
  "serde_json",
 ]
@@ -715,6 +730,7 @@ dependencies = [
  "bl-loops",
  "bl-model",
  "bl-privacy",
+ "bl-templates",
  "bl-web",
  "eframe",
  "egui",
