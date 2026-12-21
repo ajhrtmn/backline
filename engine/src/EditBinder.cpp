@@ -35,6 +35,66 @@ static te::VolumeAndPanPlugin* volumePluginFor (te::Track& t)
     return nullptr;
 }
 
+juce::File EditBinder::clickSoundFile (bool big, float db)
+{
+    const auto hundredths = juce::roundToInt (db * 100.0f);
+    return juce::File::getSpecialLocation (juce::File::tempDirectory)
+        .getChildFile ("backline-click")
+        .getChildFile (juce::String (big ? "big" : "little") + "_" + juce::String (hundredths) + ".wav");
+}
+
+void EditBinder::setClickSounds (te::Engine& engine, float db)
+{
+    for (const bool big : { true, false })
+    {
+        juce::String want;
+        if (std::abs (db) >= 0.05f)
+        {
+            const auto file = clickSoundFile (big, db);
+            if (! file.existsAsFile())
+            {
+                // Tracktion's own sound at the new level.
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (
+                    new juce::MemoryInputStream (big ? te::TracktionBinaryData::bigclick_wav : te::TracktionBinaryData::littleclick_wav,
+                                                 (size_t) (big ? te::TracktionBinaryData::bigclick_wavSize : te::TracktionBinaryData::littleclick_wavSize),
+                                                 false),
+                    true));
+                if (r == nullptr)
+                    continue;
+                juce::AudioBuffer<float> b ((int) r->numChannels, (int) r->lengthInSamples);
+                r->read (&b, 0, b.getNumSamples(), 0, true, true);
+                b.applyGain (juce::Decibels::decibelsToGain (db));
+                file.getParentDirectory().createDirectory();
+                juce::TemporaryFile tmp (file);
+                if (auto out = std::unique_ptr<juce::AudioFormatWriter> (wav.createWriterFor (
+                        tmp.getFile().createOutputStream().release(), r->sampleRate, (unsigned) b.getNumChannels(), 32, {}, 0)))
+                {
+                    out->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+                    out.reset();
+                    tmp.overwriteTargetFileWithTemporary();
+                }
+            }
+            if (! file.existsAsFile())
+                continue;
+            want = file.getFullPathName();
+        }
+        // Only when it changes: setting it restarts the transports.
+        if (clickSound (engine, big) != want)
+        {
+            engine.getPropertyStorage().setProperty (big ? te::SettingID::clickTrackSampleBig
+                                                         : te::SettingID::clickTrackSampleSmall, want);
+            te::TransportControl::restartAllTransports (engine, false);
+        }
+    }
+}
+
+juce::String EditBinder::clickSound (te::Engine& engine, bool big)
+{
+    return engine.getPropertyStorage().getProperty (big ? te::SettingID::clickTrackSampleBig
+                                                        : te::SettingID::clickTrackSampleSmall).toString();
+}
+
 /** Tempo, meter, metronome and count-in from the song (bl-model song.rs). */
 /** The plugin for one insert, or null when this engine can't make it. */
 /** An instrument track's instrument: a stock one (bl-dsp), or nothing. */
@@ -165,8 +225,13 @@ static void applySettings (te::Edit& edit, const BridgeSettings& s)
     edit.clickTrackEnabled = s.click != 0;
     edit.clickTrackRecordingOnly = s.click == 1;
     edit.clickTrackEmphasiseBars = true;
-    // Tracktion plays the click between -14 and 0 dB; quieter settings sound at -14 for now.
-    edit.setClickTrackVolume (juce::Decibels::decibelsToGain ((float) s.click_level_db));
+    // Tracktion plays the click between -14 and 0 dB; the rest of the
+    // level (down to -60, up to +6) goes into its own sounds, written
+    // quieter or louder (M1 gap).
+    const auto level = juce::jlimit (-60.0f, 6.0f, std::isfinite (s.click_level_db) ? (float) s.click_level_db : 0.0f);
+    const auto volume = juce::jlimit (juce::Decibels::gainToDecibels (0.2f), 0.0f, level); // its own floor
+    EditBinder::setClickSounds (edit.engine, level - volume);
+    edit.setClickTrackVolume (juce::Decibels::decibelsToGain (volume));
     edit.setCountInMode (s.count_in_bars == 0 ? te::Edit::CountIn::none
                        : s.count_in_bars == 1 ? te::Edit::CountIn::oneBar
                                               : te::Edit::CountIn::twoBar);

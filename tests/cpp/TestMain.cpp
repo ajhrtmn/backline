@@ -1546,6 +1546,70 @@ int main (int argc, char** argv)
         CHECK (std::abs (rms (overlap, 0.2, 0.2) - rms (one, 0.2, 0.2)) < 0.1f);
     });
 
+    run ("M1 gap: the metronome plays its whole level range, -60 to +6 dB", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        auto resolve = [] (const juce::String&) { return juce::File(); };
+        auto p = bl::project_new();
+        const auto peakOfFile = [] (const juce::File& f)
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (f.createInputStream().release(), true));
+            if (r == nullptr)
+                return -1.0f;
+            juce::AudioBuffer<float> buf ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&buf, 0, buf.getNumSamples(), 0, true, true);
+            return buf.getMagnitude (0, buf.getNumSamples());
+        };
+        const auto stock = [] (bool big)
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (
+                new juce::MemoryInputStream (big ? te::TracktionBinaryData::bigclick_wav : te::TracktionBinaryData::littleclick_wav,
+                                             (size_t) (big ? te::TracktionBinaryData::bigclick_wavSize : te::TracktionBinaryData::littleclick_wavSize), false), true));
+            juce::AudioBuffer<float> buf ((int) r->numChannels, (int) r->lengthInSamples);
+            r->read (&buf, 0, buf.getNumSamples(), 0, true, true);
+            return buf.getMagnitude (0, buf.getNumSamples());
+        };
+        struct Case { const char* cmd; float volumeDb; float soundDb; };
+        for (const auto& c : { Case { "click.level -30", -14.0f, -16.0f }, Case { "click.level -60", -14.0f, -46.0f },
+                               Case { "click.level 6", 0.0f, 6.0f }, Case { "click.level -6", -6.0f, 0.0f } })
+        {
+            p->run_command (c.cmd, 0);
+            b.rebuild (*p, resolve);
+            const auto vol = juce::Decibels::gainToDecibels (e->getClickTrackVolume());
+            const auto big = bl::EditBinder::clickSound (engine, true);
+            const auto little = bl::EditBinder::clickSound (engine, false);
+            float heard = vol;
+            if (c.soundDb != 0.0f)
+            {
+                CHECK (big.isNotEmpty() && little.isNotEmpty());
+                heard += juce::Decibels::gainToDecibels (peakOfFile (juce::File (big)) / stock (true));
+                CHECK (std::abs (juce::Decibels::gainToDecibels (peakOfFile (juce::File (little)) / stock (false)) - c.soundDb) < 0.05f);
+            }
+            else
+            {
+                CHECK (big.isEmpty() && little.isEmpty());
+            }
+            std::cout << "  " << c.cmd << ": volume " << vol << " dB, heard at " << heard << " dB\n";
+            CHECK (std::abs (vol - c.volumeDb) < 0.05f);
+            CHECK (std::abs (heard - juce::jlimit (-60.0f, 6.0f, c.volumeDb + c.soundDb)) < 0.005f || c.soundDb == 0.0f);
+            CHECK (std::abs (heard - (c.volumeDb + c.soundDb)) < 0.05f);
+        }
+        // A deleted cache file is written again at the next rebuild.
+        p->run_command ("click.level -40", 0);
+        b.rebuild (*p, resolve);
+        juce::File (bl::EditBinder::clickSound (engine, true)).deleteFile();
+        b.rebuild (*p, resolve);
+        CHECK (juce::File (bl::EditBinder::clickSound (engine, true)).existsAsFile());
+        p->run_command ("click.level 0", 0);
+        b.rebuild (*p, resolve);
+        CHECK (bl::EditBinder::clickSound (engine, true).isEmpty());
+    });
+
     run ("M3 finish: a clip's gain line is heard, in every piece of it", []
     {
         te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };

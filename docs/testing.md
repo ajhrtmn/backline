@@ -75,15 +75,13 @@ The nightly job uploads those files as an artifact and opens an issue.
 - Converting a file to the project's rate holds it in memory; files over
   2 GiB of samples are refused until streaming conversion lands with M2's
   decoders.
-- RF64 (WAV over 4 GiB) isn't supported yet.
+- (Closed Dec 21, 2026) RF64/BW64 (WAV over 4 GiB): JUCE writes and reads it; bl-project reads its header and samples itself (`rf64.rs`), as hound can't.
 - Links inside a project are tested on macOS and Linux CI only (Windows needs
   Developer Mode to create them).
-- The app's buttons and keys don't go through commands yet (the bridge has
-  `run_command`; the GUI moves over as each view is touched), so the GUI
-  itself is still covered by the smoke test.
-- The metronome level is stored from -60 to +6 dB, but Tracktion plays the
-  click only between about -14 and 0 dB, so quieter or louder settings sound
-  at those limits for now.
+- The classic window's undo, redo and Versions buttons run commands (Dec 21,
+  2026); its transport, record, open/save dialogs and diagnostics buttons are
+  shell actions, not song edits. The canvas GUI runs every edit as a command.
+- (Closed Dec 21, 2026) The metronome plays its whole level, -60 to +6 dB: past the -14..0 dB Tracktion's click volume plays, its own click sounds are written quieter or louder (`EditBinder::setClickSounds`).
 - Recording itself (a real input writing a take) needs an audio device, so CI
   and the headless smoke test cover the refusals, arming, settings and the
   arm button, not a recorded take. The take-to-clip step is covered by the

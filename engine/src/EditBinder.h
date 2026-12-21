@@ -23,6 +23,15 @@ class EditBinder
 public:
     explicit EditBinder (tracktion::Edit&);
 
+    /** The click sound written `db` louder (or quieter) than Tracktion's
+        own, for levels outside the -14..0 dB its click volume plays. */
+    static juce::File clickSoundFile (bool big, float db);
+    /** Point the engine's click at sounds `db` away from its own (none
+        when 0). Message thread. */
+    static void setClickSounds (tracktion::Engine&, float db);
+    /** The click sound file the engine plays ("" = its own). */
+    static juce::String clickSound (tracktion::Engine&, bool big);
+
     /** Finds the file to play for an asset id (or an invalid File to skip the clip). */
     using AssetResolver = std::function<juce::File (const juce::String& assetId)>;
 

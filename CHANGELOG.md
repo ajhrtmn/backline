@@ -66,6 +66,8 @@
 - Plugins: File ▸ Plugins… scans VST3 (and AU on macOS) in a separate process, so a plugin that crashes while being scanned is skipped instead of taking Backline down; the list is kept between runs. CLAP isn't scanned yet: JUCE 8 and Tracktion 3.2 can't host it.
 - ASIO on Windows: Steinberg's ASIO SDK 2.3.5 under its GPLv3 option (sources in `third_party/asiosdk`); ASIO drivers show up in File ▸ Audio Settings. The smoke test checks ASIO is offered on Windows.
 
+- Closing the known gaps (Dec 21, 2026): the metronome plays its whole −60 to +6 dB, RF64/BW64 recordings import, convert and normalize, the classic window's undo, redo and Versions run commands, and Tracktion's own messages go to the log instead of bubble windows.
+
 ## M2 — Edit window (in progress)
 
 - Clips (`bl-model`): stable ids, fades with four shapes (linear, convex, concave, S-curve, matching Tracktion), clip gain and a gain line (Catmull-Rom, never overshoots), crossfades from overlaps (flat within 0.1 dB with the right shape), and move, trim, split, delete, fade and gain as one undo step each. Audio clips stay on audio tracks, MIDI on instrument tracks.
@@ -100,6 +102,8 @@
 - UI copy: no other products' names in the sound library.
 - Plan: §2k flavours shelf and free plugin browser, §2m track on/off and clip mute, §2r windows, macros and extensions, §2s Settings.
 - Key presets renamed Editor-first and Arranger-first (sessions saved with the old names still load).
+- Closing pass (Dec 21, 2026): freeze (`track.freeze`), Airwindows (186 effects, MIT), clip normalize (`clip.normalize`), pre/post-fader meters (`track.meter`), overlapping clips (the later-placed one wins, 10 ms join crossfades, drawn in the edit window; a splice nulls at −138 dB), clip gain lines heard in the engine, the machine budget with a calm notice (`budget`), and the Settings window's audio page (`settings`, `audio`, Ctrl/Cmd+,).
+- Build: the JUCE/Tracktion/Airwindows code is a static library of its own and the engine and tests use precompiled headers (an edited engine file rebuilds in about half the time).
 
 ## M4 — Instruments and MIDI (report in docs/milestones/M4.md)
 

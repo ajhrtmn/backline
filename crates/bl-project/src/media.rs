@@ -54,6 +54,11 @@ fn wav_err(path: &Path, e: hound::Error) -> ProjectError {
 /// the decoder work in M2.
 pub fn probe(path: impl AsRef<Path>) -> Result<AudioInfo> {
     let path = path.as_ref();
+    if crate::rf64::is_rf64(path) {
+        return crate::rf64::head(path)
+            .map(|h| h.info)
+            .map_err(ProjectError::Media);
+    }
     let r = hound::WavReader::open(path).map_err(|e| wav_err(path, e))?;
     let s = r.spec();
     let float = s.sample_format == hound::SampleFormat::Float;
@@ -86,6 +91,13 @@ pub fn probe(path: impl AsRef<Path>) -> Result<AudioInfo> {
 /// Read a whole WAV file as interleaved f32 in -1..1.
 fn read_f32(path: &Path) -> Result<(AudioInfo, Vec<f32>)> {
     let info = probe(path)?;
+    if crate::rf64::is_rf64(path) {
+        let h = crate::rf64::head(path).map_err(ProjectError::Media)?;
+        let mut v = Vec::new();
+        crate::rf64::for_samples(path, &h, 0, h.info.frames, |s| v.push(s))
+            .map_err(ProjectError::Media)?;
+        return Ok((info, v));
+    }
     let mut r = hound::WavReader::open(path).map_err(|e| wav_err(path, e))?;
     let samples: std::result::Result<Vec<f32>, _> = if info.float {
         r.samples::<f32>().collect()
@@ -288,18 +300,24 @@ impl ProjectBundle {
         if end <= start {
             return Ok(0.0);
         }
-        let mut r = hound::WavReader::open(&path).map_err(|e| wav_err(&path, e))?;
-        let start32 = u32::try_from(start)
-            .map_err(|_| ProjectError::Media(format!("{}: too long to seek", path.display())))?;
-        r.seek(start32)
-            .map_err(|e| ProjectError::Media(format!("{}: {e}", path.display())))?;
-        let want = (end - start) * info.channels as u64;
         let mut peak = 0f32;
         let keep = |peak: &mut f32, v: f32| {
             if v.is_finite() {
                 *peak = peak.max(v.abs());
             }
         };
+        if crate::rf64::is_rf64(&path) {
+            let h = crate::rf64::head(&path).map_err(ProjectError::Media)?;
+            crate::rf64::for_samples(&path, &h, start, end - start, |s| keep(&mut peak, s))
+                .map_err(ProjectError::Media)?;
+            return Ok(peak);
+        }
+        let mut r = hound::WavReader::open(&path).map_err(|e| wav_err(&path, e))?;
+        let start32 = u32::try_from(start)
+            .map_err(|_| ProjectError::Media(format!("{}: too long to seek", path.display())))?;
+        r.seek(start32)
+            .map_err(|e| ProjectError::Media(format!("{}: {e}", path.display())))?;
+        let want = (end - start) * info.channels as u64;
         if info.float {
             for s in r.samples::<f32>().take(want as usize) {
                 keep(&mut peak, s.map_err(|e| wav_err(&path, e))?);
@@ -536,6 +554,34 @@ mod tests {
         assert!(probe(d.path().join("missing.wav")).is_err());
         std::fs::write(d.path().join("junk.wav"), b"not a wave").unwrap();
         assert!(probe(d.path().join("junk.wav")).is_err());
+    }
+
+    #[test]
+    fn rf64_recordings_import_play_and_normalize() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut b, t) = bundle(d.path());
+        // At the project's rate: played as it is.
+        let src = d.path().join("Long take.wav");
+        crate::rf64::tests::write_rf64(&src, 48_000, 2, &[0, 0, 8_192, -16_384, 4_096, 0], 0);
+        let a = b.import_audio(&src, t, 0).unwrap();
+        assert_eq!(a.clip.length, 3);
+        assert_eq!(b.peak_of(&a.clip.asset, 0, 3).unwrap(), 0.5);
+        assert_eq!(b.peak_of(&a.clip.asset, 2, 1).unwrap(), 0.125);
+        assert_eq!(
+            b.playable_path(&a.clip.asset).unwrap(),
+            b.root().join("Audio Files").join("Long take.wav")
+        );
+        // At another rate: converted from RF64 to the cache.
+        let other = d.path().join("Other rate.wav");
+        let tone: Vec<i16> = (0..4_410)
+            .map(|i| ((i as f32 * 0.05).sin() * 16_000.0) as i16)
+            .collect();
+        crate::rf64::tests::write_rf64(&other, 44_100, 1, &tone, 0);
+        let a = b.import_audio(&other, t, 0).unwrap();
+        assert_eq!(a.clip.length, 4_800);
+        let cached = b.playable_path(&a.clip.asset).unwrap();
+        assert_eq!(probe(&cached).unwrap().frames, 4_800);
+        assert!((b.peak_of(&a.clip.asset, 0, 4_800).unwrap() - 0.488).abs() < 0.02);
     }
 
     #[test]

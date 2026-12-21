@@ -52,6 +52,17 @@ struct HeadlessBehaviour : BacklineBehaviour
     bool autoInitialiseDeviceManager() override { return false; }
 };
 
+/** Tracktion's own messages go to Backline's log: its default shows each
+    in a bubble window of its own (17 were left open at the end of the
+    smoke test, Dec 21, 2026). Backline says what matters in its own words. */
+struct BacklineUI : te::UIBehaviour
+{
+    void showInfoMessage (const juce::String& message) override
+    {
+        log_info (toRust ("engine: " + message));
+    }
+};
+
 class MainWindow : public juce::DocumentWindow
 {
 public:
@@ -112,8 +123,8 @@ public:
 
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
-        engine = smokeTest ? std::make_unique<te::Engine> ("Backline", nullptr, std::make_unique<HeadlessBehaviour>())
-                           : std::make_unique<te::Engine> ("Backline", nullptr, std::make_unique<BacklineBehaviour>());
+        engine = smokeTest ? std::make_unique<te::Engine> ("Backline", std::make_unique<BacklineUI>(), std::make_unique<HeadlessBehaviour>())
+                           : std::make_unique<te::Engine> ("Backline", std::make_unique<BacklineUI>(), std::make_unique<BacklineBehaviour>());
         registerBuiltInPlugins (*engine);
 
         edit = createBindableEdit (*engine);
@@ -615,10 +626,10 @@ private:
         try
         {
             keepPluginStates();
-            project->save_version (toRust (name), juce::Time::currentTimeMillis());
+            if (! buttonCommand ("version.save " + quoted (name), {}, "Couldn't save the Version"))
+                return refreshVersions();
             if (project->is_on_disk())
                 project->save_to_disk();
-            log_info (toRust ("saved Version \"" + name + "\""));
         }
         catch (const std::exception& e) { showError ("Couldn't save the Version", e); }
         refreshVersions();
@@ -628,9 +639,8 @@ private:
     {
         try
         {
-            project->restore_version (toRust (id), juce::Time::currentTimeMillis());
-            rebind();
-            log_info (toRust ("restored Version \"" + name + "\""));
+            if (! buttonCommand ("version.restore " + quoted (id), {}, "Couldn't restore the Version"))
+                return refreshVersions();
             mainComponent->showNotice ("  Restored \"" + name + "\". Your previous state was saved as a Version; Undo also takes it back.",
                                        "OK", [this] { mainComponent->hideNotice(); });
         }
@@ -1027,8 +1037,26 @@ private:
                            rust::Slice<const bool> (on.get(), n));
     }
 
-    void undo() { mainComponent->showAction ("undo", shortcut ("Z")); try { if (project->undo()) rebind(); } catch (const std::exception& e) { showError ("Undo failed", e); } }
-    void redo() { mainComponent->showAction ("redo", shortcut ("Shift+Z")); try { if (project->redo()) rebind(); } catch (const std::exception& e) { showError ("Redo failed", e); } }
+    // The buttons and menu run the same commands as the command bar (M1 gap).
+    void undo() { buttonCommand ("undo", shortcut ("Z"), "Undo failed"); }
+    void redo() { buttonCommand ("redo", shortcut ("Shift+Z"), "Redo failed"); }
+
+    /** A button's command: shown like a typed one, an error shown as one. */
+    bool buttonCommand (const juce::String& line, const juce::String& keys, const juce::String& failTitle)
+    {
+        const auto r = runCommand (line);
+        if (keys.isNotEmpty())
+            mainComponent->showAction (line, keys);
+        if (! r.ok)
+            tell (failTitle, r.message);
+        return r.ok;
+    }
+
+    /** A name as one command word. */
+    static juce::String quoted (const juce::String& s)
+    {
+        return "\"" + s.replace ("\\", "\\\\").replace ("\"", "\\\"") + "\"";
+    }
 
     void tell (const juce::String& title, const juce::String& message)
     {

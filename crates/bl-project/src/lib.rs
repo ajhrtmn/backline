@@ -21,6 +21,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub mod media;
+mod rf64;
 
 pub const SONG_FILE: &str = "song.loro";
 pub const AUTOSAVE_DIR: &str = "Autosave";
