@@ -486,6 +486,14 @@ fn slot_row(
     });
 }
 
+/// What `track.freeze` does next.
+pub(super) enum FreezeStep {
+    /// Run this command (unfreezing is an ordinary edit).
+    Run(String),
+    /// Say this (a freeze is queued for the shell, or nothing to do).
+    Said(String),
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -600,12 +608,4 @@ mod tests {
         }
         assert_eq!(app.take_plugin_windows().len(), 64);
     }
-}
-
-/// What `track.freeze` does next.
-pub(super) enum FreezeStep {
-    /// Run this command (unfreezing is an ordinary edit).
-    Run(String),
-    /// Say this (a freeze is queued for the shell, or nothing to do).
-    Said(String),
 }

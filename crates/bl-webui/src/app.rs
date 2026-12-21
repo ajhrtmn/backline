@@ -2377,7 +2377,11 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        assert_eq!(app.take_freeze_requests(), [vox.clone()], "asked once");
+        assert_eq!(
+            app.take_freeze_requests(),
+            std::slice::from_ref(&vox),
+            "asked once"
+        );
         for bad in [
             "track.freeze Drums",
             "track.freeze Nobody",
