@@ -17,7 +17,7 @@ In this order; tick each off here as it lands (move lasting notes out at the end
 1. ✓ Installed plugins' state and windows: ADR-0006, built (2467d5f).
 2. ✓ MIDI FX in front of installed instruments (4d87db0).
 3. ✓ M4 leftovers: clip mute and track on/off (§2m), folded stacks drawing their children's clips (§2p); plus AJ's clip colours (BL-MON-02 amended).
-4. M3 leftovers, engine: sidechain, freeze, low-latency mode and the render-ahead ADR, gain reduction for master inserts, preset effect sends, a new song starting with the master preset (off).
+4. ✓ M3 leftovers, engine: sidechain (02467cf), freeze of tracks (f8d497e; stacks left), low-latency mode (9534071), render-ahead ADR-0007 (proposed, built later), gain reduction for master inserts and a new song starting with the master preset (1012050), preset effect sends (1e6151b). Also: plugins reorder everywhere (1012050).
 5. M3 leftovers, stock plugins: Airwindows (`TRACKTION_AIR_WINDOWS`, MIT) in the catalogue and Plugins tab.
 6. M3 leftovers, editing and meters: clip normalize, pre/post-fader metering, crossfades drawn in the edit window, later-clip-wins with short join crossfades (§2p).
 7. M3 leftovers, hardware and settings: the Settings window's audio page (§2s), hardware insert and sends to hardware, the hardware page (§2n), soft limits from a machine benchmark (§2q).
