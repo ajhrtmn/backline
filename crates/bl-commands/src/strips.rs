@@ -143,6 +143,85 @@ pub(crate) const PRESETS: &[Preset] = &[
     },
 ];
 
+/// Effect returns added in one go (plan §2l): each an aux track with its
+/// effect fully wet, named, ready to send to.
+struct SendPreset {
+    name: &'static str,
+    summary: &'static str,
+    /// (aux track name, its strip).
+    returns: &'static [(&'static str, Preset)],
+}
+
+const PLATE: Preset = Preset {
+    name: "plate",
+    summary: "",
+    steps: &[step(
+        "reverb",
+        &[
+            ("roomSize", 0.55),
+            ("damp", 0.35),
+            ("wet", 0.6),
+            ("dry", 0.0),
+            ("width", 1.0),
+        ],
+    )],
+};
+const ROOM: Preset = Preset {
+    name: "room",
+    summary: "",
+    steps: &[step(
+        "reverb",
+        &[
+            ("roomSize", 0.25),
+            ("damp", 0.6),
+            ("wet", 0.6),
+            ("dry", 0.0),
+            ("width", 0.8),
+        ],
+    )],
+};
+/// The delay's time is set from the song's tempo when it's added.
+const QUARTER: Preset = Preset {
+    name: "quarter delay",
+    summary: "",
+    steps: &[step("delay", &[("feedback", -9.0), ("mix", 1.0)])],
+};
+
+const SEND_PRESETS: &[SendPreset] = &[
+    SendPreset {
+        name: "plate",
+        summary: "A bright plate reverb return",
+        returns: &[("Plate", PLATE)],
+    },
+    SendPreset {
+        name: "room",
+        summary: "A small room reverb return",
+        returns: &[("Room", ROOM)],
+    },
+    SendPreset {
+        name: "delay",
+        summary: "A quarter-note delay return, timed to the song",
+        returns: &[("Delay 1/4", QUARTER)],
+    },
+    SendPreset {
+        name: "space",
+        summary: "A plate and a quarter-note delay, the usual pair",
+        returns: &[("Plate", PLATE), ("Delay 1/4", QUARTER)],
+    },
+];
+
+/// A name no top-level track has yet: `base`, else `base 2`, `base 3`...
+fn free_name(s: &bl_model::ProjectSnapshot, base: &str) -> String {
+    let taken = |n: &str| s.roots.iter().any(|r| r.name.eq_ignore_ascii_case(n));
+    if !taken(base) {
+        return base.to_owned();
+    }
+    (2..)
+        .map(|k| format!("{base} {k}"))
+        .find(|n| !taken(n))
+        .unwrap_or_default()
+}
+
 pub(crate) fn preset(name: &str) -> Option<&'static Preset> {
     let want = name.trim();
     PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(want))
@@ -188,6 +267,80 @@ pub(crate) fn apply_default(
 }
 
 pub(crate) const SPECS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "sends.add",
+        aliases: &["returns.add", "send.preset"],
+        usage: "sends.add <plate|room|delay|space> [--from <track>[,<track>...]] [--level <dB>]",
+        summary: "Add effect returns in one go: aux tracks with a reverb or a tempo-timed delay, named and wet, and (with --from) sends to them. One undo step.",
+        positional: (0, 1),
+        flags: &[("from", true), ("level", true)],
+        run: |ws, a, _| {
+            if a.count() == 0 {
+                let lines: Vec<String> = SEND_PRESETS.iter().map(|p| format!("{:<6} {}", p.name, p.summary)).collect();
+                return Ok(Outcome::said(lines.join("\n")));
+            }
+            let want = a.at(0).trim();
+            let sp = SEND_PRESETS.iter().find(|p| p.name.eq_ignore_ascii_case(want)).ok_or_else(|| {
+                let names: Vec<&str> = SEND_PRESETS.iter().map(|p| p.name).collect();
+                a.wrong(format!("there's no send preset \"{want}\"; there are {}", names.join(", ")))
+            })?;
+            let s = ws.project().snapshot();
+            let level = match a.flag("level") {
+                None => -12.0,
+                Some(v) => v
+                    .trim()
+                    .trim_end_matches("dB")
+                    .trim()
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|d| d.is_finite() && (-96.0..=6.0).contains(d))
+                    .ok_or_else(|| a.wrong(format!("a send level is -96 to +6 dB, not \"{v}\"")))?,
+            };
+            let mut from = Vec::new();
+            for t in a.flag("from").unwrap_or("").split(',').filter(|t| !t.trim().is_empty()) {
+                let n = crate::lookup::node(&s, t.trim())?;
+                if !from.contains(&n.id) {
+                    from.push(n.id);
+                }
+                if from.len() > 512 {
+                    return Err(a.wrong("at most 512 tracks send at once"));
+                }
+            }
+            // A quarter note at the song's tempo, as far as the delay goes.
+            let quarter_ms = (60_000.0 / s.tempo_bpm.max(1.0)).clamp(1.0, 2_000.0);
+            let mut made = Vec::new();
+            ws.project_mut().together(|p| {
+                for (base, strip) in sp.returns {
+                    let name = free_name(&p.snapshot(), base);
+                    let id = p.add_node(None, NodeKind::AuxTrack, &name)?;
+                    let mut ins = strip.inserts();
+                    for i in &mut ins {
+                        if i.kind == "delay" {
+                            for (k, v) in &mut i.params {
+                                if k == "length" {
+                                    *v = quarter_ms;
+                                }
+                            }
+                        }
+                    }
+                    p.set_inserts(bl_model::Strip::Node(id), &ins)?;
+                    for t in &from {
+                        if *t != id {
+                            p.set_send(*t, id, level, false)?;
+                        }
+                    }
+                    made.push(name);
+                }
+                Ok(())
+            })?;
+            let sends = if from.is_empty() {
+                String::new()
+            } else {
+                format!(", {} track{} sending at {level:.1} dB", from.len(), if from.len() == 1 { "" } else { "s" })
+            };
+            Ok(Outcome::changed(format!("added {}{sends}", made.iter().map(|m| format!("\"{m}\"")).collect::<Vec<_>>().join(" and "))))
+        },
+    },
     CommandSpec {
         name: "strips",
         aliases: &["strip.list", "presets"],

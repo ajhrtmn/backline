@@ -862,3 +862,50 @@ fn plugins_reorder_everywhere_midi_fx_inserts_and_the_master() {
     ok(&mut p, "insert.move master 2 1");
     assert_eq!(p.master_inserts()[0].kind, "limiter");
 }
+
+#[test]
+fn send_presets_add_wet_returns_and_sends_in_one_step() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "tempo 100");
+    ok(&mut p, "track.add audio Vox");
+    ok(&mut p, "track.add audio Gtr");
+    assert!(ok(&mut p, "sends.add").contains("space"));
+    let said = ok(&mut p, "sends.add space --from Vox,Gtr,Vox --level -10");
+    assert!(
+        said.contains("\"Plate\" and \"Delay 1/4\"") && said.contains("2 tracks"),
+        "{said}"
+    );
+    let s = p.snapshot();
+    let plate = s.roots.iter().find(|n| n.name == "Plate").unwrap();
+    let delay = s.roots.iter().find(|n| n.name == "Delay 1/4").unwrap();
+    assert_eq!(plate.kind, bl_model::NodeKind::AuxTrack);
+    assert_eq!(plate.inserts[0].kind, "reverb");
+    assert_eq!(plate.inserts[0].param("dry"), Some(0.0));
+    // A quarter note at 100 BPM.
+    assert!((delay.inserts[0].param("length").unwrap() - 600.0).abs() < 0.01);
+    let vox = s.roots.iter().find(|n| n.name == "Vox").unwrap();
+    assert_eq!(vox.sends.len(), 2);
+    assert!(vox.sends.iter().all(|x| (x.level_db + 10.0).abs() < 1e-9));
+    // Again: new names, not doubled tracks.
+    ok(&mut p, "sends.add plate");
+    assert!(p.snapshot().roots.iter().any(|n| n.name == "Plate 2"));
+    // One undo takes a whole preset back.
+    ok(&mut p, "undo");
+    ok(&mut p, "undo");
+    let s = p.snapshot();
+    assert!(s
+        .roots
+        .iter()
+        .all(|n| n.kind != bl_model::NodeKind::AuxTrack));
+    assert!(s.roots.iter().all(|n| n.sends.is_empty()));
+    // Mistakes change nothing.
+    for bad in [
+        "sends.add hall",
+        "sends.add plate --from Nobody",
+        "sends.add plate --level 40",
+        "sends.add plate --level nan",
+    ] {
+        err(&mut p, bad);
+    }
+    assert_eq!(p.snapshot().roots.len(), 2);
+}

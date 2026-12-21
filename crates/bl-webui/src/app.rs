@@ -1373,6 +1373,20 @@ impl App {
                 ));
                 ui.close();
             }
+            // Ready-made returns: a wet reverb or a tempo-timed delay on a
+            // new aux track, this track sending to it.
+            ui.separator();
+            for (preset, label) in [
+                ("plate", "+ Plate reverb return"),
+                ("room", "+ Room reverb return"),
+                ("delay", "+ Quarter-note delay return"),
+                ("space", "+ Plate and delay returns"),
+            ] {
+                if ui.button(label).clicked() {
+                    out.push(format!("sends.add {preset} --from {}", quote(&n.path)));
+                    ui.close();
+                }
+            }
         });
     }
 
