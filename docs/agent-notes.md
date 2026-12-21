@@ -28,11 +28,20 @@ changing (so others stay out), traps found, results others can use.
 
 ## Next in M4 (done one at a time in m4-lead, per AJ; claim before starting elsewhere)
 
-- **Stock synth depth** (`crates/bl-dsp/src/synth*.rs`, new instrument files):
-  more stock instruments per plan §2k; keep the `Instrument` rules.
-- **Piano roll GUI** (`crates/bl-webui`, new `piano_roll.rs`; `bl-web` view
-  gets notes on `ClipView`): editor window + in place on tall tracks, editing
-  only through `note.*` commands.
+- Done (Dec 20): step input (`step.input`, `note.step`; `bl-edit/src/step.rs`),
+  capture (`capture`, `clip.capture`; `bl-edit/src/capture.rs`), piano roll
+  (`roll`; `bl-edit/src/roll.rs` rules, `bl-webui/src/roll.rs` widget; in place
+  on tracks >= 112 pt, `edit::ROLL_IN_PLACE`). A command that makes several
+  model edits must wrap them in `Project::together`, or each is its own undo.
+- Next, in order: MIDI FX and chord pads; hosted synths and a MIDI device
+  setting; gain-match for third-party plugins (§2l); UX fixes 7-12 in
+  M4-ux.md; more stock instruments (§2k, `crates/bl-dsp/src/synth*.rs`);
+  the stuck-note fuzz exit test.
+- Synthetic drags and wheel don't reach the canvas in the browser pane;
+  clicks and typing do (test drags with egui events in Rust, as roll.rs does).
+- Local `wsl-check.sh app`: the smoke test can hang under xvfb while JUCE
+  opens its windows (both tries, 5 min each) after all C++ checks pass;
+  that is the documented flake, not a failure of the change.
 - **Stuck-note fuzz harness** (`crates/bl-dsp/tests/stuck_notes.rs` or a new
   test crate): one hour of simulated song time, seeded.
 
