@@ -1046,7 +1046,7 @@ private:
         if (midiInputs == nullptr || ! midiInputs->takeChanged())
             return;
         std::vector<rust::String> names;
-        std::unique_ptr<bool[]> on (new bool[juce::jmax<size_t> (1, midiInputs->list().size())]);
+        std::unique_ptr<bool[]> on (new bool[std::max<size_t> (1, midiInputs->list().size())]);
         size_t n = 0;
         for (auto& [name, enabled] : midiInputs->list())
         {

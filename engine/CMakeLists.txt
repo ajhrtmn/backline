@@ -60,6 +60,8 @@ target_compile_definitions(bl_thirdparty PUBLIC
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
     # Airwindows' effects (MIT), as Tracktion wraps them (plan §2k).
     TRACKTION_AIR_WINDOWS=1
+    # They use M_PI, which MSVC only defines when asked.
+    $<$<PLATFORM_ID:Windows>:_USE_MATH_DEFINES>
     TRACKTION_LOG_DEVICES=0)
 
 target_link_libraries(bl_thirdparty

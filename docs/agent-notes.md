@@ -44,6 +44,9 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
 - CI status for HEAD: `gh run list --commit "$(git rev-parse HEAD)"` inside
   a script file, then `gh run view <id> --json jobs`. Job logs need
   `gh api --allow-escape-sequences repos/{owner}/{repo}/actions/jobs/<id>/logs`.
+- A push cancels the CI run before it, and a cancelled run can still hold
+  failed jobs: the macOS and Windows app builds were red for a day behind
+  "cancelled". After a series of pushes, let one run finish and read its jobs.
 - The Windows and Intel Mac CI runners have no usable OpenGL; the smoke test
   skips its canvas step there (`BL_SMOKE_NO_GL=skip`).
 
