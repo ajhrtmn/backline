@@ -124,6 +124,45 @@ mod tests {
     }
 
     #[test]
+    fn gain_lines_become_tables_every_piece_shares() {
+        let mut c = track(&[(1000, 10_000)])[0].clone();
+        assert!(
+            engine_clips(0, std::slice::from_ref(&c), RATE)[0]
+                .gain_line
+                .is_empty(),
+            "flat: none"
+        );
+        c.gain_points = vec![
+            bl_model::GainPoint { at: 0, db: 0.0 },
+            bl_model::GainPoint {
+                at: 9_999,
+                db: -12.0,
+            },
+        ];
+        let b = &engine_clips(0, std::slice::from_ref(&c), RATE)[0];
+        assert_eq!((b.gain_line_step, b.gain_line_origin), (64, 1000));
+        assert_eq!(b.gain_line.len() as i64, 10_000 / 64 + 2);
+        assert!((b.gain_line[0] - 1.0).abs() < 1e-6);
+        assert!((b.gain_line.last().unwrap() - 0.251).abs() < 0.01);
+        assert!(b
+            .gain_line
+            .iter()
+            .all(|g| g.is_finite() && *g > 0.0 && *g <= 1.0));
+        // A clip on top in the middle: both pieces of the long one share it.
+        let mut over = track(&[(4000, 1000)])[0].clone();
+        over.id = bl_model::ClipId("over".into());
+        over.layer = c.layer + 1;
+        let out = engine_clips(0, &[c.clone(), over], RATE);
+        let long: Vec<_> = out.iter().filter(|p| p.gain_line_origin == 1000).collect();
+        assert_eq!(long.len(), 2);
+        assert!(long.iter().all(|p| p.gain_line == b.gain_line));
+        // Very long: the step grows so the table stays bounded.
+        c.length = 1 << 40;
+        let big = &engine_clips(0, std::slice::from_ref(&c), RATE)[0];
+        assert!(big.gain_line.len() <= (1 << 20) + 2);
+    }
+
+    #[test]
     fn butting_and_apart_clips_are_untouched() {
         let out = engine_clips(0, &track(&[(0, 100), (100, 100), (500, 10)]), RATE);
         assert!(out.iter().all(|c| c.fade_in == 0 && c.fade_out == 0));

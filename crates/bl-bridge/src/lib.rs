@@ -123,6 +123,13 @@ mod ffi {
         fade_out_shape: String,
         /// A MIDI clip's notes (empty for audio clips).
         notes: Vec<BridgeNote>,
+        /// The clip's gain line as linear gains, one every
+        /// `gain_line_step` samples from song sample `gain_line_origin` (the
+        /// clip's own start, so every piece of it shares one table). Empty
+        /// when the line is flat.
+        gain_line: Vec<f32>,
+        gain_line_step: i64,
+        gain_line_origin: i64,
     }
 
     /// A named point in the song's history.
@@ -567,8 +574,33 @@ enum Session {
 }
 
 /// A model clip as the engine takes it.
+/// Gain-line table entries at most (a longer clip gets a coarser step).
+const GAIN_LINE_MAX: i64 = 1 << 20;
+/// The gain line's finest step, in samples.
+const GAIN_LINE_STEP: i64 = 64;
+
+/// A clip's gain line as a table the engine reads without allocating.
+fn gain_line(c: &bl_model::Clip) -> (Vec<f32>, i64) {
+    if c.gain_points.is_empty() || c.length <= 0 {
+        return (Vec::new(), GAIN_LINE_STEP);
+    }
+    let step = GAIN_LINE_STEP.max((c.length + GAIN_LINE_MAX - 1) / GAIN_LINE_MAX);
+    let n = c.length / step + 2;
+    let table = (0..n)
+        .map(|k| {
+            let at = (k * step).min(c.length - 1);
+            bl_model::db_to_gain(c.line_db_at(at).clamp(-96.0, 24.0)) as f32
+        })
+        .collect();
+    (table, step)
+}
+
 fn bridge_clip(node: u32, c: &bl_model::Clip) -> ffi::BridgeClip {
+    let (table, step) = gain_line(c);
     ffi::BridgeClip {
+        gain_line: table,
+        gain_line_step: step,
+        gain_line_origin: c.start,
         node,
         asset: c.asset.clone(),
         start: c.start,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EditBinder.h"
+#include "ClipGainPlugin.h"
 #include "DspPlugin.h"
 #include "InstrumentPlugin.h"
 #include "MatchPlugin.h"
@@ -510,6 +511,16 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
             clip->setFadeOutType (fadeCurve (c.fade_out_shape));
             clip->setFadeIn (te::TimeDuration::fromSeconds ((double) std::max<int64_t> (0, c.fade_in) / rate));
             clip->setFadeOut (te::TimeDuration::fromSeconds ((double) std::max<int64_t> (0, c.fade_out) / rate));
+            // Its gain line, when it has one: a plugin of its own.
+            if (! c.gain_line.empty())
+                if (auto p = edit.getPluginCache().createNewPlugin (ClipGainPlugin::xmlTypeName, {}))
+                    if (auto* g = dynamic_cast<ClipGainPlugin*> (p.get()))
+                        if (auto* list = clip->getPluginList())
+                        {
+                            g->setLine (std::vector<float> (c.gain_line.begin(), c.gain_line.end()),
+                                        c.gain_line_step, c.gain_line_origin, rate);
+                            list->insertPlugin (p, -1, nullptr);
+                        }
             ++numClips;
         }
     }

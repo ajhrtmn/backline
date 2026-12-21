@@ -13,6 +13,7 @@
 #include "RealtimeGuard.h"
 #include "SessionState.h"
 #include "DevNotes.h"
+#include "ClipGainPlugin.h"
 #include "DspPlugin.h"
 
 #include <functional>
@@ -1543,6 +1544,63 @@ int main (int argc, char** argv)
         CHECK (juce::Decibels::gainToDecibels (worst, -200.0f) < -60.0f);
         CHECK (std::abs (rms (overlap, 0.6, 0.3) - rms (one, 0.6, 0.3)) < 0.1f);
         CHECK (std::abs (rms (overlap, 0.2, 0.2) - rms (one, 0.2, 0.2)) < 0.1f);
+    });
+
+    run ("M3 finish: a clip's gain line is heard, in every piece of it", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile a (".wav");
+        writeTone (a.getFile(), 44100, 1000, 3.0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        auto resolve = [&] (const juce::String&) { return a.getFile(); };
+        double ms = 0;
+        auto p = bl::project_new();
+        p->run_command ("track.add audio A", 0);
+        try { while (true) p->run_command ("insert.remove master 1", 0); } catch (const std::exception&) {}
+        p->run_command ("clip.add A a 0 144000", 0);
+        const auto rms = [&] (const juce::AudioBuffer<float>& buf, double from, double secs)
+        {
+            const double r = lastRenderRate;
+            return juce::Decibels::gainToDecibels (buf.getRMSLevel (0, (int) (from * r), (int) (secs * r)));
+        };
+        b.rebuild (*p, resolve);
+        const auto flat = render (*e, ms);
+        // Down 12 dB over the first second, then level; back up at the end.
+        p->run_command ("clip.line A#1 0=0 1s=-12 2s=-12 3s=0", 0);
+        b.rebuild (*p, resolve);
+        const auto lined = render (*e, ms);
+        const float start = rms (lined, 0.0, 0.02) - rms (flat, 0.0, 0.02);
+        const float held = rms (lined, 1.2, 0.6) - rms (flat, 1.2, 0.6);
+        std::cout << "  gain line: " << start << " dB at the start, " << held << " dB held\n";
+        CHECK (std::abs (start) < 0.6f);
+        CHECK (std::abs (held + 12.0f) < 0.1f);
+        // Split in the held part: both pieces keep the line.
+        p->run_command ("clip.split A#1 1.5s", 0);
+        b.rebuild (*p, resolve);
+        const auto split = render (*e, ms);
+        CHECK (std::abs (rms (split, 1.6, 0.3) - rms (lined, 1.6, 0.3)) < 0.1f);
+        CHECK (std::abs (rms (split, 1.2, 0.25) - rms (lined, 1.2, 0.25)) < 0.1f);
+        // Flatten it: no plugin, as before.
+        p->run_command ("clip.line A#1", 0);
+        p->run_command ("clip.line A#2", 0);
+        b.rebuild (*p, resolve);
+        const auto again = render (*e, ms);
+        CHECK (std::abs (rms (again, 1.2, 0.6) - rms (flat, 1.2, 0.6)) < 0.05f);
+        // The table read stays sane at its ends and with junk in it.
+        bl::ClipGainPlugin* probe = nullptr;
+        auto made = e->getPluginCache().createNewPlugin (bl::ClipGainPlugin::xmlTypeName, {});
+        probe = dynamic_cast<bl::ClipGainPlugin*> (made.get());
+        CHECK (probe != nullptr);
+        if (probe != nullptr)
+        {
+            CHECK (probe->gainAt (5.0) == 1.0f); // no table: unity
+            probe->setLine ({ 1.0f, std::numeric_limits<float>::quiet_NaN(), 0.5f, 1.0e9f }, 0, 100, 48000.0);
+            CHECK (probe->gainAt (-1.0e12) == 1.0f);
+            CHECK (std::isfinite (probe->gainAt (101.5)) && probe->gainAt (102.0) == 0.5f);
+            CHECK (probe->gainAt (1.0e12) == 16.0f);
+        }
     });
 
     run ("session state survives a restart, tolerates bad files", []
