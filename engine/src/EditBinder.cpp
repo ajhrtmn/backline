@@ -158,6 +158,10 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
     const size_t count = nodes.size();
     tracks.assign (count, nullptr);
     inserts.assign (count, {});
+    instruments.assign (count, nullptr);
+    nodeIds.clear();
+    for (const auto& n : nodes)
+        nodeIds.push_back (juce::String (std::string (n.id)));
 
     auto kindOf = [&] (int i) { return std::string (nodes[(size_t) i].kind); };
 
@@ -236,6 +240,7 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
                         {
                             list->insertPlugin (made, 0, nullptr);
                             made->setEnabled (! n.instrument[0].bypass);
+                            instruments[i] = made;
                         }
                 if (n.mono)
                     if (auto* list = pluginListFor (*track))
@@ -414,6 +419,15 @@ float EditBinder::reductionFor (size_t index, size_t slot) const
     if (auto* d = dynamic_cast<DspPlugin*> (inserts[index][slot].get()))
         return d->getReductionDb();
     return 0.0f;
+}
+
+bool EditBinder::playLive (const juce::String& nodeId, int pitch, int velocity)
+{
+    for (size_t i = 0; i < instruments.size() && i < nodeIds.size(); ++i)
+        if (nodeIds[i] == nodeId)
+            if (auto* p = dynamic_cast<InstrumentPlugin*> (instruments[i].get()))
+                return p->playLive (pitch, velocity);
+    return false;
 }
 
 void EditBinder::resetMeters()

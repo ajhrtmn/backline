@@ -196,6 +196,8 @@ void CanvasComponent::runFrame()
     gl.triggerRepaint();
     if (f.reset_meters && onResetMeters)
         onResetMeters();
+    if (! f.live_notes.empty() && onLiveNotes)
+        onLiveNotes (f.live_notes);
     if (f.song_changed && onSongChanged)
         onSongChanged(); // may call setProject: it only queues another frame
 }

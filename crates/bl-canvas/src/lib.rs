@@ -53,6 +53,9 @@ pub struct Frame {
     pub song_changed: bool,
     /// The user asked to reset every meter (Alt-click on a readout).
     pub reset_meters: bool,
+    /// Notes played from the keyboard this frame (musical typing), oldest
+    /// first, for the shell to send to each track's instrument.
+    pub live_notes: Vec<bl_webui::live::LiveNote>,
 }
 
 pub struct Canvas {
@@ -202,6 +205,7 @@ impl Canvas {
             song_nodes: self.app.view.nodes.len(),
             song_changed: std::mem::take(&mut self.app.dirty),
             reset_meters: std::mem::take(&mut self.app.reset_meters),
+            live_notes: self.app.live.take(),
         }
     }
 }

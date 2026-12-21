@@ -48,6 +48,8 @@ pub struct App {
     mix_followed: Option<String>,
     /// The user asked to reset every meter; the shell takes it.
     pub reset_meters: bool,
+    /// Musical typing, and the notes it played this frame for the shell.
+    pub live: crate::live::Live,
     /// Set when the song changed and should be saved.
     pub dirty: bool,
     installed: bool,
@@ -233,6 +235,7 @@ impl App {
             master_meter: None,
             readout: Readout::default(),
             reset_meters: false,
+            live: crate::live::Live::default(),
             mix_sections: MixSections::default(),
             mix_followed: None,
             dirty: false,
@@ -253,6 +256,14 @@ impl App {
 
     /// Run one command line (from a click, a drag or the command bar).
     pub fn run(&mut self, song: &mut dyn Song, line: &str, now_ms: i64) {
+        // Window commands change this window, not the song.
+        if let Some(r) = bl_commands::window_command(line) {
+            self.answer = Some(match r {
+                Ok(bl_commands::WindowChange::MusicalTyping(on)) => (self.live.set(on), false),
+                Err(e) => (e.to_string(), true),
+            });
+            return;
+        }
         match song.run(line, now_ms) {
             Ok(msg) => {
                 self.answer = Some((msg, false));
@@ -357,6 +368,8 @@ impl App {
         self.fader_hits.clear();
         let mut commands: Vec<String> = Vec::new();
         let before = self.prefs();
+        self.live
+            .frame(ctx, &self.view, self.edit.selected_track.as_deref());
         self.shortcuts(ctx, &mut commands);
 
         // Narrow windows wrap the transport onto a second line rather than cut it off.
@@ -443,6 +456,9 @@ impl App {
                 .collect()
         });
         for (key, m) in presses {
+            if self.live.takes(key, m) {
+                continue;
+            }
             if m.alt && !m.command && key == egui::Key::F {
                 // Fit every track to the window; with Shift, keep fitting.
                 self.fit_now = true;
@@ -487,6 +503,12 @@ impl App {
             );
             ui.add_space(t.gap(3));
             ui.label(RichText::new(&self.view.title).strong());
+            if let Some(s) = self.live.status() {
+                ui.label(RichText::new(s).color(t.accent_bright))
+                    .on_hover_text(
+                        "Musical typing: Z/X octave, C/V velocity; keys.musical off to stop",
+                    );
+            }
             ui.add_space(t.gap(2));
             // Views come first, so a narrow window never hides them.
             for (tab, name) in [(View::Tracks, "Tracks"), (View::Mixer, "Mixer")] {

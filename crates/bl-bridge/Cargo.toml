@@ -10,6 +10,7 @@ publish.workspace = true
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
+rtrb.workspace = true
 cxx.workspace = true
 bl-model.workspace = true
 bl-assets.workspace = true

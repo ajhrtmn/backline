@@ -9,11 +9,20 @@
 //! [`bl_dsp::MAX_EVENTS`] drops the extra note-ons (counted); if note-offs
 //! had to be dropped too, every note is released at the end of the block,
 //! so a flood can never leave a note stuck.
+//!
+//! Live notes (musical typing, a MIDI keyboard through the GUI) go in
+//! through [`Instr::play_live`], a lock-free queue the audio thread drains
+//! at the start of its next block: key-to-sound is at most one block plus
+//! the device's own latency.
 
 use crate::ffi::BridgeNoteEvent;
 use bl_dsp::{Instrument, NoteEvent, MAX_BLOCK, MAX_EVENTS};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Mutex;
+
+/// Live notes waiting for the audio thread.
+const LIVE_QUEUE: usize = 256;
 
 pub struct Instr {
     /// Touched only by the audio thread (rt_render), after creation.
@@ -27,6 +36,10 @@ pub struct Instr {
     sounding: AtomicU32,
     held: AtomicU32,
     dropped: AtomicU32,
+    /// Live notes in: the sending side (GUI thread; the lock is never
+    /// taken on the audio thread) and the audio thread's side.
+    live_in: Mutex<rtrb::Producer<(u8, u8)>>,
+    live_out: UnsafeCell<rtrb::Consumer<(u8, u8)>>,
 }
 
 // SAFETY: `inst` and `scratch` are only used from rt_render (the audio
@@ -39,7 +52,10 @@ pub fn instrument_new(kind: &str, rate: f64) -> Result<Box<Instr>, String> {
     let spec = bl_dsp::instrument_spec(kind).ok_or_else(|| format!("no instrument \"{kind}\""))?;
     let inst =
         bl_dsp::make_instrument(kind, rate).ok_or_else(|| format!("couldn't make \"{kind}\""))?;
+    let (live_in, live_out) = rtrb::RingBuffer::new(LIVE_QUEUE);
     Ok(Box::new(Instr {
+        live_in: Mutex::new(live_in),
+        live_out: UnsafeCell::new(live_out),
         inst: UnsafeCell::new(inst),
         scratch: UnsafeCell::new(vec![NoteEvent::off(0, 0); MAX_EVENTS].into_boxed_slice()),
         values: spec
@@ -73,6 +89,18 @@ impl Instr {
     /// Any thread: stop every voice at the next block (a jump, panic).
     pub fn silence_soon(&self) {
         self.silence.store(true, Ordering::Relaxed);
+    }
+
+    /// Any thread but the audio thread: play (velocity > 0) or release a
+    /// note at the start of the next block. Returns false when the queue
+    /// is full (the note is dropped and counted).
+    pub fn play_live(&self, pitch: u8, velocity: u8) -> bool {
+        let mut q = self.live_in.lock().unwrap_or_else(|e| e.into_inner());
+        if q.push((pitch.min(127), velocity.min(127))).is_err() {
+            self.dropped.fetch_add(1, Ordering::Relaxed);
+            return false;
+        }
+        true
     }
 
     /// Voices sounding after the last block (for tests and the meter).
@@ -117,9 +145,19 @@ impl Instr {
         }
 
         // This block's events, capped; note-offs that don't fit release all.
+        // Live notes first, at the block's first frame.
         let mut n = 0;
         let mut lost_offs = false;
-        for e in events {
+        // SAFETY: as `inst`.
+        let live = unsafe { &mut *self.live_out.get() };
+        let live_events =
+            std::iter::from_fn(|| live.pop().ok()).map(|(pitch, velocity)| BridgeNoteEvent {
+                frame: 0,
+                pitch,
+                velocity,
+            });
+        let block: &[BridgeNoteEvent] = events;
+        for e in live_events.chain(block.iter().copied()) {
             let ev = NoteEvent {
                 frame: e.frame.min(frames.saturating_sub(1)),
                 pitch: e.pitch.min(127),
@@ -236,6 +274,33 @@ mod tests {
         let out = render(&i, &[ev(70_000, 40, 100)], 80_000);
         assert!(out.iter().all(|v| v.is_finite()));
         assert_eq!(i.held(), 4);
+    }
+
+    #[test]
+    fn a_live_note_sounds_from_the_next_blocks_first_frame() {
+        let i = instrument_new("synth", 48_000.0).unwrap();
+        assert!(i.play_live(60, 100));
+        let out = render(&i, &[], 128);
+        assert!(
+            out[..3].iter().any(|v| v.abs() > 1e-6),
+            "sound in the first frames"
+        );
+        assert_eq!(i.held(), 1);
+        assert!(i.play_live(60, 0));
+        render(&i, &[], 128);
+        assert_eq!(i.held(), 0);
+        // A full queue drops (and counts) rather than blocking.
+        let sent = (0..LIVE_QUEUE + 5).filter(|_| i.play_live(61, 100)).count();
+        assert_eq!(sent, LIVE_QUEUE);
+        assert_eq!(i.dropped_events(), 5);
+        render(&i, &[], 128);
+        assert!(i.play_live(61, 0));
+        render(&i, &[], 128);
+        assert_eq!(
+            i.held(),
+            0,
+            "repeats of one pitch take one voice; one off frees it"
+        );
     }
 
     #[test]

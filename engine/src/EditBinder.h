@@ -51,6 +51,10 @@ public:
     /** Forget peaks, holds and integrated loudness on every meter. */
     void resetMeters();
 
+    /** Play (velocity > 0) or release a note now on the instrument of the
+        node with this id (musical typing). False if it has none. */
+    bool playLive (const juce::String& nodeId, int pitch, int velocity);
+
     /** A plain-text description of the Edit's track tree, used by golden tests
         and the project inspector. */
     static juce::String describe (tracktion::Edit&);
@@ -60,6 +64,9 @@ private:
     std::vector<tracktion::Track::Ptr> tracks;
     /** Each row's insert plugins by slot (null where none was made). */
     std::vector<std::vector<tracktion::Plugin::Ptr>> inserts;
+    /** Each row's node id and instrument (null where none was made). */
+    std::vector<juce::String> nodeIds;
+    std::vector<tracktion::Plugin::Ptr> instruments;
     /** Slots 0..n-1 are the nodes, slot n the master. Shared with the meter
         plugins, so one still playing after a rebuild meters safely. */
     std::shared_ptr<MeterTap> meters;

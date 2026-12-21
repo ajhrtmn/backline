@@ -37,6 +37,7 @@ mod syntax;
 mod time;
 mod tracks;
 mod versions;
+mod window;
 
 pub use args::Args;
 pub use edit::clip_ids;
@@ -44,6 +45,7 @@ pub use log::{CommandLog, ReplayError};
 pub use notes::note_ids;
 pub use registry::{all_commands, find_command, help_text, CommandSpec};
 pub use syntax::{quote, tokenize};
+pub use window::{window_command, WindowChange};
 
 use bl_model::{ModelError, Project};
 use bl_project::{ProjectBundle, ProjectError};

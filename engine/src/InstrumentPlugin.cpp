@@ -13,6 +13,7 @@ void InstrumentPlugin::setup (const juce::String& k, std::vector<float> v)
 
 void InstrumentPlugin::setValue (size_t index, float value)
 {
+    const std::lock_guard<std::mutex> hold (lifetime);
     if (index < values.size())
         values[index] = value;
     if (instr)
@@ -22,6 +23,7 @@ void InstrumentPlugin::setValue (size_t index, float value)
 void InstrumentPlugin::initialise (const tracktion::PluginInitialisationInfo& info)
 {
     // Allocates: here, while the audio for it is set up, never while it plays.
+    const std::lock_guard<std::mutex> hold (lifetime);
     if (instr && rate == info.sampleRate)
         return;
     rate = info.sampleRate;
@@ -37,6 +39,14 @@ void InstrumentPlugin::initialise (const tracktion::PluginInitialisationInfo& in
         // An unknown kind (a newer song): the track stays silent.
         log_warn (("instrument \"" + kind + "\": " + e.what()).toStdString());
     }
+}
+
+bool InstrumentPlugin::playLive (int pitch, int velocity)
+{
+    const std::lock_guard<std::mutex> hold (lifetime);
+    if (! instr || pitch < 0 || pitch > 127)
+        return false;
+    return (*instr)->play_live ((uint8_t) pitch, (uint8_t) juce::jlimit (0, 127, velocity));
 }
 
 void InstrumentPlugin::reset()

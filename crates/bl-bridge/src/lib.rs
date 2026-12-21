@@ -143,6 +143,14 @@ mod ffi {
 
     /// What a canvas frame asks of the shell.
     #[derive(Debug, Clone)]
+    /// A note played from the keyboard, for a track's instrument now.
+    struct BridgeLiveNote {
+        node_id: String,
+        pitch: u8,
+        /// 0 releases.
+        velocity: u8,
+    }
+
     struct CanvasFrame {
         /// 0 normal, 1 hidden, 2 hand, 3 text, 4 crosshair, 5 move, 6 grab,
         /// 7 grabbing, 8 resize ↔, 9 resize ↕, 10 wait, 11 not allowed,
@@ -160,6 +168,8 @@ mod ffi {
         song_nodes: u32,
         /// A command this frame changed the project: rebind the engine.
         song_changed: bool,
+        /// Notes to play now (musical typing), oldest first.
+        live_notes: Vec<BridgeLiveNote>,
         /// Reset every meter (the user Alt-clicked a readout).
         reset_meters: bool,
     }
@@ -332,6 +342,9 @@ mod ffi {
         fn sounding(self: &Instr) -> u32;
         fn held(self: &Instr) -> u32;
         fn dropped_events(self: &Instr) -> u32;
+        /// Not the audio thread: play (velocity > 0) or release a note at
+        /// the next block. False if the queue was full.
+        fn play_live(self: &Instr, pitch: u8, velocity: u8) -> bool;
         /// Audio thread: render a block, playing `events` (in frame order).
         /// `right` may be null (mono).
         unsafe fn rt_render(

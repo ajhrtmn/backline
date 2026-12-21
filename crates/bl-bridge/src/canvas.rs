@@ -128,6 +128,15 @@ impl Canvas {
                 song_nodes: f.song_nodes.min(u32::MAX as usize) as u32,
                 song_changed: f.song_changed,
                 reset_meters: f.reset_meters,
+                live_notes: f
+                    .live_notes
+                    .into_iter()
+                    .map(|n| crate::ffi::BridgeLiveNote {
+                        node_id: n.node,
+                        pitch: n.pitch,
+                        velocity: n.velocity,
+                    })
+                    .collect(),
             },
             Err(_) => {
                 tracing::error!("the canvas GUI panicked; skipping this frame");
@@ -142,6 +151,7 @@ impl Canvas {
                     // A command may have run before the panic: rebind to be safe.
                     song_changed: true,
                     reset_meters: false,
+                    live_notes: Vec::new(),
                 }
             }
         }

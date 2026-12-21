@@ -156,7 +156,8 @@ public:
 
         if (commandLine.contains ("--canvas"))
             canvasWindow = std::make_unique<CanvasWindow> (*project, [this] { rebind(); },
-            [this] (Canvas& c) { return feedCanvasMeters (c); }, [this] { if (binder) binder->resetMeters(); });
+            [this] (Canvas& c) { return feedCanvasMeters (c); }, [this] { if (binder) binder->resetMeters(); },
+            [this] (const rust::Vec<BridgeLiveNote>& notes) { playLive (notes); });
 
         offerPendingCrashReports();
 
@@ -715,6 +716,15 @@ private:
     /** Mirror the project into the engine (tracks and clips) and the UI. */
     /** Hand the canvas every strip's meter reading and the master's. True
         while any meter still shows signal, so the canvas keeps redrawing. */
+    /** Musical typing: each note to its track's instrument, now. */
+    void playLive (const rust::Vec<BridgeLiveNote>& notes)
+    {
+        if (binder == nullptr)
+            return;
+        for (const auto& n : notes)
+            binder->playLive (juce::String (std::string (n.node_id)), n.pitch, n.velocity);
+    }
+
     bool feedCanvasMeters (Canvas& c)
     {
         if (binder == nullptr)
@@ -1164,13 +1174,15 @@ private:
     struct CanvasWindow : juce::DocumentWindow
     {
         CanvasWindow (Project& project, std::function<void()> songChanged,
-                      std::function<bool (Canvas&)> beforeFrame, std::function<void()> resetMeters)
+                      std::function<bool (Canvas&)> beforeFrame, std::function<void()> resetMeters,
+                      std::function<void (const rust::Vec<BridgeLiveNote>&)> liveNotes)
             : juce::DocumentWindow ("Backline (canvas)", juce::Colours::black, juce::DocumentWindow::allButtons)
         {
             view = new CanvasComponent (project);
             view->onSongChanged = std::move (songChanged);
             view->onBeforeFrame = std::move (beforeFrame);
             view->onResetMeters = std::move (resetMeters);
+            view->onLiveNotes = std::move (liveNotes);
             view->setSize (1280, 800);
             setContentOwned (view, true);
             setUsingNativeTitleBar (true);
@@ -1214,7 +1226,8 @@ private:
     void checkCanvas (juce::StringArray failures, float arrangeFrameMs)
     {
         canvasWindow = std::make_unique<CanvasWindow> (*project, [this] { rebind(); },
-            [this] (Canvas& c) { return feedCanvasMeters (c); }, [this] { if (binder) binder->resetMeters(); });
+            [this] (Canvas& c) { return feedCanvasMeters (c); }, [this] { if (binder) binder->resetMeters(); },
+            [this] (const rust::Vec<BridgeLiveNote>& notes) { playLive (notes); });
         canvasPoll = std::make_unique<Poll>();
         auto* view = canvasWindow->view;
         const double t0 = juce::Time::getMillisecondCounterHiRes();

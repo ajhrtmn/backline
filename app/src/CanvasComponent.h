@@ -35,6 +35,8 @@ public:
     std::function<bool (Canvas&)> onBeforeFrame;
     /** The user asked to reset every meter. */
     std::function<void()> onResetMeters;
+    /** Notes played from the keyboard this frame (musical typing). */
+    std::function<void (const rust::Vec<BridgeLiveNote>&)> onLiveNotes;
 
     struct Stats
     {

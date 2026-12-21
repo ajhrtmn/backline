@@ -10,6 +10,7 @@ pub mod edit;
 pub mod fader;
 pub mod knob;
 pub mod law;
+pub mod live;
 pub mod meter;
 pub mod taper;
 pub mod theme;

@@ -7,6 +7,7 @@
 #include "BuiltInPlugins.h"
 #include "CrashReporter.h"
 #include "EditBinder.h"
+#include "InstrumentPlugin.h"
 #include "RealtimeGuard.h"
 #include "SessionState.h"
 #include "DevNotes.h"
@@ -782,6 +783,69 @@ int main (int argc, char** argv)
             CHECK (out.getMagnitude (0, sec * 3 / 4, sec / 5) < 1.0e-3f); // between them: released
         }
         CHECK (b.meterForNode ((size_t) nodeIndex (*p, "Pad")).peak_hold_db < -100.0);
+    });
+
+    run ("M4: a typed note reaches the selected track's instrument and sounds from the next block", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        auto p = bl::project_new();
+        for (auto line : { "track.add instrument Lead", "clip.new Lead 0 1s", "track.add audio Vox" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        b.rebuild (*p, [] (const juce::String&) { return juce::File(); });
+        const auto nodes = p->nodes();
+        const auto lead = juce::String (std::string (nodes[(size_t) nodeIndex (*p, "Lead")].id));
+        const auto vox = juce::String (std::string (nodes[(size_t) nodeIndex (*p, "Vox")].id));
+
+        // Drive the plugin as the device callback does (an offline render
+        // pre-rolls and resets, which a live key never meets).
+        bl::InstrumentPlugin* plug = nullptr;
+        for (auto* t : te::getAudioTracks (*e))
+            for (auto* pl : t->pluginList)
+                if (auto* ip = dynamic_cast<bl::InstrumentPlugin*> (pl); ip != nullptr && t->getName() == "Lead")
+                    plug = ip;
+        CHECK (plug != nullptr);
+        if (plug == nullptr)
+            return;
+        const double rate = 48000.0;
+        const int block = 128;
+        plug->initialise ({ te::TimePosition(), rate, block });
+        CHECK (! b.playLive (vox, 60, 100));      // an audio track has no instrument
+        CHECK (! b.playLive ("no such id", 60, 100));
+        CHECK (! b.playLive (lead, 128, 100));    // out of range
+
+        juce::AudioBuffer<float> buf (2, block);
+        te::MidiMessageArray midi;
+        auto runBlock = [&]
+        {
+            buf.clear();
+            midi.clear();
+            te::PluginRenderContext rc (&buf, juce::AudioChannelSet::stereo(), 0, block, &midi, 0.0,
+                                        te::TimeRange(), true, false, false, false);
+            plug->applyToBuffer (rc);
+        };
+        runBlock();
+        CHECK (buf.getMagnitude (0, 0, block) < 1.0e-6f); // silent before the key
+        CHECK (b.playLive (lead, 60, 100));
+        runBlock();
+        int first = -1;
+        // Onset, not loudness: the attack ramps up from the first frame.
+        for (int i = 0; i < block && first < 0; ++i)
+            if (std::abs (buf.getSample (0, i)) > 1.0e-6f)
+                first = i;
+        // Worst case: the key lands just after a block starts, so it waits
+        // one block, then sounds from that block's first frames.
+        const double keyToSoundMs = 1000.0 * (block + juce::jmax (first, 0)) / rate;
+        std::cout << "  key to sound: sounds at frame " << first << " of the next block; worst case "
+                  << keyToSoundMs << " ms at " << block << " samples, plus the device's own latency\n";
+        CHECK (first >= 0 && first < 4);
+        CHECK (keyToSoundMs < 10.0);
+        CHECK (plug->getHeld() == 1);
+        CHECK (b.playLive (lead, 60, 0));
+        runBlock();
+        CHECK (plug->getHeld() == 0);
     });
 
     run ("session state survives a restart, tolerates bad files", []

@@ -109,4 +109,5 @@
 - The instrument slot on instrument tracks (`instrument.set`, `.param`, `.bypass`, `.remove`, `instruments`); new instrument tracks start with the stock synth.
 - `bl-dsp`: the `Instrument` trait and the stock **Synth** (two band-limited oscillators, resonant low-pass with its own envelope, amp envelope, 16 voices).
 - Engine: MIDI clips and an instrument plugin on instrument tracks; notes sound from their own sample.
+- Musical typing (`keys.musical [on|off]`): the computer keyboard plays the selected instrument track (A to ; white keys from C, W to P black keys, Z/X octave, C/V velocity); held notes are let go whenever a release could be missed. Live notes reach the synth through a lock-free queue at the start of the next block.
 - CI: the smoke test script runs on macOS runners without `timeout(1)` (bash 3.2 empty-array fix).
