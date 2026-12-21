@@ -123,7 +123,7 @@ if [ "$mode" != web ]; then
   run_tests --workspace
 fi
 if [ "$mode" = full ]; then
-  BL_PERF_SLACK=${BL_PERF_SLACK:-1} cargo test --release -p bl-project --test perf -- --ignored --nocapture
+  BL_PERF_SLACK=${BL_PERF_SLACK:-1} cargo test --release -p bl-project --test perf -- --ignored --nocapture --test-threads=1
 fi
 if [ "$mode" = full ] || [ "$mode" = web ]; then
   want=$(grep -A1 '^name = "wasm-bindgen"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')

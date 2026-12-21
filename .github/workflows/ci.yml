@@ -82,7 +82,7 @@ jobs:
       - run: cargo nextest run --workspace --no-tests pass
       - run: cargo test --workspace --doc
       - name: Performance budgets (release)
-        run: cargo test --release -p bl-project -p bl-edit --test perf -- --ignored --nocapture
+        run: cargo test --release -p bl-project -p bl-edit --test perf -- --ignored --nocapture --test-threads=1
         env:
           BL_PERF_SLACK: "2"
       - uses: EmbarkStudios/cargo-deny-action@v2
@@ -113,7 +113,7 @@ jobs:
       - run: cargo nextest run --workspace --no-tests pass
       - run: cargo test --workspace --doc
       - name: Performance budgets (release)
-        run: cargo test --release -p bl-project -p bl-edit --test perf -- --ignored --nocapture
+        run: cargo test --release -p bl-project -p bl-edit --test perf -- --ignored --nocapture --test-threads=1
         env:
           # Shared runners are slower than the reference machines; the Intel
           # Mac VMs much more so (saves ~10x, resampling ~20x slower than a
