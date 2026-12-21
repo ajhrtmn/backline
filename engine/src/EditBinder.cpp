@@ -715,6 +715,10 @@ bool EditBinder::renderFreeze (size_t index, const juce::File& out, double rate,
         error = "that sample rate can't be rendered";
         return false;
     }
+    // Stop, and let go of the audio device until the render is done: the
+    // device and the render must never run the same plugins at once.
+    te::TransportControl::stopAllTransports (edit.engine, false, true);
+    const te::Edit::ScopedRenderStatus offTheDevice (edit, true);
     // Before the fader: unity, centred; out to the main mix, not a bus.
     if (auto* vp = volumePluginFor (*at))
     {
@@ -743,7 +747,6 @@ bool EditBinder::renderFreeze (size_t index, const juce::File& out, double rate,
     r.canRenderInMono = false;
     out.deleteFile();
     // Run here, start to end (no progress window).
-    te::TransportControl::stopAllTransports (edit.engine, false, true);
     auto task = te::render_utils::createRenderTask (r, "Freeze", nullptr, nullptr);
     if (task == nullptr)
     {
