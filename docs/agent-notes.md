@@ -11,7 +11,30 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nothing claimed.
+## M4 lead (Dec 20, 2026, chat: m4-lead)
+
+- Claimed: `crates/bl-model/src/notes.rs` (new), `crates/bl-model/src/clips.rs`
+  and `lib.rs` (MIDI clips), `crates/bl-commands/src/notes.rs` (new),
+  `crates/bl-dsp/src/instrument.rs` (new, the `Instrument` trait),
+  `engine/src/EditBinder.cpp`, `docs/milestones/M4*.md`.
+- Decisions proposed in `docs/milestones/M4-ux.md` ("Decide first").
+- Results others can use: notes are `bl_model::Note` on `Clip::notes` (ticks,
+  960/quarter, from the clip's content origin); `bl_dsp::Instrument` +
+  `NoteEvent`; stock `Synth` (kind `synth`); commands `clip.new`, `note.*`,
+  `instrument.*`. Engine: `InstrumentPlugin` first on instrument tracks.
+- Trap: Tracktion gives plugins MIDI timestamps in **seconds from the block
+  start** (its 4OSC treats them as samples; don't copy that). Offline renders
+  in the C++ tests run at 44.1 kHz: use `lastRenderRate`, not 48,000.
+
+## Open for parallel chats (claim here first)
+
+- **Stock synth depth** (`crates/bl-dsp/src/synth*.rs`, new instrument files):
+  more stock instruments per plan §2k; keep the `Instrument` rules.
+- **Piano roll GUI** (`crates/bl-webui`, new `piano_roll.rs`; `bl-web` view
+  gets notes on `ClipView`): editor window + in place on tall tracks, editing
+  only through `note.*` commands.
+- **Stuck-note fuzz harness** (`crates/bl-dsp/tests/stuck_notes.rs` or a new
+  test crate): one hour of simulated song time, seeded.
 
 ## Common knowledge (prune when no task needs it)
 

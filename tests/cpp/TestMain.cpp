@@ -142,6 +142,9 @@ float sideOf (const juce::AudioBuffer<float>& b)
     return m;
 }
 
+/** The sample rate of the last offline render. */
+double lastRenderRate = 0;
+
 /** Render the whole Edit offline and read it back. */
 juce::AudioBuffer<float> render (te::Edit& edit, double& millis)
 {
@@ -155,6 +158,7 @@ juce::AudioBuffer<float> render (te::Edit& edit, double& millis)
     juce::AudioBuffer<float> b;
     if (r != nullptr)
     {
+        lastRenderRate = r->sampleRate;
         b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
         r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
     }
@@ -703,6 +707,81 @@ int main (int argc, char** argv)
         std::cout << "  mixed-latency residue " << juce::Decibels::gainToDecibels (residue, -200.0f)
                   << " dB; render " << ms << " ms\n";
         CHECK (residue < 1.0e-4f);
+    });
+
+    run ("M4: an instrument track plays its MIDI clip through the stock synth, from the note's own sample", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        auto p = bl::project_new();
+        // 120 bpm: one beat is half a second. One note on beat 2, a beat
+        // long; the clip runs two seconds. Positions below are at the
+        // render's own rate.
+        for (auto line : { "track.add instrument Keys", "clip.new Keys 0 2s",
+                           "note.add Keys#1 A4 1 1 --vel 127", "instrument.param Keys attack 0.5" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        auto resolve = [&] (const juce::String&) { return juce::File(); };
+        b.rebuild (*p, resolve);
+        CHECK (b.getNumBoundClips() == 1);
+        double ms = 0;
+        auto out = render (*e, ms);
+        const int sec = (int) lastRenderRate, beat2 = sec / 2;
+        CHECK (sec > 0 && out.getNumSamples() >= 2 * sec);
+        int first = -1;
+        for (int i = 0; i < out.getNumSamples() && first < 0; ++i)
+            if (std::abs (out.getSample (0, i)) > 1.0e-5f)
+                first = i;
+        std::cout << "  first sound at sample " << first << " (note at " << beat2 << ", "
+                  << sec << " Hz); render " << ms << " ms\n";
+        CHECK (first >= beat2 && first <= beat2 + 2);
+        const auto keys = b.meterForNode ((size_t) nodeIndex (*p, "Keys"));
+        std::cout << "  synth peak " << keys.peak_hold_db << " dB\n";
+        CHECK (keys.peak_hold_db > -30.0 && keys.peak_hold_db < 0.0);
+        // The note ends at one second and releases over 250 ms: the last
+        // half-second is silent, so nothing was left sounding.
+        if (sec > 0 && out.getNumSamples() >= 2 * sec)
+            CHECK (out.getMagnitude (0, sec * 3 / 2, sec / 2) < 1.0e-3f);
+
+        // Bypassed, the instrument is silent; removed, too; back, it plays.
+        p->run_command ("instrument.bypass Keys on", 0);
+        b.rebuild (*p, resolve);
+        CHECK (peakOf (render (*e, ms)) < 1.0e-6f);
+        p->run_command ("instrument.bypass Keys off", 0);
+        p->run_command ("instrument.remove Keys", 0);
+        b.rebuild (*p, resolve);
+        CHECK (peakOf (render (*e, ms)) < 1.0e-6f);
+        p->run_command ("instrument.set Keys synth", 0);
+        b.rebuild (*p, resolve);
+        CHECK (peakOf (render (*e, ms)) > 0.01f);
+    });
+
+    run ("M4: a split MIDI clip plays each note once; an empty clip is silent", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        auto p = bl::project_new();
+        for (auto line : { "track.add instrument Keys", "clip.new Keys 0 2s", "note.add Keys#1 C4 0 1/2",
+                           "note.add Keys#1 E4 2 1/2", "clip.split Keys#1 1s", "track.add instrument Pad",
+                           "clip.new Pad 0 1s" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        b.rebuild (*p, [] (const juce::String&) { return juce::File(); });
+        CHECK (b.getNumBoundClips() == 3);
+        double ms = 0;
+        auto out = render (*e, ms);
+        // C4 at 0 and E4 at 1 s (beat 3): sound in both halves.
+        const int sec = (int) lastRenderRate;
+        CHECK (sec > 0 && out.getNumSamples() >= 2 * sec);
+        if (sec > 0 && out.getNumSamples() >= 2 * sec)
+        {
+            CHECK (out.getMagnitude (0, 0, sec / 4) > 0.01f);
+            CHECK (out.getMagnitude (0, sec, sec / 4) > 0.01f);
+            CHECK (out.getMagnitude (0, sec * 3 / 4, sec / 5) < 1.0e-3f); // between them: released
+        }
+        CHECK (b.meterForNode ((size_t) nodeIndex (*p, "Pad")).peak_hold_db < -100.0);
     });
 
     run ("session state survives a restart, tolerates bad files", []

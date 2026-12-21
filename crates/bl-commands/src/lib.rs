@@ -22,10 +22,12 @@
 mod args;
 mod edit;
 mod inserts;
+mod instruments;
 mod log;
 mod lookup;
 mod media;
 mod mixer;
+mod notes;
 mod recording;
 mod registry;
 mod routing;
@@ -39,6 +41,7 @@ mod versions;
 pub use args::Args;
 pub use edit::clip_ids;
 pub use log::{CommandLog, ReplayError};
+pub use notes::note_ids;
 pub use registry::{all_commands, find_command, help_text, CommandSpec};
 pub use syntax::{quote, tokenize};
 

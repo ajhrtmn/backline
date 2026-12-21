@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 mod cache;
 mod clips;
 mod inserts;
+mod instrument;
+mod notes;
 mod routing;
 mod song;
 mod versions;
@@ -28,6 +30,10 @@ pub use clips::{
     crossfades, db_to_gain, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, MAX_GAIN_POINTS,
 };
 pub use inserts::{Insert, Strip, MAX_INSERTS};
+pub use notes::{
+    parse_pitch, pitch_name, ticks_per_sample, Note, NoteId, MAX_NOTES_PER_CLIP, MAX_TICK,
+    TICKS_PER_QUARTER,
+};
 pub use routing::{is_bus, Input, Output, Send, MAX_SENDS};
 pub use song::{ClickMode, Key, Meter, SongSettings, LOUDNESS_TARGET_MAX, LOUDNESS_TARGET_MIN};
 pub use versions::Version;
@@ -154,6 +160,9 @@ pub struct Clip {
     pub fade_out: Fade,
     /// The clip gain line (empty = flat at `gain_db`).
     pub gain_points: Vec<GainPoint>,
+    /// A MIDI clip's notes, sorted by start (empty for audio clips).
+    #[serde(default)]
+    pub notes: Vec<Note>,
 }
 
 /// A plain, read-only copy of a node and everything under it.
@@ -178,6 +187,9 @@ pub struct NodeSnapshot {
     /// Plugins before the fader, in order.
     #[serde(default)]
     pub inserts: Vec<Insert>,
+    /// An instrument track's instrument (its slot before the inserts).
+    #[serde(default)]
+    pub instrument: Option<Insert>,
     pub clips: Vec<Clip>,
     pub children: Vec<NodeSnapshot>,
 }
@@ -563,10 +575,14 @@ fn node_snapshot(
     }
     let m = tree.get_meta(id).ok()?;
     let kind = get_str(&m, "kind").and_then(|s| NodeKind::parse(&s))?;
-    let clips = match m.get("clips") {
+    let mut clips = match m.get("clips") {
         Some(ValueOrContainer::Container(loro::Container::List(l))) => read(&l),
         _ => Vec::new(),
     };
+    // An audio clip without a file can't play; a damaged song may hold one.
+    if kind == NodeKind::AudioTrack {
+        clips.retain(|c| !c.asset.is_empty());
+    }
     let children = tree
         .children(TreeParentId::Node(id))
         .unwrap_or_default()
@@ -587,6 +603,9 @@ fn node_snapshot(
         output: routing::read_output(&m),
         sends: routing::read_sends(&m),
         inserts: inserts::read_inserts(&m),
+        instrument: (kind == NodeKind::InstrumentTrack)
+            .then(|| instrument::read_instrument(&m))
+            .flatten(),
         clips,
         children,
     })

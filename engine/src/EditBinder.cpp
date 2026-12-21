@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EditBinder.h"
 #include "DspPlugin.h"
+#include "InstrumentPlugin.h"
 #include "MonoPlugin.h"
 
 namespace te = tracktion;
@@ -34,6 +35,21 @@ static te::VolumeAndPanPlugin* volumePluginFor (te::Track& t)
 
 /** Tempo, meter, metronome and count-in from the song (bl-model song.rs). */
 /** The plugin for one insert, or null when this engine can't make it. */
+/** An instrument track's instrument: a stock one (bl-dsp), or nothing. */
+static tracktion::Plugin::Ptr makeInstrument (tracktion::Edit& edit, const BridgeInsert& ins)
+{
+    if (ins.host != 0)
+        return {}; // hosted instruments come with plugin hosting
+    if (auto p = edit.getPluginCache().createNewPlugin (InstrumentPlugin::xmlTypeName, {}))
+        if (auto* i = dynamic_cast<InstrumentPlugin*> (p.get()))
+        {
+            i->setup (juce::String (std::string (ins.kind)),
+                      std::vector<float> (ins.values.begin(), ins.values.end()));
+            return p;
+        }
+    return {};
+}
+
 static tracktion::Plugin::Ptr makeInsert (tracktion::Edit& edit, const BridgeInsert& ins)
 {
     auto& cache = edit.getPluginCache();
@@ -212,6 +228,15 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
                         }
                         inserts[i].push_back (made);
                     }
+                // The instrument goes first, so the track's MIDI reaches it
+                // and its sound runs through the inserts.
+                if (kind == "instrument_track" && ! n.instrument.empty())
+                    if (auto* list = pluginListFor (*track))
+                        if (auto made = makeInstrument (edit, n.instrument[0]))
+                        {
+                            list->insertPlugin (made, 0, nullptr);
+                            made->setEnabled (! n.instrument[0].bypass);
+                        }
                 if (n.mono)
                     if (auto* list = pluginListFor (*track))
                         if (auto mono = edit.getPluginCache().createNewPlugin (MonoPlugin::xmlTypeName, {}))
@@ -315,6 +340,11 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
         auto at = dynamic_cast<te::AudioTrack*> (trackForNode (c.node));
         if (at == nullptr)
             continue;
+        if (c.node < nodes.size() && std::string (nodes[c.node].kind) == "instrument_track")
+        {
+            placeMidiClip (*at, c, rate);
+            continue;
+        }
 
         const auto id = toJuce (c.asset);
         auto it = files.find (id);
@@ -337,6 +367,23 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
             ++numClips;
         }
     }
+}
+
+void EditBinder::placeMidiClip (te::AudioTrack& track, const BridgeClip& c, double rate)
+{
+    const te::TimeRange range { te::TimePosition::fromSeconds ((double) c.start / rate),
+                                te::TimeDuration::fromSeconds ((double) c.length / rate) };
+    auto clip = track.insertMIDIClip (range, nullptr);
+    if (clip == nullptr)
+        return;
+    // Notes count from the clip's content origin (start less offset), as
+    // the model keeps them, so trims and splits move the window only.
+    clip->setOffset (te::TimeDuration::fromSeconds ((double) std::max<int64_t> (0, c.offset) / rate));
+    auto& seq = clip->getSequence();
+    for (const auto& n : c.notes)
+        seq.addNote ((int) n.pitch, te::BeatPosition::fromBeats (n.start_beats),
+                     te::BeatDuration::fromBeats (n.length_beats), (int) n.velocity, 0, nullptr);
+    ++numClips;
 }
 
 te::AudioFadeCurve::Type EditBinder::fadeCurve (const rust::String& shape)

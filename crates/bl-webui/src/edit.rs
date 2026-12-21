@@ -177,6 +177,9 @@ pub fn model(c: &ClipView) -> Clip {
             .iter()
             .map(|&(at, db)| GainPoint { at, db })
             .collect(),
+        // Only the gain and fades are drawn from this; notes come with the
+        // piano roll.
+        notes: Vec::new(),
     }
 }
 

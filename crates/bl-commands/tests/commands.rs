@@ -445,3 +445,77 @@ fn routing_by_typing() {
     assert_eq!(vox.sends.len(), 1);
     assert_eq!(vox.input, bl_model::Input::Stereo(3));
 }
+
+#[test]
+fn writing_a_bassline_by_typing() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add instrument Bass");
+    ok(&mut p, "clip.new Bass 0 4s");
+    assert!(ok(&mut p, "note.add Bass#1 C2 0 1/2 --vel 90").contains("C2 at 0 for 0.5 vel 90"));
+    ok(&mut p, "note.add Bass#1 36 1 1/2");
+    ok(&mut p, "note.add Bass#1 G1 2 1");
+    ok(&mut p, "note.edit Bass#1 #3 --pitch Bb1 --length 3/4");
+    let list = ok(&mut p, "note.list Bass#1");
+    assert_eq!(list.lines().count(), 3, "{list}");
+    assert!(
+        list.lines().nth(2).unwrap().contains("A#1 at 2 for 0.75"),
+        "{list}"
+    );
+    ok(&mut p, "note.remove Bass#1 #1,#2");
+    assert_eq!(ok(&mut p, "note.list Bass#1").lines().count(), 1);
+    ok(&mut p, "undo");
+    assert_eq!(ok(&mut p, "note.list Bass#1").lines().count(), 3);
+}
+
+#[test]
+fn notes_are_refused_where_they_cant_go() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add audio Gtr");
+    ok(&mut p, "track.add instrument Keys");
+    assert!(err(&mut p, "clip.new Gtr 0 1s")
+        .to_string()
+        .contains("instrument track"));
+    ok(&mut p, "clip.new Keys 0 1s");
+    for bad in [
+        "note.add Keys#1 H4 0 1",
+        "note.add Keys#1 C4 -1 1",
+        "note.add Keys#1 C4 0 0",
+        "note.add Keys#1 C4 0 1 --vel 0",
+        "note.add Keys#2 C4 0 1",
+        "note.edit Keys#1 #1 --pitch D4",
+        "note.remove Keys#1 #9",
+    ] {
+        let e = err(&mut p, bad).to_string();
+        assert!(!e.is_empty(), "{bad}");
+    }
+}
+
+#[test]
+fn a_new_instrument_track_plays_the_stock_synth_and_its_knobs_turn() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add instrument Keys");
+    let s = p.snapshot();
+    let ins = s.roots[0].instrument.clone().expect("the stock synth");
+    assert_eq!(ins.kind, "synth");
+    assert!(ok(&mut p, "instrument.param Keys cutoff 800").contains("cutoff: 800 Hz"));
+    assert!(ok(&mut p, "instrument.param Keys osc1 square").contains("Square"));
+    assert!(ok(&mut p, "instrument.param Keys reso 900").contains("as far as it goes"));
+    assert!(err(&mut p, "instrument.param Keys wobble 1")
+        .to_string()
+        .contains("has no setting"));
+    ok(&mut p, "instrument.bypass Keys on");
+    assert!(p.snapshot().roots[0].instrument.as_ref().unwrap().bypass);
+    ok(&mut p, "instrument.remove Keys");
+    assert!(err(&mut p, "instrument.param Keys cutoff 1")
+        .to_string()
+        .contains("no instrument"));
+    ok(&mut p, "instrument.set Keys synth");
+    assert!(err(&mut p, "instrument.set Keys kazoo")
+        .to_string()
+        .contains("stock ones"));
+    ok(&mut p, "track.add audio Gtr");
+    assert!(err(&mut p, "instrument.set Gtr synth")
+        .to_string()
+        .contains("instrument track"));
+    assert!(ok(&mut p, "instruments").contains("synth"));
+}

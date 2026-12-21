@@ -11,10 +11,16 @@
 
 mod dynamics;
 mod gen;
+mod instrument;
+mod synth;
 mod utility;
 
 pub use dynamics::{Compressor, Gate, Limiter};
 pub use gen::{Noise, Tone};
+pub use instrument::{
+    instrument_spec, make_instrument, Instrument, NoteEvent, INSTRUMENTS, MAX_EVENTS,
+};
+pub use synth::Synth;
 pub use utility::Utility;
 
 mod gainmatch;
@@ -407,6 +413,7 @@ pub fn make(kind: &str, rate: f64) -> Option<Box<dyn Processor>> {
 /// A parameter value, clamped by the spec of `kind`'s parameter `index`.
 pub(crate) fn clamped(kind: &str, index: usize, v: f32) -> f32 {
     spec(kind)
+        .or_else(|| instrument_spec(kind))
         .and_then(|s| s.params.get(index))
         .map_or(0.0, |p| p.clamp(v))
 }

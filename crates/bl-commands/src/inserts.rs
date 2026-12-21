@@ -64,6 +64,54 @@ fn slot(a: &Args, i: usize) -> Result<usize> {
         })
 }
 
+/// The setting of `spec` named by word `at` and its value from word
+/// `at + 1`: choices by name ("pink"), switches as on/off, numbers clamped
+/// to the range. Returns the setting, the value it gets, and the value
+/// asked for (they differ when it was out of range).
+pub(crate) fn setting(
+    a: &Args,
+    spec: &'static bl_dsp::PluginSpec,
+    at: usize,
+) -> Result<(&'static bl_dsp::ParamSpec, f32, f32)> {
+    let want = a.at(at);
+    let p = spec
+        .params
+        .iter()
+        .find(|p| p.id.eq_ignore_ascii_case(want) || p.name.eq_ignore_ascii_case(want))
+        .ok_or_else(|| {
+            let ids: Vec<&str> = spec.params.iter().map(|p| p.id).collect();
+            a.wrong(format!(
+                "{} has no setting \"{want}\"; it has {}",
+                spec.name,
+                ids.join(", ")
+            ))
+        })?;
+    let raw = a.at(at + 1);
+    let v = match p.law {
+        bl_dsp::Law::Choice(names) => {
+            match names.iter().position(|c| c.eq_ignore_ascii_case(raw)) {
+                Some(k) => k as f32,
+                None => a.number(at + 1, p.name)? as f32,
+            }
+        }
+        bl_dsp::Law::Switch if matches!(raw.to_ascii_lowercase().as_str(), "on" | "off") => {
+            (raw.eq_ignore_ascii_case("on")) as u8 as f32
+        }
+        _ => a.number(at + 1, p.name)? as f32,
+    };
+    Ok((p, p.clamp(v), v))
+}
+
+/// A setting's value as people read it: a choice's name, on/off, or the
+/// number and unit.
+pub(crate) fn shown(p: &bl_dsp::ParamSpec, got: f32) -> String {
+    match p.law {
+        bl_dsp::Law::Choice(names) => names.get(got as usize).copied().unwrap_or("?").to_owned(),
+        bl_dsp::Law::Switch => (if got >= 0.5 { "on" } else { "off" }).to_owned(),
+        _ => format!("{got} {}", p.unit).trim_end().to_owned(),
+    }
+}
+
 pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "insert.add",
@@ -258,45 +306,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                     ins.kind
                 ))
             })?;
-            let want = a.at(2);
-            let p = spec
-                .params
-                .iter()
-                .find(|p| p.id.eq_ignore_ascii_case(want) || p.name.eq_ignore_ascii_case(want))
-                .ok_or_else(|| {
-                    let ids: Vec<&str> = spec.params.iter().map(|p| p.id).collect();
-                    a.wrong(format!(
-                        "{} has no setting \"{want}\"; it has {}",
-                        spec.name,
-                        ids.join(", ")
-                    ))
-                })?;
-            // Choices can be named ("pink"); switches can be on/off.
-            let raw = a.at(3);
-            let v = match p.law {
-                bl_dsp::Law::Choice(names) => {
-                    match names.iter().position(|c| c.eq_ignore_ascii_case(raw)) {
-                        Some(k) => k as f32,
-                        None => a.number(3, p.name)? as f32,
-                    }
-                }
-                bl_dsp::Law::Switch
-                    if matches!(raw.to_ascii_lowercase().as_str(), "on" | "off") =>
-                {
-                    (raw.eq_ignore_ascii_case("on")) as u8 as f32
-                }
-                _ => a.number(3, p.name)? as f32,
-            };
-            let got = p.clamp(v);
+            let (p, got, v) = setting(a, spec, 2)?;
             ws.project_mut()
                 .set_insert_param(n.strip, i, p.id, got as f64)?;
-            let shown = match p.law {
-                bl_dsp::Law::Choice(names) => {
-                    names.get(got as usize).copied().unwrap_or("?").to_owned()
-                }
-                bl_dsp::Law::Switch => (if got >= 0.5 { "on" } else { "off" }).to_owned(),
-                _ => format!("{got} {}", p.unit).trim_end().to_owned(),
-            };
+            let shown = shown(p, got);
             let note = if got != v { " (as far as it goes)" } else { "" };
             Ok(Outcome::changed(format!(
                 "\"{}\" {} {}: {shown}{note}",

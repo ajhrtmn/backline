@@ -61,8 +61,53 @@ fn mode() -> impl Strategy<Value = &'static str> {
     ])
 }
 
+fn beat() -> impl Strategy<Value = String> {
+    prop_oneof![
+        4 => (0.0f64..16.0).prop_map(|v| format!("{v:.2}")),
+        2 => prop::sample::select(vec!["1/4", "3/8", "1/16", "480t", "1t"]).prop_map(String::from),
+        1 => prop::sample::select(vec!["0", "-1", "1/0", "nan", "1e300", "", "x", "999999999999t"]).prop_map(String::from),
+    ]
+}
+
+fn note_command() -> impl Strategy<Value = String> {
+    let pitch = prop_oneof![
+        3 => (0u8..128).prop_map(|p| p.to_string()),
+        2 => prop::sample::select(vec!["C4", "F#3", "Eb5", "G9", "C-1"]).prop_map(String::from),
+        1 => prop::sample::select(vec!["128", "-1", "H2", "", "C99"]).prop_map(String::from),
+    ];
+    let clip = prop_oneof![
+        5 => (1usize..4).prop_map(|n| format!("Keys#{n}")),
+        1 => prop::sample::select(vec!["Kick#1", "Keys#0", "nope"]).prop_map(String::from),
+    ];
+    let note = prop_oneof![
+        4 => (1usize..12).prop_map(|n| format!("#{n}")),
+        1 => prop::sample::select(vec!["#0", "#", "n1@1", "", "#1,#2,#3"]).prop_map(String::from),
+    ];
+    let vel = prop::sample::select(vec![
+        "",
+        " --vel 1",
+        " --vel 127",
+        " --vel 64",
+        " --vel 0",
+        " --vel 300",
+    ]);
+    prop_oneof![
+        2 => (pos(), pos()).prop_map(|(at, len)| format!("clip.new Keys {} {}", quote(&at), quote(&len))),
+        6 => (clip.clone(), pitch.clone(), beat(), beat(), vel.clone())
+            .prop_map(|(c, p, b, l, v)| format!("note.add {c} {} {} {}{v}", quote(&p), quote(&b), quote(&l))),
+        3 => (clip.clone(), note.clone(), pitch, beat(), vel)
+            .prop_map(|(c, n, p, b, v)| format!("note.edit {c} {} --pitch {} --at {}{v}", quote(&n), quote(&p), quote(&b))),
+        2 => (clip.clone(), note).prop_map(|(c, n)| format!("note.remove {c} {}", quote(&n))),
+        1 => clip.prop_map(|c| format!("note.list {c}")),
+        2 => (prop::sample::select(vec!["cutoff", "reso", "osc1", "osc2", "level", "attack", "nope", ""]), number())
+            .prop_map(|(k, v)| format!("instrument.param Keys {} {}", quote(k), quote(&v))),
+        1 => prop::sample::select(vec!["instrument.set Keys synth", "instrument.set Keys kazoo", "instrument.remove Keys", "instrument.bypass Keys", "instrument.set Kick synth"]).prop_map(String::from),
+    ]
+}
+
 fn clip_command() -> impl Strategy<Value = String> {
     prop_oneof![
+        4 => note_command(),
         3 => (prop::sample::select(vec!["Kick", "Snare", "Vox", "Bass", "Drums"]), pos(), pos())
             .prop_map(|(t, at, len)| format!("clip.add {} take {} {}", quote(t), quote(&at), quote(&len))),
         2 => (clip_ref(), pos(), proptest::option::of(prop::sample::select(vec!["Kick", "Vox", "Drums", "Bass"])))
@@ -194,6 +239,23 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
                 }
             }
         }
+        prop_assert!(
+            n.instrument.is_none() || n.kind == bl_model::NodeKind::InstrumentTrack,
+            "an instrument off an instrument track"
+        );
+        if let Some(ins) = &n.instrument {
+            if let Some(spec) = bl_dsp::instrument_spec(&ins.kind) {
+                for (k, v) in &ins.params {
+                    if let Some((_, p)) = spec.param(k) {
+                        prop_assert!(
+                            (p.min as f64..=p.max as f64).contains(v),
+                            "{}.{k} = {v}",
+                            ins.kind
+                        );
+                    }
+                }
+            }
+        }
         prop_assert!(n.name.chars().count() <= limits::NAME_MAX_CHARS);
         prop_assert!(n.kind.is_scope() || n.children.is_empty());
         prop_assert!(!n.armed || n.kind.holds_clips(), "a stack is armed");
@@ -217,6 +279,25 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
                 "gain points out of order"
             );
             prop_assert!(ids.insert(c.id.clone()), "two clips share an id");
+            prop_assert!(
+                c.notes.is_empty() || n.kind == bl_model::NodeKind::InstrumentTrack,
+                "notes in an audio clip"
+            );
+            prop_assert!(c.notes.len() <= bl_model::MAX_NOTES_PER_CLIP);
+            let mut note_ids = std::collections::HashSet::new();
+            for w in c.notes.windows(2) {
+                prop_assert!(
+                    (w[0].start, w[0].pitch) <= (w[1].start, w[1].pitch),
+                    "notes out of order"
+                );
+            }
+            for note in &c.notes {
+                prop_assert!(note.pitch <= 127 && (1..=127).contains(&note.velocity));
+                prop_assert!(
+                    note.start >= 0 && note.length >= 1 && note.end() <= bl_model::MAX_TICK
+                );
+                prop_assert!(note_ids.insert(note.id.clone()), "two notes share an id");
+            }
         }
     }
     Ok(())
@@ -240,6 +321,8 @@ proptest! {
             "track.add audio Snare --in Drums",
             "track.add audio Vox --in Gtrs",
             "track.add audio Bass",
+            "track.add instrument Keys",
+            "clip.new Keys 0 4s",
         ];
         for line in setup.iter().copied().chain(lines.iter().map(String::as_str)) {
             // Ok or a readable error; never a panic.

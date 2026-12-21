@@ -100,3 +100,13 @@
 - UI copy: no other products' names in the sound library.
 - Plan: §2k flavours shelf and free plugin browser, §2m track on/off and clip mute, §2r windows, macros and extensions, §2s Settings.
 - Key presets renamed Editor-first and Arranger-first (sessions saved with the old names still load).
+
+## M4 — Instruments and MIDI (in progress)
+
+- Opening UX pass: `docs/milestones/M4-ux.md`.
+- MIDI clips hold notes in the song document (`bl-model` notes: ids, ticks from the clip's content origin, caps, clamped reading of damaged notes; edits by two people to different notes both kept).
+- Commands: `clip.new` (an empty MIDI clip), `note.add`, `note.edit`, `note.remove`, `note.list` (pitches as numbers or names, C4 = middle C; times in beats or ticks; notes by id or `#n`).
+- The instrument slot on instrument tracks (`instrument.set`, `.param`, `.bypass`, `.remove`, `instruments`); new instrument tracks start with the stock synth.
+- `bl-dsp`: the `Instrument` trait and the stock **Synth** (two band-limited oscillators, resonant low-pass with its own envelope, amp envelope, 16 voices).
+- Engine: MIDI clips and an instrument plugin on instrument tracks; notes sound from their own sample.
+- CI: the smoke test script runs on macOS runners without `timeout(1)` (bash 3.2 empty-array fix).

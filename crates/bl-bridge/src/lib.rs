@@ -27,6 +27,27 @@ mod ffi {
         sends: Vec<BridgeSend>,
         /// Plugins before the fader, in order.
         inserts: Vec<BridgeInsert>,
+        /// An instrument track's instrument: none or one.
+        instrument: Vec<BridgeInsert>,
+    }
+
+    /// A note in a MIDI clip, in beats from the clip's content origin
+    /// (its start less its offset).
+    #[derive(Debug, Clone, Copy)]
+    struct BridgeNote {
+        pitch: u8,
+        velocity: u8,
+        start_beats: f64,
+        length_beats: f64,
+    }
+
+    /// One note event in an audio block, for an instrument (velocity 0 is
+    /// a note-off). `frame` counts from the block's first sample.
+    #[derive(Debug, Clone, Copy)]
+    struct BridgeNoteEvent {
+        frame: u32,
+        pitch: u8,
+        velocity: u8,
     }
 
     /// An insert: a built-in kind (bl-dsp) and its values in the
@@ -87,6 +108,8 @@ mod ffi {
         fade_in_shape: String,
         fade_out: i64,
         fade_out_shape: String,
+        /// A MIDI clip's notes (empty for audio clips).
+        notes: Vec<BridgeNote>,
     }
 
     /// A named point in the song's history.
@@ -298,6 +321,27 @@ mod ffi {
         fn set_reduction(self: &mut Canvas, node_id: &str, slot: u32, db: f32);
 
         // Built-in plugins (bl-dsp): one per insert.
+        // Instruments (bl-dsp): one per instrument track's slot.
+        type Instr;
+        fn instrument_new(kind: &str, rate: f64) -> Result<Box<Instr>>;
+        /// Any thread; the audio thread applies it at its next block.
+        fn set_param(self: &Instr, index: u32, value: f32);
+        /// Any thread: release every note / stop every voice, next block.
+        fn all_notes_off_soon(self: &Instr);
+        fn silence_soon(self: &Instr);
+        fn sounding(self: &Instr) -> u32;
+        fn held(self: &Instr) -> u32;
+        fn dropped_events(self: &Instr) -> u32;
+        /// Audio thread: render a block, playing `events` (in frame order).
+        /// `right` may be null (mono).
+        unsafe fn rt_render(
+            self: &Instr,
+            events: &[BridgeNoteEvent],
+            left: *mut f32,
+            right: *mut f32,
+            frames: u32,
+        );
+
         type Dsp;
         fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>>;
         fn param_count(self: &Dsp) -> u32;
@@ -362,12 +406,14 @@ mod ffi {
 mod canvas;
 
 mod dsp;
+mod instrument;
 mod meters;
 mod xfade;
 
 use canvas::{canvas_new, Canvas, CanvasPainter};
 use dsp::{dsp_new, Dsp};
 use ffi::{BridgeClip, BridgeInsert, BridgeNode, BridgeSettings, BridgeVersion, MetricsSnapshot};
+use instrument::{instrument_new, Instr};
 use meters::{meter_bank_new, MeterBank};
 
 /// Errors crossing the bridge become C++ exceptions (`rust::Error`) carrying this text.
@@ -400,7 +446,22 @@ fn bridge_clip(node: u32, c: &bl_model::Clip) -> ffi::BridgeClip {
         fade_in_shape: c.fade_in.shape.as_str().into(),
         fade_out: c.fade_out.length,
         fade_out_shape: c.fade_out.shape.as_str().into(),
+        notes: c
+            .notes
+            .iter()
+            .map(|n| ffi::BridgeNote {
+                pitch: n.pitch,
+                velocity: n.velocity,
+                start_beats: n.start as f64 / bl_model::TICKS_PER_QUARTER as f64,
+                length_beats: n.length as f64 / bl_model::TICKS_PER_QUARTER as f64,
+            })
+            .collect(),
     }
+}
+
+/// A built-in plugin's spec: an effect's or an instrument's.
+fn spec_of(kind: &str) -> Option<&'static bl_dsp::PluginSpec> {
+    bl_dsp::spec(kind).or_else(|| bl_dsp::instrument_spec(kind))
 }
 
 /// An insert as the engine needs it: its host, settings in catalogue
@@ -409,23 +470,23 @@ fn bridge_insert(i: &bl_model::Insert) -> BridgeInsert {
     BridgeInsert {
         kind: i.kind.clone(),
         bypass: i.bypass,
-        values: bl_dsp::spec(&i.kind).map_or_else(Vec::new, |s| {
+        values: spec_of(&i.kind).map_or_else(Vec::new, |s| {
             s.params
                 .iter()
                 .map(|p| p.clamp(i.param(p.id).map_or(p.default, |v| v as f32)))
                 .collect()
         }),
-        host: match bl_dsp::spec(&i.kind).map(|s| s.host) {
+        host: match spec_of(&i.kind).map(|s| s.host) {
             Some(bl_dsp::Host::Backline) => 0,
             Some(bl_dsp::Host::Engine(_)) => 1,
             Some(bl_dsp::Host::External(_)) => 2,
             None => 3,
         },
-        host_name: match bl_dsp::spec(&i.kind).map(|s| s.host) {
+        host_name: match spec_of(&i.kind).map(|s| s.host) {
             Some(bl_dsp::Host::Engine(n) | bl_dsp::Host::External(n)) => n.to_owned(),
             _ => String::new(),
         },
-        ids: bl_dsp::spec(&i.kind).map_or_else(Vec::new, |s| {
+        ids: spec_of(&i.kind).map_or_else(Vec::new, |s| {
             s.params.iter().map(|p| p.id.to_owned()).collect()
         }),
         gain_match: i.gain_match,
@@ -563,6 +624,7 @@ impl Project {
                 output: -1,
                 sends: Vec::new(),
                 inserts: n.inserts.iter().map(bridge_insert).collect(),
+                instrument: n.instrument.iter().map(bridge_insert).collect(),
             });
             clips.extend(xfade::engine_clips(me, &n.clips));
             for ch in &n.children {

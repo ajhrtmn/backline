@@ -39,7 +39,7 @@ impl Insert {
     }
 }
 
-fn short(s: &str) -> String {
+pub(crate) fn short(s: &str) -> String {
     s.chars().take(MAX_ID_CHARS).collect()
 }
 
@@ -75,62 +75,73 @@ fn read_inserts_at(m: &LoroMap, key: &str) -> Vec<Insert> {
         let Some(ValueOrContainer::Container(loro::Container::Map(e))) = l.get(i) else {
             continue;
         };
-        let Some(kind) = get_str(&e, "kind").filter(|k| !k.trim().is_empty()) else {
-            continue;
-        };
-        let mut params: Vec<(String, f64)> = Vec::new();
-        if let Some(ValueOrContainer::Container(loro::Container::Map(p))) = e.get("params") {
-            for (k, v) in p
-                .get_value()
-                .into_map()
-                .map(|m| m.as_ref().clone())
-                .unwrap_or_default()
-            {
-                let v = match v {
-                    LoroValue::Double(d) => d,
-                    LoroValue::I64(n) => n as f64,
-                    LoroValue::Bool(b) => b as u8 as f64,
-                    _ => continue,
-                };
-                if v.is_finite() && params.len() < MAX_PARAMS {
-                    params.push((short(&k), v));
-                }
-            }
+        if let Some(ins) = read_entry(&e) {
+            out.push(ins);
         }
-        params.sort_by(|a, b| a.0.cmp(&b.0));
-        params.dedup_by(|a, b| a.0 == b.0);
-        out.push(Insert {
-            kind: short(&kind),
-            bypass: get_bool(&e, "bypass").unwrap_or(false),
-            gain_match: get_bool(&e, "match").unwrap_or(false),
-            delta: get_bool(&e, "delta").unwrap_or(false),
-            params,
-        });
     }
     out
+}
+
+/// One slot's map (an insert, or an instrument), or `None` if damaged.
+pub(crate) fn read_entry(e: &LoroMap) -> Option<Insert> {
+    let kind = get_str(e, "kind").filter(|k| !k.trim().is_empty())?;
+    let mut params: Vec<(String, f64)> = Vec::new();
+    if let Some(ValueOrContainer::Container(loro::Container::Map(p))) = e.get("params") {
+        for (k, v) in p
+            .get_value()
+            .into_map()
+            .map(|m| m.as_ref().clone())
+            .unwrap_or_default()
+        {
+            let v = match v {
+                LoroValue::Double(d) => d,
+                LoroValue::I64(n) => n as f64,
+                LoroValue::Bool(b) => b as u8 as f64,
+                _ => continue,
+            };
+            if v.is_finite() && params.len() < MAX_PARAMS {
+                params.push((short(&k), v));
+            }
+        }
+    }
+    params.sort_by(|a, b| a.0.cmp(&b.0));
+    params.dedup_by(|a, b| a.0 == b.0);
+    Some(Insert {
+        kind: short(&kind),
+        bypass: get_bool(e, "bypass").unwrap_or(false),
+        gain_match: get_bool(e, "match").unwrap_or(false),
+        delta: get_bool(e, "delta").unwrap_or(false),
+        params,
+    })
 }
 
 fn write_inserts(m: &LoroMap, key: &str, inserts: &[Insert]) -> Result<()> {
     let l = m.insert_container(key, LoroList::new())?;
     for ins in inserts {
         let e = l.push_container(LoroMap::new())?;
-        e.insert("kind", ins.kind.as_str())?;
-        e.insert("bypass", ins.bypass)?;
-        if ins.gain_match {
-            e.insert("match", true)?;
-        }
-        if ins.delta {
-            e.insert("delta", true)?;
-        }
-        let p = e.insert_container("params", LoroMap::new())?;
-        for (k, v) in &ins.params {
-            p.insert(k, *v)?;
-        }
+        write_entry(&e, ins)?;
     }
     Ok(())
 }
 
-fn bad(msg: impl Into<String>) -> ModelError {
+/// Write one slot's fields into its (new) map.
+pub(crate) fn write_entry(e: &LoroMap, ins: &Insert) -> Result<()> {
+    e.insert("kind", ins.kind.as_str())?;
+    e.insert("bypass", ins.bypass)?;
+    if ins.gain_match {
+        e.insert("match", true)?;
+    }
+    if ins.delta {
+        e.insert("delta", true)?;
+    }
+    let p = e.insert_container("params", LoroMap::new())?;
+    for (k, v) in &ins.params {
+        p.insert(k, *v)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn bad(msg: impl Into<String>) -> ModelError {
     ModelError::Invalid(msg.into())
 }
 

@@ -54,6 +54,9 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let p = parent(ws, a)?;
             let id = ws.project_mut().add_node(p, k, a.at(1))?;
             let strip = crate::strips::apply_default(ws.project_mut(), id, k)?;
+            if k == NodeKind::InstrumentTrack {
+                crate::instruments::give_default(ws.project_mut(), id)?;
+            }
             let s = ws.project().snapshot();
             Ok(Outcome::changed(format!(
                 "added {} \"{}\" (id {id}){}",

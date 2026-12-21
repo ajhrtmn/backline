@@ -12,6 +12,8 @@ add_library(backline_engine STATIC
     src/MeterPlugin.cpp
     src/DspPlugin.h
     src/DspPlugin.cpp
+    src/InstrumentPlugin.h
+    src/InstrumentPlugin.cpp
     src/BuiltInPlugins.h
     src/BuiltInPlugins.cpp
     src/Recorder.h

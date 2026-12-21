@@ -7,6 +7,7 @@
 //! its map (`id`); clips written before ids existed use the id of their map
 //! container, which is just as stable, so old songs need no conversion.
 
+use crate::notes::{self, MAX_NOTES_PER_CLIP};
 use crate::{get_str, limits, Clip, ModelError, NodeId, NodeKind, Project, Result};
 use loro::{ContainerID, ContainerTrait, LoroList, LoroMap, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
@@ -323,7 +324,7 @@ fn points_from(v: &Fields) -> Vec<GainPoint> {
 /// Read one clip map. `None` for clips that can't be placed (damaged or
 /// hostile values), so they never reach the engine.
 pub(crate) fn read_clip(m: &LoroMap) -> Option<Clip> {
-    let LoroValue::Map(v) = m.get_value() else {
+    let LoroValue::Map(v) = m.get_deep_value() else {
         return None;
     };
     clip_from_fields(&v, || container_clip_id(m))
@@ -332,7 +333,8 @@ pub(crate) fn read_clip(m: &LoroMap) -> Option<Clip> {
 /// Build a clip from its fields; `fallback_id` is asked only when the clip
 /// has no stored id (clips written before M2).
 fn clip_from_fields(v: &Fields, fallback_id: impl FnOnce() -> ClipId) -> Option<Clip> {
-    let asset = text(v, "asset").filter(|s| !s.is_empty())?.to_string();
+    // MIDI clips have no file; audio tracks drop file-less clips when read.
+    let asset = text(v, "asset").unwrap_or_default().to_string();
     let id = match text(v, "id") {
         Some(s) if !s.is_empty() && s.len() <= 128 => ClipId(s.to_string()),
         _ => fallback_id(),
@@ -347,6 +349,7 @@ fn clip_from_fields(v: &Fields, fallback_id: impl FnOnce() -> ClipId) -> Option<
         fade_in: fade_from(v, "fade_in"),
         fade_out: fade_from(v, "fade_out"),
         gain_points: points_from(v),
+        notes: notes::read_notes(v.get("notes")),
     };
     (c.length > 0 && c.start >= 0 && c.offset >= 0 && c.start.checked_add(c.length).is_some())
         .then_some(c)
@@ -375,7 +378,6 @@ fn check(c: &Clip) -> Result<()> {
     if c.length <= 0
         || c.start < 0
         || c.offset < 0
-        || c.asset.is_empty()
         || !c.gain_db.is_finite()
         || c.start.checked_add(c.length).is_none()
     {
@@ -390,6 +392,11 @@ fn check(c: &Clip) -> Result<()> {
         return Err(ModelError::Invalid(
             "gain points must be at or after the clip's start, with finite levels".into(),
         ));
+    }
+    if c.notes.len() > MAX_NOTES_PER_CLIP {
+        return Err(ModelError::Invalid(format!(
+            "a clip holds at most {MAX_NOTES_PER_CLIP} notes"
+        )));
     }
     Ok(())
 }
@@ -492,13 +499,30 @@ impl Project {
     /// Put a clip on a track. Returns its id.
     pub fn add_clip(&mut self, track: NodeId, clip: &Clip) -> Result<ClipId> {
         check(clip)?;
+        let kind = self.kind(track)?;
+        if kind == NodeKind::AudioTrack && clip.asset.is_empty() {
+            return Err(ModelError::Invalid("an audio clip needs a file".into()));
+        }
+        if kind != NodeKind::InstrumentTrack && !clip.notes.is_empty() {
+            return Err(ModelError::Invalid(
+                "notes go in MIDI clips on instrument tracks".into(),
+            ));
+        }
+        let notes = notes::with_ids(self, &clip.notes);
         let list = self.clip_list(track, true)?;
         let m = list.push_container(LoroMap::new())?;
         let id = container_clip_id(&m);
         m.insert("id", id.0.as_str())?;
         write_clip(&m, clip)?;
+        notes::write_all_notes(&m, &notes)?;
         self.doc.commit();
         Ok(id)
+    }
+
+    /// A clip's track and its map, for the notes in it.
+    pub(crate) fn clip_map(&self, id: &ClipId) -> Result<(NodeId, LoroMap)> {
+        let f = self.find_clip(id)?;
+        Ok((f.track, f.map))
     }
 
     /// A clip and the track it's on.
@@ -553,6 +577,7 @@ impl Project {
                 let m = dest.push_container(LoroMap::new())?;
                 m.insert("id", id.0.as_str())?;
                 write_clip(&m, &c)?;
+                notes::write_all_notes(&m, &c.notes)?;
                 f.list.delete(f.index, 1)?;
                 self.doc.commit();
                 Ok(())
@@ -639,6 +664,7 @@ impl Project {
         let new_id = container_clip_id(&m);
         m.insert("id", new_id.0.as_str())?;
         write_clip(&m, &right)?;
+        notes::write_all_notes(&m, &right.notes)?;
         self.doc.commit();
         Ok(new_id)
     }

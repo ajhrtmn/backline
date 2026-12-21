@@ -67,6 +67,9 @@ private:
     /** Tracktion's aux busses are numbered 0–31; busses past that get no sends. */
     static constexpr size_t maxAuxBusses = 32;
     size_t numClips = 0;
+
+    /** A MIDI clip and its notes on an instrument track. */
+    void placeMidiClip (tracktion::AudioTrack&, const BridgeClip&, double rate);
 };
 
 /** An empty Edit with no tracks, for binding into. */

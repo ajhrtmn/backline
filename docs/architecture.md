@@ -31,6 +31,13 @@ Kept current with each milestone. Decisions are recorded in `docs/decisions/`. T
 3. **Tracktion's own undo is off** (`numUndoLevelsToStore = 0`). Undo is per-user and lives in the CRDT (Loro `UndoManager`), so it only undoes *my* changes.
 4. **Audio never enters the document.** Clips hold an asset id; `bl-assets` maps ids to files by BLAKE3 hash in `Project/assets.json`.
 
+## Notes and instruments (M4)
+
+- **Notes live in the document**, in a MIDI clip's `notes` map (note id → `[pitch, start, length, velocity]`), times in ticks (960 a quarter note) from the clip's content origin (`start − offset`). Trims and splits move the clip's window over the notes and never rewrite them; clip edits never touch the `notes` map, so a note edit and a clip move by two people merge. Note ids come from this peer's operation counter (`n<counter>@<peer>`), so they are unique without a lookup. `bl-model/src/notes.rs`.
+- **The instrument slot** is an insert-shaped map (`instrument`) on instrument tracks only (`bl-model/src/instrument.rs`); commands `instrument.*` in `bl-commands`. A new instrument track starts with the stock synth.
+- **Instruments are a second bl-dsp trait**, `Instrument` (notes in, sound out), beside `Processor`. Rules every instrument keeps: a note-on at frame *n* sounds from frame *n*; a note-off releases every voice on that pitch; all-notes-off and silence never leave a voice. The stock `Synth` is two band-limited oscillators, a state-variable low-pass and two envelopes, 16 voices with reuse-then-steal-oldest.
+- **Engine path:** `EditBinder` places MIDI clips (Tracktion `MidiClip`, notes in beats) and puts an `InstrumentPlugin` first on the track. On the audio thread it copies the block's MIDI into a fixed array of `BridgeNoteEvent`s and calls `Instr::rt_render` (`bl-bridge/src/instrument.rs`), which caps events at `bl_dsp::MAX_EVENTS` (extra note-ons dropped and counted; lost note-offs release everything) and splits long blocks. Settings and all-notes-off/silence cross threads as atomics.
+
 ## Threads
 
 | Thread | Does | Must not |

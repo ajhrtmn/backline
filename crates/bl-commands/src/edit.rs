@@ -86,7 +86,7 @@ pub(crate) fn clip(snap: &ProjectSnapshot, what: &str) -> Result<(NodeId, Clip)>
     )))
 }
 
-fn position(a: &Args, i: usize, rate: u32, what: &str) -> Result<i64> {
+pub(crate) fn position(a: &Args, i: usize, rate: u32, what: &str) -> Result<i64> {
     parse_position(a.at(i), rate).ok_or_else(|| {
         a.wrong(format!(
             "{what} should look like 2.5s, 1:02.5 or a sample count, not \"{}\"",
