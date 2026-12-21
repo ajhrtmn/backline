@@ -1,6 +1,6 @@
 # ADR-0001: GPLv3 license and the Tracktion/JUCE stack
 
-- Status: proposed
+- Status: accepted (AJ, Dec 21, 2026)
 - Date: 2026-12-19
 - Deciders: AJ Hartman
 
