@@ -31,6 +31,7 @@ mod notes;
 mod recording;
 mod registry;
 mod routing;
+mod scale;
 mod song;
 mod strips;
 mod syntax;

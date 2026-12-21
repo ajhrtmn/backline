@@ -191,6 +191,9 @@ pub struct SongSettings {
     pub master_fader_db: f64,
     /// The loudness the master aims for, integrated LUFS (plan §2l).
     pub loudness_target: f64,
+    /// Scale lock: new and typed notes snap to this scale (M4).
+    #[serde(default)]
+    pub scale_lock: Option<crate::ScaleLock>,
 }
 
 /// The loudness target's range, LUFS.
@@ -208,6 +211,7 @@ impl Default for SongSettings {
             master_mono: false,
             master_fader_db: 0.0,
             loudness_target: -14.0,
+            scale_lock: None,
         }
     }
 }
@@ -252,6 +256,7 @@ pub(crate) fn read(song: &LoroMap) -> SongSettings {
         loudness_target: int("loudness_target")
             .map(|v| v.clamp(LOUDNESS_TARGET_MIN, LOUDNESS_TARGET_MAX))
             .unwrap_or(d.loudness_target),
+        scale_lock: crate::scale::read(song),
     }
 }
 

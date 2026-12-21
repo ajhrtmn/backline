@@ -28,6 +28,11 @@ pub struct Live {
     typing: Option<MusicalTyping>,
     /// The track the held keys are playing.
     node: Option<String>,
+    /// For each pitch a key started, the pitch actually sent (scale lock
+    /// may have moved it), so its release matches even if the lock changes.
+    sent: Vec<Option<u8>>,
+    /// The scale lock as of this frame.
+    lock: Option<bl_model::ScaleLock>,
     out: Vec<LiveNote>,
 }
 
@@ -71,6 +76,7 @@ impl Live {
         if !self.on() {
             return;
         }
+        self.lock = view.scale_lock;
         let target = selected
             .filter(|id| {
                 view.nodes
@@ -142,6 +148,18 @@ impl Live {
     }
 
     fn send(&mut self, p: Played) {
+        if self.sent.len() < 128 {
+            self.sent = vec![None; 128];
+        }
+        let slot = usize::from(p.pitch.min(127));
+        let pitch = if p.velocity > 0 {
+            let to = self.lock.map_or(p.pitch, |l| l.snap(p.pitch));
+            self.sent[slot] = Some(to);
+            to
+        } else {
+            self.sent[slot].take().unwrap_or(p.pitch)
+        };
+        let p = Played { pitch, ..p };
         let Some(node) = self.node.clone() else {
             return;
         };
@@ -241,6 +259,32 @@ mod tests {
             .collect();
         assert_eq!(got, [(true, 60, 100), (true, 60, 0)]);
         assert_eq!(l.status().as_deref(), Some("♪ C4 · 100"));
+    }
+
+    #[test]
+    fn scale_lock_moves_typed_notes_and_their_releases_follow() {
+        let (mut s, keys) = song();
+        s.run("scale.lock C major", 0).unwrap();
+        let v = s.view();
+        let mut l = Live::default();
+        l.set(Some(true));
+        // W is C#: locked to C major it plays C.
+        let out = run(&mut l, &v, Some(&keys), vec![key(Key::W, true)]);
+        assert_eq!(out[0].pitch, 60);
+        // The lock goes off while the key is held: the release still matches.
+        s.run("scale.lock off", 0).unwrap();
+        let v = s.view();
+        let out = run(&mut l, &v, Some(&keys), vec![key(Key::W, false)]);
+        assert_eq!(
+            out,
+            [LiveNote {
+                node: keys.clone(),
+                pitch: 60,
+                velocity: 0
+            }]
+        );
+        let out = run(&mut l, &v, Some(&keys), vec![key(Key::W, true)]);
+        assert_eq!(out[0].pitch, 61);
     }
 
     #[test]

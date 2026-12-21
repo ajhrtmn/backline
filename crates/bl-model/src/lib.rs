@@ -24,6 +24,7 @@ mod inserts;
 mod instrument;
 mod notes;
 mod routing;
+mod scale;
 mod song;
 mod versions;
 pub use clips::{
@@ -35,6 +36,7 @@ pub use notes::{
     TICKS_PER_QUARTER,
 };
 pub use routing::{is_bus, Input, Output, Send, MAX_SENDS};
+pub use scale::{Scale, ScaleLock};
 pub use song::{ClickMode, Key, Meter, SongSettings, LOUDNESS_TARGET_MAX, LOUDNESS_TARGET_MIN};
 pub use versions::Version;
 

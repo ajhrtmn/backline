@@ -116,6 +116,8 @@ fn note_command() -> impl Strategy<Value = String> {
     ];
     prop_oneof![
         2 => (pos(), pos()).prop_map(|(at, len)| format!("clip.new Keys {} {}", quote(&at), quote(&len))),
+        1 => prop::sample::select(vec!["scale.lock", "scale.lock off", "scale.lock D dorian", "scale.lock Bbm", "scale.lock X"]).prop_map(String::from),
+        1 => clip.clone().prop_map(|c| format!("note.toscale {c}")),
         1 => (clip.clone(), timing.clone()).prop_map(|(c, f)| format!("note.quantize {c}{f}")),
         1 => (clip.clone(), timing).prop_map(|(c, f)| format!("note.humanize {c}{f}")),
         6 => (clip.clone(), pitch.clone(), beat(), beat(), vel.clone())

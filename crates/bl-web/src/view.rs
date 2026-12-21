@@ -26,6 +26,8 @@ pub struct SongView {
     pub nodes: Vec<NodeView>,
     pub versions: Vec<VersionView>,
     pub stream_safe: bool,
+    /// Scale lock (M4): typed and drawn notes snap to it.
+    pub scale_lock: Option<bl_model::ScaleLock>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -269,6 +271,7 @@ impl SongView {
                 })
                 .collect(),
             stream_safe: bl_privacy::stream_safe(),
+            scale_lock: snap.settings.scale_lock,
         }
     }
 }

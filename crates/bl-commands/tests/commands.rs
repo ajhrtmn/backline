@@ -499,6 +499,41 @@ fn tightening_a_loose_part_then_loosening_it_again() {
 }
 
 #[test]
+fn scale_lock_keeps_a_part_in_key() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add instrument Keys");
+    ok(&mut p, "clip.new Keys 0 4s");
+    ok(&mut p, "note.add Keys#1 C#4 0 1");
+    err(&mut p, "scale.lock");
+    err(&mut p, "note.toscale Keys#1");
+    ok(&mut p, "song.key C major");
+    assert!(ok(&mut p, "scale.lock").contains("C major"));
+    assert!(
+        ok(&mut p, "note.add Keys#1 F#4 1 1").contains("F4"),
+        "snapped on the way in"
+    );
+    assert!(ok(&mut p, "note.toscale Keys#1").contains("moved 1 of 2"));
+    assert!(
+        ok(&mut p, "note.edit Keys#1 #1 --pitch Eb4").contains("D4"),
+        "tie goes down"
+    );
+    assert!(ok(&mut p, "scale.lock A blues").contains("A blues"));
+    assert!(
+        ok(&mut p, "note.add Keys#1 Eb4 2 1").contains("D#4"),
+        "the blue note stays"
+    );
+    for bad in [
+        "scale.lock H dorian",
+        "scale.lock D funky",
+        "scale.lock D dorian extra",
+    ] {
+        err(&mut p, bad);
+    }
+    ok(&mut p, "scale.lock off");
+    assert!(ok(&mut p, "note.add Keys#1 C#4 3 1").contains("C#4"));
+}
+
+#[test]
 fn notes_are_refused_where_they_cant_go() {
     let mut p = Project::new(Some(1)).unwrap();
     ok(&mut p, "track.add audio Gtr");

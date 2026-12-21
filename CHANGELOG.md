@@ -111,4 +111,5 @@
 - Engine: MIDI clips and an instrument plugin on instrument tracks; notes sound from their own sample.
 - Musical typing (`keys.musical [on|off]`): the computer keyboard plays the selected instrument track (A to ; white keys from C, W to P black keys, Z/X octave, C/V velocity); held notes are let go whenever a release could be missed. Live notes reach the synth through a lock-free queue at the start of the next block.
 - `note.quantize` (grid, strength, swing 50–75 %, optional ends, `--notes`) and `note.humanize` (seeded nudges to start and velocity; the same seed always gives the same notes, and each note's nudge depends only on its own id).
+- Scale lock in the song (`scale.lock` with the song key's scale, a named one such as `D dorian` or `A blues`, or `off`): `note.add`, `note.edit` and musical typing snap to it (nearest tone, down on a tie); `note.toscale` moves notes already written. Twelve scales.
 - CI: the smoke test script runs on macOS runners without `timeout(1)` (bash 3.2 empty-array fix).

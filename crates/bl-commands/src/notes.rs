@@ -165,7 +165,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         flags: &[("vel", true)],
         run: |ws, a, _| {
             let (id, _) = midi_clip(&*ws, a, a.at(0))?;
-            let p = pitch(a, a.at(1))?;
+            let p = crate::scale::snapped(&*ws, pitch(a, a.at(1))?);
             let start = ticks(a, 2, "the beat")?;
             let length = ticks(a, 3, "the length")?;
             let vel = a
@@ -199,7 +199,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let (id, notes) = midi_clip(&*ws, a, a.at(0))?;
             let mut n = note_by_id(a, &notes, a.at(1))?.clone();
             if let Some(p) = a.flag("pitch") {
-                n.pitch = pitch(a, p)?;
+                n.pitch = crate::scale::snapped(&*ws, pitch(a, p)?);
             }
             if let Some(t) = a.flag("at") {
                 n.start = parse_ticks(t).ok_or_else(|| a.wrong(format!("\"{t}\" isn't a beat")))?;
