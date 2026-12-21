@@ -320,6 +320,70 @@ impl App {
     pub fn take_plugin_windows(&mut self) -> Vec<(String, i32)> {
         std::mem::take(&mut self.plugin_windows)
     }
+
+    /// Low latency mode as the engine should run it now: switched on, or
+    /// on by itself while a track is armed.
+    pub fn low_latency_now(&self) -> bool {
+        self.low_latency || (self.low_latency_auto && self.view.nodes.iter().any(|n| n.armed))
+    }
+
+    /// The engine's report for it; hostile values are clamped, lists capped.
+    pub fn set_low_latency_report(&mut self, before_ms: f32, after_ms: f32, changed: Vec<String>) {
+        let ms = |v: f32| {
+            if v.is_finite() {
+                v.clamp(0.0, 10_000.0)
+            } else {
+                0.0
+            }
+        };
+        let changed = changed
+            .into_iter()
+            .take(256)
+            .map(|c| c.chars().take(120).collect())
+            .collect();
+        self.low_latency_report = (ms(before_ms), ms(after_ms), changed);
+    }
+
+    /// The header badge: the mode's state, the latency before and after,
+    /// and (on hover) what it changed. A click switches it.
+    pub(super) fn low_latency_badge(
+        &mut self,
+        ui: &mut egui::Ui,
+        t: &crate::theme::Theme,
+        out: &mut Vec<String>,
+    ) {
+        let on = self.low_latency_now();
+        let (before, after, changed) = &self.low_latency_report;
+        let label = if on {
+            format!("LOW LATENCY {before:.1} → {after:.1} ms")
+        } else {
+            "Low latency".to_owned()
+        };
+        let hover = if !on {
+            "Low latency mode (Alt+L): bypass plugins that add delay while you play or record"
+                .to_owned()
+        } else if changed.is_empty() {
+            "Low latency mode is on; nothing needed changing. Alt+L turns it off".to_owned()
+        } else {
+            format!(
+                "Bypassed while it's on:\n{}\nAlt+L turns it off",
+                changed.join("\n")
+            )
+        };
+        let text = RichText::new(label).size(t.size(0));
+        let text = if on {
+            text.color(t.accent_bright)
+        } else {
+            text
+        };
+        if ui.selectable_label(on, text).on_hover_text(hover).clicked() {
+            out.push(if on {
+                "lowlatency off".into()
+            } else {
+                "lowlatency on".into()
+            });
+        }
+    }
 }
 
 /// A MIDI FX row being dragged to a new place.

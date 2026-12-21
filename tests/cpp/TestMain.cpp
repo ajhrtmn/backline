@@ -1279,6 +1279,46 @@ int main (int argc, char** argv)
         CHECK (std::abs (rmsOf (gone, 0.3, 0.9) - plainOn) < plainOn * 0.1f);
     });
 
+    run ("M3 finish: low latency mode bypasses plugins that add delay where you're monitoring", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        auto p = bl::project_new();
+        for (auto line : { "track.add stack Band", "track.add audio Vox --in Band", "track.add audio Gtr",
+                           "insert.add Vox limiter", "insert.add Vox compressor", "insert.add Band limiter",
+                           "insert.add Gtr limiter", "insert.bypass master 1 off", "arm Band/Vox on" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        auto resolve = [] (const juce::String&) { return juce::File(); };
+        auto enabled = [&] (const char* name, size_t slot)
+        {
+            auto* pl = b.insertPlugin ((size_t) nodeIndex (*p, name), slot);
+            return pl != nullptr && pl->isEnabled();
+        };
+        b.rebuild (*p, resolve);
+        CHECK (b.getLowLatencyReport().changed.isEmpty());
+        b.setLowLatency (true);
+        b.rebuild (*p, resolve);
+        const auto& r = b.getLowLatencyReport();
+        std::cout << "  armed Vox: " << r.beforeMs << " ms -> " << r.afterMs << " ms; bypassed " << r.changed.joinIntoString (", ") << "\n";
+        CHECK (r.beforeMs > 1.0 && r.afterMs == 0.0);
+        CHECK (! enabled ("Vox", 0) && enabled ("Vox", 1)); // the limiter goes, the compressor stays
+        CHECK (! enabled ("Band", 0));                         // the stack above it
+        CHECK (enabled ("Gtr", 0));                            // not monitored
+        CHECK (r.changed.contains ("Master: Limiter") || r.changed.joinIntoString ("|").contains ("Master"));
+        // The song is untouched: off again, everything plays as before.
+        CHECK (! p->nodes()[(size_t) nodeIndex (*p, "Vox")].inserts[0].bypass);
+        // Nothing armed: every track.
+        p->run_command ("arm Band/Vox off", 0);
+        b.rebuild (*p, resolve);
+        CHECK (! enabled ("Gtr", 0) && ! enabled ("Vox", 0));
+        b.setLowLatency (false);
+        b.rebuild (*p, resolve);
+        CHECK (enabled ("Gtr", 0) && enabled ("Vox", 0) && enabled ("Band", 0));
+        CHECK (b.getLowLatencyReport().changed.isEmpty() && b.getLowLatencyReport().beforeMs == 0.0);
+    });
+
     run ("session state survives a restart, tolerates bad files", []
     {
         bl::SessionState s;

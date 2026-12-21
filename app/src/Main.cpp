@@ -751,6 +751,16 @@ private:
     {
         feedMidiInputs (c);
         feedInstalledPlugins (c);
+        if (binder != nullptr)
+        {
+            // What low latency mode changed at the last rebuild.
+            const auto& r = binder->getLowLatencyReport();
+            rust::Vec<rust::String> changed;
+            for (const auto& s : r.changed)
+                changed.push_back (rust::String (s.toStdString()));
+            c.set_low_latency_report ((float) r.beforeMs, (float) r.afterMs,
+                                      rust::Slice<const rust::String> (changed.data(), changed.size()));
+        }
         if (binder == nullptr)
         {
             c.clear_meters();
@@ -799,6 +809,12 @@ private:
         them to the track it says is listening. */
     void followMidi (const CanvasFrame& f)
     {
+        // Low latency mode switched (or a track armed with auto on): rebuild.
+        if (binder != nullptr && f.low_latency != binder->isLowLatency())
+        {
+            binder->setLowLatency (f.low_latency);
+            rebind();
+        }
         for (const auto& w : f.plugin_windows)
             if (binder != nullptr && ! binder->openPluginWindow (toJuce (w.node_id), w.slot))
                 log_info ("that plugin isn't installed on this computer, so it has no window here");

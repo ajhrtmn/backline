@@ -36,6 +36,12 @@ pub enum WindowChange {
     /// Open a plugin's window (ADR-0006): `track` as typed ("master" for
     /// the master), `slot` 1-based for an insert, `None` for the instrument.
     OpenPlugin { track: String, slot: Option<u16> },
+    /// Low latency mode on, off or flipped; `auto` turns it on by itself
+    /// while a track is armed.
+    LowLatency {
+        on: Option<bool>,
+        auto: Option<bool>,
+    },
 }
 
 /// If `line` is a window command, what it asks the window to do (or why
@@ -91,6 +97,10 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                     )?
                     .unwrap_or(1) as u16,
                 ),
+            }),
+            "lowlatency" => Ok(WindowChange::LowLatency {
+                on: a.get(0).map(|w| on_off(spec, w)).transpose()?,
+                auto: a.flag("auto").map(|w| on_off(spec, w)).transpose()?,
             }),
             "instrument.open" => Ok(WindowChange::OpenPlugin {
                 track: a.at(0).to_owned(),
@@ -211,6 +221,19 @@ CommandSpec {
     run: |_, _, _| {
         Err(CommandError::Failed(
             "MIDI inputs belong to the computer Backline runs on; open a Backline window".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "lowlatency",
+    aliases: &["low.latency", "ll"],
+    usage: "lowlatency [on|off] [--auto on|off]",
+    summary: "Low latency mode (Alt+L): plugins that add delay are bypassed on armed tracks, their stacks and the master, so monitoring is tight; --auto turns it on while a track is armed.",
+    positional: (0, 1),
+    flags: &[("auto", true)],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "low latency mode is switched in a Backline window".into(),
         ))
     },
 },

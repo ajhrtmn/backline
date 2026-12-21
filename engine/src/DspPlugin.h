@@ -55,7 +55,7 @@ private:
     std::vector<float> values;
     bool gainMatch = false, deltaListen = false;
     std::optional<rust::Box<Dsp>> dsp;
-    double rate = 0;
+    double rate = 0, expectedLatency = 0;
     std::atomic<int> lastChannels { 0 };
     std::atomic<bool> keyedNow { false };
 };

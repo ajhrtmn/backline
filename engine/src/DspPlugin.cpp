@@ -9,6 +9,19 @@ void DspPlugin::setup (const juce::String& k, std::vector<float> v)
     kind = k;
     displayName = k.substring (0, 1).toUpperCase() + k.substring (1);
     values = std::move (v);
+    // Its delay before it's set up to play (low latency mode asks then):
+    // a probe at 48 kHz with these values. Message thread; may allocate.
+    try
+    {
+        auto probe = dsp_new (kind.toStdString(), 48000.0);
+        for (size_t i = 0; i < values.size(); ++i)
+            probe->set_param ((uint32_t) i, values[i]);
+        expectedLatency = (double) probe->latency_samples() / 48000.0;
+    }
+    catch (...)
+    {
+        expectedLatency = 0;
+    }
 }
 
 void DspPlugin::setValue (size_t index, float value)
@@ -29,7 +42,7 @@ void DspPlugin::setMatching (bool m, bool d)
 
 double DspPlugin::getLatencySeconds()
 {
-    return dsp && rate > 0 ? (double) (*dsp)->latency_samples() / rate : 0.0;
+    return dsp && rate > 0 ? (double) (*dsp)->latency_samples() / rate : expectedLatency;
 }
 
 void DspPlugin::initialise (const tracktion::PluginInitialisationInfo& info)

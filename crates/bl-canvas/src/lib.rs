@@ -63,6 +63,8 @@ pub struct Frame {
     pub plugin_windows: Vec<(String, i32)>,
     /// MIDI inputs to switch: (device 1-based, 0 = all; on).
     pub midi_requests: Vec<(u16, bool)>,
+    /// Low latency mode should be on in the engine now.
+    pub low_latency: bool,
 }
 
 pub struct Canvas {
@@ -216,6 +218,7 @@ impl Canvas {
             listen_node: self.app.listen_node(),
             midi_requests: self.app.midi.take_requests(),
             plugin_windows: self.app.take_plugin_windows(),
+            low_latency: self.app.low_latency_now(),
         }
     }
 }

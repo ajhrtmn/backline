@@ -52,6 +52,17 @@ public:
     float reductionFor (size_t index, size_t slot) const;
     /** The same for the master's insert in `slot`. */
     float masterReductionFor (size_t slot) const;
+    /** Low latency mode (plan §2; Alt+L): from the next rebuild, plugins
+        that add delay are bypassed on the armed tracks, the stacks above
+        them and the master (on every track when none is armed). */
+    void setLowLatency (bool on) { lowLatency = on; }
+    bool isLowLatency() const { return lowLatency; }
+    /** What low latency mode changed at the last rebuild: the monitoring
+        latency before and after (ms) and the plugins it bypassed
+        ("Vox: Limiter"). Empty and zero when it's off. */
+    struct LowLatencyReport { double beforeMs = 0, afterMs = 0; juce::StringArray changed; };
+    const LowLatencyReport& getLowLatencyReport() const { return lowLatencyReport; }
+
     /** A track's insert plugin in `slot` (null if none was made). */
     tracktion::Plugin* insertPlugin (size_t index, size_t slot) const;
     /** Forget peaks, holds and integrated loudness on every meter. */
@@ -110,6 +121,9 @@ private:
     /** Each row's node id and instrument (null where none was made). */
     std::vector<juce::String> nodeIds;
     std::vector<tracktion::Plugin::Ptr> instruments;
+    bool lowLatency = false;
+    LowLatencyReport lowLatencyReport;
+    void applyLowLatency (const rust::Vec<BridgeNode>& nodes, const BridgeSettings& settings);
     /** The master's insert plugins by slot (null where none was made). */
     std::vector<tracktion::Plugin::Ptr> masterInserts;
     /** Slots 0..n-1 are the nodes, slot n the master. Shared with the meter

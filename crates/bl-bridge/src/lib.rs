@@ -189,6 +189,8 @@ mod ffi {
         midi_requests: Vec<BridgeMidiRequest>,
         /// Installed plugins' windows to open (ADR-0006).
         plugin_windows: Vec<BridgePluginWindow>,
+        /// Low latency mode should be on in the engine now.
+        low_latency: bool,
     }
 
     /// What [`Instr::rt_midi`] wrote: `count` notes; release every note
@@ -379,6 +381,14 @@ mod ffi {
         /// (`live` false hides it); forget them all.
         fn set_meter(self: &mut Canvas, node_id: &str, reading: &MeterReading);
         fn set_master_meter(self: &mut Canvas, reading: &MeterReading);
+        /// What low latency mode changed: latency before and after (ms)
+        /// and the plugins bypassed.
+        fn set_low_latency_report(
+            self: &mut Canvas,
+            before_ms: f32,
+            after_ms: f32,
+            changed: &[String],
+        );
         fn clear_meters(self: &mut Canvas);
         /// This computer's MIDI inputs (names) and which are on.
         fn set_midi_inputs(self: &mut Canvas, names: &[String], on: &[bool]);
@@ -664,7 +674,9 @@ impl Project {
 }
 
 fn project_new() -> Result<Box<Project>, bl_model::ModelError> {
-    Ok(Project::memory(bl_model::Project::new(None)?))
+    let mut p = bl_model::Project::new(None)?;
+    bl_commands::start_song(&mut p)?;
+    Ok(Project::memory(p))
 }
 
 fn project_demo() -> Result<Box<Project>, bl_model::ModelError> {

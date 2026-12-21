@@ -372,6 +372,8 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
                 out->setOutputToTrack (bus);
     }
 
+    applyLowLatency (nodes, settings);
+
     // Sidechains: a compressor or gate keyed from another track. Tracktion
     // sends the source's sound on a bus of its own into the plugin's inputs
     // 3 and 4. (The model refuses sources that would loop.)
@@ -542,6 +544,70 @@ float EditBinder::reductionFor (size_t index, size_t slot) const
     if (auto* d = dynamic_cast<DspPlugin*> (inserts[index][slot].get()))
         return d->getReductionDb();
     return 0.0f;
+}
+
+void EditBinder::applyLowLatency (const rust::Vec<BridgeNode>& nodes, const BridgeSettings& settings)
+{
+    lowLatencyReport = {};
+    if (! lowLatency)
+        return;
+    const auto count = nodes.size();
+    // Monitored: the armed tracks and every stack above them; all when none is armed.
+    std::vector<bool> watched (count, false);
+    bool anyArmed = false;
+    for (size_t i = 0; i < count; ++i)
+        if (nodes[i].armed && nodes[i].active)
+        {
+            anyArmed = true;
+            for (int k = (int) i, guard = 0; k >= 0 && (size_t) k < count && guard < 64; k = nodes[(size_t) k].parent, ++guard)
+                watched[(size_t) k] = true;
+        }
+    if (! anyArmed)
+        std::fill (watched.begin(), watched.end(), true);
+
+    auto latencyOf = [] (const te::Plugin::Ptr& p) { return p != nullptr && p->isEnabled() ? p->getLatencySeconds() : 0.0; };
+    auto masterLatency = [&]
+    {
+        double sum = 0;
+        for (auto& p : masterInserts)
+            sum += latencyOf (p);
+        return sum;
+    };
+    // The longest monitoring path: a watched track, its stacks, the master.
+    auto longest = [&]
+    {
+        double worst = 0;
+        for (size_t i = 0; i < count && i < inserts.size(); ++i)
+        {
+            if (! watched[i] || nodes[i].kind == "folder_stack" || nodes[i].kind == "summing_stack")
+                continue;
+            double path = 0;
+            for (int k = (int) i, guard = 0; k >= 0 && (size_t) k < count && guard < 64; k = nodes[(size_t) k].parent, ++guard)
+                if ((size_t) k < inserts.size())
+                    for (auto& p : inserts[(size_t) k])
+                        path += latencyOf (p);
+            worst = std::max (worst, path);
+        }
+        return 1000.0 * (worst + masterLatency());
+    };
+    lowLatencyReport.beforeMs = longest();
+    auto bypass = [&] (te::Plugin::Ptr& p, const juce::String& where)
+    {
+        if (latencyOf (p) > 0.0)
+        {
+            p->setEnabled (false);
+            if (lowLatencyReport.changed.size() < 256)
+                lowLatencyReport.changed.add (where + ": " + p->getName());
+        }
+    };
+    for (size_t i = 0; i < count && i < inserts.size(); ++i)
+        if (watched[i])
+            for (auto& p : inserts[i])
+                bypass (p, toJuce (nodes[i].name));
+    for (auto& p : masterInserts)
+        bypass (p, "Master");
+    lowLatencyReport.afterMs = longest();
+    juce::ignoreUnused (settings);
 }
 
 tracktion::Plugin* EditBinder::insertPlugin (size_t index, size_t slot) const

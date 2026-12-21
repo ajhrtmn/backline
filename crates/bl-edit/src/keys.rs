@@ -40,6 +40,8 @@ pub enum Action {
     Mute,
     /// Mute or unmute the selected clip (§2m).
     MuteClip,
+    /// Low latency mode on or off.
+    LowLatency,
     GridFiner,
     GridCoarser,
     CheatSheet,
@@ -76,6 +78,7 @@ impl Action {
             Action::Solo => "Solo selected tracks".into(),
             Action::Mute => "Mute selected tracks".into(),
             Action::MuteClip => "Mute / unmute the selected clip".into(),
+            Action::LowLatency => "Low latency mode".into(),
             Action::GridFiner => "Finer grid".into(),
             Action::GridCoarser => "Coarser grid".into(),
             Action::CheatSheet => "Show these keys".into(),
@@ -224,6 +227,7 @@ const COMMON: &[(Chord, Action)] = &[
     (Chord::key("Space"), Action::PlayStop),
     (Chord::cmd("Z"), Action::Undo),
     (Chord::cmd("M"), Action::MuteClip),
+    (Chord::alt("L"), Action::LowLatency),
     (Chord::cmd_shift("Z"), Action::Redo),
     (Chord::key("Delete"), Action::Delete),
     (Chord::key("Backspace"), Action::Delete),

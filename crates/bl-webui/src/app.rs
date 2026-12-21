@@ -59,6 +59,13 @@ pub struct App {
     plugin_search: String,
     /// The piano roll window: open, its drag, and where it looks.
     pub roll_open: bool,
+    /// Low latency mode switched on, and whether it comes on by itself
+    /// while a track is armed (kept with the preferences).
+    pub low_latency: bool,
+    pub low_latency_auto: bool,
+    /// What the engine changed for it: latency before and after (ms) and
+    /// the plugins it bypassed.
+    pub low_latency_report: (f32, f32, Vec<String>),
     roll_state: crate::roll::RollState,
     roll_view: Option<RollView>,
     /// Set when the song changed and should be saved.
@@ -254,6 +261,9 @@ impl App {
             installed_plugins: Vec::new(),
             plugin_search: String::new(),
             roll_open: false,
+            low_latency: false,
+            low_latency_auto: false,
+            low_latency_report: (0.0, 0.0, Vec::new()),
             roll_state: Default::default(),
             roll_view: None,
             mix_sections: MixSections::default(),
@@ -302,6 +312,24 @@ impl App {
                 }
                 Ok(bl_commands::WindowChange::StepInput { on, length }) => {
                     self.step_input(on, length)
+                }
+                Ok(bl_commands::WindowChange::LowLatency { on, auto }) => {
+                    if let Some(a) = auto {
+                        self.low_latency_auto = a;
+                    }
+                    if on.is_some() || auto.is_none() {
+                        self.low_latency = on.unwrap_or(!self.low_latency);
+                    }
+                    let msg = format!(
+                        "low latency mode {}{}",
+                        if self.low_latency_now() { "on" } else { "off" },
+                        if self.low_latency_auto {
+                            " (on by itself while a track is armed)"
+                        } else {
+                            ""
+                        }
+                    );
+                    (msg, false)
                 }
                 Ok(bl_commands::WindowChange::PianoRoll(on)) => {
                     self.roll_open = on.unwrap_or(!self.roll_open);
@@ -506,6 +534,7 @@ impl App {
             e.keymap.single_key,
             e.division.as_str()
         ) + &format!("keep_fitting={}\n", e.keep_fitting)
+            + &format!("low_latency_auto={}\n", self.low_latency_auto)
             + &{
                 let mut f: Vec<_> = e.folded.iter().map(String::as_str).collect();
                 f.sort();
@@ -533,6 +562,7 @@ impl App {
                 ("command", Some(b)) => self.panes.command = b,
                 ("single_key", Some(b)) => self.edit.keymap.single_key = b,
                 ("keep_fitting", Some(b)) => self.edit.keep_fitting = b,
+                ("low_latency_auto", Some(b)) => self.low_latency_auto = b,
                 ("folded", _) => {
                     self.edit.folded = v
                         .split(',')
@@ -785,6 +815,7 @@ impl App {
                 },
             );
             ui.add_space(t.gap(1));
+            self.low_latency_badge(ui, &t, out);
             let click_on = self.view.click != "off";
             let label = match self.view.click {
                 "always" => "Click: always",
@@ -2256,6 +2287,38 @@ mod tests {
         app.run(&mut song, "undo", 0);
         assert_eq!(find(&app, "Snare Top").clips[0].start, 0);
         assert_eq!(find(&app, "Kick In").clips[0].start, 0);
+    }
+
+    #[test]
+    fn low_latency_switches_comes_on_when_armed_and_shows_what_changed() {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        assert!(!app.low_latency_now());
+        app.run(&mut song, "lowlatency", 0);
+        assert!(app.low_latency_now());
+        app.run(&mut song, "ll off", 0);
+        assert!(!app.low_latency_now());
+        // Auto: on by itself while a track is armed, kept in the preferences.
+        app.run(&mut song, "lowlatency --auto on", 0);
+        assert!(!app.low_latency_now(), "auto alone doesn't switch it on");
+        app.run(&mut song, "arm \"Vox Lead\" on", 0);
+        assert!(app.low_latency_now());
+        let mut again = App::new(&song);
+        again.apply_prefs(&app.prefs());
+        assert!(again.low_latency_auto);
+        app.run(&mut song, "lowlatency maybe", 0);
+        assert!(app.answer.as_ref().unwrap().1, "a bad word is refused");
+        // The engine's report, hostile values included, draws.
+        app.set_low_latency_report(f32::NAN, 1e30, vec!["Vox: Limiter".into(); 10_000]);
+        assert_eq!(app.low_latency_report.0, 0.0);
+        assert!(app.low_latency_report.1 <= 10_000.0 && app.low_latency_report.2.len() <= 256);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        // Alt+L from the keymap.
+        assert_eq!(
+            bl_edit::Keymap::default().action(bl_edit::Chord::alt("L")),
+            Some(bl_edit::Action::LowLatency)
+        );
     }
 
     #[test]

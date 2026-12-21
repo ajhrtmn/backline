@@ -97,6 +97,14 @@ impl Canvas {
             .set_master_meter(r.live.then(|| reading(r)));
     }
 
+    pub fn set_low_latency_report(&mut self, before_ms: f32, after_ms: f32, changed: &[String]) {
+        self.0.app_mut().set_low_latency_report(
+            before_ms,
+            after_ms,
+            changed.iter().take(256).cloned().collect(),
+        );
+    }
+
     pub fn set_reduction(&mut self, node_id: &str, slot: u32, db: f32) {
         self.0.app_mut().set_reduction(node_id, slot as usize, db);
     }
@@ -173,6 +181,7 @@ impl Canvas {
                     .into_iter()
                     .map(|(node_id, slot)| crate::ffi::BridgePluginWindow { node_id, slot })
                     .collect(),
+                low_latency: f.low_latency,
             },
             Err(_) => {
                 tracing::error!("the canvas GUI panicked; skipping this frame");
@@ -191,6 +200,7 @@ impl Canvas {
                     listen_node: String::new(),
                     midi_requests: Vec::new(),
                     plugin_windows: Vec::new(),
+                    low_latency: false,
                 }
             }
         }
