@@ -807,8 +807,44 @@ private:
 
     /** Live MIDI input (M4): switch inputs the canvas asked for, and send
         them to the track it says is listening. */
+    /** Freeze one track (the canvas asked): render it, keep the file in
+        the song, play that from now on. */
+    void freezeTrack (const juce::String& nodeId)
+    {
+        if (binder == nullptr || ! project->is_on_disk())
+        {
+            log_warn ("save the song to a folder before freezing");
+            return;
+        }
+        const auto nodes = project->nodes();
+        size_t index = nodes.size();
+        for (size_t i = 0; i < nodes.size(); ++i)
+            if (toJuce (nodes[i].id) == nodeId)
+                index = i;
+        if (index == nodes.size())
+            return;
+        const auto tmp = juce::File::createTempFile (".wav");
+        juce::String error;
+        const bool ok = binder->renderFreeze (index, tmp, (double) project->sample_rate(), error);
+        try
+        {
+            if (ok)
+                project->freeze_track (toRust (nodeId), toRust (tmp.getFullPathName()));
+            else
+                log_warn (toRust ("couldn't freeze: " + error));
+        }
+        catch (const std::exception& e)
+        {
+            log_warn (toRust (juce::String ("couldn't keep the freeze: ") + e.what()));
+        }
+        tmp.deleteFile();
+        rebind(); // the render moved the fader; the song may have changed
+    }
+
     void followMidi (const CanvasFrame& f)
     {
+        for (const auto& id : f.freeze_requests)
+            freezeTrack (toJuce (id));
         // Low latency mode switched (or a track armed with auto on): rebuild.
         if (binder != nullptr && f.low_latency != binder->isLowLatency())
         {

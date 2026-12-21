@@ -182,6 +182,7 @@ impl Canvas {
                     .map(|(node_id, slot)| crate::ffi::BridgePluginWindow { node_id, slot })
                     .collect(),
                 low_latency: f.low_latency,
+                freeze_requests: f.freeze_requests,
             },
             Err(_) => {
                 tracing::error!("the canvas GUI panicked; skipping this frame");
@@ -201,6 +202,7 @@ impl Canvas {
                     midi_requests: Vec::new(),
                     plugin_windows: Vec::new(),
                     low_latency: false,
+                    freeze_requests: Vec::new(),
                 }
             }
         }

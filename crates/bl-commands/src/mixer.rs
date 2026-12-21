@@ -132,6 +132,23 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "track.unfreeze",
+        aliases: &["unfreeze"],
+        usage: "track.unfreeze <track>",
+        summary: "Play a frozen track live again (its plugins and clips as they are); the frozen file stays in the folder. track.freeze makes one.",
+        positional: (1, 1),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            if n.frozen.is_none() {
+                return Err(a.wrong(format!("\"{}\" isn't frozen", path_of(&s, n.id))));
+            }
+            ws.project_mut().set_frozen(n.id, None)?;
+            Ok(Outcome::changed(format!("\"{}\" plays live again", path_of(&s, n.id))))
+        },
+    },
+    CommandSpec {
         name: "mono",
         aliases: &["track.mono"],
         usage: "mono <track> [on|off]",

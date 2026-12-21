@@ -42,6 +42,8 @@ pub enum WindowChange {
         on: Option<bool>,
         auto: Option<bool>,
     },
+    /// Freeze a track (render it through its plugins), unfreeze it, or flip.
+    Freeze { track: String, on: Option<bool> },
 }
 
 /// If `line` is a window command, what it asks the window to do (or why
@@ -97,6 +99,10 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                     )?
                     .unwrap_or(1) as u16,
                 ),
+            }),
+            "track.freeze" => Ok(WindowChange::Freeze {
+                track: a.at(0).to_owned(),
+                on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
             }),
             "lowlatency" => Ok(WindowChange::LowLatency {
                 on: a.get(0).map(|w| on_off(spec, w)).transpose()?,
@@ -221,6 +227,19 @@ CommandSpec {
     run: |_, _, _| {
         Err(CommandError::Failed(
             "MIDI inputs belong to the computer Backline runs on; open a Backline window".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "track.freeze",
+    aliases: &["freeze"],
+    usage: "track.freeze <track> [on|off]",
+    summary: "Freeze a track: render it through its plugins (before the fader) so it costs almost no CPU; fader, pan and sends stay live. Editing it plays it live until you freeze again. Off (or track.unfreeze) plays it live.",
+    positional: (1, 2),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "freezing renders in the Backline app; track.unfreeze works anywhere".into(),
         ))
     },
 },

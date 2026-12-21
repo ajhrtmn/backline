@@ -321,6 +321,47 @@ impl App {
         std::mem::take(&mut self.plugin_windows)
     }
 
+    /// `track.freeze`: queue a freeze for the shell, or unfreeze.
+    pub(super) fn freeze(&mut self, track: &str, on: Option<bool>) -> Result<FreezeStep, String> {
+        let n = self
+            .view
+            .nodes
+            .iter()
+            .find(|n| n.path == track || n.id == track || n.name == track)
+            .ok_or_else(|| format!("there's no track \"{track}\""))?;
+        if !(n.kind == "audio_track" || n.kind == "instrument_track") {
+            return Err("only tracks freeze for now: freeze the tracks inside the stack".into());
+        }
+        let on = on.unwrap_or(n.frozen != 1);
+        if !on {
+            return if n.frozen == 0 {
+                Err(format!("\"{}\" isn't frozen", n.path))
+            } else {
+                Ok(FreezeStep::Run(format!(
+                    "track.unfreeze {}",
+                    quote(&n.path)
+                )))
+            };
+        }
+        if n.frozen == 1 {
+            return Ok(FreezeStep::Said(format!(
+                "\"{}\" is frozen already",
+                n.path
+            )));
+        }
+        if self.freeze_requests.len() >= 64 {
+            return Err("too many freezes waiting".into());
+        }
+        if !self.freeze_requests.contains(&n.id) {
+            self.freeze_requests.push(n.id.clone());
+        }
+        Ok(FreezeStep::Said(format!("freezing \"{}\"…", n.path)))
+    }
+
+    pub fn take_freeze_requests(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.freeze_requests)
+    }
+
     /// Low latency mode as the engine should run it now: switched on, or
     /// on by itself while a track is armed.
     pub fn low_latency_now(&self) -> bool {
@@ -559,4 +600,12 @@ mod tests {
         }
         assert_eq!(app.take_plugin_windows().len(), 64);
     }
+}
+
+/// What `track.freeze` does next.
+pub(super) enum FreezeStep {
+    /// Run this command (unfreezing is an ordinary edit).
+    Run(String),
+    /// Say this (a freeze is queued for the shell, or nothing to do).
+    Said(String),
 }

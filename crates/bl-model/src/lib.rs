@@ -20,10 +20,12 @@ use serde::{Deserialize, Serialize};
 
 mod cache;
 mod clips;
+pub mod freeze;
 mod inserts;
 mod instrument;
 mod midifx;
 mod plugin_state;
+pub use freeze::Frozen;
 pub use plugin_state::{Slot, STATE_ORIGIN};
 mod notes;
 mod routing;
@@ -215,6 +217,9 @@ pub struct NodeSnapshot {
     pub midi_fx: Vec<Insert>,
     pub clips: Vec<Clip>,
     pub children: Vec<NodeSnapshot>,
+    /// Its freeze, if it has one (fresh or out of date; see [`freeze`]).
+    #[serde(default)]
+    pub frozen: Option<Frozen>,
 }
 
 fn yes() -> bool {
@@ -669,6 +674,7 @@ fn node_snapshot(
         },
         clips,
         children,
+        frozen: freeze::read_frozen(&m),
     })
 }
 

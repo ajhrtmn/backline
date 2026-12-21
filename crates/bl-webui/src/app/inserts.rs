@@ -58,6 +58,7 @@ impl App {
     /// The master as a strip the insert slots and inspector can show.
     pub(super) fn master_node(&self) -> NodeView {
         NodeView {
+            frozen: 0,
             id: MASTER.into(),
             kind: "master",
             name: "Master".into(),

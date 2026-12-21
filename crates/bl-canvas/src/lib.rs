@@ -65,6 +65,8 @@ pub struct Frame {
     pub midi_requests: Vec<(u16, bool)>,
     /// Low latency mode should be on in the engine now.
     pub low_latency: bool,
+    /// Tracks to freeze (node ids), oldest first.
+    pub freeze_requests: Vec<String>,
 }
 
 pub struct Canvas {
@@ -219,6 +221,7 @@ impl Canvas {
             midi_requests: self.app.midi.take_requests(),
             plugin_windows: self.app.take_plugin_windows(),
             low_latency: self.app.low_latency_now(),
+            freeze_requests: self.app.take_freeze_requests(),
         }
     }
 }

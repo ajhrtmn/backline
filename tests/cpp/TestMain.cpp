@@ -1319,6 +1319,85 @@ int main (int argc, char** argv)
         CHECK (b.getLowLatencyReport().changed.isEmpty() && b.getLowLatencyReport().beforeMs == 0.0);
     });
 
+    run ("M3 finish: a frozen track sounds the same, keeps its fader live, and plays live once edited", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        auto dir = juce::File::createTempFile ("").getSiblingFile ("bl-freeze-" + juce::String (juce::Random::getSystemRandom().nextInt64()));
+        auto p = bl::project_create_at (bl::toRust (dir.getFullPathName()), "Freeze");
+        juce::TemporaryFile tone (".wav");
+        writeTone (tone.getFile(), 48000, 1000, 1.0);
+        for (auto line : { "track.add audio Gtr", "insert.add Gtr utility", "insert.set Gtr 1 gain 6", "fader.set Gtr -10" })
+            p->run_command (line, 0);
+        const auto gtr = bl::toJuce (p->nodes()[(size_t) nodeIndex (*p, "Gtr")].id);
+        p->import_audio (bl::toRust (gtr), bl::toRust (tone.getFile().getFullPathName()), 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        auto resolve = [&] (const juce::String& asset) { return juce::File (bl::toJuce (p->playable_path (bl::toRust (asset)))); };
+        auto level = [&]
+        {
+            double ms = 0;
+            const auto buf = render (*e, ms);
+            const int a0 = (int) (0.2 * lastRenderRate), n = (int) (0.6 * lastRenderRate);
+            return buf.getNumSamples() > a0 + n ? juce::Decibels::gainToDecibels (buf.getRMSLevel (0, a0, n)) : -200.0f;
+        };
+        const size_t gi = (size_t) nodeIndex (*p, "Gtr");
+        b.rebuild (*p, resolve);
+        const float live = level();
+        // Freeze: the render, kept in the song, played instead of the plugins.
+        juce::TemporaryFile out (".wav");
+        juce::String error;
+        const bool rendered = b.renderFreeze (gi, out.getFile(), 48000.0, error);
+        CHECK (rendered);
+        p->freeze_track (bl::toRust (gtr), bl::toRust (out.getFile().getFullPathName()));
+        b.rebuild (*p, resolve);
+        const float frozen = level();
+        std::cout << "  live " << live << " dB, frozen " << frozen << " dB\n";
+        CHECK (std::abs (frozen - live) < 0.2f);
+        CHECK (b.insertPlugin (gi, 0) == nullptr); // no plugins while frozen
+        CHECK (b.getNumBoundClips() == 1);
+        // The fader is still live.
+        p->run_command ("fader.set Gtr -16", 0);
+        b.rebuild (*p, resolve);
+        CHECK (std::abs (level() - (live - 6.0f)) < 0.3f);
+        // Edited: plays live (out of date) until frozen again; undo puts it back.
+        p->run_command ("insert.set Gtr 1 gain 0", 0);
+        b.rebuild (*p, resolve);
+        CHECK (b.insertPlugin (gi, 0) != nullptr);
+        CHECK (std::abs (level() - (live - 12.0f)) < 0.3f);
+        p->run_command ("undo", 0);
+        b.rebuild (*p, resolve);
+        CHECK (b.insertPlugin (gi, 0) == nullptr);
+        // Unfreeze: live again, the file stays in the folder.
+        p->run_command ("track.unfreeze Gtr", 0);
+        b.rebuild (*p, resolve);
+        CHECK (b.insertPlugin (gi, 0) != nullptr);
+        // A muted track still freezes with its sound; bad requests are refused.
+        p->run_command ("mute Gtr on", 0);
+        b.rebuild (*p, resolve);
+        juce::TemporaryFile out2 (".wav");
+        CHECK (b.renderFreeze (gi, out2.getFile(), 48000.0, error));
+        {
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out2.getFile()));
+            CHECK (r != nullptr);
+            if (r != nullptr)
+            {
+                juce::AudioBuffer<float> buf ((int) r->numChannels, (int) r->lengthInSamples);
+                r->read (&buf, 0, (int) r->lengthInSamples, 0, true, true);
+                CHECK (buf.getMagnitude (0, 0, buf.getNumSamples()) > 0.1f);
+            }
+        }
+        CHECK (! b.renderFreeze (999, out2.getFile(), 48000.0, error));
+        CHECK (! b.renderFreeze (gi, out2.getFile(), 0.0, error));
+        bool threw = false;
+        try { p->freeze_track (bl::toRust (gtr), "/no/such/file.wav"); } catch (const std::exception&) { threw = true; }
+        CHECK (threw);
+        p->save_to_disk();
+        dir.deleteRecursively();
+    });
+
     run ("session state survives a restart, tolerates bad files", []
     {
         bl::SessionState s;

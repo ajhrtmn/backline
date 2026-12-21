@@ -47,6 +47,9 @@ pub struct NodeView {
     /// above it on); off tracks are dimmed (§2m).
     pub active: bool,
     pub on: bool,
+    /// 0 not frozen, 1 frozen (plays its freeze), 2 frozen but edited
+    /// since (plays live until frozen again).
+    pub frozen: u8,
     /// A bus: a summing stack or an aux track (sends and outputs can go here).
     pub is_bus: bool,
     /// Where it listens, as shown ("In 1-2", "No input").
@@ -288,6 +291,11 @@ impl SongView {
                 armed: n.armed,
                 active: n.active,
                 on,
+                frozen: match &n.frozen {
+                    None => 0,
+                    Some(_) if bl_model::freeze::is_fresh(&snap, n) => 1,
+                    Some(_) => 2,
+                },
                 is_bus: bl_model::is_bus(n.kind),
                 input: if n.kind.holds_clips() {
                     n.input.to_string()

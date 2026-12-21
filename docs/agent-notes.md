@@ -48,3 +48,4 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   skips its canvas step there (`BL_SMOKE_NO_GL=skip`).
 
 - **For M6 export/bounce:** Tracktion's convenience `Renderer::renderToFile (edit, file, useThread)` unmutes and solo-isolates every track it renders (it's made for freezing). Export and bounce must build `Renderer::Parameters` themselves so mutes and solos count. The C++ tests' `render()` helper uses the convenience call, so tests can't rely on mute there.
+- **Left from M3 freeze:** freezing a whole stack (its children would have to be built differently in the engine). Freeze renders on the message thread and takes as long as the song; a progress line and a background render come later.

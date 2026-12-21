@@ -191,6 +191,8 @@ mod ffi {
         plugin_windows: Vec<BridgePluginWindow>,
         /// Low latency mode should be on in the engine now.
         low_latency: bool,
+        /// Tracks to freeze (node ids), oldest first.
+        freeze_requests: Vec<String>,
     }
 
     /// What [`Instr::rt_midi`] wrote: `count` notes; release every note
@@ -272,6 +274,9 @@ mod ffi {
         // Projects on disk (a `My Song.backline` folder). Message thread only.
         /// Create a new project folder at `path` (must not already hold a song).
         fn project_create_at(path: &str, title: &str) -> Result<Box<Project>>;
+        /// Keep a freeze of a track: `path` is the rendered file (its
+        /// plugins, before the fader). Returns the asset id.
+        fn freeze_track(self: &mut Project, track_id: &str, path: &str) -> Result<String>;
         /// Open a project folder. Check `previous_session_unclean` and
         /// `newer_autosave` afterwards to offer recovery.
         fn project_open_at(path: &str) -> Result<Box<Project>>;
@@ -754,6 +759,7 @@ impl Project {
 
     fn flatten(&self) -> (Vec<BridgeNode>, Vec<BridgeClip>) {
         fn go(
+            snap: &bl_model::ProjectSnapshot,
             n: &bl_model::NodeSnapshot,
             depth: u32,
             parent: i32,
@@ -763,6 +769,13 @@ impl Project {
         ) {
             let me = nodes.len() as u32;
             let on = n.on(parents_on);
+            // A fresh freeze plays its file instead of its clips and
+            // plugins (all baked in); an out-of-date one plays live.
+            let frozen = n
+                .frozen
+                .as_ref()
+                .filter(|_| bl_model::freeze::is_fresh(snap, n));
+            let live = frozen.is_none();
             nodes.push(BridgeNode {
                 id: n.id.to_string(),
                 kind: kind_str(n.kind).into(),
@@ -774,28 +787,51 @@ impl Project {
                 mute: n.mute,
                 solo: n.solo,
                 armed: n.armed,
-                mono: n.mono,
+                mono: n.mono && live,
                 active: on,
                 output: -1,
                 sends: Vec::new(),
-                inserts: n.inserts.iter().map(bridge_insert).collect(),
-                instrument: n.instrument.iter().map(bridge_insert).collect(),
-                midi_fx: n.midi_fx.iter().map(bridge_insert).collect(),
+                inserts: n
+                    .inserts
+                    .iter()
+                    .filter(|_| live)
+                    .map(bridge_insert)
+                    .collect(),
+                instrument: n
+                    .instrument
+                    .iter()
+                    .filter(|_| live)
+                    .map(bridge_insert)
+                    .collect(),
+                midi_fx: n
+                    .midi_fx
+                    .iter()
+                    .filter(|_| live)
+                    .map(bridge_insert)
+                    .collect(),
             });
-            if on {
+            if let (true, Some(f)) = (on, frozen) {
+                let c = bl_model::Clip {
+                    asset: f.asset.clone(),
+                    start: 0,
+                    length: f.length,
+                    ..Default::default()
+                };
+                clips.extend(xfade::engine_clips(me, &[c]));
+            } else if on {
                 // Muted clips stay in the song; the engine skips them.
                 let playing: Vec<bl_model::Clip> =
                     n.clips.iter().filter(|c| !c.muted).cloned().collect();
                 clips.extend(xfade::engine_clips(me, &playing));
             }
             for ch in &n.children {
-                go(ch, depth + 1, me as i32, on, nodes, clips);
+                go(snap, ch, depth + 1, me as i32, on, nodes, clips);
             }
         }
         let s = self.model().snapshot();
         let (mut nodes, mut clips) = (Vec::new(), Vec::new());
         for r in &s.roots {
-            go(r, 0, -1, true, &mut nodes, &mut clips);
+            go(&s, r, 0, -1, true, &mut nodes, &mut clips);
         }
         // Routing by index; a route to a bus that no longer exists is dropped.
         let index: std::collections::HashMap<String, i32> = nodes
@@ -1068,6 +1104,14 @@ impl Project {
         };
         let c = b.add_recorded_take(path, track, start, date, time)?.clip;
         Ok(bridge_clip(index, &c))
+    }
+
+    fn freeze_track(&mut self, track_id: &str, path: &str) -> BridgeResult<String> {
+        let track = self.find(track_id)?;
+        let Session::Disk(b) = &mut self.session else {
+            return Err("save the project to a folder before freezing".into());
+        };
+        Ok(b.freeze_from(path, track)?)
     }
 
     fn playable_path(&self, asset_id: &str) -> BridgeResult<String> {

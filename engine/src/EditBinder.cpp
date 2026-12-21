@@ -610,6 +610,65 @@ void EditBinder::applyLowLatency (const rust::Vec<BridgeNode>& nodes, const Brid
     juce::ignoreUnused (settings);
 }
 
+bool EditBinder::renderFreeze (size_t index, const juce::File& out, double rate, juce::String& error)
+{
+    auto* at = index < tracks.size() ? dynamic_cast<te::AudioTrack*> (tracks[index].get()) : nullptr;
+    if (at == nullptr)
+    {
+        error = "only tracks with clips freeze";
+        return false;
+    }
+    if (rate < 8000.0 || rate > 768000.0)
+    {
+        error = "that sample rate can't be rendered";
+        return false;
+    }
+    // Before the fader: unity, centred; out to the main mix, not a bus.
+    if (auto* vp = volumePluginFor (*at))
+    {
+        vp->setVolumeDb (0.0f);
+        vp->setPan (0.0f);
+    }
+    if (auto* o = te::getTrackOutput (*at))
+        o->setOutputToDefaultDevice (false);
+    te::Track::Array only;
+    only.add (at);
+    juce::Array<te::Track*> onlyList { at };
+    // As Tracktion's own freeze: this track is heard whatever its mute or
+    // anyone's solo, and nothing else is.
+    const te::FreezePointPlugin::ScopedTrackSoloIsolator isolator (edit, only);
+    te::Renderer::Parameters r (edit);
+    r.destFile = out;
+    r.audioFormat = edit.engine.getAudioFileFormatManager().getWavFormat();
+    r.bitDepth = 32;
+    r.sampleRateForAudio = rate;
+    r.blockSizeForAudio = 512;
+    // The song and a tail for reverbs and delays.
+    r.time = { te::TimePosition(), edit.getLength() + te::TimeDuration::fromSeconds (3.0) };
+    r.tracksToDo = te::toBitSet (onlyList);
+    r.usePlugins = true;
+    r.useMasterPlugins = false;
+    r.canRenderInMono = false;
+    out.deleteFile();
+    // Run here, start to end (no progress window).
+    te::TransportControl::stopAllTransports (edit.engine, false, true);
+    auto task = te::render_utils::createRenderTask (r, "Freeze", nullptr, nullptr);
+    if (task == nullptr)
+    {
+        error = "there's nothing to render";
+        return false;
+    }
+    while (task->runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain)
+    {}
+    if (task->errorMessage.isNotEmpty() || ! out.existsAsFile() || out.getSize() <= 44)
+    {
+        error = task->errorMessage.isNotEmpty() ? task->errorMessage : juce::String ("the render didn't make a file");
+        out.deleteFile();
+        return false;
+    }
+    return true;
+}
+
 tracktion::Plugin* EditBinder::insertPlugin (size_t index, size_t slot) const
 {
     return index < inserts.size() && slot < inserts[index].size() ? inserts[index][slot].get() : nullptr;

@@ -63,6 +63,13 @@ public:
     struct LowLatencyReport { double beforeMs = 0, afterMs = 0; juce::StringArray changed; };
     const LowLatencyReport& getLowLatencyReport() const { return lowLatencyReport; }
 
+    /** Freeze (plan §2): render track `index` through its plugins, before
+        its fader and pan, to `out` (WAV) at `rate`. Its mute, solo and
+        output don't matter; other tracks aren't heard. Message thread;
+        takes as long as the song. Rebuild afterwards (it moves the fader).
+        False with `error` set if it can't. */
+    bool renderFreeze (size_t index, const juce::File& out, double rate, juce::String& error);
+
     /** A track's insert plugin in `slot` (null if none was made). */
     tracktion::Plugin* insertPlugin (size_t index, size_t slot) const;
     /** Forget peaks, holds and integrated loudness on every meter. */

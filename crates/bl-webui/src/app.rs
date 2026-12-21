@@ -66,6 +66,8 @@ pub struct App {
     /// What the engine changed for it: latency before and after (ms) and
     /// the plugins it bypassed.
     pub low_latency_report: (f32, f32, Vec<String>),
+    /// Tracks the shell should freeze (node ids), oldest first.
+    pub freeze_requests: Vec<String>,
     roll_state: crate::roll::RollState,
     roll_view: Option<RollView>,
     /// Set when the song changed and should be saved.
@@ -264,6 +266,7 @@ impl App {
             low_latency: false,
             low_latency_auto: false,
             low_latency_report: (0.0, 0.0, Vec::new()),
+            freeze_requests: Vec::new(),
             roll_state: Default::default(),
             roll_view: None,
             mix_sections: MixSections::default(),
@@ -312,6 +315,13 @@ impl App {
                 }
                 Ok(bl_commands::WindowChange::StepInput { on, length }) => {
                     self.step_input(on, length)
+                }
+                Ok(bl_commands::WindowChange::Freeze { track, on }) => {
+                    match self.freeze(&track, on) {
+                        Ok(plugins::FreezeStep::Run(line)) => return self.run(song, &line, now_ms),
+                        Ok(plugins::FreezeStep::Said(m)) => (m, false),
+                        Err(e) => (e, true),
+                    }
                 }
                 Ok(bl_commands::WindowChange::LowLatency { on, auto }) => {
                     if let Some(a) = auto {
@@ -1030,6 +1040,36 @@ impl App {
                     ui.scope_id().with(("header", &n.id)),
                     Sense::click(),
                 );
+                {
+                    let p = quote(&n.path);
+                    r.context_menu(|ui| {
+                        if n.kind == "audio_track" || n.kind == "instrument_track" {
+                            let (label, line) = match n.frozen {
+                                1 => ("Unfreeze", format!("track.freeze {p} off")),
+                                2 => ("Freeze again (edited since)", format!("track.freeze {p} on")),
+                                _ => ("Freeze", format!("track.freeze {p} on")),
+                            };
+                            if ui.button(label).clicked() {
+                                out.push(line);
+                                ui.close();
+                            }
+                        }
+                        if ui.button(if n.active { "Turn off" } else { "Turn on" }).clicked() {
+                            out.push(format!("track.active {p} {}", if n.active { "off" } else { "on" }));
+                            ui.close();
+                        }
+                    });
+                }
+                // Frozen: a word, not colour alone (BL-ENC-01).
+                if n.frozen != 0 {
+                    ui.painter().text(
+                        egui::pos2(header.right() - 8.0, header.bottom() - 4.0),
+                        Align2::RIGHT_BOTTOM,
+                        if n.frozen == 1 { "FROZEN" } else { "FROZEN · EDITED" },
+                        FontId::monospace(t.size(0) - 2.0),
+                        if n.frozen == 1 { t.accent } else { t.muted },
+                    );
+                }
                 if r.clicked() {
                     self.edit.selected_track = Some(n.id.clone());
                 }
@@ -2319,6 +2359,61 @@ mod tests {
             bl_edit::Keymap::default().action(bl_edit::Chord::alt("L")),
             Some(bl_edit::Action::LowLatency)
         );
+    }
+
+    #[test]
+    fn freezing_asks_the_shell_and_unfreezing_is_an_edit() {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        app.run(&mut song, "track.freeze \"Vox Lead\"", 0);
+        assert!(!app.answer.as_ref().unwrap().1, "{:?}", app.answer);
+        app.run(&mut song, "freeze \"Vox Lead\" on", 0);
+        let vox = app
+            .view
+            .nodes
+            .iter()
+            .find(|n| n.name == "Vox Lead")
+            .unwrap()
+            .id
+            .clone();
+        assert_eq!(app.take_freeze_requests(), [vox.clone()], "asked once");
+        for bad in [
+            "track.freeze Drums",
+            "track.freeze Nobody",
+            "track.freeze \"Vox Lead\" off",
+            "track.unfreeze \"Vox Lead\"",
+            "track.freeze \"Vox Lead\" maybe",
+        ] {
+            app.run(&mut song, bad, 0);
+            assert!(app.answer.as_ref().unwrap().1, "{bad} is refused");
+        }
+        assert!(app.take_freeze_requests().is_empty());
+        // As the shell would record it: frozen, then edited (out of date), then unfrozen.
+        let mut p = bl_model::Project::load(&song.save().unwrap(), None).unwrap();
+        p.set_frozen(vox.parse().unwrap(), Some(("frozen-a", 48_000)))
+            .unwrap();
+        song = Session::load(&p.save().unwrap()).unwrap();
+        app = App::new(&song);
+        app.run(&mut song, "fader.set \"Vox Lead\" -3", 0);
+        let state = |app: &App| {
+            app.view
+                .nodes
+                .iter()
+                .find(|n| n.name == "Vox Lead")
+                .unwrap()
+                .frozen
+        };
+        assert_eq!(state(&app), 1);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        app.run(&mut song, "insert.add \"Vox Lead\" eq", 0);
+        assert_eq!(state(&app), 2);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        app.run(&mut song, "track.freeze \"Vox Lead\" off", 0);
+        assert!(!app.answer.as_ref().unwrap().1, "{:?}", app.answer);
+        assert_eq!(state(&app), 0);
+        app.run(&mut song, "undo", 0);
+        assert_eq!(state(&app), 2);
     }
 
     #[test]
