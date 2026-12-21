@@ -1,8 +1,15 @@
-# backline_engine: a static library holding JUCE, Tracktion Engine, the Rust
-# bridge and Backline's engine layer. The app and the tests both link it, so
-# JUCE and Tracktion compile once.
+# Two static libraries, so the slow part builds once and stays built:
+# - bl_thirdparty: JUCE, Tracktion Engine and Airwindows (their module
+#   sources). Only their own settings reach it, so changing Backline (its
+#   version, its flags, any of its files) never recompiles them.
+# - backline_engine: Backline's engine layer and the Rust bridge, on top.
+#   Its files, the tests and the app use EnginePch.h as a precompiled
+#   header, so they don't each re-read JUCE and Tracktion.
+
+add_library(bl_thirdparty STATIC src/ThirdParty.cpp)
 
 add_library(backline_engine STATIC
+    src/EnginePch.h
     src/BacklineEngine.h
     src/EditBinder.h
     src/EditBinder.cpp
@@ -33,10 +40,10 @@ add_library(backline_engine STATIC
 
 target_include_directories(backline_engine PUBLIC src "${BL_CXX_HEADER_DIR}")
 if(WIN32)
-    target_include_directories(backline_engine PUBLIC "${CMAKE_SOURCE_DIR}/third_party/asiosdk/common")
+    target_include_directories(bl_thirdparty PUBLIC "${CMAKE_SOURCE_DIR}/third_party/asiosdk/common")
 endif()
 
-target_compile_definitions(backline_engine PUBLIC
+target_compile_definitions(bl_thirdparty PUBLIC
     JUCE_GLOBAL_MODULE_SETTINGS_INCLUDED=1
     JUCE_PLUGINHOST_VST3=1
     $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>
@@ -51,11 +58,9 @@ target_compile_definitions(backline_engine PUBLIC
     TRACKTION_ENABLE_TIMESTRETCH_SOUNDTOUCH=1
     # Airwindows' effects (MIT), as Tracktion wraps them (plan §2k).
     TRACKTION_AIR_WINDOWS=1
-    TRACKTION_LOG_DEVICES=0
-    $<$<CONFIG:Debug,RelWithDebInfo>:BL_RT_GUARD=1>
-    BL_VERSION="${PROJECT_VERSION}")
+    TRACKTION_LOG_DEVICES=0)
 
-target_link_libraries(backline_engine
+target_link_libraries(bl_thirdparty
     PRIVATE
         tracktion::tracktion_core
         tracktion::tracktion_engine
@@ -66,33 +71,41 @@ target_link_libraries(backline_engine
         juce::juce_gui_extra
         juce::juce_opengl
     PUBLIC
-        bl_bridge
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags)
 
 # Consumers need the module headers and definitions without compiling the
 # module sources again (JUCE's static-library pattern).
-target_include_directories(backline_engine INTERFACE
-    $<TARGET_PROPERTY:backline_engine,INCLUDE_DIRECTORIES>)
-target_compile_definitions(backline_engine INTERFACE
-    $<TARGET_PROPERTY:backline_engine,COMPILE_DEFINITIONS>)
+target_include_directories(bl_thirdparty INTERFACE
+    $<TARGET_PROPERTY:bl_thirdparty,INCLUDE_DIRECTORIES>)
+target_compile_definitions(bl_thirdparty INTERFACE
+    $<TARGET_PROPERTY:bl_thirdparty,COMPILE_DEFINITIONS>)
 
-set_target_properties(backline_engine PROPERTIES
-    POSITION_INDEPENDENT_CODE TRUE
-    VISIBILITY_INLINES_HIDDEN TRUE
-    C_VISIBILITY_PRESET hidden
-    CXX_VISIBILITY_PRESET hidden)
+target_compile_definitions(backline_engine PUBLIC
+    $<$<CONFIG:Debug,RelWithDebInfo>:BL_RT_GUARD=1>
+    BL_VERSION="${PROJECT_VERSION}")
 
-if(APPLE)
-    target_compile_options(backline_engine PRIVATE -fno-aligned-allocation)
-endif()
-# GCC 14+ rejects a template in Tracktion's bundled nanorange that is never
-# instantiated; older GCC, Clang and MSVC accept it.
-if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 14)
-    target_compile_options(backline_engine PRIVATE -Wno-template-body)
-endif()
+target_link_libraries(backline_engine PUBLIC bl_thirdparty bl_bridge)
+# JUCE and Tracktion headers compiled once for the engine's files.
+target_precompile_headers(backline_engine PRIVATE src/EnginePch.h)
+
+foreach(t bl_thirdparty backline_engine)
+    set_target_properties(${t} PROPERTIES
+        POSITION_INDEPENDENT_CODE TRUE
+        VISIBILITY_INLINES_HIDDEN TRUE
+        C_VISIBILITY_PRESET hidden
+        CXX_VISIBILITY_PRESET hidden)
+    if(APPLE)
+        target_compile_options(${t} PRIVATE -fno-aligned-allocation)
+    endif()
+    # GCC 14+ rejects a template in Tracktion's bundled nanorange that is
+    # never instantiated; older GCC, Clang and MSVC accept it.
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL 14)
+        target_compile_options(${t} PRIVATE -Wno-template-body)
+    endif()
+endforeach()
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    target_link_libraries(backline_engine PUBLIC atomic)
+    target_link_libraries(bl_thirdparty PUBLIC atomic)
 endif()
 
 # The generated bridge header must exist before any C++ compiles.

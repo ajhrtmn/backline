@@ -1,4 +1,6 @@
 add_executable(BacklineTests TestMain.cpp)
 target_link_libraries(BacklineTests PRIVATE backline_engine)
+# JUCE and Tracktion headers compiled once, not on every test edit.
+target_precompile_headers(BacklineTests PRIVATE "${CMAKE_SOURCE_DIR}/engine/src/EnginePch.h")
 target_compile_definitions(BacklineTests PRIVATE BL_GOLDEN_DIR="${CMAKE_SOURCE_DIR}/tests/golden")
 add_test(NAME BacklineTests COMMAND BacklineTests)
