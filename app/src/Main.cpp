@@ -796,19 +796,39 @@ private:
         bool active = false;
         auto note = [&] (const MeterReading& r) { active = active || (r.live && (r.peak_hold_db > -90.0 || r.rms_db > -90.0)); };
         const auto nodes = project->nodes();
+        // Where modulated knobs stand; only plugins that have modulators.
+        auto show = [&c] (rust::Str id, int slot, const BridgeInsert& ins, auto&& read)
+        {
+            if (ins.modulators.empty())
+                return;
+            const std::vector<float> at = read (ins.values.size());
+            c.set_modulation (id, slot, rust::Slice<const float> (at.data(), at.size()));
+        };
         for (size_t i = 0; i < nodes.size(); ++i)
         {
             const auto r = binder->meterForNode (i);
             note (r);
             c.set_meter (nodes[i].id, r);
             for (size_t s = 0; s < nodes[i].inserts.size(); ++s)
+            {
                 c.set_reduction (nodes[i].id, (uint32_t) s, binder->reductionFor (i, s));
+                show (nodes[i].id, (int) s, nodes[i].inserts[s],
+                      [&] (size_t count) { return binder->modulationFor (i, (int) s, count); });
+            }
+            if (! nodes[i].instrument.empty())
+                show (nodes[i].id, -1, nodes[i].instrument[0],
+                      [&] (size_t count) { return binder->modulationFor (i, -1, count); });
         }
         const auto m = binder->masterMeter();
         note (m);
         c.set_master_meter (m);
-        for (size_t s = 0, n = project->settings().master_inserts.size(); s < n; ++s)
+        const auto settings = project->settings();
+        for (size_t s = 0; s < settings.master_inserts.size(); ++s)
+        {
             c.set_reduction ("master", (uint32_t) s, binder->masterReductionFor (s));
+            show ("master", (int) s, settings.master_inserts[s],
+                  [&] (size_t count) { return binder->masterModulationFor (s, count); });
+        }
         return active;
     }
 

@@ -43,6 +43,13 @@ public:
     void setupMidiOnly (std::vector<MidiFx> midiFx, double bpm);
     bool isMidiOnly() const noexcept { return midiOnly; }
     void setValue (size_t index, float value);
+    /** What moves its settings by itself (plan §2d), and the length of the
+        bars they keep time with (the tempo is setup's). Message thread,
+        before the plugin joins a track. */
+    void setModulators (std::vector<BridgeModulator>, double quartersPerBar);
+    /** Where setting `index` stands on its travel (0..1), or -1 if nothing
+        moves it. Message thread, as the note counts are. */
+    float getModulated (size_t index) const { return instr ? (*instr)->modulated ((uint32_t) index) : -1.0f; }
     juce::String getKind() const { return kind; }
 
     /** Voices sounding and notes held after the last block (tests, meters). */
@@ -74,7 +81,8 @@ private:
     juce::String kind, displayName { getPluginName() };
     std::vector<float> values;
     std::vector<MidiFx> midiFx;
-    double bpm = 120.0;
+    std::vector<BridgeModulator> modulators;
+    double bpm = 120.0, quartersPerBar = 4.0;
     std::optional<rust::Box<Instr>> instr;
     /** Keeps `instr` alive while another thread hands it a live note; the
         audio thread never takes it. */

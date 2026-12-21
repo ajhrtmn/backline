@@ -23,6 +23,12 @@ void InstrumentPlugin::setupMidiOnly (std::vector<MidiFx> fx, double tempo)
     bpm = tempo;
 }
 
+void InstrumentPlugin::setModulators (std::vector<BridgeModulator> m, double quarters)
+{
+    modulators = std::move (m);
+    quartersPerBar = quarters;
+}
+
 void InstrumentPlugin::setValue (size_t index, float value)
 {
     const std::lock_guard<std::mutex> hold (lifetime);
@@ -58,6 +64,16 @@ void InstrumentPlugin::initialise (const tracktion::PluginInitialisationInfo& in
             }
         }
         made->set_tempo (bpm);
+        made->set_song (bpm, quartersPerBar);
+        for (const auto& m : modulators)
+        {
+            try { made->add_modulator (m); }
+            catch (const std::exception& e)
+            {
+                // From a newer song: its settings stay where they're set.
+                log_warn (("modulator on \"" + kind + "\": " + e.what()).toStdString());
+            }
+        }
         instr.emplace (std::move (made));
         for (size_t i = 0; i < values.size(); ++i)
             (*instr)->set_param ((uint32_t) i, values[i]);
@@ -147,6 +163,9 @@ void InstrumentPlugin::applyToBuffer (const tracktion::PluginRenderContext& fc)
         return;
     }
 
+    // Modulators keep time with the song; stopped, they run on freely.
+    if (fc.isPlaying || fc.isRendering)
+        (*instr)->rt_place ((int64_t) std::llround (fc.editTime.getStart().inSeconds() * rate));
     const auto n = gather (fc);
     float* left = b.getNumChannels() > 0 ? b.getWritePointer (0, fc.bufferStartSample) : nullptr;
     float* right = b.getNumChannels() > 1 ? b.getWritePointer (1, fc.bufferStartSample) : nullptr;

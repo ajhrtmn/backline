@@ -61,6 +61,12 @@ public:
     float reductionFor (size_t index, size_t slot) const;
     /** The same for the master's insert in `slot`. */
     float masterReductionFor (size_t slot) const;
+    /** Where the first `settings` settings of row `index`'s insert in
+        `slot` (-1: its instrument) stand as its modulators move them, by
+        setting: 0..1 of the travel, or -1 where nothing moves it. */
+    std::vector<float> modulationFor (size_t index, int slot, size_t settings) const;
+    /** The same for the master's insert in `slot`. */
+    std::vector<float> masterModulationFor (size_t slot, size_t settings) const;
     /** Low latency mode (plan §2; Alt+L): from the next rebuild, plugins
         that add delay are bypassed on the armed tracks, the stacks above
         them and the master (on every track when none is armed). */

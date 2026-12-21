@@ -32,6 +32,13 @@ void DspPlugin::setValue (size_t index, float value)
         (*dsp)->set_param ((uint32_t) index, value);
 }
 
+void DspPlugin::setModulators (std::vector<BridgeModulator> m, double tempo, double quarters)
+{
+    modulators = std::move (m);
+    bpm = tempo;
+    quartersPerBar = quarters;
+}
+
 void DspPlugin::setMatching (bool m, bool d)
 {
     gainMatch = m;
@@ -58,6 +65,16 @@ void DspPlugin::initialise (const tracktion::PluginInitialisationInfo& info)
         for (size_t i = 0; i < values.size(); ++i)
             (*dsp)->set_param ((uint32_t) i, values[i]);
         (*dsp)->set_matching (gainMatch, deltaListen);
+        (*dsp)->set_song (bpm, quartersPerBar);
+        for (const auto& m : modulators)
+        {
+            try { (*dsp)->add_modulator (m); }
+            catch (const std::exception& e)
+            {
+                // From a newer song: its settings stay where they're set.
+                log_warn (("modulator on \"" + kind + "\": " + e.what()).toStdString());
+            }
+        }
     }
     catch (const std::exception& e)
     {
@@ -89,6 +106,9 @@ void DspPlugin::applyToBuffer (const tracktion::PluginRenderContext& fc)
     // Audio thread: the Rust processor never allocates, locks or panics.
     if (! dsp || fc.destBuffer == nullptr || fc.bufferNumSamples <= 0)
         return;
+    // Modulators keep time with the song; stopped, they run on freely.
+    if (fc.isPlaying || fc.isRendering)
+        (*dsp)->rt_place ((int64_t) std::llround (fc.editTime.getStart().inSeconds() * rate));
     auto& b = *fc.destBuffer;
     const int chans = b.getNumChannels();
     float* left = chans > 0 ? b.getWritePointer (0, fc.bufferStartSample) : nullptr;

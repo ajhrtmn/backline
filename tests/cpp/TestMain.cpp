@@ -26,6 +26,8 @@ namespace
 int failures = 0;
 int checks = 0;
 bool updateGolden = false;
+/** `--only text`: just the tests with this in their name (while working). */
+juce::String only;
 
 void check (bool ok, const char* what, const char* file, int line)
 {
@@ -40,6 +42,8 @@ void check (bool ok, const char* what, const char* file, int line)
 
 void run (const char* name, const std::function<void()>& fn)
 {
+    if (only.isNotEmpty() && ! juce::String (name).containsIgnoreCase (only))
+        return;
     std::cout << "[ RUN  ] " << name << "\n";
     const int before = failures;
     try { fn(); }
@@ -219,8 +223,12 @@ void compareGolden (const juce::String& name, const juce::String& actual)
 int main (int argc, char** argv)
 {
     for (int i = 1; i < argc; ++i)
+    {
         if (juce::String (argv[i]) == "--update-golden")
             updateGolden = true;
+        if (juce::String (argv[i]) == "--only" && i + 1 < argc)
+            only = argv[++i];
+    }
 
     juce::ScopedJuceInitialiser_GUI juceInit;
     bl::metrics_warm_up();
@@ -1418,6 +1426,97 @@ int main (int argc, char** argv)
         CHECK (threw);
         p->save_to_disk();
         dir.deleteRecursively();
+    });
+
+    run ("modulators move a plugin's settings in time with the song, the same live, rebuilt and frozen", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile tone (".wav");
+        writeTone (tone.getFile(), 48000, 1000, 2.0); // -12 dBFS peak
+        auto p = bl::project_new();
+        // The gain swings 9 dB (1/8 of its 72) either side of -12, a cycle a
+        // beat: at 120 BPM highest at 1/8 s, lowest at 3/8 s, and so on.
+        for (auto line : { "track.add audio Tone", "clip.add Tone a 0 96000", "insert.add Tone utility",
+                           "insert.set Tone 1 gain -12", "mod.add Tone 1 lfo gain 12.5",
+                           "track.add instrument Keys", "instrument.set Keys synth", "mod.add Keys instrument lfo cutoff 50",
+                           "insert.add master utility", "mod.add master 2 follower width -20" })
+            p->run_command (line, 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        auto resolve = [&] (const juce::String&) { return tone.getFile(); };
+        b.rebuild (*p, resolve);
+        const auto ti = (size_t) nodeIndex (*p, "Tone"), ki = (size_t) nodeIndex (*p, "Keys");
+        double ms = 0;
+        const auto first = render (*e, ms);
+        auto levelAt = [] (const juce::AudioBuffer<float>& buf, double seconds)
+        {
+            const int n = 960, at = (int) (seconds * lastRenderRate) - n / 2;
+            return at >= 0 && at + n <= buf.getNumSamples()
+                       ? juce::Decibels::gainToDecibels (buf.getRMSLevel (0, at, n)) : -200.0f;
+        };
+        for (double beat : { 0.5, 1.0, 1.5 })
+        {
+            const float high = levelAt (first, beat + 0.13), low = levelAt (first, beat + 0.38);
+            std::cout << "  beat at " << beat << " s: " << high << " dB, then " << low << " dB\n";
+            CHECK (high - low > 16.5f && high - low < 18.5f);
+        }
+        // Where the knobs stand reaches the GUI; what isn't there doesn't.
+        const auto at = b.modulationFor (ti, 0, 8);
+        CHECK (at.size() == 8 && at[0] >= 0.0f && at[0] <= 1.0f && at[1] == -1.0f && at[7] == -1.0f);
+        const auto keys = b.modulationFor (ki, -1, 64);
+        CHECK (std::any_of (keys.begin(), keys.end(), [] (float v) { return v >= 0.0f; }));
+        const auto master = b.masterModulationFor (1, 8); // after the master preset's limiter
+        CHECK (std::any_of (master.begin(), master.end(), [] (float v) { return v >= 0.0f; }));
+        for (const auto& none : { b.modulationFor (ti, -1, 4), b.modulationFor (ti, 99, 4), b.modulationFor (9999, 0, 4),
+                                  b.modulationFor (ti, -7, 4), b.masterModulationFor (99, 4) })
+            CHECK (none == std::vector<float> (4, -1.0f));
+        CHECK (b.modulationFor (ti, 0, 0).empty());
+
+        const float highLive = levelAt (first, 1.13), lowLive = levelAt (first, 1.38);
+
+        // Built again, it plays the same; it's timed by the song, not by when
+        // it started.
+        b.rebuild (*p, resolve);
+        const auto again = render (*e, ms);
+        float apart = 0;
+        for (int i = 4800; i < juce::jmin (first.getNumSamples(), again.getNumSamples()); ++i)
+            apart = juce::jmax (apart, std::abs (first.getSample (0, i) - again.getSample (0, i)));
+        std::cout << "  rebuilt: " << apart << " apart at most\n";
+        CHECK (apart < 1.0e-4f);
+
+        // A freeze keeps the movement, and lets go of the audio device while
+        // it renders: the playback that was attached is gone afterwards.
+        juce::TemporaryFile out (".wav");
+        juce::String error;
+        e->getTransport().ensureContextAllocated();
+        const juce::WeakReference<te::EditPlaybackContext> attached (e->getTransport().getCurrentPlaybackContext());
+        CHECK (attached != nullptr);
+        CHECK (b.renderFreeze (ti, out.getFile(), 48000.0, error));
+        CHECK (attached == nullptr);
+        {
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out.getFile()));
+            CHECK (r != nullptr);
+            if (r != nullptr)
+            {
+                juce::AudioBuffer<float> buf ((int) r->numChannels, (int) r->lengthInSamples);
+                r->read (&buf, 0, (int) r->lengthInSamples, 0, true, true);
+                lastRenderRate = r->sampleRate;
+                // Before the fader, pan and master, so only the swing compares.
+                const float swing = levelAt (buf, 1.13) - levelAt (buf, 1.38);
+                std::cout << "  frozen: " << levelAt (buf, 1.13) << " dB, then " << levelAt (buf, 1.38) << " dB\n";
+                CHECK (std::abs (swing - (highLive - lowLive)) < 0.3f);
+            }
+        }
+
+        // Switched off, the knob stands still.
+        p->run_command ("mod.on Tone 1 1 off", 0);
+        b.rebuild (*p, resolve);
+        const auto still = render (*e, ms);
+        CHECK (std::abs (levelAt (still, 1.13) - levelAt (still, 1.38)) < 0.1f);
+        CHECK (b.modulationFor (ti, 0, 8) == std::vector<float> (8, -1.0f));
     });
 
     run ("M3 finish: Airwindows effects take their settings and all 186 play safely", []

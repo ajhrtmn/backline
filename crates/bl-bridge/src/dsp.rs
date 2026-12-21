@@ -2,6 +2,8 @@
 //! one `Dsp` per insert, sets values from the message thread, and runs it
 //! on the audio thread; neither side ever waits for the other.
 
+use crate::ffi::BridgeModulator;
+use crate::modulation::Modulation;
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -20,6 +22,8 @@ pub struct Dsp {
     trim: AtomicU32,
     /// The processor listens to a sidechain key.
     keyed: bool,
+    /// What moves its settings by itself.
+    modulation: Modulation,
 }
 
 // SAFETY: `proc` is only used from rt_process / rt_reset (the audio thread,
@@ -37,6 +41,7 @@ pub fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>, String> {
     let latency = proc.latency().min(u32::MAX as usize) as u32;
     let keyed = proc.keyed();
     Ok(Box::new(Dsp {
+        modulation: Modulation::new(spec.params, rate),
         keyed,
         proc: UnsafeCell::new(proc),
         values: spec
@@ -66,6 +71,25 @@ impl Dsp {
             v.store(value.to_bits(), Ordering::Relaxed);
             self.dirty.store(true, Ordering::Release);
         }
+    }
+
+    /// Before it plays: add a modulator.
+    pub fn add_modulator(&mut self, modulator: &BridgeModulator) -> Result<(), String> {
+        self.modulation.add(modulator)
+    }
+
+    pub fn set_song(&mut self, bpm: f64, quarters_per_bar: f64) {
+        self.modulation.set_song(bpm, quarters_per_bar);
+    }
+
+    /// Audio thread, before a block while the song plays: where it is.
+    pub fn rt_place(&self, sample: i64) {
+        // SAFETY: audio thread, between blocks (see the type's note).
+        unsafe { self.modulation.rt_rack() }.place(sample);
+    }
+
+    pub fn modulated(&self, index: u32) -> f32 {
+        self.modulation.position(index)
     }
 
     pub fn latency_samples(&self) -> u32 {
@@ -128,9 +152,12 @@ impl Dsp {
         }
         // SAFETY: as `proc`.
         let gm = unsafe { &mut *self.matcher.get() };
+        // SAFETY: as `proc`.
+        let rack = unsafe { self.modulation.rt_rack() };
         if self.reset.swap(false, Ordering::Relaxed) {
             p.reset();
             gm.reset();
+            rack.reset();
         }
         let matching = self.gain_match.load(Ordering::Relaxed);
         let delta = self.delta.load(Ordering::Relaxed);
@@ -140,7 +167,11 @@ impl Dsp {
         let n = frames as usize;
         let mut done = 0;
         while done < n {
-            let len = (n - done).min(BLOCK);
+            let len = if rack.is_empty() {
+                (n - done).min(BLOCK)
+            } else {
+                rack.step_len(n - done)
+            };
             // SAFETY: the caller promises `frames` samples behind each pointer.
             unsafe {
                 let l = std::slice::from_raw_parts_mut(left.add(done), len);
@@ -160,8 +191,19 @@ impl Dsp {
                     (false, true) => &both[..1],
                     (false, false) => &both,
                 };
+                // The modulators hear this step's sound, then move the
+                // settings it plays with.
+                let mut modulate = |ch: &[&mut [f32]]| {
+                    if !rack.is_empty() {
+                        rack.hear(bl_dsp::peak_of(ch), len);
+                        let base =
+                            |i: usize| f32::from_bits(self.values[i].load(Ordering::Relaxed));
+                        rack.step(len, base, |i, v| p.set(i, v));
+                    }
+                };
                 if right.is_null() || right == left {
                     let mut ch = [l];
+                    modulate(&ch);
                     if measure {
                         gm.before(&ch);
                     }
@@ -172,6 +214,7 @@ impl Dsp {
                 } else {
                     let r = std::slice::from_raw_parts_mut(right.add(done), len);
                     let mut ch = [l, r];
+                    modulate(&ch);
                     if measure {
                         gm.before(&ch);
                     }
@@ -183,6 +226,7 @@ impl Dsp {
             }
             done += len;
         }
+        self.modulation.rt_show(rack);
         self.reduction
             .store(p.reduction_db().to_bits(), Ordering::Relaxed);
         self.trim.store(gm.trim_db().to_bits(), Ordering::Relaxed);
@@ -213,6 +257,57 @@ mod tests {
             m.iter().any(|v| v.abs() > 0.01),
             "a generator on a mono buffer"
         );
+    }
+
+    fn lfo(target: u32, depth: f32) -> BridgeModulator {
+        BridgeModulator {
+            kind: "lfo".into(),
+            values: Vec::new(), // its defaults: a sine, one cycle a beat
+            targets: vec![target],
+            depths: vec![depth],
+        }
+    }
+
+    #[test]
+    fn a_modulated_gain_moves_with_the_song_and_shows_where_it_is() {
+        // Utility gain -12 dB, a sine swinging 1/8 of its 72 dB each way:
+        // at 120 BPM a beat is 24,000 frames.
+        let play = |block: usize| {
+            let mut d = dsp_new("utility", 48_000.0).unwrap();
+            assert!(d.add_modulator(&lfo(0, 0.125)).is_ok());
+            assert!(d
+                .add_modulator(&BridgeModulator {
+                    kind: "nope".into(),
+                    ..lfo(0, 1.0)
+                })
+                .is_err());
+            d.set_song(120.0, 4.0);
+            d.set_param(0, -12.0);
+            assert_eq!((d.modulated(0), d.modulated(99)), (-1.0, -1.0));
+            let (mut l, mut r) = (vec![1.0f32; 24_000], vec![1.0f32; 24_000]);
+            for at in (0..24_000).step_by(block) {
+                let n = block.min(24_000 - at);
+                d.rt_place(at as i64);
+                unsafe {
+                    d.rt_process(l[at..].as_mut_ptr(), r[at..].as_mut_ptr(), n as u32);
+                }
+            }
+            assert!((0.0..=1.0).contains(&d.modulated(0)));
+            assert_eq!(d.modulated(3), -1.0, "width isn't moved");
+            assert_eq!(l, r);
+            l
+        };
+        let l = play(480);
+        let db = |x: f32| 20.0 * x.log10();
+        // Up to -3 and down to -21 dB, a little rounded by the gain's own
+        // smoothing.
+        let top = db(l[2_000..].iter().copied().fold(0.0, f32::max));
+        let bottom = db(l[12_000..].iter().copied().fold(1.0, f32::min));
+        assert!((top + 3.0).abs() < 0.5, "{top}");
+        assert!((bottom + 21.0).abs() < 0.5, "{bottom}");
+        let other = play(512);
+        let worst = l.iter().zip(&other).map(|(a, b)| (a - b).abs());
+        assert!(worst.fold(0.0, f32::max) < 1e-4, "the buffer size shows");
     }
 
     #[test]

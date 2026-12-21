@@ -79,6 +79,18 @@ mod ffi {
         sidechain: String,
         /// Which insert this is, kept as it moves ("" in old songs).
         uid: String,
+        /// The modulators that play on it (host 0 only).
+        modulators: Vec<BridgeModulator>,
+    }
+
+    /// A modulator: its kind, its own settings in catalogue order, and the
+    /// plugin's settings it moves (indexes) with their depths (-1..=1).
+    #[derive(Debug, Clone)]
+    struct BridgeModulator {
+        kind: String,
+        values: Vec<f32>,
+        targets: Vec<u32>,
+        depths: Vec<f32>,
     }
 
     /// A send: `to` is the bus's index in `nodes()`.
@@ -451,6 +463,10 @@ mod ffi {
         );
         /// Gain reduction of a node's insert (0-based slot), dB.
         fn set_reduction(self: &mut Canvas, node_id: &str, slot: u32, db: f32);
+        /// Where a plugin's settings stand as its modulators move them, by
+        /// setting (0..=1 of the travel, -1 not moved). `slot` is the
+        /// insert (0-based) or -1 for the instrument.
+        fn set_modulation(self: &mut Canvas, node_id: &str, slot: i32, positions: &[f32]);
 
         // Built-in plugins (bl-dsp): one per insert.
         // Instruments (bl-dsp): one per instrument track's slot.
@@ -458,6 +474,14 @@ mod ffi {
         fn instrument_new(kind: &str, rate: f64) -> Result<Box<Instr>>;
         /// Any thread; the audio thread applies it at its next block.
         fn set_param(self: &Instr, index: u32, value: f32);
+        /// Its modulators, before it plays (these allocate).
+        fn add_modulator(self: &mut Instr, modulator: &BridgeModulator) -> Result<()>;
+        fn set_song(self: &mut Instr, bpm: f64, quarters_per_bar: f64);
+        /// Audio thread, before rt_render while the song plays: the song
+        /// position of the block's first frame.
+        fn rt_place(self: &Instr, sample: i64);
+        /// Where a moved setting stands (0..=1 of its travel), or -1.
+        fn modulated(self: &Instr, index: u32) -> f32;
         /// Any thread: release every note / stop every voice, next block.
         fn all_notes_off_soon(self: &Instr);
         fn silence_soon(self: &Instr);
@@ -507,6 +531,14 @@ mod ffi {
         fn param_count(self: &Dsp) -> u32;
         /// Any thread; the audio thread applies it at its next block.
         fn set_param(self: &Dsp, index: u32, value: f32);
+        /// Its modulators, before it plays (these allocate).
+        fn add_modulator(self: &mut Dsp, modulator: &BridgeModulator) -> Result<()>;
+        fn set_song(self: &mut Dsp, bpm: f64, quarters_per_bar: f64);
+        /// Audio thread, before rt_process while the song plays: the song
+        /// position of the block's first frame.
+        fn rt_place(self: &Dsp, sample: i64);
+        /// Where a moved setting stands (0..=1 of its travel), or -1.
+        fn modulated(self: &Dsp, index: u32) -> f32;
         fn latency_samples(self: &Dsp) -> u32;
         fn reduction_db(self: &Dsp) -> f32;
         fn reset_soon(self: &Dsp);
@@ -581,6 +613,7 @@ mod dsp;
 mod instrument;
 mod matcher;
 mod meters;
+mod modulation;
 #[cfg(test)]
 mod stuck_notes;
 mod xfade;
@@ -685,9 +718,11 @@ fn bridge_insert(i: &bl_model::Insert) -> BridgeInsert {
             state: i.state.clone().unwrap_or_default(),
             uid: i.uid.clone(),
             sidechain: i.sidechain.map(|k| k.to_string()).unwrap_or_default(),
+            modulators: Vec::new(),
         };
     }
     BridgeInsert {
+        modulators: modulation::bridge_modulators(i, spec_of(&i.kind)),
         state: i.state.clone().unwrap_or_default(),
         uid: i.uid.clone(),
         sidechain: i.sidechain.map(|k| k.to_string()).unwrap_or_default(),

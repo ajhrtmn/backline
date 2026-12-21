@@ -131,6 +131,19 @@ static double bpmOf (tracktion::Edit& edit)
     return 120.0;
 }
 
+/** How long a bar is, in quarter notes: what modulators count bars by. */
+static double quartersPerBarOf (tracktion::Edit& edit)
+{
+    if (auto* t = edit.tempoSequence.getTimeSig (0))
+        return 4.0 * t->numerator / juce::jmax (1, t->denominator.get());
+    return 4.0;
+}
+
+static std::vector<BridgeModulator> modulatorsOf (const BridgeInsert& ins)
+{
+    return { ins.modulators.begin(), ins.modulators.end() };
+}
+
 /** MIDI FX in front of an installed instrument, or null if none play. */
 static tracktion::Plugin::Ptr makeMidiFx (tracktion::Edit& edit, const BridgeNode& n)
 {
@@ -160,6 +173,7 @@ static tracktion::Plugin::Ptr makeInstrument (tracktion::Edit& edit, const Bridg
         {
             i->setup (juce::String (std::string (ins.kind)),
                       std::vector<float> (ins.values.begin(), ins.values.end()), std::move (fx), bpm);
+            i->setModulators (modulatorsOf (ins), quartersPerBarOf (edit));
             return p;
         }
     return {};
@@ -177,6 +191,7 @@ static tracktion::Plugin::Ptr makeInsert (tracktion::Edit& edit, const BridgeIns
                     d->setup (juce::String (std::string (ins.kind)),
                               std::vector<float> (ins.values.begin(), ins.values.end()));
                     d->setMatching (ins.gain_match, ins.delta);
+                    d->setModulators (modulatorsOf (ins), bpmOf (edit), quartersPerBarOf (edit));
                     return p;
                 }
             return {};
@@ -636,6 +651,33 @@ float EditBinder::reductionFor (size_t index, size_t slot) const
     if (auto* d = dynamic_cast<DspPlugin*> (inserts[index][slot].get()))
         return d->getReductionDb();
     return 0.0f;
+}
+
+static std::vector<float> modulationOf (tracktion::Plugin* p, size_t settings)
+{
+    std::vector<float> at (settings, -1.0f);
+    for (size_t k = 0; k < settings; ++k)
+    {
+        if (auto* d = dynamic_cast<DspPlugin*> (p))
+            at[k] = d->getModulated (k);
+        else if (auto* i = dynamic_cast<InstrumentPlugin*> (p))
+            at[k] = i->getModulated (k);
+    }
+    return at;
+}
+
+std::vector<float> EditBinder::modulationFor (size_t index, int slot, size_t settings) const
+{
+    if (slot < 0)
+        return modulationOf (index < instruments.size() ? instruments[index].get() : nullptr, settings);
+    if (index >= inserts.size() || (size_t) slot >= inserts[index].size())
+        return modulationOf (nullptr, settings);
+    return modulationOf (inserts[index][(size_t) slot].get(), settings);
+}
+
+std::vector<float> EditBinder::masterModulationFor (size_t slot, size_t settings) const
+{
+    return modulationOf (slot < masterInserts.size() ? masterInserts[slot].get() : nullptr, settings);
 }
 
 void EditBinder::applyLowLatency (const rust::Vec<BridgeNode>& nodes, const BridgeSettings& settings)

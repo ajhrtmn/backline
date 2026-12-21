@@ -24,6 +24,13 @@ public:
         the plugin joins a track; values may change later with setValue. */
     void setup (const juce::String& kind, std::vector<float> values);
     void setValue (size_t index, float value);
+    /** What moves its settings by itself (plan §2d), and the song's tempo
+        and bar length they keep time with. Message thread, before the
+        plugin joins a track. */
+    void setModulators (std::vector<BridgeModulator>, double bpm, double quartersPerBar);
+    /** Where setting `index` stands on its travel (0..1), or -1 if nothing
+        moves it. Any thread. */
+    float getModulated (size_t index) const { return dsp ? (*dsp)->modulated ((uint32_t) index) : -1.0f; }
     /** Auto gain-match and delta listen (plan §2l). Any time. */
     void setMatching (bool gainMatch, bool delta);
     /** The gain-match trim now, dB. */
@@ -53,6 +60,8 @@ public:
 private:
     juce::String kind, displayName { getPluginName() };
     std::vector<float> values;
+    std::vector<BridgeModulator> modulators;
+    double bpm = 120.0, quartersPerBar = 4.0;
     bool gainMatch = false, deltaListen = false;
     std::optional<rust::Box<Dsp>> dsp;
     double rate = 0, expectedLatency = 0;

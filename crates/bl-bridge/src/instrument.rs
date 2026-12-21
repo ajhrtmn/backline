@@ -20,7 +20,8 @@
 //! their settings and the song's tempo arrive through atomics like the
 //! instrument's. All notes off and silence reach them first.
 
-use crate::ffi::BridgeNoteEvent;
+use crate::ffi::{BridgeModulator, BridgeNoteEvent};
+use crate::modulation::Modulation;
 use bl_dsp::{Instrument, MidiChain, NoteEvent, MAX_BLOCK, MAX_EVENTS};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -52,6 +53,8 @@ pub struct Instr {
     fx_dirty: AtomicBool,
     /// The song's tempo in BPM, as f32 bits; 0 = not set.
     tempo: AtomicU32,
+    /// What moves the instrument's settings by itself.
+    modulation: Modulation,
 }
 
 // SAFETY: `inst` and `scratch` are only used from rt_render (the audio
@@ -100,10 +103,11 @@ pub fn instrument_new(kind: &str, rate: f64) -> Result<Box<Instr>, String> {
     Ok(make(inst, spec.params, rate))
 }
 
-fn make(inst: Box<dyn Instrument>, params: &[bl_dsp::ParamSpec], rate: f64) -> Box<Instr> {
+fn make(inst: Box<dyn Instrument>, params: &'static [bl_dsp::ParamSpec], rate: f64) -> Box<Instr> {
     let (live_in, live_out) = rtrb::RingBuffer::new(LIVE_QUEUE);
     Box::new(Instr {
         rate,
+        modulation: Modulation::new(params, rate),
         live_in: Mutex::new(live_in),
         live_out: UnsafeCell::new(live_out),
         inst: UnsafeCell::new(inst),
@@ -145,6 +149,25 @@ impl Instr {
         );
         self.fx_dirty.store(true, Ordering::Release);
         Ok(())
+    }
+
+    /// Before it plays: add a modulator.
+    pub fn add_modulator(&mut self, modulator: &BridgeModulator) -> Result<(), String> {
+        self.modulation.add(modulator)
+    }
+
+    pub fn set_song(&mut self, bpm: f64, quarters_per_bar: f64) {
+        self.modulation.set_song(bpm, quarters_per_bar);
+    }
+
+    /// Audio thread, before a block while the song plays: where it is.
+    pub fn rt_place(&self, sample: i64) {
+        // SAFETY: audio thread, between blocks (see the type's note).
+        unsafe { self.modulation.rt_rack() }.place(sample);
+    }
+
+    pub fn modulated(&self, index: u32) -> f32 {
+        self.modulation.position(index)
     }
 
     /// Any thread: set a MIDI FX's setting, picked up at the next block.
@@ -361,7 +384,11 @@ impl Instr {
         let scratch = unsafe { &mut *self.scratch.get() };
         // SAFETY: as `inst`.
         let chain = unsafe { &mut *self.chain.get() };
-        let _ = release_first; // already applied to the instrument
+        // SAFETY: as `inst`.
+        let rack = unsafe { self.modulation.rt_rack() };
+        if release_first {
+            rack.notes_off(); // already applied to the instrument
+        }
         let evs = &mut scratch[..n];
 
         let total = frames as usize;
@@ -372,21 +399,42 @@ impl Instr {
             let mut done = 0;
             let mut next = 0;
             while done < total {
-                let len = (total - done).min(MAX_BLOCK);
+                let len = if rack.is_empty() {
+                    (total - done).min(MAX_BLOCK)
+                } else {
+                    rack.step_len(total - done)
+                };
                 let first = next;
                 while next < evs.len() && (evs[next].frame as usize) < done + len {
                     evs[next].frame -= done as u32;
                     next += 1;
                 }
                 let chunk = &evs[first..next];
+                if !rack.is_empty() {
+                    for e in chunk {
+                        rack.note(e.is_on());
+                    }
+                    let base = |i: usize| f32::from_bits(self.values[i].load(Ordering::Relaxed));
+                    rack.step(len, base, |i, v| inst.set(i, v));
+                }
+                // What it plays is what its modulators hear, a step later.
+                let mut hear = |ch: &[&mut [f32]]| {
+                    if !rack.is_empty() {
+                        rack.hear(bl_dsp::peak_of(ch), len);
+                    }
+                };
                 // SAFETY: the caller promises `frames` samples behind each pointer.
                 unsafe {
                     let l = std::slice::from_raw_parts_mut(left.add(done), len);
                     if right.is_null() || right == left {
-                        inst.render(chunk, &mut [l]);
+                        let mut ch = [l];
+                        inst.render(chunk, &mut ch);
+                        hear(&ch);
                     } else {
                         let r = std::slice::from_raw_parts_mut(right.add(done), len);
-                        inst.render(chunk, &mut [l, r]);
+                        let mut ch = [l, r];
+                        inst.render(chunk, &mut ch);
+                        hear(&ch);
                     }
                 }
                 done += len;
@@ -395,7 +443,9 @@ impl Instr {
         if lost_offs {
             chain.all_notes_off();
             inst.all_notes_off();
+            rack.notes_off();
         }
+        self.modulation.rt_show(rack);
         self.sounding
             .store(inst.sounding() as u32, Ordering::Relaxed);
         self.held.store(inst.held() as u32, Ordering::Relaxed);
@@ -584,5 +634,95 @@ mod tests {
         i.set_param(999, 1.0); // ignored
         i.set_param(5, f32::NAN); // clamped by the synth
         assert!(render(&i, &[], 256).iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn modulated_instruments_never_stick_a_note_or_go_wild() {
+        // Every instrument, everything on it moved by every modulator, with
+        // jumps, odd block sizes and a jumble of notes (seeded).
+        let mut seed = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % n
+        };
+        for spec in bl_dsp::INSTRUMENTS {
+            let mut i = instrument_new(spec.kind, 48_000.0).unwrap();
+            let movable: Vec<u32> = (0..spec.params.len() as u32)
+                .filter(|k| spec.params[*k as usize].can_modulate())
+                .collect();
+            for (k, m) in bl_dsp::MODULATORS.iter().cycle().take(4).enumerate() {
+                let mut values = m.defaults();
+                if let Some((n, _)) = m.param("trigger") {
+                    values[n] = 2.0; // notes
+                }
+                let targets: Vec<u32> = movable.iter().copied().skip(k * 3).take(8).collect();
+                i.add_modulator(&BridgeModulator {
+                    kind: m.kind.into(),
+                    values,
+                    depths: targets
+                        .iter()
+                        .map(|t| if t % 2 == 0 { 1.0 } else { -1.0 })
+                        .collect(),
+                    targets,
+                })
+                .unwrap();
+            }
+            i.set_song(137.0, 3.5);
+            for _ in 0..400 {
+                let n = 1 + next(700) as usize;
+                let mut events: Vec<_> = (0..next(6))
+                    .map(|_| ev(next(n as u64) as u32, next(128) as u8, (next(3) * 60) as u8))
+                    .collect();
+                events.sort_by_key(|e| e.frame);
+                if next(4) > 0 {
+                    i.rt_place(next(1 << 40) as i64 - (1 << 39));
+                }
+                let l = render(&i, &events, n);
+                assert!(
+                    l.iter().all(|x| x.is_finite() && x.abs() < 64.0),
+                    "{}",
+                    spec.kind
+                );
+            }
+            i.all_notes_off_soon();
+            render(&i, &[], 64);
+            assert_eq!(i.held(), 0, "{}: a note is stuck", spec.kind);
+            i.silence_soon();
+            render(&i, &[], 4_800);
+            assert_eq!(i.sounding(), 0, "{}", spec.kind);
+        }
+    }
+
+    #[test]
+    fn a_note_sets_off_an_envelope_on_the_instruments_level() {
+        // Attack a second long on the level: the note fades in.
+        let mut i = instrument_new("keys", 48_000.0).unwrap();
+        let spec = bl_dsp::instrument_spec("keys").unwrap();
+        let (level, p) = spec.param("level").unwrap();
+        let env = bl_dsp::modulator_spec("envelope").unwrap();
+        let mut values = env.defaults();
+        for (id, v) in [("trigger", 2.0), ("attack", 1_000.0), ("sustain", 100.0)] {
+            values[env.param(id).unwrap().0] = v;
+        }
+        i.add_modulator(&BridgeModulator {
+            kind: "envelope".into(),
+            values,
+            targets: vec![level as u32],
+            depths: vec![0.5],
+        })
+        .unwrap();
+        i.set_param(level as u32, p.min);
+        render(&i, &[], 4_800);
+        assert!(i.modulated(level as u32).abs() < 1e-6, "waiting for a note");
+        render(&i, &[ev(100, 60, 100)], 24_000);
+        let half = i.modulated(level as u32);
+        assert!((half - 0.25).abs() < 0.01, "{half}");
+        render(&i, &[], 48_000);
+        assert!((i.modulated(level as u32) - 0.5).abs() < 0.001);
+        i.all_notes_off_soon();
+        render(&i, &[], 48_000);
+        assert!(i.modulated(level as u32) < 0.01, "let go");
     }
 }
