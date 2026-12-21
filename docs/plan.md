@@ -99,7 +99,7 @@ Backline should be a good place to learn beat making, mixing, recording and prod
 
 | Feature | What it is | Built on | Lands in |
 |---|---|---|---|
-| **What is this doing?** | Hover or press `?` on any built-in plugin control, mixer setting or edit tool for a plain-words explanation, a small diagram and "try this" listening tips. Third-party plugins get the generic category explanation (compressor, EQ, ...) | Stripline's glossary + a content folder of Markdown explainers anyone can edit | M3 (mixer, built-ins), M9 (full pass) |
+| **What is this doing?** | Hover or press `?` on any built-in plugin control, mixer setting or edit tool for a plain-words explanation, a small diagram and "try this" listening tips. Third-party plugins get the generic category explanation (compressor, EQ, ...) | Stripline's glossary + a content folder of Markdown explainers anyone can edit | M3 (mixer, built-ins, edit tools: done, `explain` and `?`), M9 (full pass) |
 | **Hear the difference** | One click from any explainer: Compare before/after, loudness-matched, with null listen to hear exactly what a setting does | Versions → Compare | M6 |
 | **Lessons** | A lesson is an ordinary project plus a script of steps pinned to the timeline ("solo the kick, set the attack until the click comes through"). Steps can check themselves (is the high-pass on? is the bass sidechained?) and show hints | Comments + the CRDT document; checks are plain rules in Rust | M9 (format + 3 starter lessons: a beat, a vocal mix, a recording session) |
 | **Classroom roles** | **Teacher** and **student** roles on top of collaboration: hand out a lesson as an assignment, each student works on their own alternate, the teacher listens, compares to a reference, and leaves time-pinned comments | Roles, Alternates, Comments, web companion for listening on Chromebooks | M8b |
@@ -154,7 +154,7 @@ means it waits.
 
 | From | What people love | Backline version | Fits |
 |---|---|---|---|
-| Bitwig | Modulators: drop an LFO, envelope or follower on any device and drag it onto any knob | **Modulators** on every insert and on macros; per-voice on hosted synths later. Shown in the micro strip | M3 (insert/macro), M4 (instruments) |
+| Bitwig | Modulators: drop an LFO, envelope or follower on any device and drag it onto any knob | **Modulators** on every insert and on macros; per-voice on hosted synths later. Shown in the micro strip | M3 (insert/macro), M4 (instruments). Done for the plugins Backline runs itself (ADR-0008); other plugins with automation (M8), macros and micro strips when they exist |
 | Bitwig | The Grid (modular patching) | Fits the Circuits synths idea | after v1 |
 | Bitwig | Clip launcher next to a linear timeline, in one window | **Sketch** lanes (already planned) can be launched as clips, then dropped into the arrangement | M6 |
 | Studio One | Drag-and-drop everything: plugins onto tracks, tracks onto other tracks, bounces out to the browser | A drag rule for every object; drop targets light up | M2, M3, M5 |

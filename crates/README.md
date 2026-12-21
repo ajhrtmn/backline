@@ -8,7 +8,9 @@ the project folder, the asset list, file formats and metrics. The C++ app
    backline-cli        bl-bridge ── the only door to C++ (cxx)
           \          /    \
           bl-commands     bl-metrics  (real-time-safe counters + logs)
-               |
+           /   |
+  bl-explain   |
+ (help texts)  |
            bl-project
             /      \
       bl-model    bl-assets
@@ -21,6 +23,7 @@ the project folder, the asset list, file formats and metrics. The C++ app
 | [`bl-assets`](bl-assets) | The readable project folder, content-hashed asset list, safe file names, BWF `bext` | `src/lib.rs` (`ProjectFolder`), `src/bwf.rs` |
 | [`bl-project`](bl-project) | A song on disk: save/open, session lock, autosave and recovery, audio import, rate conversion cache, recorded takes | `src/lib.rs` (`ProjectBundle`), `src/media.rs` |
 | [`bl-commands`](bl-commands) | Every user action as a named command (ADR-0004): parser, lookup by name, help, log and replay | `src/lib.rs`, then a family like `src/mixer.rs` |
+| [`bl-explain`](bl-explain) | The "What is this doing?" explainers: reads `content/explainers`, finds a topic, draws nothing | `src/lib.rs`, then `content/explainers/README.md` |
 | [`bl-privacy`](bl-privacy) | Stream-safe display: home as ~, and in stream-safe mode short paths and no names or emails | `src/lib.rs` |
 | [`bl-edit`](bl-edit) | Editing logic with no drawing: timeline and zoom, waveform peaks, grid and nudge, smart-tool zones, edit modes (slip, grid, shuffle, spot) as plans, keymaps | `src/lib.rs`, then `src/modes.rs` |
 | [`bl-webui`](bl-webui) | The canvas GUI (egui) for the page and the native window: edit window, inspector, mixer, knob, faders | `src/app.rs`, `src/edit.rs` |

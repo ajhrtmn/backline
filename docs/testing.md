@@ -8,12 +8,14 @@ before it's done. This page says how to run each layer and what it covers.
 | What | Command | When CI runs it |
 |---|---|---|
 | Everything in Rust (unit, property, hostile input) | `cargo test --workspace` | every push, Linux, Windows, both Macs |
+| Performance budgets (plugins) | `cargo test --release -p bl-dsp --test perf -- --nocapture` | — |
 | Performance budgets | `cargo test --release -p bl-project --test perf -- --ignored --nocapture` | every push, every OS |
 | Deep fuzz | `PROPTEST_CASES=20000 cargo test --release --workspace` | nightly, three OSes |
 | Lint and format | `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` | every push |
 | Licenses, bans, sources | `cargo deny check licenses bans sources` | every push |
 | Security advisories | `cargo deny check advisories` | nightly |
 | C++ tests (engine, bridge, binding golden, RT guard) | `ctest` in the build folder | every push, four platforms |
+| Some C++ tests, by name | `build/tests/cpp/BacklineTests --only modulators` | — |
 | App smoke test + screenshots | `Backline --smoke-test` with `BL_SCREENSHOT_DIR` set | every push, four platforms |
 
 On Windows with Smart App Control on, locally built executables may be
@@ -46,6 +48,14 @@ to CI.
 - **CLI** (`crates/backline-cli/tests/cli.rs`): new, run, script (a failing
   script saves nothing), doctor (healthy, missing files, unsafe asset list,
   crash leftovers left untouched), and refusing a song open in the app.
+- **Explainers** (`crates/bl-explain`): the build refuses a page it can't read;
+  `tests/coverage.rs` checks that every setting of every plugin, instrument,
+  MIDI FX and modulator has one; the parser is fuzzed.
+- **Modulators:** the same sound at any buffer size, after jumps and in a
+  freeze (`bl-dsp/src/modulate_tests.rs` and the C++ tests); every instrument
+  with all its modulators on under a jumble of notes leaves none stuck.
+- **Web page** (`web/test/smoke.mjs`): the core runs commands, and the canvas
+  GUI starts and draws (`self_test`), which catches what only a browser lacks.
 - **Golden files** (`tests/golden/`): the demo song builds the same Tracktion
   edit on every platform.
 
