@@ -13,11 +13,13 @@ limit="${BL_SMOKE_TIMEOUT:-300}"
 limiter=()
 if command -v timeout >/dev/null; then limiter=(timeout "$limit")
 elif command -v gtimeout >/dev/null; then limiter=(gtimeout "$limit"); fi
+# "${limiter[@]+...}": macOS's bash 3.2 calls an empty array unbound under
+# `set -u`, and the macOS runners have no timeout(1).
 run() {
   if [ "$(uname)" = Linux ]; then
-    "${limiter[@]}" xvfb-run -a -s "-screen 0 1600x1000x24" "$app" --smoke-test
+    ${limiter[@]+"${limiter[@]}"} xvfb-run -a -s "-screen 0 1600x1000x24" "$app" --smoke-test
   else
-    "${limiter[@]}" "$app" --smoke-test
+    ${limiter[@]+"${limiter[@]}"} "$app" --smoke-test
   fi
 }
 run; rc=$?
