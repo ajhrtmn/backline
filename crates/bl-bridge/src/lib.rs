@@ -202,6 +202,35 @@ mod ffi {
         low_latency: bool,
         /// Tracks to freeze (node ids), oldest first.
         freeze_requests: Vec<String>,
+        /// Audio device changes from the Settings window, oldest first.
+        audio_requests: Vec<BridgeAudioRequest>,
+    }
+
+    /// One audio device change: `what` is driver, input, output, rate,
+    /// buffer or tone.
+    #[derive(Debug, Clone)]
+    struct BridgeAudioRequest {
+        what: String,
+        value: String,
+    }
+
+    /// The audio device as the shell sees it, for the Settings window.
+    #[derive(Debug, Clone, Default)]
+    struct BridgeAudioSetup {
+        drivers: Vec<String>,
+        driver: String,
+        inputs: Vec<String>,
+        outputs: Vec<String>,
+        input: String,
+        output: String,
+        rates: Vec<u32>,
+        rate: u32,
+        buffers: Vec<u32>,
+        buffer: u32,
+        input_channels: Vec<String>,
+        output_channels: Vec<String>,
+        latency_ms: f32,
+        error: String,
     }
 
     /// What [`Instr::rt_midi`] wrote: `count` notes; release every note
@@ -406,6 +435,10 @@ mod ffi {
         /// The engine's measured load (0..1) and whether it's playing,
         /// for the machine budget's notice (§2q).
         fn set_live_load(self: &mut Canvas, load: f32, playing: bool);
+        /// The audio device, for the Settings window (§2s).
+        fn set_audio_setup(self: &mut Canvas, setup: &BridgeAudioSetup);
+        /// Open the Settings window (the shell's menu).
+        fn open_settings(self: &mut Canvas);
         fn clear_meters(self: &mut Canvas);
         /// This computer's MIDI inputs (names) and which are on.
         fn set_midi_inputs(self: &mut Canvas, names: &[String], on: &[bool]);

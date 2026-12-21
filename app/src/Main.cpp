@@ -291,7 +291,19 @@ public:
             case menuRestart:     restartKeepingPlace(); break;
             case menuVersions:      showVersions(); break;
             case menuDevNote:       noteForDev(); break;
-            case menuAudioSettings: showAudioSettings(); break;
+            case menuAudioSettings:
+                // The canvas window draws its own Settings (§2s); the
+                // classic window keeps the stock dialog until it goes.
+                if (canvasWindow != nullptr)
+                {
+                    wantSettings = true;
+                    canvasWindow->view->requestFrame();
+                }
+                else
+                {
+                    showAudioSettings();
+                }
+                break;
             case menuPlugins:       showPlugins(); break;
             case menuPlay:          playPause(); break;
             case menuRecord:        toggleRecord(); break;
@@ -751,6 +763,9 @@ private:
     {
         feedMidiInputs (c);
         feedInstalledPlugins (c);
+        feedAudioSetup (c);
+        if (std::exchange (wantSettings, false))
+            c.open_settings();
         if (binder != nullptr)
         {
             // What low latency mode changed at the last rebuild.
@@ -843,8 +858,107 @@ private:
         rebind(); // the render moved the fader; the song may have changed
     }
 
+    /** The audio device as the Settings window shows it: sent when it
+        changes (checked every half second or so, and after a change). */
+    void feedAudioSetup (Canvas& c)
+    {
+        if (++audioCheck < 30 && ! audioDirty)
+            return;
+        audioCheck = 0;
+        audioDirty = false;
+        auto& dm = engine->getDeviceManager().deviceManager;
+        BridgeAudioSetup s;
+        auto names = [] (const juce::StringArray& a, rust::Vec<rust::String>& out)
+        {
+            for (const auto& n : a)
+                out.push_back (rust::String (n.toStdString()));
+        };
+        for (auto* t : dm.getAvailableDeviceTypes())
+            s.drivers.push_back (rust::String (t->getTypeName().toStdString()));
+        s.driver = rust::String (dm.getCurrentAudioDeviceType().toStdString());
+        if (auto* type = dm.getCurrentDeviceTypeObject())
+        {
+            names (type->getDeviceNames (true), s.inputs);
+            names (type->getDeviceNames (false), s.outputs);
+        }
+        const auto setup = dm.getAudioDeviceSetup();
+        s.input = rust::String (setup.inputDeviceName.toStdString());
+        s.output = rust::String (setup.outputDeviceName.toStdString());
+        if (auto* dev = dm.getCurrentAudioDevice())
+        {
+            for (auto r : dev->getAvailableSampleRates())
+                s.rates.push_back ((uint32_t) juce::jlimit (0.0, 1.0e6, r));
+            for (auto b : dev->getAvailableBufferSizes())
+                s.buffers.push_back ((uint32_t) juce::jmax (0, b));
+            s.rate = (uint32_t) juce::jlimit (0.0, 1.0e6, dev->getCurrentSampleRate());
+            s.buffer = (uint32_t) juce::jmax (0, dev->getCurrentBufferSizeSamples());
+            names (dev->getInputChannelNames(), s.input_channels);
+            names (dev->getOutputChannelNames(), s.output_channels);
+            const auto rate = juce::jmax (1.0, dev->getCurrentSampleRate());
+            s.latency_ms = (float) (1000.0 * (dev->getInputLatencyInSamples() + dev->getOutputLatencyInSamples()) / rate);
+        }
+        s.error = rust::String (audioError.toStdString());
+        // Only when something changed: the window keeps what it has.
+        juce::String sig;
+        sig << toJuce (s.driver) << "|" << toJuce (s.input) << "|" << toJuce (s.output) << "|" << (int) s.rate << "|"
+            << (int) s.buffer << "|" << (int) s.inputs.size() << "|" << (int) s.outputs.size() << "|"
+            << (int) s.input_channels.size() << "|" << (int) s.output_channels.size() << "|" << audioError;
+        if (sig == audioSig)
+            return;
+        audioSig = sig;
+        c.set_audio_setup (s);
+    }
+
+    /** Apply the Settings window's audio changes, in order. */
+    void applyAudio (const rust::Vec<BridgeAudioRequest>& asks)
+    {
+        if (asks.empty())
+            return;
+        auto& dm = engine->getDeviceManager().deviceManager;
+        audioError.clear();
+        for (const auto& a : asks)
+        {
+            const auto what = toJuce (a.what);
+            const auto value = toJuce (a.value);
+            juce::String err;
+            if (what == "tone")
+            {
+                dm.playTestSound();
+                continue;
+            }
+            if (what == "driver")
+            {
+                dm.setCurrentAudioDeviceType (value, true);
+                if (dm.getCurrentAudioDeviceType() != value)
+                    err = "couldn't switch to " + value;
+            }
+            else
+            {
+                auto setup = dm.getAudioDeviceSetup();
+                if (what == "output")
+                    setup.outputDeviceName = value;
+                else if (what == "input")
+                    setup.inputDeviceName = value;
+                else if (what == "rate")
+                    setup.sampleRate = juce::jlimit (8000.0, 768000.0, value.getDoubleValue());
+                else if (what == "buffer")
+                    setup.bufferSize = juce::jlimit (16, 8192, value.getIntValue());
+                else
+                    continue;
+                err = dm.setAudioDeviceSetup (setup, true);
+            }
+            if (err.isNotEmpty())
+            {
+                audioError = err;
+                log_warn (toRust ("audio settings: " + err));
+            }
+        }
+        audioDirty = true;
+    }
+
     void followMidi (const CanvasFrame& f)
     {
+        applyAudio (f.audio_requests);
         for (const auto& id : f.freeze_requests)
             freezeTrack (toJuce (id));
         // Low latency mode switched (or a track armed with auto on): rebuild.
@@ -1366,6 +1480,11 @@ private:
         CanvasComponent* view = nullptr;
     };
     std::unique_ptr<CanvasWindow> canvasWindow;
+    // The Settings window's audio page (§2s): open it at the next frame;
+    // what was last sent; check again soon; the last change's error.
+    bool wantSettings = false, audioDirty = true;
+    int audioCheck = 0;
+    juce::String audioSig, audioError;
 
     struct Poll : juce::Timer
     {

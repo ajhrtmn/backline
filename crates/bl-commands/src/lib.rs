@@ -48,7 +48,7 @@ pub use log::{CommandLog, ReplayError};
 pub use notes::note_ids;
 pub use registry::{all_commands, find_command, help_text, CommandSpec};
 pub use syntax::{quote, tokenize};
-pub use window::{window_command, WindowChange};
+pub use window::{window_command, AudioChange, WindowChange};
 
 /// A new song as Backline starts one: the master preset on the master
 /// (its limiter off until you want it). Not an undo step.

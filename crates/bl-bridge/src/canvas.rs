@@ -105,6 +105,30 @@ impl Canvas {
         );
     }
 
+    pub fn set_audio_setup(&mut self, s: &crate::ffi::BridgeAudioSetup) {
+        let s = s.clone();
+        self.0.app_mut().set_audio_setup(bl_canvas::AudioSetup {
+            drivers: s.drivers,
+            driver: s.driver,
+            inputs: s.inputs,
+            outputs: s.outputs,
+            input: s.input,
+            output: s.output,
+            rates: s.rates,
+            rate: s.rate,
+            buffers: s.buffers,
+            buffer: s.buffer,
+            input_channels: s.input_channels,
+            output_channels: s.output_channels,
+            latency_ms: s.latency_ms,
+            error: s.error,
+        });
+    }
+
+    pub fn open_settings(&mut self) {
+        self.0.app_mut().open_settings(true);
+    }
+
     pub fn set_live_load(&mut self, load: f32, playing: bool) {
         self.0.app_mut().set_live_load(playing.then_some(load));
     }
@@ -187,6 +211,11 @@ impl Canvas {
                     .collect(),
                 low_latency: f.low_latency,
                 freeze_requests: f.freeze_requests,
+                audio_requests: f
+                    .audio_requests
+                    .into_iter()
+                    .map(|(what, value)| crate::ffi::BridgeAudioRequest { what, value })
+                    .collect(),
             },
             Err(_) => {
                 tracing::error!("the canvas GUI panicked; skipping this frame");
@@ -207,6 +236,7 @@ impl Canvas {
                     plugin_windows: Vec::new(),
                     low_latency: false,
                     freeze_requests: Vec::new(),
+                    audio_requests: Vec::new(),
                 }
             }
         }

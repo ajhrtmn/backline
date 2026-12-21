@@ -46,6 +46,30 @@ pub enum WindowChange {
     Freeze { track: String, on: Option<bool> },
     /// Set how much this computer plays live (units), or measure it again.
     Budget(Option<u32>),
+    /// The Settings window open, closed or flipped.
+    Settings(Option<bool>),
+    /// Change the audio device setup; every part left out stays.
+    Audio(AudioChange),
+}
+
+/// What `audio` asks of the audio device (plan §2s).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct AudioChange {
+    /// Driver type (e.g. ALSA, CoreAudio, ASIO).
+    pub driver: Option<String>,
+    pub input: Option<String>,
+    pub output: Option<String>,
+    pub rate: Option<u32>,
+    pub buffer: Option<u32>,
+    /// Play the test tone on the outputs.
+    pub tone: bool,
+}
+
+impl AudioChange {
+    /// Nothing asked: the command just opens the audio settings.
+    pub fn is_empty(&self) -> bool {
+        *self == AudioChange::default()
+    }
 }
 
 /// If `line` is a window command, what it asks the window to do (or why
@@ -106,6 +130,55 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 track: a.at(0).to_owned(),
                 on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
             }),
+            "settings" => Ok(WindowChange::Settings(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
+            "audio" => {
+                let name = |f: &str| -> Result<Option<String>> {
+                    match a.flag(f).map(str::trim) {
+                        None => Ok(None),
+                        Some(v)
+                            if v.is_empty()
+                                || v.chars().count() > 200
+                                || v.chars().any(char::is_control) =>
+                        {
+                            Err(CommandError::Usage {
+                                message: format!(
+                                    "give --{f} a name as the Settings window lists it"
+                                ),
+                                usage: spec.usage.into(),
+                            })
+                        }
+                        Some(v) => Ok(Some(v.to_owned())),
+                    }
+                };
+                let number = |f: &str, lo: u32, hi: u32| -> Result<Option<u32>> {
+                    match a.flag(f) {
+                        None => Ok(None),
+                        Some(v) => v
+                            .trim()
+                            .trim_end_matches("Hz")
+                            .trim_end_matches("hz")
+                            .trim()
+                            .parse::<u32>()
+                            .ok()
+                            .filter(|n| (lo..=hi).contains(n))
+                            .map(Some)
+                            .ok_or_else(|| CommandError::Usage {
+                                message: format!("--{f} takes a whole number from {lo} to {hi}"),
+                                usage: spec.usage.into(),
+                            }),
+                    }
+                };
+                Ok(WindowChange::Audio(AudioChange {
+                    driver: name("driver")?,
+                    input: name("input")?,
+                    output: name("output")?,
+                    rate: number("rate", 8_000, 768_000)?,
+                    buffer: number("buffer", 16, 8_192)?,
+                    tone: a.has("tone"),
+                }))
+            }
             "budget" => Ok(WindowChange::Budget(match a.get(0).map(str::trim) {
                 None | Some("auto") | Some("measure") => None,
                 Some(w) => Some(
@@ -254,6 +327,32 @@ CommandSpec {
     run: |_, _, _| {
         Err(CommandError::Failed(
             "freezing renders in the Backline app; track.unfreeze works anywhere".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "settings",
+    aliases: &["preferences", "prefs"],
+    usage: "settings [on|off]",
+    summary: "The Settings window (Ctrl/Cmd+,): the audio interface, its channels, sample rate and buffer.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "the Settings window opens in a Backline window".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "audio",
+    aliases: &["audio.setup", "device"],
+    usage: "audio [--driver <type>] [--output <device>] [--input <device>] [--rate <Hz>] [--buffer <samples>] [--tone]",
+    summary: "Choose the audio interface, sample rate and buffer size, or play the test tone; with nothing, open the audio settings.",
+    positional: (0, 0),
+    flags: &[("driver", true), ("output", true), ("input", true), ("rate", true), ("buffer", true), ("tone", false)],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "the audio device is set up in a Backline window".into(),
         ))
     },
 },

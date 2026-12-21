@@ -336,6 +336,7 @@ impl EditState {
             },
             Action::CheatSheet => self.cheat_sheet = !self.cheat_sheet,
             Action::LowLatency => out.push("lowlatency".into()),
+            Action::Settings => out.push("settings".into()),
             Action::ToggleSingleKey => {
                 self.keymap.single_key = !self.keymap.single_key;
                 return Some(format!(

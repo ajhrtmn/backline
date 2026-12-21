@@ -15,7 +15,9 @@ use egui::Rect;
 
 mod inserts;
 mod plugins;
+mod settings;
 use egui::{vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke};
+pub use settings::{AudioRequest, AudioSetup};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -73,6 +75,11 @@ pub struct App {
     budget_dismissed: bool,
     /// The one-time notice past 200 tracks, seen.
     pub big_song_seen: bool,
+    /// The Settings window (§2s), the audio device as the shell reports
+    /// it, and changes asked of it, oldest first.
+    pub settings_open: bool,
+    pub audio: AudioSetup,
+    audio_requests: Vec<AudioRequest>,
     /// What the engine changed for it: latency before and after (ms) and
     /// the plugins it bypassed.
     pub low_latency_report: (f32, f32, Vec<String>),
@@ -280,6 +287,9 @@ impl App {
             live_load: None,
             budget_dismissed: false,
             big_song_seen: false,
+            settings_open: false,
+            audio: AudioSetup::default(),
+            audio_requests: Vec::new(),
             low_latency_report: (0.0, 0.0, Vec::new()),
             freeze_requests: Vec::new(),
             roll_state: Default::default(),
@@ -338,6 +348,17 @@ impl App {
                         Err(e) => (e, true),
                     }
                 }
+                Ok(bl_commands::WindowChange::Settings(on)) => {
+                    self.settings_open = on.unwrap_or(!self.settings_open);
+                    (
+                        format!(
+                            "Settings {}",
+                            if self.settings_open { "open" } else { "closed" }
+                        ),
+                        false,
+                    )
+                }
+                Ok(bl_commands::WindowChange::Audio(c)) => self.audio_change(c),
                 Ok(bl_commands::WindowChange::Budget(units)) => {
                     match units {
                         Some(u) => {
@@ -757,6 +778,9 @@ impl App {
         self.edit.cheat_sheet_window(ctx, &t);
         if self.roll_open {
             self.roll_window(ctx, &mut commands);
+        }
+        if self.settings_open {
+            self.settings_window(ctx, &mut commands);
         }
         if self.prefs() != before {
             self.prefs_dirty = true;
@@ -2369,6 +2393,97 @@ mod tests {
         let mut out = ctx.run_ui(input, |ui| app.ui(ui, 0, song));
         assert!(!out.shapes.is_empty(), "the frame drew something");
         out.textures_delta.clear();
+    }
+
+    #[test]
+    fn settings_show_the_audio_device_and_ask_the_shell_for_changes() {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        // Ctrl+, and the command open it; drawn with nothing reported yet.
+        app.run(&mut song, "settings", 0);
+        assert!(app.settings_open);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        app.set_audio_setup(AudioSetup {
+            drivers: vec!["ALSA".into(), "JACK".into()],
+            driver: "ALSA".into(),
+            inputs: vec!["Built-in".into(), "Interface 2x2".into()],
+            outputs: vec!["Built-in".into(), "Interface 2x2".into()],
+            input: "Built-in".into(),
+            output: "Built-in".into(),
+            rates: vec![96_000, 44_100, 48_000, 48_000, 0, u32::MAX],
+            rate: 48_000,
+            buffers: vec![128, 256, 512],
+            buffer: 256,
+            input_channels: vec!["In 1".into(), "In 2".into()],
+            output_channels: vec!["Out 1".into(), "Out 2\u{0}".into()],
+            latency_ms: f32::NAN,
+            error: String::new(),
+        });
+        assert_eq!(app.audio.rates, vec![44_100, 48_000, 96_000]);
+        assert_eq!(app.audio.latency_ms, 0.0);
+        assert_eq!(app.audio.output_channels[1], "Out 2");
+        frame(&mut app, &mut song, &ctx, vec![]);
+        // Changes are checked against what the device offers, then queued.
+        app.run(
+            &mut song,
+            "audio --output \"interface 2x2\" --rate 96000 --buffer 128 --tone",
+            0,
+        );
+        assert!(!app.answer.as_ref().unwrap().1, "{:?}", app.answer);
+        assert_eq!(
+            app.take_audio_requests(),
+            vec![
+                ("output".to_owned(), "Interface 2x2".to_owned()),
+                ("rate".into(), "96000".into()),
+                ("buffer".into(), "128".into()),
+                ("tone".into(), String::new()),
+            ]
+        );
+        for bad in [
+            "audio --output Nowhere",
+            "audio --rate 22050",
+            "audio --buffer 100",
+            "audio --rate 5",
+            "audio --rate fast",
+            "audio --driver \"\"",
+            "audio --driver CoreAudio",
+            "audio extra",
+        ] {
+            app.run(&mut song, bad, 0);
+            assert!(app.answer.as_ref().unwrap().1, "{bad} should be refused");
+        }
+        assert!(app.take_audio_requests().is_empty());
+        // A new driver's devices are the shell's to check.
+        app.run(
+            &mut song,
+            "audio --driver jack --output \"Some JACK port\"",
+            0,
+        );
+        assert_eq!(app.take_audio_requests().len(), 2);
+        // A flood is bounded.
+        for _ in 0..100 {
+            app.run(&mut song, "audio --tone", 0);
+        }
+        assert!(app.take_audio_requests().len() <= 64);
+        // A hostile report stays bounded; an error shows.
+        app.set_audio_setup(AudioSetup {
+            outputs: vec!["x".repeat(10_000); 5_000],
+            error: "device busy".into(),
+            ..Default::default()
+        });
+        assert!(app.audio.outputs.len() <= 256 && app.audio.outputs[0].len() <= 120);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        // No flags: just opens the page.
+        app.run(&mut song, "settings off", 0);
+        app.run(&mut song, "audio", 0);
+        assert!(app.settings_open);
+        app.open_settings(false);
+        assert!(!app.settings_open);
+        assert_eq!(
+            app.edit.keymap.action(bl_edit::Chord::cmd("Comma")),
+            Some(bl_edit::Action::Settings)
+        );
     }
 
     #[test]

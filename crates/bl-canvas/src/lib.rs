@@ -20,6 +20,7 @@ pub use input::{Input, Mods};
 pub use painter::{Painted, Painter};
 
 use bl_web::Song;
+pub use bl_webui::app::AudioSetup;
 pub use bl_webui::meter::Reading as MeterReading;
 use bl_webui::App;
 use egui::{CursorIcon, Pos2, Rect, Vec2, ViewportId};
@@ -67,6 +68,8 @@ pub struct Frame {
     pub low_latency: bool,
     /// Tracks to freeze (node ids), oldest first.
     pub freeze_requests: Vec<String>,
+    /// Audio device changes (what, value), oldest first (§2s).
+    pub audio_requests: Vec<(String, String)>,
 }
 
 pub struct Canvas {
@@ -222,6 +225,7 @@ impl Canvas {
             plugin_windows: self.app.take_plugin_windows(),
             low_latency: self.app.low_latency_now(),
             freeze_requests: self.app.take_freeze_requests(),
+            audio_requests: self.app.take_audio_requests(),
         }
     }
 }
