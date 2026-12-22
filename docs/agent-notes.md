@@ -60,7 +60,8 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
 - A speed test goes in its crate's `tests/perf.rs`, marked `#[ignore]` and
   multiplied by `BL_PERF_SLACK`, with the crate named in the budget step of
   `ci.yml`, `nightly.yml` and `wsl-check.sh`. Anywhere else it runs beside
-  other tests and fails at random. Check that it found or did something too:
+  other tests and fails at random. Never time a thing once: the CI machines
+  stall now and then. Check that it found or did something too:
   a search that finds nothing is quick.
 - A test that wants to see a passing state ("loading") from another thread
   fails on a busy machine; check the result instead.

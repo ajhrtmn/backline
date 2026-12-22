@@ -156,4 +156,5 @@
 - Fixed: the master row's volume label was cut off, and KEY folded into a column in a narrow window.
 - Fixed: a new preview waited for the one before it to finish loading.
 - Fixed: `library.search --folder` found nothing when the folder was typed through a link or in another spelling. The browser was never affected.
+- Synth, Keys and Drums use less processor time, most of all on Windows. They sound the same.
 - Security: SQLite 3.54.1 (rusqlite 0.41) for the library's index. In the older one, a tampered `index.db` with a mismatched `-wal` beside it could return leftover memory (RUSTSEC-2026-0459).
