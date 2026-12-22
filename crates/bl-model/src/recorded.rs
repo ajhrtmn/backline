@@ -15,11 +15,22 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 /// Where the beats of a recording are, as it was made.
-#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Recorded {
     map: Arc<TempoMap>,
     /// Where in `map` the recording starts, in grains.
     origin: i64,
+}
+
+/// At one tempo, that's all there is to it: `map` may be the song's own,
+/// shared, with meters that mean nothing to a recording.
+impl PartialEq for Recorded {
+    fn eq(&self, o: &Recorded) -> bool {
+        if self.map.one_tempo() && o.map.one_tempo() {
+            return self.map.start_bpm() == o.map.start_bpm() && self.map.rate() == o.map.rate();
+        }
+        self.origin == o.origin && self.map == o.map
+    }
 }
 
 /// A freeze's fingerprint is made from this (see `Clip`'s `Debug`).

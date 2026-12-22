@@ -281,6 +281,22 @@ fn sound(p: &Project) -> std::result::Result<(), TestCaseError> {
     Ok(())
 }
 
+/// Found by the test below on Windows: the recording that left the tempo had
+/// the song's meters with it, and looked changed when those did.
+#[test]
+fn a_new_meter_is_nothing_to_a_recording_that_keeps_its_own_time() {
+    let mut p = started();
+    for d in [
+        Do::Tempo(1, 20.0, false),
+        Do::Follow(0, false),
+        Do::Meter(1, 1),
+        Do::Untempo(1),
+    ] {
+        carry_out(&mut p, &d);
+        sound(&p).unwrap();
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
