@@ -7,6 +7,7 @@
 #include "InstrumentPlugin.h"
 #include "MatchPlugin.h"
 #include "MonoPlugin.h"
+#include "SeamPlugin.h"
 
 namespace te = tracktion;
 
@@ -233,15 +234,18 @@ static te::Plugin::Ptr newPlugin (te::Edit& edit)
     return edit.getPluginCache().createNewPlugin (PluginType::xmlTypeName, {});
 }
 
-bool EditBinder::apply (const Project& project, const AssetResolver& resolve, const std::vector<juce::String>& recording)
+bool EditBinder::apply (const Project& project, const AssetResolver& resolve, const std::vector<juce::String>& recording, bool mayWait)
 {
     auto wanted = project.engine_song (*song);
+    if (mayWait && wanted->waits())
+        return true;
     if (recording.empty())
     {
         auto plan = engine_plan (*song, *wanted);
         if (plan.full && ! song->is_blank())
             note_full_rebuild (plan.why);
         carryOut (std::move (wanted), plan, resolve, false);
+        project.engine_has (*song);
         return false;
     }
     rust::Vec<rust::String> ids;
@@ -260,6 +264,7 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
     auto wanted = project.engine_song (*nothing);
     const auto plan = engine_plan (*nothing, *wanted);
     carryOut (std::move (wanted), plan, resolve, false);
+    project.engine_has (*song);
 }
 
 /** Take everything we made away, keeping installed plugins' state. */
@@ -569,7 +574,7 @@ static void arrange (te::PluginList& list, const std::vector<te::Plugin::Ptr>& h
 
 std::vector<te::Plugin::Ptr> EditBinder::pluginsOf (const Row& r)
 {
-    std::vector<te::Plugin::Ptr> all { r.returns, r.midiFx, r.instrument.plugin, r.mono, r.meter, r.fader, r.preview };
+    std::vector<te::Plugin::Ptr> all { r.seam, r.returns, r.midiFx, r.instrument.plugin, r.mono, r.meter, r.fader, r.preview };
     for (const auto& s : r.inserts)
         all.insert (all.end(), { s.tap, s.plugin, s.trim });
     all.insert (all.end(), r.sends.begin(), r.sends.end());
@@ -651,6 +656,9 @@ void EditBinder::arrangeTrack (size_t row, const BridgeStep& step, const BridgeN
             p = make();
     };
 
+    // Recordings can jump while they play; the inserts shouldn't hear it.
+    keepIf (r.seam, on && n.kind == "audio_track", [&] { return newPlugin<SeamPlugin> (edit); });
+
     // The aux return of a bus something sends to.
     const int bus = song->return_bus (row);
     keepIf (r.returns, bus >= 0, [&] { return newPlugin<te::AuxReturnPlugin> (edit); });
@@ -708,7 +716,7 @@ void EditBinder::arrangeTrack (size_t row, const BridgeStep& step, const BridgeN
     if (r.meter == nullptr)
         r.tap = nullptr;
 
-    std::vector<te::Plugin::Ptr> want { r.returns, r.midiFx, r.instrument.plugin };
+    std::vector<te::Plugin::Ptr> want { r.seam, r.returns, r.midiFx, r.instrument.plugin };
     for (const auto& s : r.inserts)
         addInserts (want, { s.tap, s.plugin, s.trim });
     want.push_back (r.mono);
@@ -895,6 +903,9 @@ void EditBinder::changeClips (size_t row, const rust::Vec<BridgeClipChange>& cha
     auto had = std::move (r.clips);
     r.clips.clear();
     r.clips.resize (changes.size());
+    // Tracktion goes straight from the old sound to the new, which clicks.
+    if (auto* seam = dynamic_cast<SeamPlugin*> (r.seam.get()))
+        seam->expectJump();
     for (size_t k = 0; k < changes.size(); ++k)
         if (const auto o = changes[k].from; o >= 0 && (size_t) o < had.size())
             r.clips[k] = std::exchange (had[(size_t) o], {});
@@ -910,6 +921,18 @@ void EditBinder::changeClips (size_t row, const rust::Vec<BridgeClipChange>& cha
             placeClip (row, k, resolve);
         else if (! ch.same)
         {
+            // The same clip goes on in another file.
+            if (auto* wave = dynamic_cast<te::WaveAudioClip*> (p.clip.get()); wave != nullptr && ch.file)
+            {
+                const auto file = fileOf (clips[k], resolve);
+                if (! file.existsAsFile())
+                {
+                    std::exchange (p, {}).clip->removeFromParent();
+                    continue;
+                }
+                openIfSoon (clips[k], file);
+                wave->getSourceFileReference().setToDirectFileReference (file, false);
+            }
             if (auto* wave = dynamic_cast<te::WaveAudioClip*> (p.clip.get()))
                 setWaveClip (*wave, p, clips[k], ch.placed, ch.line);
             else if (auto* midi = dynamic_cast<te::MidiClip*> (p.clip.get()))
@@ -940,17 +963,55 @@ void EditBinder::placeClip (size_t row, size_t k, const AssetResolver& resolve)
         }
         return;
     }
-    const auto id = toJuce (c.asset);
-    auto it = files.find (id);
-    if (it == files.end())
-        it = files.emplace (id, resolve (id)).first;
-    if (! it->second.existsAsFile())
+    const auto file = fileOf (c, resolve);
+    if (! file.existsAsFile())
         return;
-    if (auto clip = at->insertWaveClip (it->second.getFileNameWithoutExtension(), it->second, positionOf (c, rate), false))
+    openIfSoon (c, file);
+    // By its recording's name, whichever copy of it plays now.
+    if (auto clip = at->insertWaveClip (toJuce (c.asset).upToFirstOccurrenceOf ("@", false, false), file, positionOf (c, rate), false))
     {
         p.clip = clip;
         setWaveClip (*clip, p, c, true, true);
     }
+}
+
+juce::File EditBinder::fileOf (const BridgeClip& c, const AssetResolver& resolve)
+{
+    const auto id = toJuce (c.asset);
+    if (const auto it = files.find (id); it != files.end())
+        return it->second;
+    if (! resolve)
+        return {};
+    const auto file = resolve (id);
+    // One that isn't there may be made yet.
+    if (file.existsAsFile())
+        files[id] = file;
+    return file;
+}
+
+void EditBinder::openIfSoon (const BridgeClip& c, const juce::File& file) const
+{
+    auto* ctx = edit.getCurrentPlaybackContext();
+    if (ctx == nullptr || ! ctx->isPlaying())
+        return;
+    const double rate = juce::jmax (1.0, (double) song->sample_rate());
+    const auto known = song->playhead();
+    const auto at = known >= 0 ? known : (int64_t) (ctx->getPosition().inSeconds() * rate);
+    if (c.start > at + (int64_t) (rate / 2.0) || c.start + c.length <= at)
+        return;
+    const auto reader = edit.engine.getAudioFileManager().cache.createReader (te::AudioFile (edit.engine, file));
+    if (reader == nullptr)
+        return;
+    // Read for real: the file is mapped here, and where it's needed first is
+    // in memory by the time the audio thread asks.
+    auto from = c.offset + juce::jmax<int64_t> (0, at - c.start);
+    if (c.loop_length > 0)
+        from = c.loop_start + from % c.loop_length;
+    constexpr int frames = 8192;
+    juce::AudioBuffer<float> first (juce::jlimit (1, 2, reader->getNumChannels()), frames);
+    const auto channels = juce::AudioChannelSet::canonicalChannelSet (first.getNumChannels());
+    reader->setReadPosition (from);
+    reader->readSamples (frames, first, channels, 0, channels, -1);
 }
 
 te::ClipPosition EditBinder::positionOf (const BridgeClip& c, double rate)
@@ -1240,6 +1301,11 @@ bool EditBinder::renderFreeze (size_t index, const juce::File& out, double rate,
     if (at == nullptr)
     {
         error = "only tracks with clips freeze";
+        return false;
+    }
+    if (song->rough (index))
+    {
+        error = "its clips are still being stretched";
         return false;
     }
     if (rate < 8000.0 || rate > 768000.0)
@@ -1683,7 +1749,7 @@ static juce::String describeClip (te::Clip& c)
     out << " from=" << fixed (c.getPosition().getOffset().inSeconds(), 4);
     if (auto* w = dynamic_cast<te::WaveAudioClip*> (&c))
     {
-        out << " gain=" << fixed (w->getGainDB(), 2) << " fades=" << fixed (w->getFadeIn().inSeconds(), 4) << "/"
+        out << " file=" << w->getCurrentSourceFile().getFileName() << " gain=" << fixed (w->getGainDB(), 2) << " fades=" << fixed (w->getFadeIn().inSeconds(), 4) << "/"
             << (int) w->getFadeInType() << " " << fixed (w->getFadeOut().inSeconds(), 4) << "/" << (int) w->getFadeOutType();
         if (w->isLooping())
             out << " loop=" << fixed (w->getLoopStart().inSeconds(), 4) << "+" << fixed (w->getLoopLength().inSeconds(), 4);

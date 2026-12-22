@@ -7,13 +7,13 @@
 //! Every comparison takes its struct apart field by field: a new field in the
 //! bridge doesn't compile until someone has decided what it changes.
 
-use super::dress::dress;
+use super::dress::{dress, hand_over, offset_in_sound};
 use super::ffi::{
     BridgeClip, BridgeClipChange, BridgeInsert, BridgeMeter, BridgeModulator, BridgeNode,
     BridgeNote, BridgePlan, BridgeSend, BridgeSettings, BridgeStep, BridgeTempo, StepKind,
 };
 use bl_model::TempoMap;
-use bl_project::copies::{asset_of, is_quick, Copies, Want};
+use bl_project::copies::{asset_of, is_quick, Copies, Have, Want};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -56,6 +56,9 @@ struct RowClips {
     wants: Arc<[Want]>,
     /// Its clips with the copies there are (dress.rs).
     clips: Arc<[BridgeClip]>,
+    /// While quick copies hand over to good ones: the song sample from
+    /// which only the good ones are heard.
+    over: Option<i64>,
 }
 
 impl RowClips {
@@ -66,6 +69,7 @@ impl RowClips {
             clips: whole.clone(),
             whole,
             wants: wants.into(),
+            over: None,
         }
     }
 }
@@ -199,22 +203,44 @@ impl EngineSong {
     }
 
     /// Give the stretched clips what `copies` has of their sounds. Rows
-    /// that are as they were in `last` are shared with it.
-    pub(super) fn dress(&mut self, copies: &Copies, last: &EngineSong) {
+    /// that are as they were in `last` are shared with it. While `playing`,
+    /// a good copy takes over from quick ones with a crossfade.
+    pub(super) fn dress(&mut self, copies: &Copies, last: &EngineSong, playing: bool) {
         let version = copies.version();
+        let at = copies.playhead_at();
         let as_then = last.copies.as_ref().is_some_and(|c| c.1 == version);
         for (n, row) in self.nodes.iter().zip(&mut self.clips) {
             if row.wants.is_empty() {
                 continue;
             }
             let old = last.by_id.get(&n.id).map(|&k| &last.clips[k]);
-            if let Some(o) = old.filter(|o| as_then && Arc::ptr_eq(&o.whole, &row.whole)) {
+            let old = old.filter(|o| Arc::ptr_eq(&o.whole, &row.whole));
+            if let Some(o) = old.filter(|o| as_then && o.over.is_none()) {
                 row.clips = o.clips.clone();
                 continue;
             }
+            row.over = None;
             let mut clips = Vec::with_capacity(row.whole.len());
             for c in row.whole.iter() {
-                dress(c, &copies.have(&c.asset), self.rate, &mut clips);
+                let have = copies.have(&c.asset);
+                if let Some(o) = old.filter(|_| playing && have == Have::Whole) {
+                    // Another clip may play the same sound elsewhere.
+                    let mine = |x: &&BridgeClip| {
+                        asset_of(&x.asset) == asset_of(&c.asset)
+                            && x.asset.starts_with(&c.asset)
+                            && x.start >= c.start
+                            && x.start + x.length <= c.start + c.length
+                            && offset_in_sound(x, self.rate) - x.start == c.offset - c.start
+                    };
+                    let now: Vec<&BridgeClip> = o.clips.iter().filter(mine).collect();
+                    if now.iter().any(|x| x.asset != c.asset) {
+                        if let Some(done) = hand_over(c, &now, at, self.rate, &mut clips) {
+                            row.over = row.over.max(Some(done));
+                            continue;
+                        }
+                    }
+                }
+                dress(c, &have, self.rate, &mut clips);
             }
             row.clips = clips.into();
         }
@@ -223,7 +249,21 @@ impl EngineSong {
 
     /// Whether a stretched clip at the playhead has nothing to play yet.
     pub(super) fn waits_for_copies(&self) -> bool {
-        self.copies.as_ref().is_some_and(|c| c.0.waits())
+        let ids = self.clips.iter().flat_map(|r| r.wants.iter());
+        self.copies
+            .as_ref()
+            .is_some_and(|c| c.0.waits(ids.map(|w| w.id.as_str())))
+    }
+
+    /// The playhead on this song's time; none if nothing keeps track.
+    pub(super) fn playhead_here(&self) -> Option<i64> {
+        self.copies.as_ref().map(|c| c.0.playhead_at())
+    }
+
+    /// The song sample from which no quick copy is heard any more, though
+    /// some still stand there; none if there's nothing to clear away.
+    pub(super) fn over(&self) -> Option<i64> {
+        self.clips.iter().filter_map(|r| r.over).max()
     }
 
     /// Whether a row plays anything but good copies of its sounds.
@@ -1210,7 +1250,7 @@ pub(super) fn during_take(
     );
     let mut now = EngineSong::build(settings, old.rate, old.tempo.clone(), nodes, clips);
     if let Some((copies, _)) = &wanted.copies {
-        now.dress(copies, old);
+        now.dress(copies, old, true);
     }
     now
 }

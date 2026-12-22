@@ -101,7 +101,7 @@ struct AnyEdit
 
     juce::String next()
     {
-        switch (upTo (66))
+        switch (upTo (67))
         {
             case 0:  return "track.add " + any ({ "audio", "instrument", "aux", "stack", "folder", "vca" }) + " " + track();
             case 1:  return "track.add " + any ({ "audio", "instrument", "stack" }) + " " + track() + " --in " + any ({ "Drums", "Gtrs" });
@@ -162,6 +162,7 @@ struct AnyEdit
             case 62: return any ({ "tempo.move " + bar() + ".1 " + bar() + ".3", "tempo.remove " + bar() + ".1", "tempo.ramp " + bar() + ".1 " + onOff() });
             case 63: return any ({ "meter.add " + bar() + " " + any ({ "3/4", "6/8", "7/8", "5/4" }), "meter.remove " + bar() });
             case 64: return "clip.follow " + any ({ clip(), keys() + "#1" }) + " " + onOff();
+            case 65: return "clip.stretch " + clip() + " " + any ({ "1.5x", "0.7x", "off", "start 1s", "end " + place() });
             default: return any ({ "undo", "redo", "redo" });
         }
     }

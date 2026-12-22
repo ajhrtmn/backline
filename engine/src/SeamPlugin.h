@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// SeamPlugin: first on every audio track. Where the sound jumps (a new
+// tempo moves the playhead, or a clip goes on in another file), the size of
+// the jump is taken out and let go over a few milliseconds.
+#pragma once
+
+#include "BacklineEngine.h"
+
+#include <array>
+
+namespace bl
+{
+
+/** Smooths the jumps the engine itself makes in a recording, before the
+    inserts hear them. Tracktion goes straight from one sample to the next
+    there, which clicks. The new sound keeps its shape, so a drum right
+    after the jump keeps its attack; everything else passes untouched. */
+class SeamPlugin : public tracktion::Plugin
+{
+public:
+    static const char* getPluginName() { return "Seam"; }
+    static inline const char* xmlTypeName = "bl_seam";
+
+    explicit SeamPlugin (tracktion::PluginCreationInfo info) : tracktion::Plugin (info) {}
+    ~SeamPlugin() override { notifyListenersOfDeletion(); }
+
+    /** The track's clips are being changed: smooth the next
+        jump, if one comes. Any thread. */
+    void expectJump() noexcept   { expecting.store (true, std::memory_order_release); }
+
+    juce::String getName() const override           { return getPluginName(); }
+    juce::String getPluginType() override            { return xmlTypeName; }
+    juce::String getSelectableDescription() override { return getName(); }
+    bool canBeAddedToClip() override                 { return false; }
+    bool needsConstantBufferSize() override          { return false; }
+
+    void initialise (const tracktion::PluginInitialisationInfo&) override;
+    void deinitialise() override {}
+    void applyToBuffer (const tracktion::PluginRenderContext&) override;
+
+private:
+    static constexpr int most = 8;
+    struct Channel
+    {
+        float last = 0, step = 0; // as it came in; `step`: the largest lately
+        float off = 0;            // the jump being let go of
+        int left = 0;             // for so many samples more
+    };
+    std::atomic<bool> expecting { false };
+    // The audio thread's.
+    std::array<Channel, most> heard {};
+    double rate = 48000.0, next = -1.0;
+    int length = 240, watch = 0;
+
+    void smooth (Channel&, float* x, int n, bool mayJump) const noexcept;
+};
+
+} // namespace bl

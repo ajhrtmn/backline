@@ -15,6 +15,8 @@ add_library(backline_engine STATIC
     src/EditBinder.cpp
     src/MonoPlugin.h
     src/MonoPlugin.cpp
+    src/SeamPlugin.h
+    src/SeamPlugin.cpp
     src/ClipGainPlugin.h
     src/ClipGainPlugin.cpp
     src/MeterPlugin.h

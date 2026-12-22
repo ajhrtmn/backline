@@ -46,8 +46,12 @@ public:
         thread only.
         `recording`: the nodes a take is going into now (empty: none). Then
         only what is safe during a take goes in, and true comes back if
-        something is left to apply once it has ended. */
-    bool apply (const Project&, const AssetResolver& resolve = {}, const std::vector<juce::String>& recording = {});
+        something is left to apply once it has ended.
+        `mayWait`: the song is playing, and a clip under the playhead whose
+        sound is only now being stretched would fall silent for a moment.
+        Then nothing goes in yet, and true comes back too. */
+    bool apply (const Project&, const AssetResolver& resolve = {}, const std::vector<juce::String>& recording = {},
+                bool mayWait = false);
 
     /** The same from nothing: every track and plugin is made again. For
         another song, or after the Edit was changed by something else. */
@@ -101,7 +105,8 @@ public:
         its fader and pan, to `out` (WAV) at `rate`. Its mute, solo and
         output don't matter; other tracks aren't heard. Message thread;
         takes as long as the song.
-        False with `error` set if it can't. */
+        False with `error` set if it can't, as while its clips still play
+        quick copies of stretched sounds (EngineSong::rough). */
     bool renderFreeze (size_t index, const juce::File& out, double rate, juce::String& error);
 
     /** A track's insert plugin in `slot` (null if none was made). */
@@ -178,7 +183,7 @@ private:
         tracktion::Track::Ptr track;
         std::vector<Slot> inserts;
         Slot instrument;
-        tracktion::Plugin::Ptr returns, midiFx, mono, meter;
+        tracktion::Plugin::Ptr seam, returns, midiFx, mono, meter;
         std::vector<tracktion::Plugin::Ptr> sends;
         /** Shared with the meter plugin, so one still playing after its
             track has gone meters safely. */
@@ -229,6 +234,11 @@ private:
     void setClickLevel (double db);
 
     void changeClips (size_t row, const rust::Vec<BridgeClipChange>&, const AssetResolver&);
+    juce::File fileOf (const BridgeClip&, const AssetResolver&);
+    /** Playing, and this clip is heard now or in a moment: open its file
+        here. Tracktion does it on a thread of its own, up to a few blocks
+        late, and is silent until then. */
+    void openIfSoon (const BridgeClip&, const juce::File&) const;
     void placeClip (size_t row, size_t index, const AssetResolver&);
     static tracktion::ClipPosition positionOf (const BridgeClip&, double rate);
     void setWaveClip (tracktion::WaveAudioClip&, PlacedClip&, const BridgeClip&, bool placed, bool line);

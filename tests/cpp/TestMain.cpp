@@ -8,6 +8,7 @@
 /** Tests in files of their own. */
 void keepsPlayingTests();
 void tempoMapTests();
+void followingTests();
 
 int main (int argc, char** argv)
 {
@@ -2124,6 +2125,7 @@ int main (int argc, char** argv)
 
     keepsPlayingTests();
     tempoMapTests();
+    followingTests();
 
     std::cout << "\n" << checks << " checks, " << failures << " failed\n";
     return failures == 0 ? 0 : 1;

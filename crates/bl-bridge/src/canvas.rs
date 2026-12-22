@@ -28,6 +28,8 @@ pub struct Canvas(
     bl_canvas::Canvas,
     /// Where previews play, once the shell has handed it over.
     Option<Box<crate::Preview>>,
+    /// The version of the stretched copies its count is from.
+    u64,
 );
 pub struct CanvasPainter(bl_canvas::Painter);
 
@@ -111,7 +113,7 @@ fn song_requests(
 pub fn canvas_new(project: &Project) -> Box<Canvas> {
     let mut c = bl_canvas::Canvas::new(project);
     c.app_mut().saved.desktop = true;
-    Box::new(Canvas(c, None))
+    Box::new(Canvas(c, None, 0))
 }
 
 /// The bridge's plain event as a canvas input.
@@ -298,6 +300,15 @@ impl Canvas {
         self.0.app_mut().clear_meters();
     }
 
+    /// How many sounds are still being stretched, when that has changed.
+    fn show_copies(&mut self, project: &Project) {
+        let version = project.copies_version();
+        if version != self.2 {
+            self.2 = version;
+            self.0.app_mut().stretching = project.copies_left();
+        }
+    }
+
     pub fn run_frame(
         &mut self,
         project: &mut Project,
@@ -309,6 +320,7 @@ impl Canvas {
         if let Some(deck) = &self.1 {
             self.0.app_mut().browser.set_status(deck.poll());
         }
+        self.show_copies(project);
         let deck = &self.1;
         match catch_unwind(AssertUnwindSafe(|| {
             self.0.run(project, width_px, height_px, scale, now_ms)

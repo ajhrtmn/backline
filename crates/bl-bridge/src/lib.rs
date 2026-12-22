@@ -502,12 +502,21 @@ mod ffi {
         /// Row `row` is waited for: make its good copies first. Gives how
         /// many are missing; an error says why one can't be made.
         fn hurry(self: &EngineSong, row: usize) -> Result<u32>;
+        /// The playhead as this song counts samples: at a new tempo, where
+        /// the beat it's on will be. -1 if nothing keeps track of it.
+        fn playhead(self: &EngineSong) -> i64;
+        /// Quick copies are handing over to good ones: from this song sample
+        /// on only the good ones are heard, and looking at the song again
+        /// clears the others away. -1 if none are.
+        fn hands_over(self: &EngineSong) -> i64;
         /// The engine plays `song` now, and nothing from before it.
         fn engine_has(self: &Project, song: &EngineSong);
         /// Moves on when there are other copies to play than before.
         fn copies_version(self: &Project) -> u64;
+        /// How many good copies are still to be made.
+        fn copies_left(self: &Project) -> usize;
         /// The song sample being played, or where playing would start.
-        fn copies_playhead(self: &Project, sample: i64);
+        fn copies_playhead(self: &Project, sample: i64, playing: bool);
         /// What went wrong making copies since this was last asked.
         fn copies_problems(self: &Project) -> Vec<String>;
         /// Count a full rebuild, and why, for Diagnostics.
@@ -918,6 +927,12 @@ pub struct Project {
     kept: Option<sounds::Kept>,
     /// The stretched copies last asked for.
     wanted: std::cell::RefCell<Vec<Arc<[Want]>>>,
+    /// Where the engine's playhead is, and, while a new tempo is on its way
+    /// there, the tempo it still has and the one to come: playing goes on
+    /// from the same beat, which is then at another sample.
+    playhead: std::cell::Cell<i64>,
+    playing: std::cell::Cell<bool>,
+    ahead: std::cell::RefCell<Option<(Arc<bl_model::TempoMap>, Arc<bl_model::TempoMap>)>>,
 }
 
 enum Session {
@@ -1054,6 +1069,9 @@ impl Project {
             log: Default::default(),
             kept: None,
             wanted: Default::default(),
+            playhead: Default::default(),
+            playing: Default::default(),
+            ahead: Default::default(),
         })
     }
 
@@ -1104,6 +1122,9 @@ fn project_create_at(path: &str, title: &str) -> BridgeResult<Box<Project>> {
         log: Default::default(),
         kept: None,
         wanted: Default::default(),
+        playhead: Default::default(),
+        playing: Default::default(),
+        ahead: Default::default(),
     }))
 }
 
@@ -1120,6 +1141,9 @@ fn project_open_at(path: &str) -> BridgeResult<Box<Project>> {
         log: Default::default(),
         kept: None,
         wanted: Default::default(),
+        playhead: Default::default(),
+        playing: Default::default(),
+        ahead: Default::default(),
     }))
 }
 
@@ -1183,6 +1207,12 @@ impl EngineSong {
     }
     fn waits(&self) -> bool {
         self.waits_for_copies()
+    }
+    fn playhead(&self) -> i64 {
+        self.playhead_here().unwrap_or(-1)
+    }
+    fn hands_over(&self) -> i64 {
+        self.over().unwrap_or(-1)
     }
     fn rough(&self, row: usize) -> bool {
         self.is_rough(row)
@@ -1360,17 +1390,25 @@ impl Project {
             last,
         );
         if let Session::Disk(b) = &self.session {
+            let new_time = song.tempo_map() != last.tempo_map();
+            *self.ahead.borrow_mut() =
+                new_time.then(|| (last.tempo_map().clone(), song.tempo_map().clone()));
+            self.copies_playhead(self.playhead.get(), self.playing.get());
             // What the engine still plays goes on being made until it has
             // the new song (`engine_has`).
             self.want_copies(b, [last, &song]);
-            song.dress(b.copies(), last);
+            song.dress(b.copies(), last, self.playing.get());
         }
         Box::new(song)
     }
     fn engine_has(&self, song: &EngineSong) {
         if let Session::Disk(b) = &self.session {
+            self.ahead.take();
             self.want_copies(b, [song, song]);
-            b.copies().tidy();
+            // Files still being played stay until they aren't.
+            if song.over().is_none() {
+                b.copies().tidy();
+            }
         }
     }
     /// Ask for the stretched copies of these songs, unless that's what was
@@ -1398,9 +1436,18 @@ impl Project {
     fn copies_version(&self) -> u64 {
         self.bundle().map_or(0, |b| b.copies().version())
     }
-    fn copies_playhead(&self, sample: i64) {
+    fn copies_left(&self) -> usize {
+        self.bundle().map_or(0, |b| b.copies().left().0)
+    }
+    fn copies_playhead(&self, sample: i64, playing: bool) {
+        self.playhead.set(sample);
+        self.playing.set(playing);
         if let Session::Disk(b) = &self.session {
-            b.copies().playhead(sample);
+            let at = match &*self.ahead.borrow() {
+                Some((now, next)) => next.grain_sample(now.grain_at(sample.max(0))),
+                None => sample,
+            };
+            b.copies().playhead(at);
         }
     }
     fn copies_problems(&self) -> Vec<String> {

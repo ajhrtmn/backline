@@ -9,6 +9,8 @@ use bl_project::copies::{piece_id, quick_margin, Have};
 
 /// The gain line's step where a clip has none of its own, in samples.
 const STEP: i64 = 64;
+/// The shortest crossfade at a join reaches this far each way, in samples.
+const LEAST: i64 = 16;
 /// Most entries a gain line made here has.
 const MOST: i64 = 1 << 20;
 
@@ -18,7 +20,9 @@ fn fades_in_line(b: &BridgeClip) -> BridgeClip {
     let mut b = b.clone();
     if b.gain_line.is_empty() {
         b.gain_line_origin = b.start;
-        b.gain_line_step = STEP.max(b.length / MOST + 1);
+        let fades = [b.fade_in, b.fade_out].into_iter().filter(|f| *f > 0);
+        let fine = (fades.min().unwrap_or(0) / 16).clamp(8, STEP);
+        b.gain_line_step = fine.max(b.length / MOST + 1);
         let n = b.length / b.gain_line_step + 2;
         b.gain_line = vec![1.0; n as usize];
     }
@@ -64,43 +68,53 @@ pub(super) fn dress(b: &BridgeClip, have: &Have, rate: u32, out: &mut Vec<Bridge
         .map(|&(f, t)| (f, f.max(from), t.min(to)))
         .filter(|(_, a, z)| a < z)
         .collect();
-    let cut_in_fade = mine.iter().any(|&(_, a, z)| {
-        (a > from && a < from + b.fade_in)
-            || (z < from + b.fade_in)
-            || (z < to && z > to - b.fade_out)
-            || (a > to - b.fade_out)
+    let joined = |k: usize| k + 1 < mine.len() && mine[k].2 == mine[k + 1].1;
+    // Joins stay out of the clip's own fades. Where one can't, the fades go
+    // into the gain line, which carries on across it.
+    let (up, down) = (from + b.fade_in, to - b.fade_out);
+    let cut_in_fade = mine.iter().enumerate().any(|(k, &(_, a, z))| {
+        let starts = a > from && !(k > 0 && joined(k - 1)) && a < up;
+        let ends = z < to && !joined(k) && z > down;
+        let crossed = joined(k) && join(z, (up, down), margin).is_none();
+        starts || ends || crossed || a > down || z < up
     });
     let faded;
-    let b = if cut_in_fade {
+    let (b, inside) = if cut_in_fade {
         faded = fades_in_line(b);
-        &faded
+        (&faded, (from, to))
     } else {
-        b
+        (b, (up, down))
     };
-    let half = margin / 2;
+    // The middle of the join after clip `k`, and how far it reaches.
+    let after = |k: usize| {
+        let at = mine[k].2;
+        join(at, inside, margin).unwrap_or((at, (at - from).min(to - at).min(margin / 2)))
+    };
+    let own = margin.min((to - from) / 4);
     for (k, &(first, a, z)) in mine.iter().enumerate() {
         let mut c = b.clone();
         c.asset = piece_id(&b.asset, first);
-        let joined = |i: usize, at: i64, end: bool| {
-            mine.get(i)
-                .is_some_and(|p| if end { p.2 == at } else { p.1 == at })
-        };
         // Into the next with a crossfade in the middle; where there's
         // nothing beside it, a short fade of its own.
         let (mut a, mut z) = (a, z);
         if a > from {
             c.fade_in_shape = FadeShape::Linear.as_str().into();
-            if k > 0 && joined(k - 1, a, true) {
-                a = (a - half).max(from);
+            c.fade_in = own;
+            if k > 0 && joined(k - 1) {
+                let (at, half) = after(k - 1);
+                (a, c.fade_in) = (at - half, 2 * half);
             }
-            c.fade_in = 2 * half;
         }
         if z < to {
             c.fade_out_shape = FadeShape::Linear.as_str().into();
-            if joined(k + 1, z, false) {
-                z = (z + half).min(to);
+            c.fade_out = own;
+            if joined(k) {
+                let (at, half) = after(k);
+                (z, c.fade_out) = (at + half, 2 * half);
             }
-            c.fade_out = 2 * half;
+        }
+        if a >= z {
+            continue;
         }
         c.start = b.start + (a - from);
         c.length = z - a;
@@ -109,6 +123,104 @@ pub(super) fn dress(b: &BridgeClip, have: &Have, rate: u32, out: &mut Vec<Bridge
         c.fade_in = c.fade_in.clamp(0, c.length - c.fade_out);
         out.push(c);
     }
+}
+
+/// Where in its sound an engine clip starts, whichever copy it reads. A
+/// loop's offset counts from the loop, which is the same in both.
+pub(super) fn offset_in_sound(c: &BridgeClip, rate: u32) -> i64 {
+    let piece = c.asset.split_once('~').and_then(|p| p.1.parse().ok());
+    match piece {
+        Some(from) if c.loop_length == 0 => {
+            c.offset + i64::max(0, i64::saturating_sub(from, quick_margin(rate)))
+        }
+        _ => c.offset,
+    }
+}
+
+/// The good copy has come while quick ones play: they go on to a little past
+/// `at`, and there it takes over with a crossfade. `playing` is what plays
+/// `b` now. None if it can simply take over, as when nothing of it is heard.
+/// Gives where the quick copies are done with.
+pub(super) fn hand_over(
+    b: &BridgeClip,
+    playing: &[&BridgeClip],
+    at: i64,
+    rate: u32,
+    out: &mut Vec<BridgeClip>,
+) -> Option<i64> {
+    let half = quick_margin(rate) / 2;
+    // Under way already: it stays where it was put.
+    let put = playing.iter().find(|c| c.asset == b.asset);
+    let here = match put {
+        Some(c) => c.start + half,
+        // Time enough for the engine to have it ready.
+        None => at + i64::from(rate) / 4,
+    };
+    // Someone went back meanwhile: the quick copies may not cover it.
+    if here - at > i64::from(rate) / 4 {
+        return None;
+    }
+    if here + half <= at || here - half <= b.start || here + half >= b.start + b.length {
+        return None;
+    }
+    let from = out.len();
+    for q in playing.iter().filter(|c| c.asset != b.asset) {
+        if q.start >= here - half {
+            continue;
+        }
+        let end = q.start + q.length;
+        let mut q = (*q).clone();
+        if end >= here + half {
+            q = cut(&q, q.start, here + half);
+            (q.fade_out, q.fade_out_shape) = (2 * half, FadeShape::Linear.as_str().into());
+            q.fade_in = q.fade_in.min(q.length - q.fade_out);
+        } else if q.start <= at && at < end {
+            // The one heard now stops before the good copy could be ready.
+            out.truncate(from);
+            return None;
+        }
+        out.push(q);
+    }
+    if out.len() == from {
+        return None;
+    }
+    let mut c = cut(b, here - half, b.start + b.length);
+    (c.fade_in, c.fade_in_shape) = (2 * half, FadeShape::Linear.as_str().into());
+    c.fade_out = c.fade_out.min(c.length - c.fade_in);
+    out.push(c);
+    Some(here + half)
+}
+
+/// Only `from..to` of a clip. A fade it cuts goes into the gain line.
+fn cut(b: &BridgeClip, from: i64, to: i64) -> BridgeClip {
+    let end = b.start + b.length;
+    let mut c = if from > b.start && from < b.start + b.fade_in || to < end && to > end - b.fade_out
+    {
+        fades_in_line(b)
+    } else {
+        b.clone()
+    };
+    if from > b.start {
+        c.fade_in = 0;
+    }
+    if to < end {
+        c.fade_out = 0;
+    }
+    c.offset += from - b.start;
+    (c.start, c.length) = (from, to - from);
+    c
+}
+
+/// Where a join near `at` goes, and how far its crossfade reaches each way,
+/// to stay between `lo` and `hi`. Both files have `margin` more around
+/// `at`, so it can move a little. None if that isn't enough.
+fn join(at: i64, (lo, hi): (i64, i64), margin: i64) -> Option<(i64, i64)> {
+    let half = (margin / 2).min((hi - lo) / 2);
+    // A shorter one can move further.
+    [half, half / 4].into_iter().find_map(|h| {
+        let to = at.clamp(lo + h, (hi - h).max(lo + h));
+        (h >= LEAST && (to - at).abs() + h <= margin).then_some((to, h))
+    })
 }
 
 #[cfg(test)]
@@ -176,6 +288,51 @@ mod tests {
         assert_eq!((out.len(), out[0].asset.as_str()), (1, "a@x"));
         assert!(dressed(&b, &[]).is_empty());
         assert!(dressed(&b, &[(48_000, 90_000)]).is_empty());
+    }
+
+    #[test]
+    fn the_good_copy_takes_over_a_little_ahead_with_a_crossfade() {
+        let b = clip(1_000, 900_000, 5_000);
+        let quick = dressed(&b, &[(0, 100_000), (100_000, 300_000)]);
+        let playing: Vec<&BridgeClip> = quick.iter().collect();
+        let mut out = Vec::new();
+        let done = hand_over(&b, &playing, 50_000, RATE, &mut out).unwrap();
+        assert_eq!(done, 50_000 + 12_000 + 240);
+        assert_eq!(out.len(), 2, "what comes later is the good copy's");
+        assert_eq!(out[1].asset, "a@x");
+        for at in [
+            1_000, 30_000, 61_700, 61_761, 62_000, 62_239, 62_300, 890_000,
+        ] {
+            let g: f64 = out
+                .iter()
+                .filter(|c| c.start <= at && at < c.start + c.length)
+                .map(|c| {
+                    let into = at - c.start;
+                    let left = c.length - into;
+                    let mut g = 1.0f64;
+                    if into < c.fade_in {
+                        g *= (into as f64 + 0.5) / c.fade_in as f64;
+                    }
+                    if left <= c.fade_out {
+                        g *= (left as f64 - 0.5) / c.fade_out as f64;
+                    }
+                    g
+                })
+                .sum();
+            assert!((g - 1.0).abs() < 0.01, "{g} at {at}");
+        }
+        // Looked at again before it's done, nothing moves; after, one clip.
+        let now: Vec<&BridgeClip> = out.iter().collect();
+        let mut again = Vec::new();
+        assert_eq!(hand_over(&b, &now, 60_000, RATE, &mut again), Some(done));
+        assert_eq!(format!("{again:?}"), format!("{out:?}"));
+        assert_eq!(hand_over(&b, &now, done, RATE, &mut Vec::new()), None);
+        // Back to the start meanwhile: all of the good copy, from there.
+        assert_eq!(hand_over(&b, &now, 1_000, RATE, &mut Vec::new()), None);
+        // Nothing of it heard, or the quick copy ends too soon: at once.
+        for at in [950_000, 299_000 - 4_000] {
+            assert_eq!(hand_over(&b, &playing, at, RATE, &mut Vec::new()), None);
+        }
     }
 
     #[test]

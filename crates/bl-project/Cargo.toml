@@ -17,5 +17,6 @@ rubato.workspace = true
 blake3.workspace = true
 
 [dev-dependencies]
+bl-stretch.workspace = true
 proptest.workspace = true
 tempfile.workspace = true

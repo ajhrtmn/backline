@@ -135,6 +135,12 @@ fn until(what: &str, f: impl Fn() -> bool) {
     }
 }
 
+/// Whether any sound at the playhead has nothing to play yet.
+fn waits(c: &Copies) -> bool {
+    let ids: Vec<String> = c.0.lock().entries.keys().cloned().collect();
+    c.waits(ids.iter().map(String::as_str))
+}
+
 #[test]
 fn a_sound_gets_quick_copies_from_the_playhead_on_and_then_its_good_one() {
     let fake = Fake::new(false, false);
@@ -145,7 +151,7 @@ fn a_sound_gets_quick_copies_from_the_playhead_on_and_then_its_good_one() {
     let id = w.id.clone();
     b.want_copies(vec![w.clone()]);
     assert_eq!(c.have(&id), Have::Pieces(vec![]));
-    assert!(c.waits());
+    assert!(waits(&c));
     assert_eq!(c.left(), (1, 1));
     // From just before the playhead to the end, without a gap.
     let whole = |h: Have| match h {
@@ -157,7 +163,7 @@ fn a_sound_gets_quick_copies_from_the_playhead_on_and_then_its_good_one() {
         Have::Whole => panic!("the good copy can't be done"),
     };
     until("quick copies to the end", || whole(c.have(&id)));
-    assert!(!c.waits());
+    assert!(!waits(&c));
     let Have::Pieces(p) = c.have(&id) else {
         panic!("no pieces");
     };
@@ -290,7 +296,7 @@ fn a_full_disk_is_said_once_and_can_be_tried_again() {
     assert!(said[0].contains("couldn't stretch"), "{said:?}");
     assert!(c.problems().is_empty());
     assert!(files(&b.cache_dir().join(STRETCHED_DIR)).is_empty());
-    assert!(!c.waits(), "it won't come, so nothing waits for it");
+    assert!(!waits(c), "it won't come, so nothing waits for it");
     // Asked for once more, it's tried once more; then the reason is given.
     assert_eq!(c.hurry(&[&w.id]), Ok(1));
     assert!(c.wait(LONG).is_err());
@@ -420,7 +426,7 @@ fn deep_in_a_very_long_recording_is_as_near_as_its_start() {
     c.playhead(4 * hour);
     let t = Instant::now();
     b.want_copies(vec![w.clone()]);
-    until("something to play", || !c.waits());
+    until("something to play", || !waits(c));
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
 }
 

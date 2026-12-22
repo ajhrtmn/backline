@@ -156,7 +156,7 @@ impl Shared {
                 }
                 _ => {}
             }
-            self.version.fetch_add(1, Ordering::Release);
+            self.moved_on();
             self.wake.notify_all();
         }
     }

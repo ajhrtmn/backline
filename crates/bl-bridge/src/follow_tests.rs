@@ -175,7 +175,7 @@ fn quick_copies_play_until_the_good_one_and_only_changed_rows_are_told() {
     s.put("Other", &clicks(1), 0);
     let row = s.p.nodes().len() - 2;
     let old = s.done();
-    s.p.copies_playhead(10 * 48_000);
+    s.p.copies_playhead(10 * 48_000, false);
     s.run("song.tempo 90");
     let mut song = s.p.engine_song(&old);
     assert!(song.rough(row));
@@ -196,11 +196,11 @@ fn quick_copies_play_until_the_good_one_and_only_changed_rows_are_told() {
         let now = song
             .clips(row)
             .iter()
-            .position(|c| c.start <= 480_000 && c.start + c.length > 480_000);
+            .position(|c| c.start <= 320_000 && c.start + c.length > 320_000);
         let ch = &clips.unwrap().clips[now.unwrap()];
         assert_eq!((ch.from, ch.file, ch.same), (0, true, false));
         let y = s.heard(&song, row);
-        let at = s.p.model().tempo_map().frame(16.0);
+        let at = s.p.model().tempo_map().frame(11.0);
         assert!((peak_near(&y, at) - at).abs() < 480.0);
     }
     s.p.engine_has(&song);
@@ -232,4 +232,71 @@ fn a_clip_that_cannot_be_stretched_says_why_when_it_is_waited_for() {
     let _ = s.p.bundle().unwrap().copies().wait(LONG);
     assert!(song.hurry(row).is_err());
     assert_eq!(s.p.copies_problems().len(), 1);
+}
+
+/// A new tempo puts the beat being played at another sample. That's where
+/// its sound is needed, before the engine has the tempo and after.
+#[test]
+fn a_new_tempo_makes_the_sound_where_the_beat_will_be() {
+    let mut s = Song::new();
+    s.put("Hum", &clicks(40), 0);
+    let was = s.done();
+    let at = 20 * 48_000; // beat 40 at 120 BPM
+    s.p.copies_playhead(at, false);
+    s.run("song.tempo 90");
+    let song = s.p.engine_song(&was);
+    assert_eq!(song.playhead(), at * 4 / 3);
+    s.p.copies_playhead(at + 24_000, false);
+    assert_eq!(song.playhead(), (at + 24_000) * 4 / 3);
+    s.p.engine_has(&song);
+    let now = at * 4 / 3 + 100;
+    s.p.copies_playhead(now, false);
+    assert_eq!(
+        song.playhead(),
+        now,
+        "the engine has it, so it's as it says"
+    );
+}
+
+/// Playing, the good copy takes over a little ahead of the playhead, and
+/// once that's past, the quick ones are cleared away.
+#[test]
+fn while_playing_a_good_copy_fades_in_ahead_of_the_playhead() {
+    let mut s = Song::new();
+    s.put("Hum", &clicks(60), 0);
+    let row = s.p.nodes().len() - 1;
+    let was = s.done();
+    s.p.copies_playhead(0, true);
+    s.run("song.tempo 100");
+    let mut song = s.p.engine_song(&was);
+    let end = Instant::now() + LONG;
+    while song.clips(row).is_empty() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(1));
+        song = s.p.engine_song(&was);
+    }
+    s.p.engine_has(&song);
+    if !song.rough(row) {
+        return; // the good one was quicker
+    }
+    s.p.copies_playhead(48_000, true);
+    s.p.bundle().unwrap().copies().wait(LONG).unwrap();
+    let now = s.p.engine_song(&song);
+    let over = now.hands_over();
+    assert_eq!(over, 48_000 + 12_000 + 240);
+    assert!(now.rough(row));
+    s.p.engine_has(&now);
+    // Every step tells the engine only what is new.
+    let plan = engine_plan(&song, &now);
+    let clips = &plan.steps.iter().find(|x| x.row == row as i32).unwrap();
+    assert!(clips.clips.iter().any(|c| c.from >= 0 && !c.file));
+    s.p.copies_playhead(over + 1, true);
+    let clear = s.p.engine_song(&now);
+    assert_eq!((clear.hands_over(), clear.rough(row)), (-1, false));
+    let plan = engine_plan(&now, &clear);
+    let c = &plan.steps[0].clips;
+    assert_eq!((c.len(), c[0].file), (1, false), "the good clip goes on");
+    // Stopped, there's nothing to blend.
+    s.p.copies_playhead(48_000, false);
+    assert!(!s.p.engine_song(&song).rough(row));
 }

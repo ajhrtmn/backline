@@ -252,7 +252,7 @@ impl Copies {
             wake: Condvar::new(),
             playhead: AtomicI64::new(0),
             seen: AtomicI64::new(0),
-            version: AtomicU64::new(1),
+            version: AtomicU64::new(next_version()),
             cache,
             settings,
         }))
@@ -417,7 +417,7 @@ impl Copies {
             Good::Ready => {
                 // Someone cleared the cache: make it again.
                 e.good = Good::Missing;
-                self.0.version.fetch_add(1, Ordering::Release);
+                self.0.moved_on();
                 self.start(&mut st);
                 self.0.wake.notify_all();
                 Err(format!("{id} was cleared from the cache; making it again"))
@@ -460,14 +460,17 @@ impl Copies {
         self.0.playhead.load(Ordering::Relaxed)
     }
 
-    /// Whether something heard at the playhead, or within the next quarter
-    /// second, has no copy at all yet, though one is on its way.
-    pub fn waits(&self) -> bool {
+    /// Whether one of these sounds is heard at the playhead, or within the
+    /// next quarter second, and has no copy at all yet, though one is on
+    /// its way.
+    pub fn waits<'a>(&self, ids: impl IntoIterator<Item = &'a str>) -> bool {
         let st = self.0.lock();
         let at = self.playhead_at();
-        st.entries.values().any(|e| {
-            e.good != Good::Ready && !e.quick_failed && e.lacks(at, i64::from(st.rate) / 4)
-        })
+        ids.into_iter()
+            .filter_map(|id| st.entries.get(id))
+            .any(|e| {
+                e.good != Good::Ready && !e.quick_failed && e.lacks(at, i64::from(st.rate) / 4)
+            })
     }
 
     /// Of these sounds, how many good copies are missing: they're made
@@ -538,7 +541,17 @@ impl State {
     }
 }
 
+/// Never the same for two songs, so opening another counts as a change.
+fn next_version() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
 impl Shared {
+    fn moved_on(&self) {
+        self.version.store(next_version(), Ordering::Release);
+    }
+
     /// A worker that panicked was caught before it could leave this half
     /// done, so a poisoned lock is as good as any.
     fn lock(&self) -> MutexGuard<'_, State> {

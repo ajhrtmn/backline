@@ -6,6 +6,7 @@
 #include "MatchPlugin.h"
 #include "MeterPlugin.h"
 #include "MonoPlugin.h"
+#include "SeamPlugin.h"
 #include "PreviewPlugin.h"
 
 namespace bl
@@ -14,6 +15,7 @@ namespace bl
 void registerBuiltInPlugins (tracktion::Engine& engine)
 {
     engine.getPluginManager().createBuiltInType<MonoPlugin>();
+    engine.getPluginManager().createBuiltInType<SeamPlugin>();
     engine.getPluginManager().createBuiltInType<MeterPlugin>();
     engine.getPluginManager().createBuiltInType<PreviewPlugin>();
     engine.getPluginManager().createBuiltInType<DspPlugin>();

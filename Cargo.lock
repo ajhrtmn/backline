@@ -688,6 +688,7 @@ dependencies = [
  "bl-assets",
  "bl-dsp",
  "bl-model",
+ "bl-stretch",
  "blake3",
  "hound",
  "proptest",

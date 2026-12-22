@@ -27,10 +27,16 @@ struct OneThread : HeadlessBehaviour
 struct Sounds
 {
     juce::TemporaryFile tone { ".wav" }, quiet { ".wav" };
+    /** What stands for the tone's stretched copies: the same sound, but
+        other files, so that a clip left in the wrong one shows. */
+    std::array<juce::TemporaryFile, 5> copies { juce::TemporaryFile { ".wav" }, juce::TemporaryFile { ".wav" }, juce::TemporaryFile { ".wav" },
+                                                juce::TemporaryFile { ".wav" }, juce::TemporaryFile { ".wav" } };
 
     Sounds()
     {
         writeTone (tone.getFile(), rate, 441.0, 60.0);
+        for (auto& c : copies)
+            tone.getFile().copyFileTo (c.getFile());
         juce::WavAudioFormat wav;
         std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (quiet.getFile()), rate, 1, 24, {}, 0));
         juce::AudioBuffer<float> none (1, (int) rate * 60);
@@ -91,7 +97,12 @@ struct Stage
     void run (const juce::String& line)   { song->run_command (bl::toRust (line), 0); }
     bl::EditBinder::AssetResolver files()
     {
-        return [this] (const juce::String& id) { return id.startsWith ("tone") ? tone.getFile() : quiet.getFile(); };
+        return [this] (const juce::String& id)
+        {
+            if (id.startsWith ("tone@"))
+                return sounds().copies[(size_t) (id.hashCode64() & 0xffff) % sounds().copies.size()].getFile();
+            return id.startsWith ("tone") ? tone.getFile() : quiet.getFile();
+        };
     }
     void bind()   { binder->rebuild (*song, files()); }
     void apply()  { binder->apply (*song, files()); }

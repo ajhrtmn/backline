@@ -395,6 +395,13 @@ private:
     /** The song changed while recording: the engine follows once it stops,
         since a rebuild would take the track being recorded away. */
     bool rebindWanted = false;
+    /** Stretched copies (followCopies): the version the engine has, when it
+        got them, since when an edit waits for some (0: none does), and the
+        tracks to freeze once theirs are good. */
+    uint64_t copiesSeen = 0;
+    juce::uint32 copiesTaken = 0, waitingSince = 0;
+    juce::StringArray freezesWaiting;
+    static constexpr juce::uint32 mostWaitMs = 1000;
     /** One of these is the app's window: the canvas, or the classic one. */
     std::unique_ptr<CanvasWindow> canvasWindow;
     MainComponent* mainComponent = nullptr; // owned by the classic window; null with the canvas
@@ -750,6 +757,9 @@ private:
         if (transport == nullptr)
             return;
         const auto now = transport->poll (songRate);
+        if (now != transportState)
+            project->copies_playhead (now.position, now.playing);
+        followCopies (now);
         if (now == transportState)
             return;
         const bool changed = now.playing != transportState.playing || now.recording != transportState.recording;
@@ -766,6 +776,35 @@ private:
             if (std::exchange (rebindWanted, false))
                 rebind();
         }
+    }
+
+    /** Stretched copies come in as they're made (ADR-0012), and a freeze
+        waits for the good ones. When none have, this is one number read. */
+    void followCopies (const Transport::State& now)
+    {
+        const auto ms = juce::Time::getMillisecondCounter();
+        const auto version = project->copies_version();
+        const bool isNew = version != copiesSeen;
+        // While the new tempo waits for its sound every millisecond counts;
+        // after that a few times a second is soon enough.
+        const bool soon = isNew && (waitingSince != 0 || ms - copiesTaken >= 200);
+        // Quick copies that good ones took over from: clear them away, or at
+        // once if the playhead went back to where neither may be.
+        const auto over = binder != nullptr ? binder->getSong().hands_over() : -1;
+        const bool past = over >= 0 && (! now.playing || now.position > over + (int64_t) (songRate / 2.0)
+                                        || now.position < over - (int64_t) (songRate / 3.0));
+        const bool due = soon || past;
+        if (! due && ! (waitingSince != 0 && ms - waitingSince >= mostWaitMs))
+            return;
+        copiesSeen = version;
+        copiesTaken = ms;
+        bindEngine (false);
+        if (canvasWindow != nullptr)
+            canvasWindow->view->requestFrame(); // the count
+        for (const auto& why : project->copies_problems())
+            say (toJuce (why), true);
+        for (const auto& id : std::exchange (freezesWaiting, {}))
+            freezeTrack (id, true);
     }
 
     void refused (const juce::String& title, const juce::String& why)
@@ -1139,6 +1178,14 @@ private:
         `anotherSong`: from nothing instead. */
     void rebind (bool anotherSong = false)
     {
+        if (anotherSong)
+            freezesWaiting.clear();
+        bindEngine (anotherSong);
+        showSong();
+    }
+
+    void bindEngine (bool anotherSong)
+    {
         songRate = juce::jmax (1.0, (double) project->sample_rate());
         const auto resolve = [this] (const juce::String& assetId)
         {
@@ -1155,14 +1202,26 @@ private:
         if (recorder != nullptr && recorder->isRecording() && (anotherSong || recording.empty()))
         {
             rebindWanted = true; // never: a take always has a track
-            return showSong();
+            return;
         }
         rebindWanted = false;
+        const auto ms = juce::jmax ((juce::uint32) 1, juce::Time::getMillisecondCounter());
+        const bool mayWait = ! anotherSong && recording.empty() && transport != nullptr && transport->isBusy()
+                             && (waitingSince == 0 || ms - waitingSince < mostWaitMs);
         if (anotherSong)
             binder->rebuild (*project, resolve);
-        else
-            rebindWanted = binder->apply (*project, resolve, recording);
-        showSong();
+        else if (binder->apply (*project, resolve, recording, mayWait))
+        {
+            if (recording.empty())
+            {
+                // The song plays on as it was until there's something to
+                // hear at the playhead (followCopies).
+                waitingSince = waitingSince != 0 ? waitingSince : ms;
+                return;
+            }
+            rebindWanted = true;
+        }
+        waitingSince = 0;
         if (recording.empty())
             routeMidi(); // the track it plays may be new
     }
@@ -1177,7 +1236,7 @@ private:
 
     /** Freeze one track (the canvas asked): render it, keep the file in
         the song, play that from now on. */
-    void freezeTrack (const juce::String& nodeId)
+    void freezeTrack (const juce::String& nodeId, bool waited = false)
     {
         if (recorder != nullptr && recorder->isRecording())
             return say ("Stop recording first, then freeze the track", true);
@@ -1186,13 +1245,35 @@ private:
             log_warn ("save the song to a folder before freezing");
             return;
         }
-        const auto nodes = project->nodes();
+        waitingSince = 0;
+        const auto& nodes = binder->getSong().nodes();
         size_t index = nodes.size();
         for (size_t i = 0; i < nodes.size(); ++i)
             if (toJuce (nodes[i].id) == nodeId)
                 index = i;
         if (index == nodes.size())
             return;
+        // Never from quick copies: it waits for the good ones.
+        try
+        {
+            if (binder->getSong().hands_over() >= 0)
+            {
+                transport->stop(); // as rendering would
+                tickTransport();
+                bindEngine (false);
+            }
+            if (const auto missing = binder->getSong().hurry (index); missing > 0 || binder->getSong().rough (index))
+            {
+                freezesWaiting.addIfNotAlreadyThere (nodeId);
+                if (! waited)
+                    say ("It freezes once its clips are stretched");
+                return;
+            }
+        }
+        catch (const std::exception& e)
+        {
+            return say (juce::String ("Can't freeze: ") + e.what(), true);
+        }
         const auto tmp = juce::File::createTempFile (".wav");
         juce::String error;
         const bool ok = binder->renderFreeze (index, tmp, (double) project->sample_rate(), error);
