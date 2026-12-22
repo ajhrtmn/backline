@@ -60,6 +60,9 @@ struct Stage
         edit = bl::createBindableEdit (engine);
         binder = std::make_unique<bl::EditBinder> (*edit);
         auto& dm = engine.getDeviceManager();
+        // Tracktion plays a silent block, and holds the song there, when the
+        // last one took too long. Here a stalled machine would do that.
+        dm.setCpuLimitBeforeMuting (1.0e9);
         te::HostedAudioDeviceInterface::Parameters p;
         p.sampleRate = rate;
         p.blockSize = block;

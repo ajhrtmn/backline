@@ -70,6 +70,11 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   gap over the block a clip starts in, even at the file's own rate. Notes and
   click have no such delay. Measured in `tests/cpp/TempoMap.cpp`; piece 4
   owns how clips are read.
+- Tracktion mutes one whole block, and the song waits that long, when the
+  last block took over 98% of its time (`setCpuLimitBeforeMuting`). It made
+  the steady-tone test fail on busy machines, with or without edits; `Stage`
+  turns it off. The app still has it: look at it with recording (piece 5),
+  where that block of input isn't recorded either.
 - `TempoMap` takes no rate under 8,000 Hz. Tests with a tiny rate need 8,000.
 - Never take a BPM as a parameter: take the `TempoMap` and a place.
 - A C++ test that plays: Tracktion's first look for MIDI devices, seconds in,
