@@ -218,7 +218,7 @@ impl Drums {
                 let mut s = 0.0;
                 if v.amp > 0.0 {
                     v.hz = v.hz_end + (v.hz - v.hz_end) * v.sweep;
-                    v.phase = (v.phase + v.hz / rate).fract();
+                    v.phase = crate::wrap(v.phase + v.hz / rate);
                     s += (TAU * v.phase).sin() * v.amp;
                     v.amp *= v.decay;
                 }

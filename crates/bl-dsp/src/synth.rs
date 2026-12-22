@@ -166,7 +166,7 @@ fn wave(shape: u8, t: f64, dt: f64) -> f64 {
         0 => 2.0 * t - 1.0 - blep(t, dt),
         1 => {
             let sq = if t < 0.5 { 1.0 } else { -1.0 };
-            sq + blep(t, dt) - blep((t + 0.5).fract(), dt)
+            sq + blep(t, dt) - blep(crate::wrap64(t + 0.5), dt)
         }
         2 => 1.0 - 4.0 * (t - 0.5).abs(),
         _ => (t * std::f64::consts::TAU).sin(),
@@ -306,8 +306,8 @@ impl Synth {
             for o in &mut out[done..end] {
                 let osc = wave(w1, v.phase1, dt1) * f64::from(1.0 - mix)
                     + wave(w2, v.phase2, dt2) * f64::from(mix);
-                v.phase1 = (v.phase1 + dt1).fract();
-                v.phase2 = (v.phase2 + dt2).fract();
+                v.phase1 = crate::wrap64(v.phase1 + dt1);
+                v.phase2 = crate::wrap64(v.phase2 + dt2);
                 // Simper's state-variable filter, low-pass output.
                 let v3 = osc as f32 - v.ic2;
                 let v1 = v.a1 * v.ic1 + v.a2 * v3;

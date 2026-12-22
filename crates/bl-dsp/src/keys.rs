@@ -164,7 +164,7 @@ impl Keys {
         let lfo_step = TREMOLO_HZ / self.rate;
         for o in out.iter_mut() {
             self.level = self.level_target + (self.level - self.level_target) * self.glide;
-            self.lfo = (self.lfo + lfo_step).fract();
+            self.lfo = crate::wrap(self.lfo + lfo_step);
             let trem = 1.0 - self.tremolo * 0.5 * (1.0 + (TAU * self.lfo).sin());
             let mut sum = 0.0;
             for v in self.voices.iter_mut().filter(|v| v.active()) {
@@ -185,10 +185,13 @@ impl Keys {
                     v.level = 0.0;
                     continue;
                 }
-                v.phase = (v.phase + v.step).fract();
+                v.phase = crate::wrap(v.phase + v.step);
                 let m = (TAU * v.phase).sin() * v.index * v.mod_env;
                 let s = (TAU * v.phase + m).sin()
-                    + self.bell * 0.35 * v.bell_env * (TAU * (v.phase * BELL_RATIO).fract()).sin();
+                    + self.bell
+                        * 0.35
+                        * v.bell_env
+                        * (TAU * crate::wrap(v.phase * BELL_RATIO)).sin();
                 v.mod_env *= self.mod_decay;
                 v.bell_env *= self.bell_decay;
                 sum += s * v.level;

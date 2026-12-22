@@ -388,6 +388,21 @@ pub(crate) fn clamp_rate(rate: f64) -> f32 {
     (if rate.is_finite() { rate } else { 48_000.0 }).clamp(RATE_MIN, RATE_MAX) as f32
 }
 
+/// `x.fract()`, bit for bit, for a wave's place in its cycle (anything up to
+/// two thousand million). `fract` can be a call into the system's maths library
+/// (our x86 builds don't assume newer instructions), too dear for something
+/// done for every note and sample.
+#[inline(always)]
+pub(crate) fn wrap(x: f32) -> f32 {
+    x - (x as i32) as f32
+}
+
+/// [`wrap`] in double precision.
+#[inline(always)]
+pub(crate) fn wrap64(x: f64) -> f64 {
+    x - f64::from(x as i32)
+}
+
 pub(crate) fn db_to_gain(db: f32) -> f32 {
     10f32.powf(db / 20.0)
 }
@@ -569,5 +584,35 @@ mod tests {
                 p.reset();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod wrap_tests {
+    use super::{wrap, wrap64};
+
+    #[test]
+    fn wrapping_a_phase_is_fract_bit_for_bit() {
+        let mut x = 0.0f64;
+        while x < 9.0 {
+            assert_eq!(
+                wrap(x as f32).to_bits(),
+                (x as f32).fract().to_bits(),
+                "{x}"
+            );
+            assert_eq!(wrap64(x).to_bits(), x.fract().to_bits(), "{x}");
+            x += 0.000_013_7;
+        }
+        for x in [
+            1.0f32,
+            0.999_999_94,
+            1.000_000_1,
+            6.999_999_5,
+            7.0,
+            65_536.5,
+        ] {
+            assert_eq!(wrap(x).to_bits(), x.fract().to_bits(), "{x}");
+        }
+        assert!(wrap(f32::NAN).is_nan() && wrap64(f64::NAN).is_nan());
     }
 }
