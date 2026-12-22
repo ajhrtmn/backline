@@ -25,6 +25,7 @@ the project folder, the asset list, file formats and metrics. The C++ app
 | [`bl-commands`](bl-commands) | Every user action as a named command (ADR-0004): parser, lookup by name, help, log and replay | `src/lib.rs`, then a family like `src/mixer.rs` |
 | [`bl-explain`](bl-explain) | The "What is this doing?" explainers: reads `content/explainers`, finds a topic, draws nothing | `src/lib.rs`, then `content/explainers/README.md` |
 | [`bl-privacy`](bl-privacy) | Stream-safe display: home as ~, and in stream-safe mode short paths and no names or emails | `src/lib.rs` |
+| [`bl-stretch`](bl-stretch) | The good time stretcher: Rubber Band behind `bl_dsp::stretcher`, along a map, hits kept on the beat | `README.md`, `src/lib.rs` |
 | [`bl-edit`](bl-edit) | Editing logic with no drawing: timeline and zoom, waveform peaks, grid and nudge, smart-tool zones, edit modes (slip, grid, shuffle, spot) as plans, keymaps | `src/lib.rs`, then `src/modes.rs` |
 | [`bl-webui`](bl-webui) | The canvas GUI (egui) for the page and the native window: edit window, inspector, mixer, knob, faders | `src/app.rs`, `src/edit.rs` |
 | [`bl-canvas`](bl-canvas) | The canvas GUI inside the desktop app: JUCE input in, `bl-webui` frames painted with OpenGL on JUCE's context (ADR-0005) | `src/lib.rs` |

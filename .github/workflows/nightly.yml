@@ -40,7 +40,7 @@ jobs:
         # hides the ones after it.
         run: cargo test --release --workspace --no-fail-fast
       - name: Performance budgets
-        run: cargo test --release -p bl-model -p bl-project -p bl-edit -p bl-library -p bl-dsp -p bl-canvas --test perf -- --ignored --nocapture --test-threads=1
+        run: cargo test --release -p bl-model -p bl-project -p bl-edit -p bl-library -p bl-dsp -p bl-canvas -p bl-stretch --test perf -- --ignored --nocapture --test-threads=1
         env:
           BL_PERF_SLACK: "2"
       # proptest saves the smallest failing input; keep it so the case can be

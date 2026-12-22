@@ -16,6 +16,8 @@ Every dependency must be compatible with GPLv3. Add each new one here when you a
 | Symphonia | 0.6.1 | MPL-2.0 | Reading MP3, FLAC, OGG, AAC, ALAC, CAF and AIFF (`bl-assets`); used unmodified | crates.io |
 | rusqlite / SQLite | 0.41 / bundled (3.54) | MIT / public domain | The sound library's search index (`bl-library`) | crates.io, SQLite compiled in |
 | RustFFT | 6.4 | MIT or Apache-2.0 | Finding a loop's tempo and key (`bl-loops`) | crates.io |
+| Rubber Band Library | 4.0.0 (commit 1d95888) | GPL-2.0-or-later | Time stretching and pitch (`bl-stretch`, ADR-0012) | source in `crates/bl-stretch/vendor/rubberband`, with one change listed in `CHANGES-BACKLINE.md` there |
+| KissFFT | as in Rubber Band 4.0.0 | BSD-3-Clause | Rubber Band's FFT on Windows and Linux (Apple's vDSP on a Mac) | inside Rubber Band's source, `src/ext/kissfft` |
 | BLAKE3 | 1.8 | CC0-1.0 or Apache-2.0 | Asset content hashes | crates.io |
 | serde, serde_json | 1 | MIT or Apache-2.0 | Manifest and snapshots | crates.io |
 | thiserror | 2 | MIT or Apache-2.0 | Error types | crates.io |
@@ -26,4 +28,4 @@ Every dependency must be compatible with GPLv3. Add each new one here when you a
 
 Transitive Rust dependencies, such as Loro's internals, are covered by the `cargo deny` license allowlist. Release builds (M9) will generate a full notices file with `cargo about`.
 
-Dev-only tools, not shipped: Automerge 0.13 (MIT), used only in `spikes/crdt` for ADR-0002, and tempfile (MIT or Apache-2.0).
+Dev-only tools, not shipped: Automerge 0.13 (MIT), used only in `spikes/crdt` for ADR-0002, Signalsmith Stretch (MIT), fetched only by `spikes/stretch` for ADR-0012, and tempfile (MIT or Apache-2.0).

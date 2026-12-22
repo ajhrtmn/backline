@@ -34,6 +34,7 @@ symphonia = { version = "0.6.1", default-features = false, features = ["wav", "a
 bl-model = { path = "crates/bl-model" }
 bl-edit = { path = "crates/bl-edit" }
 bl-explain = { path = "crates/bl-explain" }
+bl-stretch = { path = "crates/bl-stretch" }
 bl-meters = { path = "crates/bl-meters" }
 bl-dsp = { path = "crates/bl-dsp" }
 bl-canvas = { path = "crates/bl-canvas" }

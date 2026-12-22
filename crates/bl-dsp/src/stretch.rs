@@ -7,6 +7,8 @@
 //! copied as they are to exactly where they belong, so drums keep their
 //! punch and stay on the beat. Pitch is a stretch followed by a resample.
 
+use crate::time_map::TimeMap;
+
 /// Slowest and fastest a sound plays.
 pub const SPEED_MIN: f64 = 0.25;
 pub const SPEED_MAX: f64 = 4.0;
@@ -36,27 +38,45 @@ pub fn stretch_while(
     } else {
         1.0
     };
+    let Some(map) = TimeMap::even(len as u64, (len as f64 / speed).round() as u64) else {
+        return Some(vec![Vec::new(); channels.len()]);
+    };
+    stretch_along(channels, rate, &map, semitones, go)
+}
+
+/// Play `channels` as `map` says, `semitones` up or down. The result is
+/// exactly as long as the map; channels shorter than it end in silence.
+pub fn stretch_along(
+    channels: &[Vec<f32>],
+    rate: u32,
+    map: &TimeMap,
+    semitones: i32,
+    go: &dyn Fn() -> bool,
+) -> Option<Vec<Vec<f32>>> {
+    let (len, out_len) = (map.frames_in() as usize, map.frames_out() as usize);
+    if channels.is_empty() {
+        return Some(Vec::new());
+    }
     let semitones = semitones.clamp(-TRANSPOSE_MAX, TRANSPOSE_MAX);
     let clean: Vec<Vec<f32>> = channels
         .iter()
         .map(|c| {
-            c[..len]
+            let mut c: Vec<f32> = c
                 .iter()
+                .take(len)
                 .map(|v| if v.is_finite() { *v } else { 0.0 })
-                .collect()
+                .collect();
+            c.resize(len, 0.0);
+            c
         })
         .collect();
-    let out_len = (len as f64 / speed).round() as usize;
-    if len == 0 || out_len == 0 {
-        return Some(vec![Vec::new(); channels.len()]);
-    }
     let pitch = 2f64.powf(f64::from(semitones) / 12.0);
     // Long enough that reading it `pitch` times as fast fills `out_len`.
     let mid_len = (out_len as f64 * pitch).round().max(1.0) as usize;
-    let longer = if mid_len == len {
+    let longer = if semitones == 0 && map.is_plain() {
         clean
     } else {
-        lengthen(&clean, rate, mid_len, go)?
+        lengthen(&clean, rate, map, mid_len, go)?
     };
     if semitones == 0 {
         return Some(longer);
@@ -88,17 +108,37 @@ impl Sizes {
     }
 }
 
+/// Where a moment of the recording goes in a result `scale` times as long
+/// as its map says (the extra is taken back when the pitch is changed).
+struct Course<'a> {
+    map: &'a TimeMap,
+    scale: f64,
+}
+
+impl Course<'_> {
+    fn out_of(&self, x: usize) -> usize {
+        (self.map.out_of(x as f64) * self.scale).round() as usize
+    }
+    fn source_of(&self, y: usize) -> usize {
+        self.map.source_of(y as f64 / self.scale).max(0.0) as usize
+    }
+}
+
 /// The same sound over `out_len` samples, at the same pitch.
 fn lengthen(
     x: &[Vec<f32>],
     rate: u32,
+    map: &TimeMap,
     out_len: usize,
     go: &dyn Fn() -> bool,
 ) -> Option<Vec<Vec<f32>>> {
     let len = x[0].len();
     let z = Sizes::at(rate);
     let mono = mix(x);
-    let ratio = out_len as f64 / len as f64;
+    let course = Course {
+        map,
+        scale: out_len as f64 / map.frames_out() as f64,
+    };
     // Sections start on the hits, each landing exactly where it should.
     let mut starts = vec![0usize];
     for h in hits(&mono, rate) {
@@ -110,13 +150,10 @@ fn lengthen(
     let mut out = vec![vec![0f32; out_len]; x.len()];
     for (k, &a) in starts.iter().enumerate() {
         let b = starts.get(k + 1).copied().unwrap_or(len);
-        let from = (a as f64 * ratio).round() as usize;
-        let to = if b == len {
-            out_len
-        } else {
-            (b as f64 * ratio).round() as usize
-        };
-        section(x, &mono, (a, b), (from, to.min(out_len)), &z, &mut out, go);
+        let from = course.out_of(a).min(out_len);
+        let to = if b == len { out_len } else { course.out_of(b) };
+        let to = to.min(out_len);
+        section(x, &mono, (a, b), (from, to), &course, &z, &mut out, go);
         if !go() {
             return None;
         }
@@ -139,11 +176,13 @@ fn mix(x: &[Vec<f32>]) -> Vec<f32> {
 
 /// Fill `out[from..to]` from `x[a..b]`, starting on `a` exactly. Stops
 /// early when `go` says no.
+#[allow(clippy::too_many_arguments)] // all of it is what one section needs
 fn section(
     x: &[Vec<f32>],
     mono: &[f32],
     (a, b): (usize, usize),
     (from, to): (usize, usize),
+    course: &Course,
     z: &Sizes,
     out: &mut [Vec<f32>],
     go: &dyn Fn() -> bool,
@@ -151,7 +190,6 @@ fn section(
     if to <= from {
         return;
     }
-    let ratio = (b - a) as f64 / (to - from) as f64;
     // Where the last piece that still ends inside the section begins.
     let last = b.saturating_sub(2 * z.hop).max(a);
     let mut at = a; // where the current piece is taken from
@@ -181,8 +219,8 @@ fn section(
                 y[o + i] += c.get(carry + i).copied().unwrap_or(0.0) * g;
             }
         }
-        let ideal = a + ((o - from) as f64 * ratio) as usize;
-        at = best(mono, carry, ideal.min(last), (a, last), z);
+        let ideal = course.source_of(o).clamp(a, last);
+        at = best(mono, carry, ideal, (a, last), z);
     }
 }
 
@@ -249,34 +287,10 @@ fn lead_in(x: &[Vec<f32>], a: usize, from: usize, z: &Sizes, out: &mut [Vec<f32>
     }
 }
 
-/// Where something is struck: a sudden rise in level, a little before its
-/// peak. In order, at least 60 ms apart.
 fn hits(x: &[f32], rate: u32) -> Vec<usize> {
-    let step = (rate as usize / 400).max(8); // 2.5 ms
-                                             // The difference signal favours the attack over the body.
-    let levels: Vec<f32> = x
-        .chunks(step)
-        .map(|c| {
-            let e: f32 = c.windows(2).map(|w| (w[1] - w[0]).powi(2)).sum();
-            (e / c.len() as f32).sqrt()
-        })
-        .collect();
-    let top = levels.iter().fold(0f32, |a, v| a.max(*v));
-    if top <= 1e-6 {
-        return Vec::new();
-    }
-    let mut out = Vec::new();
-    let mut free = 0;
-    for i in 1..levels.len() {
-        let before = &levels[i.saturating_sub(8)..i];
-        let was = before.iter().sum::<f32>() / before.len() as f32;
-        if i >= free && levels[i] > top * 0.08 && levels[i] > was * 3.0 {
-            // From the start of the step before: the attack is whole.
-            out.push((i - 1) * step);
-            free = i + 24;
-        }
-    }
-    out
+    let mut h = crate::hits::Hits::new(rate);
+    h.hear(x);
+    h.all().iter().map(|h| h.start).collect()
 }
 
 /// Read `x` `step` times as fast into `n` samples, with a windowed sinc

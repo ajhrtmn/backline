@@ -26,9 +26,12 @@ pub use synth::Synth;
 pub use utility::Utility;
 
 mod gainmatch;
+pub mod hits;
 mod multiband;
 pub mod preview;
 pub mod stretch;
+pub mod stretcher;
+pub mod time_map;
 pub use multiband::Multiband;
 mod airwindows;
 pub mod bench;
