@@ -11,10 +11,9 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nobody. M5's code is done; what's left is its CI. Pushed Dec 21, 2026: read
-  that run's jobs one by one (the C++ tests weren't run locally on the snapshot
-  cache commit), fix anything red, then run the nightly workflow by hand with a
-  small `cases` (issues 1 and 2), then the M5 report. M6 waits for AJ.
+- Nobody. M5 is finished (report: `docs/milestones/M5.md`). Waiting for AJ:
+  ADR-0009, the Logic loops licence, fonts for Chinese and Arabic names, and
+  the go-ahead for M6. M6 starts with a planning chat that builds nothing.
 
 ## Finishing M1–M4 (Dec 21, 2026, chat: m4-lead; AJ: "finish all unfinished M4 and previous unfinished work")
 
@@ -56,6 +55,15 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
 - CI status for HEAD: `gh run list --commit "$(git rev-parse HEAD)"` inside
   a script file, then `gh run view <id> --json jobs`. Job logs need
   `gh api --allow-escape-sequences repos/{owner}/{repo}/actions/jobs/<id>/logs`.
+- `gh` needs a login shell (`bash -lc`). `cargo deny` isn't installed in WSL:
+  licences are checked by CI, security advisories only by the nightly.
+- A speed test goes in its crate's `tests/perf.rs`, marked `#[ignore]` and
+  multiplied by `BL_PERF_SLACK`, with the crate named in the budget step of
+  `ci.yml`, `nightly.yml` and `wsl-check.sh`. Anywhere else it runs beside
+  other tests and fails at random. Check that it found or did something too:
+  a search that finds nothing is quick.
+- A test that wants to see a passing state ("loading") from another thread
+  fails on a busy machine; check the result instead.
 - A push cancels the CI run before it, and a cancelled run can still hold
   failed jobs: the macOS and Windows app builds were red for a day behind
   "cancelled". After a series of pushes, let one run finish and read its jobs.
