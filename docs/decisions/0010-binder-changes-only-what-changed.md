@@ -1,6 +1,6 @@
 # ADR-0010: The binder changes only what changed
 
-- Status: proposed
+- Status: accepted (AJ, Dec 22, 2026)
 - Date: 2026-12-21
 
 ## Context

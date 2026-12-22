@@ -156,7 +156,7 @@ means it waits.
 |---|---|---|---|
 | Bitwig | Modulators: drop an LFO, envelope or follower on any device and drag it onto any knob | **Modulators** on every insert and on macros; per-voice on hosted synths later. Shown in the micro strip | M3 (insert/macro), M4 (instruments). Done for the plugins Backline runs itself (ADR-0008); other plugins with automation (M8), macros and micro strips when they exist |
 | Bitwig | The Grid (modular patching) | Fits the Circuits synths idea | after v1 |
-| Bitwig | Clip launcher next to a linear timeline, in one window | **Sketch** lanes (already planned) can be launched as clips, then dropped into the arrangement | M6 |
+| Bitwig | Clip launcher next to a linear timeline, in one window | **Sketch** lanes (already planned) can be launched as clips, then dropped into the arrangement | After v1, or M7 with the step sequencer |
 | Studio One | Drag-and-drop everything: plugins onto tracks, tracks onto other tracks, bounces out to the browser | A drag rule for every object; drop targets light up | M2, M3, M5 |
 | Studio One | Arranger track: move or duplicate whole sections | Arrangement markers that carry everything (M6 test: moving a section moves everything) | M6 |
 | Studio One | Scratch Pads: try a structure without touching the song | **Alternates** and **Sketch** cover this, with Compare and Bring over | M6 |
@@ -167,8 +167,8 @@ means it waits.
 | Cubase | VariAudio-style pitch editing | Contour | after v1 |
 | Reaper | Any track can be anything (audio, MIDI, folder, bus); routing matrix; tiny, fast, scriptable | Tracks are already kind-free in the model; routing matrix in the mixer; a scripting API on the Rust core | M3, after v1 (scripts) |
 | Reaper | Speed on old machines | The Intel Mac mini target and the 4-hour soak | M9 |
-| Ableton Live | Warping that just works; session view; Push-style hardware | Time-stretch and warp markers; MPC One+ support | M6, M8 |
-| Logic | Drummer, Smart Tempo, Track Stacks, Live Loops | Players, tempo detection, summing/folder stacks (done in the model), Sketch | M3, M6, M7 |
+| Ableton Live | Warping that just works; session view; Push-style hardware | Time-stretch (M6) and warp markers (after M6); MPC One+ support | M6, M8 |
+| Logic | Drummer, Smart Tempo, Track Stacks, Live Loops | Players, tempo detection (after M6), summing/folder stacks (done in the model), Sketch | M3, M6, M7 |
 | Pro Tools | Editing speed, keyboard focus, playlists, Clip Gain | Smart tool, single-key mode, playlists and comping | M2, M6 |
 | Luna | Tape-machine feel, summing, everything recorded through | Stripline drive/tape modules on the default strip | M3 |
 | Ardour | Open source done properly; session folder you can read | The readable project folder (done) | M1 |
@@ -477,7 +477,7 @@ being shared under GPLv3.
 
 ## 2m. Clips that follow the song (Dec 20, 2026, AJ)
 
-- **Clips follow the tempo by default.** Every audio clip knows the tempo it was recorded or imported at (from the song at record time, the file's tags, or analysis), and plays at the song's tempo. A take recorded at 60 BPM plays 130/60 ≈ 2.17× as fast when the song moves to 130 BPM, at the same pitch. One switch per clip turns it off (sound effects, dialogue, a one-shot you want untouched). Engine: Tracktion's auto-tempo with the Rubber Band stretcher (GPL, fine in GPLv3 Backline); SoundTouch as the light fallback. **M6**, with the tempo track and time-stretch.
+- **Clips follow the tempo by default.** Every audio clip knows the tempo it was recorded or imported at (from the song at record time, the file's tags, or analysis), and plays at the song's tempo. A take recorded at 60 BPM plays 130/60 ≈ 2.17× as fast when the song moves to 130 BPM, at the same pitch. One switch per clip turns it off (sound effects, dialogue, a one-shot you want untouched). Engine: the Rubber Band stretcher (GPL 2 or later, fine in GPLv3 Backline), run ahead of time into the cache, with our own light stretcher as the stand-in (ADR-0012). **M6**, with the tempo track and time-stretch.
 - **Stretch to any length.** Alt/Option-drag a clip's edge to stretch it instead of trimming it: any length, not just bars, with the grid still snapping in grid mode. The stretch ratio shows while you drag. An edit-mode plan like any other, so it's one undo step and a command (`clip.stretch`). Zones in **M2**, sound in **M6**.
 - **Looping, out of the way.** The top half of a clip's right edge, corner included, is its loop handle, and the bottom half trims; fades have handles of their own just inside the top corners, so nothing shares a spot (Dec 21, 2026, AJ: the fade corner used to take the drag meant for looping). Drag it right to repeat the clip; each repeat is drawn with a notch, whole repeats pull, and dragging back plays it once. `clip.loop`. *Built in M5, ahead of the M6 clip work: the engine's own loop reader plays it, with no join to hear.*
 - **Normalize clips** to a peak level (sample or true peak) or a loudness (integrated LUFS): `clip.normalize --peak -1` or `--lufs -16`. It sets the clip gain (never rewrites audio), so it's undoable and visible on the clip gain line. **M3**, with the smart meters' loudness code.
@@ -515,7 +515,7 @@ Outboard gear should be as easy to use as a plugin.
 - **Routing, Logic-style (done in M2 as data and commands).** Every track's input, output and sends are one click in the inspector: inputs list mono channels and stereo pairs, outputs list Main and every bus, and sends list every bus plus "New bus". Commands: `track.input`, `track.output`, `send.set` (level, `--pre`), `send.remove`. A route that would feed a bus back into itself is refused. Summing stacks are busses; aux tracks are busses fed by sends. The audio follows the routing with the mixer (**M3**), when the input list also shows the interface's own channel names.
 - **Hardware insert (M3).** An I/O insert that sends the track out to your gear and brings the return back into the same slot: pick the output and input pair, press Ping to measure and correct the round-trip latency, set send and return levels, and blend dry and wet. It works in any insert slot, can be bypassed, and freezes or bounces like a plugin (the render runs in real time and says so). Saved per project, with a gear name ("Hall plate", "Tape"), so the same gear can be reused across songs as a preset.
 - **Sends to hardware (M3).** A bus output or a send can go straight to an interface output (for a hardware reverb or a headphone mix), with its return on an aux track.
-- **Reamping (M6).** Pick a recorded DI clip, choose the output to the amp and the input from the mic, and record: the DI plays out, the return records as a new take on a new or chosen track, lined up by the measured latency, with the DI clip linked to it. Several passes become takes for comping.
+- **Reamping (M8, with the hardware insert's Ping; moved from M6 on Dec 22, 2026).** Pick a recorded DI clip, choose the output to the amp and the input from the mic, and record: the DI plays out, the return records as a new take on a new or chosen track, lined up by the measured latency, with the DI clip linked to it. Several passes become takes for comping.
 - **Tracking with effects printed (M3).** For interfaces with their own DSP console, each track's input can be marked **printed** (what you hear is what goes to disk) or **monitor-only** (effects you hear but don't record). The inspector shows which, by word and symbol, so it's always clear what's being recorded. Backline's own input effects (stock plugins on the input, before the recorder) work the same way, with low-latency monitoring.
 - **Gear presets and the hardware page (M3).** One page lists your interface's ins and outs with names you give them ("Tube pre 1", "Plate in"), your outboard gear and its patch points, and remembers it across projects.
 - **External instruments (M4).** A MIDI track that plays a hardware synth and records its audio return, with latency compensation, like an external-instrument plugin.
@@ -603,7 +603,7 @@ frequency axis does:
   writes offsets in the same law as the control. **Write to selection** sets
   a range to the current value with the chosen transition at each end.
   A **snapshot** writes every touched parameter at once.
-- **Clip-gain-style automation on clips** (Ableton clip envelopes): any
+- **Clip-gain-style automation on clips** (Ableton clip envelopes; after M6): any
   parameter can be drawn on a clip, moves with the clip, and multiplies
   or offsets the track's lane, shown as a line inside the clip.
 - **Transform a selection of points** (Studio One-style): handles on the
@@ -663,7 +663,7 @@ macros... let people tailor it to their own liking."
   hand, and bind it to a key, a menu or a button. Macros are plain text
   files of commands (ADR-0004), so they are readable, diffable and
   shareable, and one undo step undoes a whole macro.
-- **Process builder (M6).** A step-by-step builder for repeated jobs
+- **Process builder (early M7, with macros; moved from M6 on Dec 22, 2026).** A step-by-step builder for repeated jobs
   ("for each selected clip: normalize to -16 LUFS, fade 10 ms, colour
   by take"): pick steps from the command list, fill in their settings,
   preview, run. It saves as a macro.
@@ -789,9 +789,9 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M4** | Gain-match for third-party plugins (§2l), instrument tracks, piano roll in its own window and in place on tall tracks (§2j), musical typing, scale lock, chord pads, step input, capture recording, quantize/humanize, MIDI FX, hosted synths, stock synths (§2k) | Key-to-sound < 10 ms; no stuck notes in a 1-hour fuzz |
 | **M5** | Browser: library index (SQLite) over Logic's loops where installed plus any folders (§2g), aubio analysis, in-key/in-tempo preview (follows song key, tempo and bar; `song.key`), drag-and-drop, patches, channel-strip presets, track/strip/session templates and the start browser (templates, recent projects, Versions; §2l) | Preview follows project key and tempo; 20k-file library searches in < 200 ms |
 | **= Alpha** | | |
-| **M6** | Takes/playlists and comping, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
-| **M7** | Chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, step sequencer, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
-| **M8** | ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
+| **M6** | *Pieces and decisions: `docs/milestones/M6.md`.* Takes/playlists and comping, cycle, punch, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, drawing out clicks, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
+| **M7** | Macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, step sequencer, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
+| **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
 | **M8b** | Sync server, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |

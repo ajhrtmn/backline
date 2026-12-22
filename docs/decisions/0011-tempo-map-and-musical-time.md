@@ -1,6 +1,6 @@
 # ADR-0011: The tempo map, and clips placed in musical time
 
-- Status: proposed
+- Status: accepted (AJ, Dec 22, 2026)
 - Date: 2026-12-21
 
 ## Context

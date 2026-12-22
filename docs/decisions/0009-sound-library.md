@@ -1,6 +1,6 @@
 # ADR-0009: Sound library, loop facts and fitting a loop to the song
 
-Status: proposed (Dec 21, 2026)
+Status: accepted (AJ, Dec 22, 2026); point 5 (our own light stretcher) is replaced by ADR-0012
 
 ## Context
 

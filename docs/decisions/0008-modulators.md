@@ -27,7 +27,7 @@ A plugin's modulators are part of its entry in the song, and run in Rust next to
 ## Consequences
 
 - No locks, messages or allocation on the audio thread; the guard and the tests hold it to that. In the worst case (4 modulators with 8 targets each) they add under 1 ms per second of stereo to an effect, and about 2 ms to the synth with 16 notes held.
-- **Tracktion's effects (EQ, reverb, delay…), Airwindows and installed plugins can't be modulated yet.** They need a way to change a parameter safely from the audio thread. Automation (M8) needs the same thing, so it should be decided once, there.
+- **Tracktion's effects (EQ, reverb, delay…), Airwindows and installed plugins can't be modulated yet.** They need a way to change a parameter safely from the audio thread. Automation (M6) needs the same thing, so it is decided once, in ADR-0014.
 - Macro knobs don't exist yet, so there are none to modulate. Per-voice modulation comes later, as the plan says.
 - A plugin's own smoothing rounds off very fast movement: a 10 Hz LFO on the utility's gain is shallower than drawn.
 - "Notes" can't set off an envelope on an insert, because an insert doesn't see the track's live notes. The command refuses it.

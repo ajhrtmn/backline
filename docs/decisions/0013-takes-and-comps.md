@@ -1,6 +1,6 @@
 # ADR-0013: Takes are lanes beside the playlist; a comp is ordinary clips
 
-- Status: proposed
+- Status: accepted (AJ, Dec 22, 2026)
 - Date: 2026-12-21
 
 ## Context

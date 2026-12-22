@@ -1,6 +1,6 @@
 # ADR-0015: An Alternate is its own document; Compare works on snapshots
 
-- Status: proposed
+- Status: accepted (AJ, Dec 22, 2026)
 - Date: 2026-12-21
 
 ## Context

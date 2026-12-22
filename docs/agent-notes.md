@@ -11,11 +11,11 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nobody. M6 is planned, nothing built (Dec 21, 2026): pieces, tests and
-  budgets in `docs/milestones/M6.md`, the UX pass in `M6-ux.md`, ADRs 0010 to
-  0015 proposed. Waiting for AJ: the ten decisions in M6.md, then piece 1.
-  One piece per chat, in order; read M6.md's piece and its ADR first.
-  Also still waiting: the Logic loops licence, and fonts for Chinese and
+- Nobody. M6 is planned and AJ accepted all of it (Dec 22, 2026): pieces,
+  tests, budgets and decisions in `docs/milestones/M6.md`, ADRs 0009 to 0015
+  accepted. Next is piece 1, play and record from the canvas. One piece per
+  chat, in order; read M6.md's piece and its ADR first.
+  Still waiting for AJ: the Logic loops licence, and fonts for Chinese and
   Arabic names.
 
 ## Finishing M1–M4 (Dec 21, 2026, chat: m4-lead; AJ: "finish all unfinished M4 and previous unfinished work")

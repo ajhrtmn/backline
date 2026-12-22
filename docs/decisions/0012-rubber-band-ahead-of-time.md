@@ -1,6 +1,6 @@
 # ADR-0012: Rubber Band, run ahead of time, for clips that follow the tempo
 
-- Status: proposed (would replace point 5 of ADR-0009)
+- Status: accepted (AJ, Dec 22, 2026); replaces point 5 of ADR-0009
 - Date: 2026-12-21
 
 ## Context
