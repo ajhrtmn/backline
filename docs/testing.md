@@ -16,6 +16,7 @@ before it's done. This page says how to run each layer and what it covers.
 | C++ tests (engine, bridge, binding golden, RT guard) | `ctest` in the build folder | every push, four platforms |
 | Some C++ tests, by name | `build/tests/cpp/BacklineTests --only modulators` | — |
 | App smoke test + screenshots | `Backline --smoke-test` with `BL_SCREENSHOT_DIR` set | every push, four platforms |
+| The classic window (until M6 closes) | `Backline --smoke-test --classic` | every push, Linux |
 
 On Windows with Smart App Control on, locally built executables may be
 blocked. Run the Rust tests together (`-p bl-model -p bl-assets -p
@@ -107,7 +108,12 @@ The nightly job uploads those files as an artifact and opens an issue.
   2026); its transport, record, open/save dialogs and diagnostics buttons are
   shell actions, not song edits. The canvas GUI runs every edit as a command.
 - (Closed Dec 21, 2026) The metronome plays its whole level, -60 to +6 dB: past the -14..0 dB Tracktion's click volume plays, its own click sounds are written quieter or louder (`EditBinder::setClickSounds`).
-- Recording itself (a real input writing a take) needs an audio device, so CI
-  and the headless smoke test cover the refusals, arming, settings and the
-  arm button, not a recorded take. The take-to-clip step is covered by the
-  Rust tests of `add_recorded_take`.
+- Recording is tested with a device that has no hardware (the smoke test, and
+  "M6: the transport" in the C++ tests): takes, the count-in, a device that
+  goes away. A real interface, its latency and its drivers still need a
+  person (M1's device exit tests).
+- On runners with no usable OpenGL (`BL_SMOKE_NO_GL=skip`) the smoke test
+  skips painting and pictures, out loud; everything else runs, since frames
+  are laid out without it.
+- WSL's display server crashes when a window with client-drawn borders is
+  resized (WSLg 1.0.79). `backline-ui` draws its own frame there instead.

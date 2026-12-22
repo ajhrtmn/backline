@@ -11,10 +11,10 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nobody. M6 is planned and AJ accepted all of it (Dec 22, 2026): pieces,
-  tests, budgets and decisions in `docs/milestones/M6.md`, ADRs 0009 to 0015
-  accepted. Next is piece 1, play and record from the canvas. One piece per
-  chat, in order; read M6.md's piece and its ADR first.
+- Nobody. M6 piece 1 is built (Dec 22, 2026; report in
+  `docs/milestones/M6.md`). Next is piece 2, the sound keeps going while you
+  edit (ADR-0010). One piece per chat, in order; read M6.md's piece and its
+  ADR first.
   Still waiting for AJ: the Logic loops licence, and fonts for Chinese and
   Arabic names.
 
@@ -77,7 +77,18 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   failed jobs: the macOS and Windows app builds were red for a day behind
   "cancelled". After a series of pushes, let one run finish and read its jobs.
 - The Windows and Intel Mac CI runners have no usable OpenGL; the smoke test
-  skips its canvas step there (`BL_SMOKE_NO_GL=skip`).
+  skips painting there (`BL_SMOKE_NO_GL=skip`) and runs the rest.
+- For tests that need audio to run, Tracktion's hosted device
+  (`getHostedAudioDeviceInterface`) works without hardware. Recording waits
+  for the device's next block, so feed it from its own thread
+  (`SmokeTest::Device`). A new song counts in for a bar: `countin 0` first,
+  or the playhead is before the start.
+- AJ's Start menu launcher builds from this same folder: keep the tree
+  compiling between edits, not only at commits.
+- A build started in the background inside WSL dies when WSL goes idle. Run
+  it as a background task from Windows.
+- `juce::String ("…")` asserts on anything but ASCII: use
+  `juce::String::fromUTF8`.
 
 - **For M6 export/bounce:** Tracktion's convenience `Renderer::renderToFile (edit, file, useThread)` unmutes and solo-isolates every track it renders (it's made for freezing). Export and bounce must build `Renderer::Parameters` themselves so mutes and solos count. The C++ tests' `render()` helper uses the convenience call, so tests can't rely on mute there.
 - **Left from M3 freeze:** freezing a whole stack (its children would have to be built differently in the engine). Freeze renders on the message thread and takes as long as the song; a progress line and a background render come later.

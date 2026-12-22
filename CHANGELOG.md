@@ -158,3 +158,15 @@
 - Fixed: `library.search --folder` found nothing when the folder was typed through a link or in another spelling. The browser was never affected.
 - Synth, Keys and Drums use less processor time, most of all on Windows. They sound the same.
 - Security: SQLite 3.54.1 (rusqlite 0.41) for the library's index. In the older one, a tampered `index.db` with a mismatched `-wal` beside it could return leftover memory (RUSTSEC-2026-0459).
+
+## M6 — Arranging, takes and Compare (in progress; plan in docs/milestones/M6.md)
+
+- **The canvas is the app's window.** The classic one opens with `--classic` until M6 closes. The menu bar is the canvas's own menus (`menu_items`) with the shell's items added, so an item, its key and its button always do the same thing.
+- **Play, stop, record and return to start** in the canvas: buttons, Space, R and Enter, the Transport menu, and `transport.play`, `.stop`, `.toggle`, `.record`, `.start`, `.goto`, `.follow`. A bar and a time readout; a playhead the view follows, or doesn't. Refusals say why and what to do. The web page still has no audio and says so.
+- An audio device that disappears while playing stops the transport and says so; a take being recorded is kept. Stopping during the count-in keeps no take. Edits made while recording reach the engine when it stops. Opening another song in the middle of a take keeps the take in the song it belongs to.
+- **Time selection** across tracks: drag with the Select tool, or `select.range`, `select.clear`. `range.split`, `range.delete` and `range.duplicate` act on it, or take `--from`, `--to` and `--tracks`; each is one undo step.
+- METER opens like KEY and TEMPO. Mixer strips have two rows of switches, so R is whole.
+- **Any window size:** what doesn't fit the top bar folds into More, the toolbar's tools and modes into menus, and side panes over the song. Checked from 40 x 40 to 3000 x 2000.
+- The plain window (`backline-ui`) has the same menus, and under WSL its own title bar: resizing a window with the toolkit's borders crashed WSL's display server.
+- Audio files dropped on the canvas import where they land.
+- Speed tests: a frame while playing with 1,000 clips in view stays under 4 ms, and a stopped, idle canvas draws nothing. The library search test lets one stalled search go but still fails a slow one.

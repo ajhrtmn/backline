@@ -666,8 +666,7 @@ impl App {
     /// brought in.
     pub fn say(&mut self, text: &str, refused: bool) {
         self.answer = Some((text.to_owned(), refused));
-        // With the command bar folded away, over the tracks instead.
-        self.note = (refused && !self.panes.command).then(|| text.to_owned());
+        self.note = refused.then(|| text.to_owned());
     }
 
     /// The piano roll window for the selected MIDI clip, with a keyboard
@@ -1595,7 +1594,12 @@ impl App {
                 );
             }
         }
-        if let Some(note) = self.note.as_ref().or(self.edit.note.as_ref()) {
+        // Once is enough: not over the tracks as well while the command bar
+        // is there to say it.
+        let bar = self.panes.command && ui.ctx().content_rect().height() >= 260.0;
+        let said = self.answer.as_ref().filter(|_| bar).map(|a| &a.0);
+        let note = self.note.as_ref().or(self.edit.note.as_ref());
+        if let Some(note) = note.filter(|n| Some(*n) != said) {
             ui.painter().text(
                 egui::pos2(area.right() - 8.0, area.bottom() - 6.0),
                 Align2::RIGHT_BOTTOM,

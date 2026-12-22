@@ -117,6 +117,8 @@ if [ "$mode" = app ]; then
   # Time limit and one retry for a stuck or killed run: scripts/smoke.sh.
   BL_SCREENSHOT_DIR=${BL_SCREENSHOT_DIR:-$ROOT/screenshots} \
     scripts/smoke.sh build/app/Backline_artefacts/Debug/Backline
+  # The old window, until M6 closes and it goes.
+  scripts/smoke.sh build/app/Backline_artefacts/Debug/Backline --classic
   echo "wsl-check app: PASS (screenshots in ${BL_SCREENSHOT_DIR:-$ROOT/screenshots})"
   exit 0
 fi

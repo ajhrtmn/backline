@@ -248,11 +248,16 @@ jobs:
         shell: bash
         env:
           BL_SCREENSHOT_DIR: ${{ github.workspace }}/screenshots
-          # These runners have no GPU and no usable OpenGL: the canvas step
-          # says SKIPPED there instead of failing (see SmokeTest in Main.cpp).
+          # These runners have no GPU and no usable OpenGL: painting says
+          # SKIPPED there instead of failing (app/src/SmokeTest.cpp).
           BL_SMOKE_NO_GL: ${{ (runner.os == 'Windows' || matrix.os == 'macos-15-intel') && 'skip' || '' }}
         # Time limit, xvfb on Linux, one retry for a stuck or killed run.
         run: scripts/smoke.sh "${{ matrix.app }}"
+      # The old window, until M6 closes and it goes.
+      - name: Classic window smoke test
+        if: runner.os == 'Linux'
+        shell: bash
+        run: scripts/smoke.sh "${{ matrix.app }}" --classic
       - name: Upload screenshots
         if: always()
         uses: actions/upload-artifact@v5

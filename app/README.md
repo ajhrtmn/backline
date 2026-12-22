@@ -5,7 +5,10 @@ document holds and turns gestures into edits through the bridge.
 
 | File | What it does |
 |---|---|
-| `Main.cpp` | The application: menus, timers (autosave, session, new-build watcher, transport), open/save, import, undo, Versions, dev notes, warm restart and the `--smoke-test` run |
+| `Main.cpp` | The entry point and command-line options |
+| `BacklineApplication.h` | The application: windows, menus, timers (autosave, session, new-build watcher, transport), open/save, import, Versions, dev notes, warm restart |
+| `CanvasWindow.h` | The app's window: the canvas under the system's title bar and menus |
+| `SmokeTest.h/.cpp` | `--smoke-test`: drives the app through its window, with an audio device that has no hardware |
 | `MainComponent` | The main window: top bar, notice bar, arrange view, diagnostics, keys, file drops |
 | `ArrangeView` | Tracks and stacks on the left, clips on a timeline, ruler, playhead, zoom |
 | `VersionsPanel` | Save a Version with a name; list and restore |

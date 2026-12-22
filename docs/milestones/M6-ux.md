@@ -74,19 +74,19 @@ Each has a recommendation; the questions for AJ are collected in `M6.md`.
 
 ## Fix in M6
 
-9. **Space and R work in the canvas** wherever there is an engine. The page
+9. ✓ (piece 1) **Space and R work in the canvas** wherever there is an engine. The page
    keeps its message, since it has no audio.
-10. **METER can't be clicked,** though KEY and TEMPO beside it can (M5 opened
+10. ✓ (piece 1) **METER can't be clicked,** though KEY and TEMPO beside it can (M5 opened
     those two).
-11. **The R button is cut in half on mixer strips** (picture 3): power, S, M
+11. ✓ (piece 1) **The R button is cut in half on mixer strips** (picture 3): power, S, M
     and R don't fit a strip's width. M6 adds an automation mode to that
     strip, so its button rows need laying out again first.
 12. **"Before restoring …" Versions** land in the same list as the ones you
     named (picture 5). Mark them as automatic and let the list hide them.
-13. **The bar at the top is nearly full at 1211 px.** Transport, position and
+13. ✓ (piece 1) **The bar at the top is nearly full at 1211 px.** Transport, position and
     the Alternate's name have to fit. Move Low latency, Click, Count-in and
     Master mono into one group that folds first.
-14. **The toolbar wraps onto a second line** at 1211 px (Keys, 1-key, `?`,
+14. ✓ (piece 1) **The toolbar wraps onto a second line** at 1211 px (Keys, 1-key, `?`,
     cursor). The cursor readout moves up to the transport, which gives the
     room back.
 15. **Compare and the History lane need room for old and new together.** At
