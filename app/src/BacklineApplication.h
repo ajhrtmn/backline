@@ -126,8 +126,8 @@ public:
 
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
-        engine = smokeTest ? std::make_unique<te::Engine> ("Backline", std::make_unique<BacklineUI>(), std::make_unique<HeadlessBehaviour>())
-                           : std::make_unique<te::Engine> ("Backline", std::make_unique<BacklineUI>(), std::make_unique<BacklineBehaviour>());
+        engine = smokeTest ? std::make_unique<te::Engine> (std::make_unique<bl::EngineSettings> ("Backline"), std::make_unique<BacklineUI>(), std::make_unique<HeadlessBehaviour>())
+                           : std::make_unique<te::Engine> (std::make_unique<bl::EngineSettings> ("Backline"), std::make_unique<BacklineUI>(), std::make_unique<BacklineBehaviour>());
         registerBuiltInPlugins (*engine);
 
         edit = createBindableEdit (*engine);
@@ -760,8 +760,12 @@ private:
             canvasWindow->view->requestFrame();
         if (changed)
             menuItemsChanged();
-        if (changed && ! now.recording && std::exchange (rebindWanted, false))
-            rebind();
+        if (changed && ! now.recording)
+        {
+            recorder->releaseInputs();
+            if (std::exchange (rebindWanted, false))
+                rebind();
+        }
     }
 
     void refused (const juce::String& title, const juce::String& why)
@@ -847,9 +851,9 @@ private:
             }
             catch (const std::exception& e) { showError ("Couldn't keep a take", e); }
         }
+        rebind(); // also when none was kept: the engine still has its own clips of them
         if (kept > 0)
         {
-            rebind();
             log_info (toRust ("kept " + juce::String (kept) + " take(s)"));
         }
     }
@@ -1073,7 +1077,7 @@ private:
         feedAudioSetup (c);
         if (binder != nullptr)
         {
-            // What low latency mode changed at the last rebuild.
+            // What low latency mode changes now.
             const auto& r = binder->getLowLatencyReport();
             rust::Vec<rust::String> changed;
             for (const auto& s : r.changed)
@@ -1090,7 +1094,9 @@ private:
         }
         bool active = false;
         auto note = [&] (const MeterReading& r) { active = active || (r.live && (r.peak_hold_db > -90.0 || r.rms_db > -90.0)); };
-        const auto nodes = project->nodes();
+        // The song as the engine has it, already worked out: this runs 30
+        // times a second, and during a take the project can be ahead.
+        const auto& nodes = binder->getSong().nodes();
         // Where modulated knobs stand; only plugins that have modulators.
         auto show = [&c] (rust::Str id, int slot, const BridgeInsert& ins, auto&& read)
         {
@@ -1117,7 +1123,7 @@ private:
         const auto m = binder->masterMeter();
         note (m);
         c.set_master_meter (m);
-        const auto settings = project->settings();
+        const auto& settings = binder->getSong().settings();
         for (size_t s = 0; s < settings.master_inserts.size(); ++s)
         {
             c.set_reduction ("master", (uint32_t) s, binder->masterReductionFor (s));
@@ -1127,17 +1133,14 @@ private:
         return active;
     }
 
-    /** Mirror the project into the engine (tracks and clips) and the window. */
-    void rebind()
+    /** Bring the engine and the window up to the project. Only what changed
+        goes into the engine (ADR-0010), so the rest plays on; during a take
+        only what can't harm it, and the rest when it has ended.
+        `anotherSong`: from nothing instead. */
+    void rebind (bool anotherSong = false)
     {
         songRate = juce::jmax (1.0, (double) project->sample_rate());
-        if (recorder != nullptr && recorder->isRecording())
-        {
-            rebindWanted = true;
-            return showSong();
-        }
-        rebindWanted = false;
-        binder->rebuild (*project, [this] (const juce::String& assetId)
+        const auto resolve = [this] (const juce::String& assetId)
         {
             if (! project->is_on_disk())
                 return juce::File();
@@ -1147,9 +1150,21 @@ private:
                 log_warn (toRust ("can't play asset " + assetId + ": " + e.what()));
                 return juce::File();
             }
-        });
+        };
+        const auto recording = recorder != nullptr ? recorder->getRecordingNodes() : std::vector<juce::String>();
+        if (recorder != nullptr && recorder->isRecording() && (anotherSong || recording.empty()))
+        {
+            rebindWanted = true; // never: a take always has a track
+            return showSong();
+        }
+        rebindWanted = false;
+        if (anotherSong)
+            binder->rebuild (*project, resolve);
+        else
+            rebindWanted = binder->apply (*project, resolve, recording);
         showSong();
-        routeMidi(); // the rebuild made new tracks
+        if (recording.empty())
+            routeMidi(); // the track it plays may be new
     }
 
     void showSong()
@@ -1193,7 +1208,7 @@ private:
             log_warn (toRust (juce::String ("couldn't keep the freeze: ") + e.what()));
         }
         tmp.deleteFile();
-        rebind(); // the render moved the fader; the song may have changed
+        rebind();
     }
 
     /** The audio device as the Settings window shows it: sent when it
@@ -1332,7 +1347,7 @@ private:
             chooseLibraryFolder();
         for (const auto& id : f.freeze_requests)
             freezeTrack (toJuce (id));
-        // Low latency mode switched (or a track armed with auto on): rebuild.
+        // Low latency mode switched (or a track armed with auto on).
         if (binder != nullptr && f.low_latency != binder->isLowLatency())
         {
             binder->setLowLatency (f.low_latency);
@@ -1507,7 +1522,7 @@ private:
         closeCurrentSession();
         project = std::move (next);
         useLibrary();
-        rebind();
+        rebind (true);
         updateWindowTitle();
         menuItemsChanged();
         project->note_recent (nowMs());

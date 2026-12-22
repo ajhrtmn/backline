@@ -16,6 +16,12 @@ void registerBuiltInPlugins (tracktion::Engine&);
     goes over without a word; the song model already sets the real ones. */
 struct EngineBehaviour : tracktion::EngineBehaviour
 {
+    /** Low latency mode: what's bypassed leaves the playback graph, and its
+        delay with it. Otherwise it stays, delay and all, so switching a
+        plugin off and on never moves the sound. Message thread. */
+    bool bypassedLeaveGraph = false;
+    bool shouldBypassedPluginsBeRemovedFromPlaybackGraph() override { return bypassedLeaveGraph; }
+
     tracktion::EditLimits getEditLimits() override
     {
         tracktion::EditLimits l;
@@ -26,6 +32,20 @@ struct EngineBehaviour : tracktion::EngineBehaviour
         l.maxNumMasterPlugins = 256;
         return l;
     }
+};
+
+/** The settings file every Backline engine is made with. Tracktion saves a
+    name for the two inputs it gives each track it makes, and never removes
+    them: thousands of lines, all read and written again with every setting.
+    A track's name is in the song, so these aren't kept, and what earlier
+    versions left goes when the engine starts. */
+struct EngineSettings : tracktion::PropertyStorage
+{
+    explicit EngineSettings (const juce::String& appName);
+
+    juce::var getPropertyItem (tracktion::SettingID, juce::StringRef item, const juce::var& defaultValue) override;
+    void setPropertyItem (tracktion::SettingID, juce::StringRef item, const juce::var& value) override;
+    void removePropertyItem (tracktion::SettingID, juce::StringRef item) override;
 };
 
 } // namespace bl

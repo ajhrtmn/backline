@@ -20,6 +20,10 @@ pub struct Dsp {
     gain_match: AtomicBool,
     delta: AtomicBool,
     trim: AtomicU32,
+    /// Bypassed, a plugin that delays passes the dry sound just as late, so
+    /// its track stays in time with the rest. Audio thread only, like `proc`.
+    dry: UnsafeCell<Dry>,
+    bypass: AtomicBool,
     /// The processor listens to a sidechain key.
     keyed: bool,
     /// What moves its settings by itself.
@@ -32,6 +36,75 @@ pub struct Dsp {
 unsafe impl Sync for Dsp {}
 unsafe impl Send for Dsp {}
 
+/// The dry sound, as late as the processor makes the wet one.
+struct Dry {
+    ring: Box<[[f32; 2]]>,
+    at: usize,
+    now: Box<[[f32; 2]]>,
+    /// 0 = all wet, 1 = all dry; it moves over a few ms, so switching is
+    /// never a click. `None` until the first block.
+    mix: Option<f32>,
+    step: f32,
+}
+
+impl Dry {
+    fn new(latency: usize, rate: f64) -> Self {
+        let block = if latency == 0 { 0 } else { BLOCK };
+        Self {
+            ring: vec![[0.0; 2]; latency].into_boxed_slice(),
+            at: 0,
+            now: vec![[0.0; 2]; block].into_boxed_slice(),
+            mix: None,
+            step: (1.0 / (0.005 * rate.max(1.0))) as f32,
+        }
+    }
+
+    fn before(&mut self, ch: &[&mut [f32]]) {
+        if self.ring.is_empty() {
+            return;
+        }
+        let len = ch.iter().map(|c| c.len()).min().unwrap_or(0);
+        for (i, out) in self.now.iter_mut().enumerate().take(len) {
+            let mut x = [0.0; 2];
+            for (x, c) in x.iter_mut().zip(ch) {
+                *x = c[i];
+            }
+            *out = std::mem::replace(&mut self.ring[self.at], x);
+            self.at = (self.at + 1) % self.ring.len();
+        }
+    }
+
+    fn after(&mut self, ch: &mut [&mut [f32]], bypass: bool) {
+        let to = if bypass { 1.0 } else { 0.0 };
+        let mut mix = self.mix.unwrap_or(to);
+        if self.ring.is_empty() || (mix == 0.0 && !bypass) {
+            self.mix = Some(to);
+            return;
+        }
+        let len = ch.iter().map(|c| c.len()).min().unwrap_or(0);
+        for (i, dry) in self.now.iter().enumerate().take(len) {
+            mix = if bypass {
+                (mix + self.step).min(1.0)
+            } else {
+                (mix - self.step).max(0.0)
+            };
+            for (c, d) in ch.iter_mut().zip(dry) {
+                // Exactly the dry sound once it's all dry.
+                c[i] = if mix >= 1.0 {
+                    *d
+                } else {
+                    c[i] + (d - c[i]) * mix
+                };
+            }
+        }
+        self.mix = Some(mix);
+    }
+
+    fn reset(&mut self) {
+        self.ring.fill([0.0; 2]);
+    }
+}
+
 /// Longest block taken at once (longer ones are split).
 const BLOCK: usize = bl_dsp::MAX_BLOCK;
 
@@ -43,6 +116,8 @@ pub fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>, String> {
     Ok(Box::new(Dsp {
         modulation: Modulation::new(spec.params, rate),
         keyed,
+        dry: UnsafeCell::new(Dry::new(latency as usize, rate)),
+        bypass: AtomicBool::new(false),
         proc: UnsafeCell::new(proc),
         values: spec
             .params
@@ -107,6 +182,12 @@ impl Dsp {
         self.delta.store(delta, Ordering::Relaxed);
     }
 
+    /// Any thread: from the next block, pass the dry sound (as late as the
+    /// processed one) instead.
+    pub fn set_bypass(&self, bypass: bool) {
+        self.bypass.store(bypass, Ordering::Relaxed);
+    }
+
     /// The gain-match trim now, dB.
     pub fn match_trim_db(&self) -> f32 {
         f32::from_bits(self.trim.load(Ordering::Relaxed))
@@ -154,10 +235,14 @@ impl Dsp {
         let gm = unsafe { &mut *self.matcher.get() };
         // SAFETY: as `proc`.
         let rack = unsafe { self.modulation.rt_rack() };
+        // SAFETY: as `proc`.
+        let dry = unsafe { &mut *self.dry.get() };
+        let bypass = self.bypass.load(Ordering::Relaxed);
         if self.reset.swap(false, Ordering::Relaxed) {
             p.reset();
             gm.reset();
             rack.reset();
+            dry.reset();
         }
         let matching = self.gain_match.load(Ordering::Relaxed);
         let delta = self.delta.load(Ordering::Relaxed);
@@ -204,6 +289,7 @@ impl Dsp {
                 if right.is_null() || right == left {
                     let mut ch = [l];
                     modulate(&ch);
+                    dry.before(&ch);
                     if measure {
                         gm.before(&ch);
                     }
@@ -211,10 +297,12 @@ impl Dsp {
                     if measure {
                         gm.after(&mut ch, matching, delta);
                     }
+                    dry.after(&mut ch, bypass);
                 } else {
                     let r = std::slice::from_raw_parts_mut(right.add(done), len);
                     let mut ch = [l, r];
                     modulate(&ch);
+                    dry.before(&ch);
                     if measure {
                         gm.before(&ch);
                     }
@@ -222,13 +310,14 @@ impl Dsp {
                     if measure {
                         gm.after(&mut ch, matching, delta);
                     }
+                    dry.after(&mut ch, bypass);
                 }
             }
             done += len;
         }
         self.modulation.rt_show(rack);
-        self.reduction
-            .store(p.reduction_db().to_bits(), Ordering::Relaxed);
+        let reduction = if bypass { 0.0 } else { p.reduction_db() };
+        self.reduction.store(reduction.to_bits(), Ordering::Relaxed);
         self.trim.store(gm.trim_db().to_bits(), Ordering::Relaxed);
     }
 }
@@ -236,6 +325,35 @@ impl Dsp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bypassed_plugin_that_delays_passes_the_sound_just_as_late() {
+        let d = dsp_new("limiter", 48_000.0).unwrap();
+        let late = d.latency_samples() as usize;
+        assert!(late > 0);
+        d.set_bypass(true);
+        let x: Vec<f32> = (0..20_000).map(|i| (i as f32 * 0.05).sin()).collect();
+        let mut y = x.clone();
+        // Blocks of every size, longer than one step included.
+        let (mut at, mut n) = (0, 1);
+        while at < y.len() {
+            let len = n.min(y.len() - at);
+            // SAFETY: `len` samples behind the pointer.
+            unsafe { d.rt_process(y[at..].as_mut_ptr(), std::ptr::null_mut(), len as u32) };
+            (at, n) = (at + len, n * 2 % 5_003);
+        }
+        assert!(y[..late].iter().all(|&v| v == 0.0));
+        assert_eq!(&y[late..], &x[..x.len() - late]);
+        assert_eq!(d.reduction_db(), 0.0);
+        // On again without a jump bigger than the sound's own.
+        d.set_bypass(false);
+        let mut z: Vec<f32> = (20_000..40_000).map(|i| (i as f32 * 0.05).sin()).collect();
+        // SAFETY: as above.
+        unsafe { d.rt_process(z.as_mut_ptr(), std::ptr::null_mut(), z.len() as u32) };
+        assert!(z
+            .windows(2)
+            .all(|w| w[0].is_finite() && (w[1] - w[0]).abs() < 0.2));
+    }
 
     #[test]
     fn a_dsp_runs_and_takes_values_from_another_thread() {

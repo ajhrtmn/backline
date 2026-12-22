@@ -32,6 +32,29 @@ void DspPlugin::setValue (size_t index, float value)
         (*dsp)->set_param ((uint32_t) index, value);
 }
 
+juce::String describeModulators (const std::vector<BridgeModulator>& modulators)
+{
+    juce::String out;
+    for (const auto& m : modulators)
+    {
+        out << " ~" << toJuce (m.kind);
+        for (auto v : m.values)  out << " " << juce::String (v, 4);
+        for (size_t k = 0; k < m.targets.size() && k < m.depths.size(); ++k)
+            out << " " << (int) m.targets[k] << "*" << juce::String (m.depths[k], 4);
+    }
+    return out;
+}
+
+juce::String DspPlugin::describe() const
+{
+    juce::String out (kind);
+    for (auto v : values)
+        out << " " << juce::String (v, 4);
+    out << (gainMatch ? " matched" : "") << (deltaListen ? " delta" : "") << (leftOut ? " left out" : "") << describeModulators (modulators)
+        << " at " << juce::String (bpm, 2) << "/" << juce::String (quartersPerBar, 2);
+    return out;
+}
+
 void DspPlugin::setModulators (std::vector<BridgeModulator> m, double tempo, double quarters)
 {
     modulators = std::move (m);
@@ -45,6 +68,13 @@ void DspPlugin::setMatching (bool m, bool d)
     deltaListen = d;
     if (dsp)
         (*dsp)->set_matching (m, d);
+}
+
+void DspPlugin::setBypassed (bool b)
+{
+    bypassed = b;
+    if (dsp)
+        (*dsp)->set_bypass (b);
 }
 
 double DspPlugin::getLatencySeconds()
@@ -65,6 +95,7 @@ void DspPlugin::initialise (const tracktion::PluginInitialisationInfo& info)
         for (size_t i = 0; i < values.size(); ++i)
             (*dsp)->set_param ((uint32_t) i, values[i]);
         (*dsp)->set_matching (gainMatch, deltaListen);
+        (*dsp)->set_bypass (bypassed);
         (*dsp)->set_song (bpm, quartersPerBar);
         for (const auto& m : modulators)
         {

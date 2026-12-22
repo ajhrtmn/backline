@@ -10,6 +10,23 @@ void MatchPlugin::setup (Role r, std::shared_ptr<MatchShared> s)
     shared = std::move (s);
 }
 
+void MatchShared::setMatching (bool match, bool deltaListen)
+{
+    const std::lock_guard<std::mutex> hold (lifetime);
+    gainMatch = match;
+    delta = deltaListen;
+    if (matcher)
+        (*matcher)->set_matching (match, deltaListen);
+}
+
+juce::String MatchPlugin::describe() const
+{
+    juce::String out (role == Role::tap ? "tap" : "trim");
+    if (shared)
+        out << (shared->gainMatch ? " matched" : "") << (shared->delta ? " delta" : "");
+    return out;
+}
+
 float MatchPlugin::trimDb() const
 {
     return shared && shared->matcher ? (*shared->matcher)->match_trim_db() : 0.0f;

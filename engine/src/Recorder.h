@@ -41,7 +41,16 @@ public:
         During the count-in there is nothing to keep yet. */
     void stop();
 
+    /** From `start` on, which is a moment before the engine's transport is. */
     bool isRecording() const;
+
+    /** The song's nodes the running take is going into (empty: no take). The
+        engine must not lose their tracks until it has ended. */
+    std::vector<juce::String> getRecordingNodes() const;
+
+    /** After a take: the inputs let go of the tracks, so they aren't heard
+        through them any more. Nothing while recording. */
+    void releaseInputs();
 
     /** Called on the message thread once the takes of a recording are written. */
     std::function<void (std::vector<Take>)> onTakes;
@@ -57,6 +66,7 @@ private:
     tracktion::Edit& edit;
     EditBinder& binder;
     std::map<tracktion::EditItemID, juce::String> nodeForTrack;
+    bool starting = false; // recording begins with the next message
     int64_t projectRate = 48000;
     juce::String startDate, startTime;
     std::vector<Take> finished; // not yet handed over

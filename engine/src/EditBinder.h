@@ -3,21 +3,26 @@
 #pragma once
 
 #include "BacklineEngine.h"
+#include "MatchPlugin.h"
 #include "MeterPlugin.h"
 #include "PreviewPlugin.h"
 
 namespace bl
 {
 
-/** Builds and updates a Tracktion Edit from a Backline project.
+/** Keeps a Tracktion Edit the same as a Backline project.
 
     The CRDT document (Rust, bl-model) is the single source of truth. This class
     mirrors it into Tracktion's edit model: nested scopes become folder tracks
     (summing stacks become submix folders), tracks become audio tracks, and the
     mixer state (fader, pan, mute, solo) is copied across.
 
-    It is one-way: edits made directly on the Edit are overwritten on the next
-    rebuild. M1 adds incremental updates; M0 rebuilds the track tree.
+    `apply` changes only what changed since the last time (ADR-0010), so what
+    isn't touched plays on. What has to change is worked out in Rust
+    (bl-bridge steps.rs); this class carries the steps out. `rebuild` makes
+    everything again from nothing, and both must end at the same edit.
+
+    It is one-way: edits made directly on the Edit are not looked at.
 */
 class EditBinder
 {
@@ -36,13 +41,25 @@ public:
     /** Finds the file to play for an asset id (or an invalid File to skip the clip). */
     using AssetResolver = std::function<juce::File (const juce::String& assetId)>;
 
-    /** Replace the Edit's tracks with the project's scope tree, and place the
-        project's clips whose assets `resolve` finds. Message thread only. */
+    /** Make the Edit what the project says, changing only what changed since
+        the last time; clips play from the files `resolve` finds. Message
+        thread only.
+        `recording`: the nodes a take is going into now (empty: none). Then
+        only what is safe during a take goes in, and true comes back if
+        something is left to apply once it has ended. */
+    bool apply (const Project&, const AssetResolver& resolve = {}, const std::vector<juce::String>& recording = {});
+
+    /** The same from nothing: every track and plugin is made again. For
+        another song, or after the Edit was changed by something else. */
     void rebuild (const Project&, const AssetResolver& resolve = {});
 
-    size_t getNumBoundClips() const noexcept    { return numClips; }
+    /** The song as the engine has it now. During a take it can be behind the
+        project; rows (`index` below) are this one's. */
+    const EngineSong& getSong() const noexcept  { return *song; }
 
-    /** The Tracktion track for row `index` of Project::nodes(), or nullptr. */
+    size_t getNumBoundClips() const noexcept;
+
+    /** The Tracktion track for row `index` of getSong().nodes(), or nullptr. */
     tracktion::Track* trackForNode (size_t index) const;
     /** The Tracktion track for the node with this id, or nullptr. */
     tracktion::Track* trackForNodeId (const juce::String& nodeId) const;
@@ -50,9 +67,9 @@ public:
     /** The Tracktion fade curve for a model fade shape name (convex when unknown). */
     static tracktion::AudioFadeCurve::Type fadeCurve (const rust::String& shape);
 
-    size_t getNumBoundTracks() const noexcept   { return tracks.size(); }
+    size_t getNumBoundTracks() const noexcept   { return rows.size(); }
 
-    /** The smart meter for row `index` of Project::nodes() (post-fader), and
+    /** The smart meter for row `index` (post-fader), and
         the master's. `live` is false until audio has run through it, or when
         this engine never registered Backline's plugins. */
     MeterReading meterForNode (size_t index) const;
@@ -68,21 +85,22 @@ public:
     std::vector<float> modulationFor (size_t index, int slot, size_t settings) const;
     /** The same for the master's insert in `slot`. */
     std::vector<float> masterModulationFor (size_t slot, size_t settings) const;
-    /** Low latency mode (plan §2; Alt+L): from the next rebuild, plugins
+    /** Low latency mode (plan §2; Alt+L): from the next `apply`, plugins
         that add delay are bypassed on the armed tracks, the stacks above
         them and the master (on every track when none is armed). */
-    void setLowLatency (bool on) { lowLatency = on; }
+    void setLowLatency (bool on) { lowLatencyChanged = lowLatencyChanged || on != lowLatency; lowLatency = on; }
     bool isLowLatency() const { return lowLatency; }
-    /** What low latency mode changed at the last rebuild: the monitoring
-        latency before and after (ms) and the plugins it bypassed
-        ("Vox: Limiter"). Empty and zero when it's off. */
+    /** What low latency mode changes now: the delay plugins add to
+        everything, before and after (ms), and the plugins it bypassed
+        ("Vox: Limiter"). A plugin left on elsewhere still counts, since
+        every track waits for the slowest. Empty and zero when it's off. */
     struct LowLatencyReport { double beforeMs = 0, afterMs = 0; juce::StringArray changed; };
     const LowLatencyReport& getLowLatencyReport() const { return lowLatencyReport; }
 
     /** Freeze (plan §2): render track `index` through its plugins, before
         its fader and pan, to `out` (WAV) at `rate`. Its mute, solo and
         output don't matter; other tracks aren't heard. Message thread;
-        takes as long as the song. Rebuild afterwards (it moves the fader).
+        takes as long as the song.
         False with `error` set if it can't. */
     bool renderFreeze (size_t index, const juce::File& out, double rate, juce::String& error);
 
@@ -100,12 +118,17 @@ public:
     /** A plain-text description of the Edit's track tree, used by golden tests
         and the project inspector. */
     static juce::String describe (tracktion::Edit&);
+    /** The same with everything else the binder sets: plugin settings and
+        whether they're on, busses, keys, clip offsets, loops, gains, fades
+        and notes. What the fuzz test compares. */
+    static juce::String describeAll (tracktion::Edit&);
 
     //==============================================================================
-    /** Installed plugins' own state (ADR-0006). Each rebuild keeps every
-        installed plugin's state and open window across the rebuild; a slot
-        with nothing in memory gets the state the song keeps (by hash), from
-        this loader. An empty block means none. */
+    /** Installed plugins' own state (ADR-0006). A plugin that goes on
+        playing keeps it. One that has to be made again (its track rebuilt,
+        or put back by undo) gets the state and open window it last had; a
+        slot with nothing in memory gets the state the song keeps (by hash),
+        from this loader. An empty block means none. */
     using StateLoader = std::function<juce::MemoryBlock (const juce::String& hash)>;
     void setStateLoader (StateLoader l)   { stateLoader = std::move (l); }
 
@@ -114,7 +137,7 @@ public:
     struct PluginState { juce::String nodeId; int slot = 0; juce::MemoryBlock bytes; };
     std::vector<PluginState> collectPluginStates();
     /** After a state is kept in the song: the hash it was kept as, so the
-        next rebuild knows the song and memory agree. */
+        binder knows the song and memory agree. */
     void noteKeptHash (const juce::String& nodeId, int slot, const juce::String& hash);
 
     /** Open an installed plugin's own window. False if that slot has none. */
@@ -122,47 +145,108 @@ public:
 
     /** The installed plugin in a slot, or nullptr (tests and windows). */
     tracktion::Plugin* keptPlugin (const juce::String& nodeId, int slot) const;
-    size_t getNumKeptPlugins() const noexcept   { return keptSlots.size(); }
+    size_t getNumKeptPlugins() const;
 
     /** Tests only: treat Tracktion's own effects like installed plugins, so
         the keep-and-restore path runs without a third-party plugin. */
     bool keepEngineEffectStates = false;
 
 private:
-    /** `hash` is the song's state the plugin's memory matches ("" none). */
-    struct KeptSlot { juce::String key, nodeId; int slot = 0; tracktion::Plugin::Ptr plugin; juce::String hash; };
-    struct Kept { juce::ValueTree tree; bool windowOpen = false; juce::String hash; };
-    std::vector<KeptSlot> keptSlots;
-    std::map<juce::String, Kept> kept;
-    StateLoader stateLoader;
-    bool isKept (const BridgeInsert& ins) const noexcept   { return ins.host == 2 || (keepEngineEffectStates && ins.host == 1); }
-    void keepBeforeRebuild();
-    void keepPlugin (tracktion::Plugin::Ptr, const BridgeInsert&, const juce::String& nodeId, int slot, const juce::String& key);
+    /** An insert (or instrument) on a strip. `plugin` is null when this
+        computer can't make it. The match pair sits around plugins Backline
+        doesn't run itself. `hash` is the song's state the plugin's memory
+        matches ("" none). */
+    struct Slot
+    {
+        tracktion::Plugin::Ptr plugin, tap, trim;
+        std::shared_ptr<MatchShared> shared;
+        mutable juce::String hash;
+    };
+    /** `clip` is null while its file is missing. */
+    struct PlacedClip
+    {
+        tracktion::Clip::Ptr clip;
+        tracktion::Plugin::Ptr line;
+        std::vector<juce::ValueTree> notes;
+    };
+    /** Everything the binder made for one track, or for the master. */
+    struct Row
+    {
+        juce::String id;
+        tracktion::Track::Ptr track;
+        std::vector<Slot> inserts;
+        Slot instrument;
+        tracktion::Plugin::Ptr returns, midiFx, mono, meter;
+        std::vector<tracktion::Plugin::Ptr> sends;
+        /** Shared with the meter plugin, so one still playing after its
+            track has gone meters safely. */
+        std::shared_ptr<MeterTap> tap;
+        std::vector<PlacedClip> clips;
+        /** The master's only. */
+        tracktion::Plugin::Ptr fader, preview;
+    };
 
     tracktion::Edit& edit;
-    std::vector<tracktion::Track::Ptr> tracks;
-    /** Each row's insert plugins by slot (null where none was made). */
-    std::vector<std::vector<tracktion::Plugin::Ptr>> inserts;
-    /** Each row's node id and instrument (null where none was made). */
-    std::vector<juce::String> nodeIds;
-    std::vector<tracktion::Plugin::Ptr> instruments;
-    bool lowLatency = false;
-    LowLatencyReport lowLatencyReport;
-    void applyLowLatency (const rust::Vec<BridgeNode>& nodes, const BridgeSettings& settings);
-    /** The master's insert plugins by slot (null where none was made). */
-    std::vector<tracktion::Plugin::Ptr> masterInserts;
-    /** Slots 0..n-1 are the nodes, slot n the master. Shared with the meter
-        plugins, so one still playing after a rebuild meters safely. */
-    std::shared_ptr<MeterTap> meters;
+    /** The song the edit is now, and what was made for each of its rows. */
+    rust::Box<EngineSong> song { engine_song_blank() };
+    std::vector<Row> rows;
+    Row master;
     /** One for as long as the app runs: a rebuild doesn't stop a preview. */
     std::shared_ptr<PreviewDeck> preview { std::make_shared<PreviewDeck>() };
+    bool lowLatency = false, lowLatencyChanged = false, settleWaits = false;
+    LowLatencyReport lowLatencyReport;
+    int typesSeen = 0;
+    /** Files found while one change is carried out. */
+    std::map<juce::String, juce::File> files;
 
-    /** Tracktion's aux busses are numbered 0–31; busses past that get no sends. */
-    static constexpr size_t maxAuxBusses = 32;
-    size_t numClips = 0;
+    void carryOut (rust::Box<EngineSong> next, const BridgePlan&, const AssetResolver&, bool recording);
+    void clearAll (const BridgeSettings&);
+    void removeRow (size_t row);
+    void addTrack (size_t row, int parentRow, int afterRow);
+    void putTrack (size_t row, int parentRow, int afterRow);
+    tracktion::Track* siblingBefore (tracktion::Track* parent, int afterRow) const;
+    void setFader (size_t row);
+    void setSwitches (size_t row);
+    void setOutput (size_t row, int toRow);
+    void settleOutputs();
+    void setKey (size_t row, size_t slot, int fromRow);
 
-    /** A MIDI clip and its notes on an instrument track. */
-    void placeMidiClip (tracktion::AudioTrack&, const BridgeClip&, double rate);
+    static std::vector<tracktion::Plugin::Ptr> pluginsOf (const Row&);
+    void makeInserts (Row&, const rust::Vec<BridgeInsert>& want, const rust::Vec<int32_t>& keep,
+                      const rust::Vec<BridgeInsert>* had, const juce::String& nodeId);
+    void arrangeTrack (size_t row, const BridgeStep&, const BridgeNode* had);
+    void arrangeMaster (const BridgeStep&, const EngineSong& had);
+    void setMasterFader();
+    void setInsert (Slot&, const BridgeInsert&);
+    void setInstrument (size_t row);
+    void setSend (size_t row, size_t slot);
+    bool tryMissingPlugins();
+    /** False if some of it has to wait for the take to end. */
+    bool settlePlugins (bool recording);
+    void setClickLevel (double db);
+
+    void changeClips (size_t row, const rust::Vec<BridgeClipChange>&, const AssetResolver&);
+    void placeClip (size_t row, size_t index, const AssetResolver&);
+    static tracktion::ClipPosition positionOf (const BridgeClip&, double rate);
+    void setWaveClip (tracktion::WaveAudioClip&, PlacedClip&, const BridgeClip&, bool placed, bool line);
+    void setMidiClip (tracktion::MidiClip&, PlacedClip&, const BridgeClip&, const BridgeClipChange&);
+    bool foreignClips() const;
+    void tidyClips (const AssetResolver&);
+
+    /** States of plugins that went, newest `maxKept`, by slotKey. */
+    struct Kept { juce::ValueTree tree; bool windowOpen = false; juce::String hash; uint64_t age = 0; };
+    static constexpr size_t maxKept = 256;
+    std::map<juce::String, Kept> kept;
+    uint64_t keptAge = 0;
+    StateLoader stateLoader;
+    bool isKept (const BridgeInsert& ins) const noexcept   { return ins.host == 2 || (keepEngineEffectStates && ins.host == 1); }
+    static juce::String slotKey (const rust::Vec<BridgeInsert>&, size_t slot);
+    void stash (Slot&, const BridgeInsert&, const juce::String& key);
+    void stashInserts (Row&, const juce::String& nodeId, const rust::Vec<BridgeInsert>&);
+    void stashRow (size_t row);
+    void unstash (Slot&, const BridgeInsert&, const juce::String& key);
+    void loadState (Slot&, const juce::String& hash);
+    template <typename Fn> void forEachKept (Fn&&) const;
 };
 
 /** An empty Edit with no tracks, for binding into. */

@@ -86,7 +86,16 @@ juce::String Recorder::start (const Project& project)
     auto now = juce::Time::getCurrentTime();
     startDate = now.formatted ("%Y-%m-%d");
     startTime = now.formatted ("%H:%M:%S");
-    edit.getTransport().record (false);
+    // Tracktion looks at the inputs again a moment after a track is given
+    // one, and ends whatever they're recording then: a take of a few blocks,
+    // while the transport goes on as if nothing happened. Its look is in the
+    // message queue already, so this comes after it.
+    starting = true;
+    juce::MessageManager::callAsync ([weak = std::weak_ptr<bool> (alive), this]
+    {
+        if (auto a = weak.lock(); a && *a && std::exchange (starting, false))
+            edit.getTransport().record (false);
+    });
     return {};
 }
 
@@ -94,6 +103,8 @@ void Recorder::stop()
 {
     // Stopped during the count-in: nothing was played yet, so there's no
     // take (Tracktion would keep a scrap of the count-in at the start).
+    if (std::exchange (starting, false))
+        return;
     auto& t = edit.getTransport();
     auto* ctx = edit.getCurrentPlaybackContext();
     const bool countingIn = t.isRecording() && ctx != nullptr && ctx->isPlaybackGraphAllocated()
@@ -103,7 +114,27 @@ void Recorder::stop()
 
 bool Recorder::isRecording() const
 {
-    return edit.getTransport().isRecording();
+    return starting || edit.getTransport().isRecording();
+}
+
+std::vector<juce::String> Recorder::getRecordingNodes() const
+{
+    std::vector<juce::String> out;
+    if (isRecording())
+        for (const auto& [track, node] : nodeForTrack)
+            out.push_back (node);
+    return out;
+}
+
+void Recorder::releaseInputs()
+{
+    auto* ctx = edit.getCurrentPlaybackContext();
+    if (isRecording() || ctx == nullptr)
+        return;
+    for (auto* in : ctx->getAllInputs())
+        if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice)
+            for (auto target : in->getTargets())
+                (void) in->removeTarget (target, nullptr);
 }
 
 void Recorder::recordingStarted (te::SyncPoint, std::optional<te::TimeRange>)

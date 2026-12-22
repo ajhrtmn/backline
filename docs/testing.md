@@ -15,6 +15,9 @@ before it's done. This page says how to run each layer and what it covers.
 | Security advisories | `cargo deny check advisories` | nightly |
 | C++ tests (engine, bridge, binding golden, RT guard) | `ctest` in the build folder | every push, four platforms |
 | Some C++ tests, by name | `build/tests/cpp/BacklineTests --only modulators` | — |
+| Engine budgets (a fader and a clip move on 64 tracks) | `BL_BUDGET=1 build/tests/cpp/BacklineTests --only budget` (optimised build; `BL_PERF_SLACK=10` in Debug) | every push, four platforms |
+| Deep engine fuzz | `BL_FUZZ_CASES=400 build/tests/cpp/BacklineTests --only "any run of edits"`; `BL_FUZZ_SEED` picks the first run | nightly, Linux |
+| What an edit costs and what's heard of it | `BL_MEASURE=1 build/tests/cpp/BacklineTests --only measure` (optimised build, two minutes) | — |
 | App smoke test + screenshots | `Backline --smoke-test` with `BL_SCREENSHOT_DIR` set | every push, four platforms |
 | The classic window (until M6 closes) | `Backline --smoke-test --classic` | every push, Linux |
 
@@ -74,6 +77,15 @@ to CI.
 - **Start page** (`bl-webui/src/app/saved.rs`, `bl-bridge/src/sounds.rs`, the
   smoke test): keys, search, hostile recent songs, a song made from a
   template plays in the engine, a failed one leaves no folder.
+- **Edits while it plays** (`tests/cpp/KeepsPlaying.cpp`,
+  `crates/bl-bridge/src/steps_tests.rs`): after any run of random edits, undo,
+  redo, Versions and low latency switches the engine is the same as one built
+  from nothing; a tone through a compressor, a reverb or a delay is the same
+  sample for sample while everything else is edited (and a full rebuild fails
+  that test, so it can hear); a take whose input counts up one step a sample
+  has none lost or repeated after 32 edits; no allocation on the audio thread
+  while edits go in; bypass and low latency mode checked by when a sound is
+  first heard; missing files, another song, unknown recording tracks.
 - **Golden files** (`tests/golden/`): the demo song builds the same Tracktion
   edit on every platform.
 

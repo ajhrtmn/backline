@@ -43,6 +43,10 @@ public:
     void setupMidiOnly (std::vector<MidiFx> midiFx, double bpm);
     bool isMidiOnly() const noexcept { return midiOnly; }
     void setValue (size_t index, float value);
+    /** Setting `index` of MIDI FX `slot`, while it plays. */
+    void setFxValue (size_t slot, size_t index, float value);
+    /** Everything set on it, in words (EditBinder::describeAll). */
+    juce::String describe() const;
     /** What moves its settings by itself (plan §2d), and the length of the
         bars they keep time with (the tempo is setup's). Message thread,
         before the plugin joins a track. */

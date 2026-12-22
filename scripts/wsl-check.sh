@@ -114,6 +114,7 @@ if [ "$mode" = app ]; then
   cmake --build build --parallel "${BL_JOBS:-$jobs}" --target cargo-build_bl_bridge
   cmake --build build --parallel "${BL_JOBS:-$jobs}"
   build/tests/cpp/BacklineTests
+  BL_BUDGET=1 BL_PERF_SLACK=${BL_PERF_SLACK:-10} build/tests/cpp/BacklineTests --only budget
   # Time limit and one retry for a stuck or killed run: scripts/smoke.sh.
   BL_SCREENSHOT_DIR=${BL_SCREENSHOT_DIR:-$ROOT/screenshots} \
     scripts/smoke.sh build/app/Backline_artefacts/Debug/Backline

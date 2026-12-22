@@ -29,6 +29,33 @@ void InstrumentPlugin::setModulators (std::vector<BridgeModulator> m, double qua
     quartersPerBar = quarters;
 }
 
+juce::String describeModulators (const std::vector<BridgeModulator>&); // DspPlugin.cpp
+
+juce::String InstrumentPlugin::describe() const
+{
+    juce::String out (midiOnly ? juce::String ("midi only") : kind);
+    for (auto v : values)
+        out << " " << juce::String (v, 4);
+    for (const auto& f : midiFx)
+    {
+        out << " fx " << f.kind;
+        for (auto v : f.values)
+            out << " " << juce::String (v, 4);
+    }
+    out << describeModulators (modulators) << " at " << juce::String (bpm, 2);
+    return out;
+}
+
+void InstrumentPlugin::setFxValue (size_t slot, size_t index, float value)
+{
+    const std::lock_guard<std::mutex> hold (lifetime);
+    if (slot >= midiFx.size() || index >= midiFx[slot].values.size() || midiFx[slot].values[index] == value)
+        return;
+    midiFx[slot].values[index] = value;
+    if (instr)
+        (*instr)->set_fx_param ((uint32_t) slot, (uint32_t) index, value);
+}
+
 void InstrumentPlugin::setValue (size_t index, float value)
 {
     const std::lock_guard<std::mutex> hold (lifetime);

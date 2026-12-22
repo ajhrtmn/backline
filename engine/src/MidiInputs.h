@@ -26,8 +26,8 @@ public:
     void apply (int device, bool on);
 
     /** Send every switched-on input to `track` only (nullptr: to none),
-        audible without arming. Call again after the Edit's tracks are
-        rebuilt: routes don't survive their track. */
+        audible without arming. Call again after an edit (routes don't
+        survive their track); it changes nothing when nothing did. */
     void route (tracktion::Edit&, tracktion::Track* track);
 
     /** True once after the device list or a switch changed. */

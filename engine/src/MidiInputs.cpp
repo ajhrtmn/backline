@@ -50,9 +50,16 @@ void MidiInputs::route (te::Edit& edit, te::Track* track)
         auto& dev = in->getInputDevice();
         if (! dev.isMidi() || dynamic_cast<te::PhysicalMidiInputDevice*> (&dev) == nullptr)
             continue;
-        for (auto target : in->getTargets())
+        // Every change makes a new playback graph: only when it's another
+        // track, for this is asked after every edit.
+        const bool wanted = track != nullptr && dev.isEnabled();
+        const auto targets = in->getTargets();
+        if (wanted ? targets.size() == 1 && targets[0] == track->itemID && dev.getMonitorMode() == te::InputDevice::MonitorMode::on
+                   : targets.isEmpty())
+            continue;
+        for (auto target : targets)
             (void) in->removeTarget (target, nullptr);
-        if (track == nullptr || ! dev.isEnabled())
+        if (! wanted)
             continue;
         // Heard while not recording: the selected track plays what you play.
         dev.setMonitorMode (te::InputDevice::MonitorMode::on);

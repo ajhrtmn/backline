@@ -24,6 +24,9 @@ public:
         the plugin joins a track; values may change later with setValue. */
     void setup (const juce::String& kind, std::vector<float> values);
     void setValue (size_t index, float value);
+    float getValue (size_t index) const { return index < values.size() ? values[index] : 0.0f; }
+    /** Everything set on it, in words (EditBinder::describeAll). */
+    juce::String describe() const;
     /** What moves its settings by itself (plan §2d), and the song's tempo
         and bar length they keep time with. Message thread, before the
         plugin joins a track. */
@@ -33,6 +36,15 @@ public:
     float getModulated (size_t index) const { return dsp ? (*dsp)->modulated ((uint32_t) index) : -1.0f; }
     /** Auto gain-match and delta listen (plan §2l). Any time. */
     void setMatching (bool gainMatch, bool delta);
+    /** Pass the dry sound, as late as the processed one, so the track stays
+        in time with the rest (Tracktion's own bypass doesn't delay it). */
+    void setBypassed (bool);
+    bool isBypassed() const { return bypassed; }
+    /** Not in the playback graph at all, so without its delay. The caller
+        restarts playback. */
+    void setLeftOut (bool b) { leftOut = b; }
+    bool isLeftOut() const { return leftOut; }
+    bool isDisabled() override { return leftOut; }
     /** The gain-match trim now, dB. */
     float getMatchTrimDb() const { return dsp ? (*dsp)->match_trim_db() : 0.0f; }
     juce::String getKind() const { return kind; }
@@ -62,7 +74,7 @@ private:
     std::vector<float> values;
     std::vector<BridgeModulator> modulators;
     double bpm = 120.0, quartersPerBar = 4.0;
-    bool gainMatch = false, deltaListen = false;
+    bool gainMatch = false, deltaListen = false, bypassed = false, leftOut = false;
     std::optional<rust::Box<Dsp>> dsp;
     double rate = 0, expectedLatency = 0;
     std::atomic<int> lastChannels { 0 };

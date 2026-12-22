@@ -11,9 +11,9 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nobody. M6 piece 1 is built (Dec 22, 2026; report in
-  `docs/milestones/M6.md`). Next is piece 2, the sound keeps going while you
-  edit (ADR-0010). One piece per chat, in order; read M6.md's piece and its
+- Nobody. M6 pieces 1 and 2 are built (Dec 22, 2026; reports in
+  `docs/milestones/M6.md`). Next is piece 3, the tempo and meter map
+  (ADR-0011). One piece per chat, in order; read M6.md's piece and its
   ADR first.
   Still waiting for AJ: the Logic loops licence, and fonts for Chinese and
   Arabic names.
@@ -32,7 +32,35 @@ In this order; tick each off here as it lands (move lasting notes out at the end
 9. ✓ M1 gaps: metronome level -60..+6 dB (scaled click sounds), RF64 read in bl-project, the classic window's undo/redo/Versions through commands.
 Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a take in another DAW, a timed crash), real ASIO, real MIDI devices, M4 UX fix 9 (wheel). CLAP hosting waits on JUCE/Tracktion (or a wrapper; ask AJ).
 
+## Performance comes first (AJ, Dec 22, 2026)
+
+- The bar is Logic and Ableton: latency for recording and playback on par,
+  also while editing, mixing and working with audio, MIDI and plugins. It
+  must be usable as a professional tool, so a missed budget is a failure.
+- Be careful with memory and processor time in the GUI, the audio engine, and
+  between a move in the GUI and the sound.
+- Refactoring code and data structures for this is wanted. So are async work
+  and threads where they help; the audio thread never waits for another.
+- Measure before and after, and write down misses too. No claim of being as
+  good as another DAW without a measurement.
+
 ## Common knowledge (prune when no task needs it)
+
+- A new field in `BridgeNode`, `BridgeInsert`, `BridgeClip` or
+  `BridgeSettings` stops `bl-bridge/src/steps.rs` from compiling until you
+  decide which step carries it. Add it to `EditBinder::describeAll` and the
+  edit to `AnyEdit::next` in `tests/cpp/KeepsPlaying.cpp`, or the fuzz test
+  can't see it.
+- Tracktion, learnt in piece 2: arming an input queues a check that *ends
+  whatever is being recorded* when it runs, so `Recorder::start` begins with
+  the next message. A bypassed plugin keeps its delay in the graph. Takes are
+  shifted by the graph's delay. An output is kept as the bus's *number*, and
+  a folder's output is its first audio track's: `settleOutputs` after any
+  track is added, moved or removed. A new order of tracks needs
+  `restartPlayback`.
+- A C++ test that plays: Tracktion's first look for MIDI devices, seconds in,
+  stops the transport. `Stage` in `KeepsPlaying.cpp` gets it over with. Check
+  that something is still heard at the end: silence equals silence.
 
 - Tracktion gives plugins MIDI timestamps in **seconds from the block
   start** (its 4OSC treats them as samples; don't copy that). Offline
@@ -85,7 +113,8 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   or the playhead is before the start.
 - The C++ tests keep Tracktion's settings between runs
   (`~/.config/BacklineTests`), CI starts with none. A failure that only
-  happens on CI, or only once here: run with an empty `XDG_CONFIG_HOME`.
+  happens on CI, or only once here: run with
+  an empty home, `HOME=$(mktemp -d)`. JUCE never reads `XDG_CONFIG_HOME`.
 - AJ's Start menu launcher builds from this same folder: keep the tree
   compiling between edits, not only at commits.
 - A build started in the background inside WSL dies when WSL goes idle. Run

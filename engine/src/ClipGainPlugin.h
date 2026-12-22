@@ -36,6 +36,8 @@ public:
     void deinitialise() override {}
     void applyToBuffer (const tracktion::PluginRenderContext&) override;
 
+    /** Its line, in words (EditBinder::describeAll). */
+    juce::String describe() const;
     /** The gain at song sample `at` (tests). */
     float gainAt (double at) const noexcept;
 

@@ -50,6 +50,8 @@ void DiagnosticsPanel::refresh()
     stats.audioLoad = m.audio_load;
     stats.audioLoadPeak = m.audio_load_peak;
     stats.uiFrameMs = m.ui_frame_ms;
+    stats.fullRebuilds = m.full_rebuilds;
+    stats.lastRebuild = toJuce (m.last_rebuild);
     stats.rtViolations = rt::getViolationCount();
     stats.sampleRate = dm.getSampleRate();
     stats.blockSize = dm.getBlockSize();
@@ -110,6 +112,9 @@ void DiagnosticsPanel::paint (juce::Graphics& g)
     row ("RT violations", juce::String ((juce::int64) stats.rtViolations), stats.rtViolations > 0 ? color::clip : color::signal);
     row ("Dropped log events", juce::String ((juce::int64) stats.droppedEvents));
     row ("UI frame time", juce::String (stats.uiFrameMs, 2) + " ms", stats.uiFrameMs > 16.7f ? color::gr : color::text);
+    // Edits that had to build the whole song again (heard as a gap), and why.
+    row ("Full rebuilds", juce::String ((juce::int64) stats.fullRebuilds)
+                              + (stats.lastRebuild.isEmpty() ? "" : " (" + stats.lastRebuild + ")"));
     row ("Device", stats.deviceName);
     row ("Rate / buffer", juce::String (stats.sampleRate, 0) + " Hz / " + juce::String (stats.blockSize));
     row ("Output latency", juce::String (stats.outputLatencyMs, 2) + " ms");

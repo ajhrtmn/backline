@@ -1,0 +1,1078 @@
+//! What an edit changes in the engine (ADR-0010). [`EngineSong`] is the song
+//! as the engine plays it; [`plan`] compares the one the engine has with the
+//! one it should have and lists the steps between them; C++
+//! (engine/src/EditBinder) only carries the steps out. Nothing here touches
+//! an engine, so all of it is tested without one.
+//!
+//! Every comparison takes its struct apart field by field: a new field in the
+//! bridge doesn't compile until someone has decided what it changes.
+
+use super::ffi::{
+    BridgeClip, BridgeClipChange, BridgeInsert, BridgeModulator, BridgeNode, BridgeNote,
+    BridgePlan, BridgeSend, BridgeSettings, BridgeStep, StepKind,
+};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Tracktion numbers its aux busses 0 to 31; busses past that get no sends.
+const MAX_BUSSES: usize = 32;
+
+/// The master, where a step names a row.
+const MASTER: i32 = -1;
+
+/// Where a row's engine clips came from. The same source gives the same
+/// clips, so an edit elsewhere in the song doesn't work them out again.
+#[derive(Clone, Debug)]
+pub(super) struct ClipSource {
+    pub(super) clips: Arc<[bl_model::Clip]>,
+    pub(super) on: bool,
+    /// A fresh freeze plays instead: its file and length.
+    pub(super) frozen: Option<(String, i64)>,
+}
+
+impl ClipSource {
+    fn same(&self, o: &ClipSource) -> bool {
+        self.on == o.on
+            && self.frozen == o.frozen
+            && (!self.on || self.frozen.is_some() || Arc::ptr_eq(&self.clips, &o.clips))
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RowClips {
+    source: Option<ClipSource>,
+    clips: Arc<[BridgeClip]>,
+}
+
+/// The song as the engine plays it. Rows are `Project::nodes()`'.
+#[derive(Clone, Debug)]
+pub struct EngineSong {
+    /// Nothing has been built from it yet.
+    blank: bool,
+    rate: u32,
+    settings: BridgeSettings,
+    nodes: Vec<BridgeNode>,
+    clips: Vec<RowClips>,
+    /// Each row's place in the engine: the row of the track it sits in (-1
+    /// the top), and all rows with parents first and siblings in song order.
+    parents: Vec<i32>,
+    order: Vec<usize>,
+    /// The aux bus each row returns (-1 none), and each of its sends' bus
+    /// (-1: past the last bus, so it isn't made).
+    returns: Vec<i32>,
+    busses: Vec<Vec<i32>>,
+    by_id: HashMap<String, usize>,
+}
+
+pub(super) fn engine_song_blank() -> Box<EngineSong> {
+    let mut s = EngineSong::build(blank_settings(), 0, Vec::new(), Vec::new());
+    s.blank = true;
+    Box::new(s)
+}
+
+fn blank_settings() -> BridgeSettings {
+    BridgeSettings {
+        tempo_bpm: 120.0,
+        meter_beats: 4,
+        meter_unit: 4,
+        key: String::new(),
+        click: 0,
+        click_level_db: 0.0,
+        count_in_bars: 0,
+        master_mono: false,
+        master_fader_db: 0.0,
+        master_inserts: Vec::new(),
+    }
+}
+
+impl EngineSong {
+    /// The song from its nodes and where their clips come from. What `last`
+    /// already worked out is shared, not made again.
+    pub(super) fn new(
+        settings: BridgeSettings,
+        rate: u32,
+        nodes: Vec<BridgeNode>,
+        sources: Vec<ClipSource>,
+        last: &EngineSong,
+    ) -> EngineSong {
+        let reusable = last.rate == rate && last.settings.tempo_bpm == settings.tempo_bpm;
+        let clips = nodes
+            .iter()
+            .zip(sources)
+            .map(|(n, source)| {
+                let old = last.by_id.get(&n.id).map(|&k| &last.clips[k]);
+                match old {
+                    Some(o) if reusable && o.source.as_ref().is_some_and(|s| s.same(&source)) => {
+                        o.clone()
+                    }
+                    _ => RowClips {
+                        clips: super::source_clips(0, &source, rate, settings.tempo_bpm).into(),
+                        source: Some(source),
+                    },
+                }
+            })
+            .collect();
+        Self::build(settings, rate, nodes, clips)
+    }
+
+    fn build(
+        settings: BridgeSettings,
+        rate: u32,
+        nodes: Vec<BridgeNode>,
+        clips: Vec<RowClips>,
+    ) -> EngineSong {
+        let parents = engine_parents(&nodes);
+        let order = parents_first(&parents);
+        let (returns, busses) = number_busses(&nodes);
+        let by_id = nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (n.id.clone(), i))
+            .collect();
+        EngineSong {
+            blank: false,
+            rate,
+            settings,
+            nodes,
+            clips,
+            parents,
+            order,
+            returns,
+            busses,
+            by_id,
+        }
+    }
+
+    pub(super) fn rows(&self) -> &Vec<BridgeNode> {
+        &self.nodes
+    }
+    pub(super) fn song_settings(&self) -> &BridgeSettings {
+        &self.settings
+    }
+    pub(super) fn rate(&self) -> u32 {
+        self.rate
+    }
+    pub(super) fn is_blank(&self) -> bool {
+        self.blank
+    }
+    pub(super) fn clips_of(&self, row: usize) -> &[BridgeClip] {
+        self.clips.get(row).map_or(&[], |c| &c.clips)
+    }
+    pub(super) fn return_bus(&self, row: usize) -> i32 {
+        self.returns.get(row).copied().unwrap_or(-1)
+    }
+    pub(super) fn send_busses(&self, row: usize) -> &[i32] {
+        self.busses.get(row).map_or(&[], |b| b)
+    }
+
+    /// The engine track `row` plays into by routing, or -1 for the track it
+    /// sits in (or the main mix).
+    pub(super) fn output_row(&self, row: usize) -> i32 {
+        let Some(o) = self.nodes.get(row).map(|n| n.output) else {
+            return -1;
+        };
+        match usize::try_from(o).ok().and_then(|k| self.nodes.get(k)) {
+            Some(d) if o as usize != row && !is_folder(&d.kind) => o,
+            _ => -1,
+        }
+    }
+
+    /// The row whose sound keys this insert, or -1.
+    fn key(&self, row: usize, ins: &BridgeInsert) -> i32 {
+        if ins.sidechain.is_empty() || ins.host != 0 {
+            return -1;
+        }
+        match self.by_id.get(&ins.sidechain) {
+            Some(&k) if k != row => k as i32,
+            _ => -1,
+        }
+    }
+}
+
+fn is_folder(kind: &str) -> bool {
+    matches!(kind, "summing_stack" | "folder_stack" | "vca_track")
+}
+
+/// Where each node sits in the engine. Tracktion plays a track inside a
+/// submix folder into that folder only, and lets only top-level tracks
+/// output into another audio track. So the engine tree follows the sound,
+/// not the screen: a node routed to a summing stack goes inside that folder;
+/// a node routed to an aux bus goes to the top level and outputs into it.
+fn engine_parents(nodes: &[BridgeNode]) -> Vec<i32> {
+    let at = |i: i32| usize::try_from(i).ok().filter(|&k| k < nodes.len());
+    let mut parents: Vec<i32> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| match at(n.output).filter(|&o| o != i) {
+            Some(o) if nodes[o].kind == "summing_stack" => o as i32,
+            Some(_) => -1,
+            None => at(n.parent).filter(|&p| p != i).map_or(-1, |p| p as i32),
+        })
+        .collect();
+    // The model refuses routes that loop. If one ever arrives, it's cut
+    // here: a track inside itself can't be built.
+    for i in 0..parents.len() {
+        let (mut k, mut hops) = (parents[i], 0);
+        while k >= 0 && k as usize != i && hops <= nodes.len() {
+            k = parents[k as usize];
+            hops += 1;
+        }
+        if k >= 0 {
+            parents[i] = -1;
+        }
+    }
+    parents
+}
+
+fn parents_first(parents: &[i32]) -> Vec<usize> {
+    let mut children: Vec<Vec<usize>> = vec![Vec::new(); parents.len()];
+    let mut roots = Vec::new();
+    for (i, &p) in parents.iter().enumerate() {
+        match usize::try_from(p) {
+            Ok(p) => children[p].push(i),
+            Err(_) => roots.push(i),
+        }
+    }
+    let mut out = Vec::with_capacity(parents.len());
+    let mut todo: Vec<usize> = roots.into_iter().rev().collect();
+    while let Some(i) = todo.pop() {
+        out.push(i);
+        todo.extend(children[i].iter().rev());
+    }
+    out
+}
+
+/// Aux busses are numbered in the order the song first sends to them.
+fn number_busses(nodes: &[BridgeNode]) -> (Vec<i32>, Vec<Vec<i32>>) {
+    let mut returns = vec![-1; nodes.len()];
+    let mut next = 0;
+    let busses = nodes
+        .iter()
+        .map(|n| {
+            n.sends
+                .iter()
+                .map(|s| {
+                    let Some(r) = usize::try_from(s.to).ok().and_then(|k| returns.get_mut(k))
+                    else {
+                        return -1;
+                    };
+                    if *r < 0 && (next as usize) < MAX_BUSSES {
+                        *r = next;
+                        next += 1;
+                    }
+                    *r
+                })
+                .collect()
+        })
+        .collect();
+    (returns, busses)
+}
+
+// ---- what is the same --------------------------------------------------------
+
+/// Whether the plugin playing `a` can go on as `b`: the same plugin, moved
+/// by the same modulators. Anything else that differs is a value on it.
+fn same_plugin(a: &BridgeInsert, b: &BridgeInsert) -> bool {
+    let BridgeInsert {
+        kind,
+        bypass: _,
+        values,
+        host,
+        host_name,
+        ids,
+        gain_match: _,
+        delta: _,
+        state: _,
+        sidechain: _,
+        uid: _, // matched before this is asked
+        modulators,
+    } = b;
+    a.kind == *kind
+        && a.host == *host
+        && a.host_name == *host_name
+        && a.ids == *ids
+        && a.values.len() == values.len()
+        && same_modulators(&a.modulators, modulators)
+}
+
+fn same_modulators(a: &[BridgeModulator], b: &[BridgeModulator]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            let BridgeModulator {
+                kind,
+                values,
+                targets,
+                depths,
+            } = b;
+            a.kind == *kind && a.values == *values && a.targets == *targets && a.depths == *depths
+        })
+}
+
+/// Whether anything set on the plugin differs (its sidechain is a step of
+/// its own; `bypass` too, since low latency mode has a say in it).
+fn same_values(a: &BridgeInsert, b: &BridgeInsert) -> bool {
+    a.values == b.values && a.gain_match == b.gain_match && a.delta == b.delta && a.state == b.state
+}
+
+/// A plugin Backline doesn't run itself is matched by a pair around it.
+fn has_match_pair(i: &BridgeInsert) -> bool {
+    i.host != 0 && (i.gain_match || i.delta)
+}
+
+/// Which old insert each new one goes on as (-1: a new plugin). An insert
+/// keeps its id as it moves; in songs from before ids, its kind and which of
+/// that kind it is stand in.
+fn keep_inserts(old: &[BridgeInsert], new: &[BridgeInsert]) -> Vec<i32> {
+    let keys = |list: &[BridgeInsert]| {
+        let mut seen: HashMap<(bool, String), usize> = HashMap::new();
+        list.iter()
+            .map(|i| {
+                let name = if i.uid.is_empty() { &i.kind } else { &i.uid };
+                let id = (i.uid.is_empty(), name.clone());
+                let nth = seen.entry(id.clone()).or_insert(0);
+                *nth += 1;
+                (id, *nth)
+            })
+            .collect::<Vec<_>>()
+    };
+    let at: HashMap<_, usize> = keys(old).into_iter().zip(0..).collect();
+    keys(new)
+        .iter()
+        .zip(new)
+        .map(|(k, n)| match at.get(k) {
+            Some(&o) if same_plugin(&old[o], n) => o as i32,
+            _ => -1,
+        })
+        .collect()
+}
+
+/// The MIDI FX that play: bypassed ones are left out.
+fn playing_fx(n: &BridgeNode) -> Vec<&BridgeInsert> {
+    n.midi_fx.iter().filter(|f| !f.bypass).collect()
+}
+
+fn same_fx_kinds(a: &BridgeNode, b: &BridgeNode) -> bool {
+    let (a, b) = (playing_fx(a), playing_fx(b));
+    a.len() == b.len()
+        && a.iter()
+            .zip(&b)
+            .all(|(a, b)| a.kind == b.kind && a.values.len() == b.values.len())
+}
+
+fn instrument_of(n: &BridgeNode) -> Option<&BridgeInsert> {
+    (n.active && n.kind == "instrument_track")
+        .then(|| n.instrument.first())
+        .flatten()
+}
+
+/// Whether the instrument goes on, and the MIDI FX before it (which play
+/// inside a stock instrument, and as a plugin of their own before others).
+fn keep_instrument(old: &BridgeNode, new: &BridgeNode) -> (bool, bool) {
+    match (instrument_of(old), instrument_of(new)) {
+        (None, None) => (true, true),
+        (Some(a), Some(b)) => {
+            let fx = same_fx_kinds(old, new);
+            (same_plugin(a, b) && (fx || b.host != 0), fx)
+        }
+        _ => (false, false),
+    }
+}
+
+/// The inserts the engine makes: none on a track that's off, none on a
+/// plain folder, which carries no audio.
+fn inserts_of(n: &BridgeNode) -> &[BridgeInsert] {
+    if n.active && !matches!(n.kind.as_str(), "folder_stack" | "vca_track") {
+        &n.inserts
+    } else {
+        &[]
+    }
+}
+
+fn sends_of(n: &BridgeNode) -> &[BridgeSend] {
+    if n.active {
+        &n.sends
+    } else {
+        &[]
+    }
+}
+
+pub(super) fn same_note(a: &BridgeNote, b: &BridgeNote) -> bool {
+    let BridgeNote {
+        pitch,
+        velocity,
+        start_beats,
+        length_beats,
+    } = *b;
+    a.pitch == pitch
+        && a.velocity == velocity
+        && a.start_beats == start_beats
+        && a.length_beats == length_beats
+}
+
+/// What differs between two clips, whatever row they're on: where one sits
+/// (with its loop and fades), its gain line, and anything at all.
+fn clip_changes(a: &BridgeClip, b: &BridgeClip) -> (bool, bool, bool) {
+    let BridgeClip {
+        node: _,
+        asset,
+        start,
+        length,
+        offset,
+        loop_start,
+        loop_length,
+        gain_db,
+        fade_in,
+        fade_in_shape,
+        fade_out,
+        fade_out_shape,
+        notes,
+        gain_line,
+        gain_line_step,
+        gain_line_origin,
+    } = b;
+    let placed = a.start != *start
+        || a.length != *length
+        || a.offset != *offset
+        || a.loop_start != *loop_start
+        || a.loop_length != *loop_length
+        || a.fade_in != *fade_in
+        || a.fade_in_shape != *fade_in_shape
+        || a.fade_out != *fade_out
+        || a.fade_out_shape != *fade_out_shape;
+    let line = a.gain_line != *gain_line
+        // Where a line starts matters only when there is one.
+        || (!gain_line.is_empty()
+            && (a.gain_line_step != *gain_line_step || a.gain_line_origin != *gain_line_origin));
+    let any = placed
+        || line
+        || a.asset != *asset
+        || a.gain_db != *gain_db
+        || a.notes.len() != notes.len()
+        || !a.notes.iter().zip(notes).all(|(a, b)| same_note(a, b));
+    (placed, line, any)
+}
+
+fn same_clip(a: &BridgeClip, b: &BridgeClip) -> bool {
+    !clip_changes(a, b).2
+}
+
+/// Each new clip: the old one it goes on as, and what of it changed. A clip
+/// that didn't change is always recognised, wherever it is in the list, so
+/// what's playing on an edited track plays on.
+fn change_clips(old: &[BridgeClip], new: &[BridgeClip]) -> Vec<BridgeClipChange> {
+    let mut out: Vec<BridgeClipChange> = new
+        .iter()
+        .map(|n| BridgeClipChange {
+            from: -1,
+            same: false,
+            placed: true,
+            line: true,
+            notes_at: 0,
+            notes_out: 0,
+            notes_in: n.notes.len() as u32,
+        })
+        .collect();
+    let mut free: Vec<bool> = vec![true; old.len()];
+    let take = |out: &mut BridgeClipChange, o: usize, n: &BridgeClip, same: bool| {
+        let (a, b) = (&old[o].notes, &n.notes);
+        let head = a.iter().zip(b).take_while(|(a, b)| same_note(a, b)).count();
+        let most = a.len().min(b.len()) - head;
+        let tail = a
+            .iter()
+            .rev()
+            .zip(b.iter().rev())
+            .take(most)
+            .take_while(|(a, b)| same_note(a, b))
+            .count();
+        *out = BridgeClipChange {
+            from: o as i32,
+            same,
+            placed: !same && clip_changes(&old[o], n).0,
+            line: !same && clip_changes(&old[o], n).1,
+            notes_at: head as u32,
+            notes_out: (a.len() - head - tail) as u32,
+            notes_in: (b.len() - head - tail) as u32,
+        };
+    };
+    // Unchanged clips first, by where they are.
+    let mut at: HashMap<(&str, i64, i64), Vec<usize>> = HashMap::new();
+    for (k, c) in old.iter().enumerate().rev() {
+        at.entry((&c.asset, c.start, c.offset)).or_default().push(k);
+    }
+    for (c, n) in out.iter_mut().zip(new) {
+        if let Some(l) = at.get_mut(&(n.asset.as_str(), n.start, n.offset)) {
+            if let Some(p) = l.iter().rposition(|&o| same_clip(&old[o], n)) {
+                let o = l.remove(p);
+                free[o] = false;
+                take(c, o, n, true);
+            }
+        }
+    }
+    // Then the rest: the same sound, in the order they come.
+    let mut left: HashMap<(&str, bool), Vec<usize>> = HashMap::new();
+    for (k, c) in old.iter().enumerate().rev().filter(|&(k, _)| free[k]) {
+        left.entry((&c.asset, c.notes.is_empty()))
+            .or_default()
+            .push(k);
+    }
+    for (c, n) in out.iter_mut().zip(new).filter(|(c, _)| c.from < 0) {
+        if let Some(o) = left
+            .get_mut(&(n.asset.as_str(), n.notes.is_empty()))
+            .and_then(Vec::pop)
+        {
+            take(c, o, n, false);
+        }
+    }
+    out
+}
+
+// ---- the steps ---------------------------------------------------------------
+
+fn step(what: StepKind, row: i32) -> BridgeStep {
+    BridgeStep {
+        what,
+        row,
+        slot: -1,
+        other: -1,
+        after: -1,
+        keep: Vec::new(),
+        keep_sends: Vec::new(),
+        keep_instrument: false,
+        keep_midi_fx: false,
+        clips: Vec::new(),
+    }
+}
+
+/// Why the engine's song has to be built again from nothing, or "".
+fn why_full(old: &EngineSong, new: &EngineSong) -> &'static str {
+    let BridgeSettings {
+        tempo_bpm,
+        meter_beats,
+        meter_unit,
+        key: _,
+        click: _,
+        click_level_db: _,
+        count_in_bars: _,
+        master_mono: _,
+        master_fader_db: _,
+        master_inserts: _,
+    } = &new.settings;
+    if old.blank {
+        "nothing was built yet"
+    } else if old.rate != new.rate {
+        "the song's sample rate changed"
+    } else if old.settings.tempo_bpm != *tempo_bpm {
+        "the tempo changed"
+    } else if old.settings.meter_beats != *meter_beats || old.settings.meter_unit != *meter_unit {
+        "the meter changed"
+    } else {
+        ""
+    }
+}
+
+/// The steps from the song the engine has to the one it should have.
+/// `full`: take everything away first; the steps then start from nothing.
+pub(super) fn plan(old: &EngineSong, new: &EngineSong) -> BridgePlan {
+    let why = why_full(old, new);
+    if why.is_empty() {
+        return compare(old, new);
+    }
+    BridgePlan {
+        full: true,
+        why: why.into(),
+        ..compare(&engine_song_blank(), new)
+    }
+}
+
+fn compare(old: &EngineSong, new: &EngineSong) -> BridgePlan {
+    let count = new.nodes.len();
+    // The old row each new one goes on as. A track goes on while it's the
+    // same kind in the same (kept) place; Tracktion can't move one into
+    // another folder without making it again.
+    let mut from = vec![-1i32; count];
+    for &i in &new.order {
+        let n = &new.nodes[i];
+        if let Some(&o) = old.by_id.get(&n.id) {
+            let (p, q) = (old.parents[o], new.parents[i]);
+            let same_place = if q < 0 {
+                p < 0
+            } else {
+                p >= 0 && from[q as usize] == p
+            };
+            if same_place && old.nodes[o].kind == n.kind {
+                from[i] = o as i32;
+            }
+        }
+    }
+    let mut to = vec![-1i32; old.nodes.len()];
+    for (i, &o) in from.iter().enumerate() {
+        if o >= 0 {
+            to[o as usize] = i as i32;
+        }
+    }
+
+    let mut steps = Vec::new();
+    // Gone, or made again somewhere else: only the outermost, since a
+    // folder takes what's in it along.
+    for &o in &old.order {
+        let p = old.parents[o];
+        if to[o] < 0 && (p < 0 || to[p as usize] >= 0) {
+            steps.push(step(StepKind::Remove, o as i32));
+        }
+    }
+    place(old, new, &from, &mut steps);
+    let mut plugins_changed = false;
+    for (i, &o) in from.iter().enumerate().take(count) {
+        let o = usize::try_from(o).ok();
+        plugins_changed |= strip_steps(old, new, o, i, &mut steps);
+    }
+    // Routes last: every track they name is there by now. Where an old
+    // route leads now: -1 if it led nowhere, -2 if to a track that's gone.
+    let now_at = |r: i32| match usize::try_from(r) {
+        Ok(r) if to[r] < 0 => -2,
+        Ok(r) => to[r],
+        Err(_) => -1,
+    };
+    for i in 0..count {
+        let was = usize::try_from(from[i]).ok();
+        let out = new.output_row(i);
+        let old_out = was.map_or(-1, |o| now_at(old.output_row(o)));
+        if out != old_out {
+            steps.push(BridgeStep {
+                other: out,
+                ..step(StepKind::Output, i as i32)
+            });
+        }
+        let ins = inserts_of(&new.nodes[i]);
+        let keep = was.map_or_else(
+            || vec![-1; ins.len()],
+            |o| keep_inserts(inserts_of(&old.nodes[o]), ins),
+        );
+        for (s, n) in ins.iter().enumerate() {
+            let key = new.key(i, n);
+            let old_key = match (was, usize::try_from(keep[s])) {
+                (Some(o), Ok(k)) => now_at(old.key(o, &inserts_of(&old.nodes[o])[k])),
+                _ => -1,
+            };
+            if key != old_key {
+                steps.push(BridgeStep {
+                    slot: s as i32,
+                    other: key,
+                    ..step(StepKind::Key, i as i32)
+                });
+            }
+        }
+    }
+    plugins_changed |= master_steps(old, new, &mut steps);
+    plugins_changed |= steps
+        .iter()
+        .any(|s| matches!(s.what, StepKind::Add | StepKind::Remove));
+    if plugins_changed {
+        steps.push(step(StepKind::PluginsOn, MASTER));
+    }
+    BridgePlan {
+        full: false,
+        why: String::new(),
+        from,
+        steps,
+    }
+}
+
+/// Make the new tracks and put the kept ones in order, moving as few as
+/// possible. In engine order: a track's parent and the sibling before it are
+/// in place when its step comes.
+fn place(old: &EngineSong, new: &EngineSong, from: &[i32], steps: &mut Vec<BridgeStep>) {
+    let mut rank = vec![0usize; old.nodes.len()];
+    for (r, &o) in old.order.iter().enumerate() {
+        rank[o] = r;
+    }
+    let mut siblings: HashMap<i32, Vec<usize>> = HashMap::new();
+    for &i in &new.order {
+        siblings.entry(new.parents[i]).or_default().push(i);
+    }
+    let mut stays = vec![false; new.nodes.len()];
+    for list in siblings.values() {
+        let kept: Vec<(usize, usize)> = list
+            .iter()
+            .filter(|&&i| from[i] >= 0)
+            .map(|&i| (i, rank[from[i] as usize]))
+            .collect();
+        for k in longest_rising(&kept.iter().map(|k| k.1).collect::<Vec<_>>()) {
+            stays[kept[k].0] = true;
+        }
+    }
+    let mut last: HashMap<i32, i32> = HashMap::new();
+    for &i in &new.order {
+        let parent = new.parents[i];
+        let after = last.insert(parent, i as i32).unwrap_or(-1);
+        if !stays[i] {
+            let what = if from[i] < 0 {
+                StepKind::Add
+            } else {
+                StepKind::Move
+            };
+            steps.push(BridgeStep {
+                other: parent,
+                after,
+                ..step(what, i as i32)
+            });
+        }
+    }
+}
+
+/// Indexes of a longest rising run of `v` (all different), in order.
+fn longest_rising(v: &[usize]) -> Vec<usize> {
+    let mut ends: Vec<usize> = Vec::new(); // the best run of each length ends here
+    let mut before = vec![usize::MAX; v.len()];
+    for (i, x) in v.iter().enumerate() {
+        let at = ends.partition_point(|&e| v[e] < *x);
+        if at > 0 {
+            before[i] = ends[at - 1];
+        }
+        if at == ends.len() {
+            ends.push(i);
+        } else {
+            ends[at] = i;
+        }
+    }
+    let mut out = Vec::new();
+    let mut k = ends.last().copied().unwrap_or(usize::MAX);
+    while k != usize::MAX {
+        out.push(k);
+        k = before[k];
+    }
+    out.reverse();
+    out
+}
+
+/// One track's own steps. `was`: its old row, None for a new track. True
+/// when which plugins should be on has to be looked at again.
+fn strip_steps(
+    old: &EngineSong,
+    new: &EngineSong,
+    was: Option<usize>,
+    i: usize,
+    steps: &mut Vec<BridgeStep>,
+) -> bool {
+    let row = i as i32;
+    let n = &new.nodes[i];
+    let Some(o) = was else {
+        // Add made the track with its name, fader and switches.
+        steps.push(BridgeStep {
+            keep: vec![-1; inserts_of(n).len()],
+            keep_sends: vec![-1; sends_of(n).len()],
+            ..step(StepKind::Chain, row)
+        });
+        if !new.clips_of(i).is_empty() {
+            steps.push(BridgeStep {
+                clips: change_clips(&[], new.clips_of(i)),
+                ..step(StepKind::Clips, row)
+            });
+        }
+        return true;
+    };
+    let a = &old.nodes[o];
+    let BridgeNode {
+        id: _,     // how they were matched
+        kind: _,   // a kept row's is the same
+        depth: _,  // the screen's
+        parent,    // the engine's own is compared already; low latency mode asks for this one
+        output: _, // with the routes
+        name,
+        fader_db,
+        pan,
+        mute,
+        solo,
+        armed,
+        mono,
+        meter_pre,
+        active,
+        sends: _,
+        inserts: _,
+        instrument: _,
+        midi_fx: _,
+    } = n;
+    let switched = a.active != *active;
+    if a.name != *name {
+        steps.push(step(StepKind::Name, row));
+    }
+    if switched || (*active && (a.fader_db != *fader_db || a.pan != *pan)) {
+        steps.push(step(StepKind::Fader, row));
+    }
+    if switched || a.mute != *mute || a.solo != *solo {
+        steps.push(step(StepKind::Switches, row));
+    }
+
+    let (was_ins, ins) = (inserts_of(a), inserts_of(n));
+    let (was_sends, sends) = (sends_of(a), sends_of(n));
+    let keep = keep_inserts(was_ins, ins);
+    let keep_sends = keep_sends((was_sends, old.send_busses(o)), (sends, new.send_busses(i)));
+    let (keep_instrument, keep_midi_fx) = keep_instrument(a, n);
+    let in_place = |keep: &[i32], was: usize| {
+        keep.len() == was && keep.iter().enumerate().all(|(k, &o)| o == k as i32)
+    };
+    let chain = switched
+        || a.mono != *mono
+        || a.meter_pre != *meter_pre
+        || old.return_bus(o) != new.return_bus(i)
+        || !in_place(&keep, was_ins.len())
+        || !in_place(&keep_sends, was_sends.len())
+        || !keep_instrument
+        || !keep_midi_fx
+        || was_ins
+            .iter()
+            .zip(ins)
+            .any(|(a, b)| has_match_pair(a) != has_match_pair(b));
+    let id_at = |s: &EngineSong, r: i32| {
+        let r = usize::try_from(r).ok()?;
+        s.nodes.get(r).map(|n| n.id.clone())
+    };
+    // Low latency mode looks at what's armed and the stacks above it, and
+    // reports by name.
+    let mut plugins = chain
+        || a.armed != *armed
+        || a.name != *name
+        || id_at(old, a.parent) != id_at(new, *parent);
+    for (s, &k) in keep.iter().enumerate() {
+        if let Ok(k) = usize::try_from(k) {
+            plugins |= was_ins[k].bypass != ins[s].bypass;
+        }
+    }
+    if chain {
+        steps.push(BridgeStep {
+            keep: keep.clone(),
+            keep_sends: keep_sends.clone(),
+            keep_instrument,
+            keep_midi_fx,
+            ..step(StepKind::Chain, row)
+        });
+    }
+    for (s, &k) in keep.iter().enumerate() {
+        if k >= 0 && !same_values(&was_ins[k as usize], &ins[s]) {
+            steps.push(BridgeStep {
+                slot: s as i32,
+                ..step(StepKind::Insert, row)
+            });
+        }
+    }
+    for (s, &k) in keep_sends.iter().enumerate() {
+        if let Ok(k) = usize::try_from(k) {
+            if was_sends[k].level_db != sends[s].level_db
+                || old.send_busses(o)[k] != new.send_busses(i)[s]
+            {
+                steps.push(BridgeStep {
+                    slot: s as i32,
+                    ..step(StepKind::Send, row)
+                });
+            }
+        }
+    }
+    if let (Some(x), Some(y)) = (instrument_of(a), instrument_of(n)) {
+        let fx = playing_fx(a)
+            .iter()
+            .zip(playing_fx(n))
+            .any(|(a, b)| a.values != b.values);
+        if (keep_instrument && !same_values(x, y)) || (keep_midi_fx && fx) {
+            steps.push(step(StepKind::Instrument, row));
+        }
+        plugins |= x.bypass != y.bypass;
+    }
+    let same = Arc::ptr_eq(&old.clips[o].clips, &new.clips[i].clips)
+        || (old.clips_of(o).len() == new.clips_of(i).len()
+            && old
+                .clips_of(o)
+                .iter()
+                .zip(new.clips_of(i))
+                .all(|(a, b)| same_clip(a, b)));
+    if !same {
+        steps.push(BridgeStep {
+            clips: change_clips(old.clips_of(o), new.clips_of(i)),
+            ..step(StepKind::Clips, row)
+        });
+    }
+    plugins
+}
+
+/// A send goes on as the next old one on the same side of the fader; its bus
+/// and level are values. One past the last bus isn't made, so it can't.
+fn keep_sends(old: (&[BridgeSend], &[i32]), new: (&[BridgeSend], &[i32])) -> Vec<i32> {
+    let mut next = 0;
+    new.0
+        .iter()
+        .zip(new.1)
+        .map(|(n, bus)| {
+            let BridgeSend {
+                to: _,
+                level_db: _,
+                pre,
+            } = n;
+            match old.0.get(next) {
+                Some(o) if o.pre == *pre && (old.1[next] < 0) == (*bus < 0) => {
+                    next += 1;
+                    next as i32 - 1
+                }
+                _ => -1,
+            }
+        })
+        .collect()
+}
+
+fn master_steps(old: &EngineSong, new: &EngineSong, steps: &mut Vec<BridgeStep>) -> bool {
+    let BridgeSettings {
+        tempo_bpm: _, // a full rebuild (why_full)
+        meter_beats: _,
+        meter_unit: _,
+        key: _, // the canvas's
+        click,
+        click_level_db,
+        count_in_bars,
+        master_mono,
+        master_fader_db,
+        master_inserts,
+    } = &new.settings;
+    let a = &old.settings;
+    let fresh = old.blank;
+    if fresh || a.click != *click {
+        steps.push(step(StepKind::Click, MASTER));
+    }
+    if fresh || a.click_level_db != *click_level_db {
+        steps.push(step(StepKind::ClickLevel, MASTER));
+    }
+    if fresh || a.count_in_bars != *count_in_bars {
+        steps.push(step(StepKind::CountIn, MASTER));
+    }
+    let keep = keep_inserts(&a.master_inserts, master_inserts);
+    let chain = fresh
+        || a.master_mono != *master_mono
+        || keep.len() != a.master_inserts.len()
+        || keep.iter().enumerate().any(|(k, &o)| o != k as i32)
+        || a.master_inserts
+            .iter()
+            .zip(master_inserts)
+            .any(|(a, b)| has_match_pair(a) != has_match_pair(b));
+    if chain {
+        steps.push(BridgeStep {
+            keep: keep.clone(),
+            ..step(StepKind::Chain, MASTER)
+        });
+    }
+    if fresh || a.master_fader_db != *master_fader_db {
+        steps.push(step(StepKind::Fader, MASTER));
+    }
+    let mut plugins = chain;
+    for (s, &k) in keep.iter().enumerate() {
+        let Ok(k) = usize::try_from(k) else { continue };
+        let (x, y) = (&a.master_inserts[k], &master_inserts[s]);
+        plugins |= x.bypass != y.bypass;
+        if !same_values(x, y) {
+            steps.push(BridgeStep {
+                slot: s as i32,
+                ..step(StepKind::Insert, MASTER)
+            });
+        }
+    }
+    plugins
+}
+
+// ---- during a take -----------------------------------------------------------
+
+/// The part of `wanted` that can go into the engine while `recording` (node
+/// ids) are being recorded; the rest waits for the take to end. Values, and
+/// clips on tracks that aren't recording. Whatever makes, moves or takes away
+/// a track or a plugin, or changes a route, waits: Tracktion must not lose
+/// the track a take is going into, and new delay in the graph would move the
+/// sound the player plays to.
+pub(super) fn during_take(
+    old: &EngineSong,
+    wanted: &EngineSong,
+    recording: &[String],
+) -> EngineSong {
+    if old.blank || old.rate != wanted.rate {
+        return old.clone();
+    }
+    let same_time = why_full(old, wanted).is_empty();
+    let mut clips = old.clips.clone();
+    let nodes = old
+        .nodes
+        .iter()
+        .enumerate()
+        .map(|(o, a)| {
+            let mut n = a.clone();
+            let Some(&w) = wanted.by_id.get(&a.id) else {
+                return n;
+            };
+            let b = &wanted.nodes[w];
+            n.name.clone_from(&b.name);
+            (n.fader_db, n.pan) = (b.fader_db, b.pan);
+            (n.mute, n.solo, n.armed) = (b.mute, b.solo, b.armed);
+            if a.active != b.active {
+                return n;
+            }
+            values_from(&mut n.inserts, &b.inserts);
+            if keep_instrument(a, b) == (true, true) {
+                values_from(&mut n.instrument, &b.instrument);
+                let fx = b.midi_fx.iter().filter(|f| !f.bypass);
+                for (x, y) in n.midi_fx.iter_mut().filter(|f| !f.bypass).zip(fx) {
+                    x.values.clone_from(&y.values);
+                }
+            }
+            let dest = |s: &EngineSong, x: &BridgeSend| {
+                let to = usize::try_from(x.to).ok()?;
+                Some((s.nodes.get(to)?.id.clone(), x.pre))
+            };
+            if a.sends.len() == b.sends.len()
+                && a.sends
+                    .iter()
+                    .zip(&b.sends)
+                    .all(|(x, y)| dest(old, x) == dest(wanted, y))
+            {
+                for (x, y) in n.sends.iter_mut().zip(&b.sends) {
+                    x.level_db = y.level_db;
+                }
+            }
+            let frozen = |c: &RowClips| c.source.as_ref().is_some_and(|s| s.frozen.is_some());
+            if same_time
+                && !recording.contains(&a.id)
+                && frozen(&old.clips[o]) == frozen(&wanted.clips[w])
+            {
+                clips[o] = wanted.clips[w].clone();
+            }
+            n
+        })
+        .collect();
+    let mut settings = old.settings.clone();
+    settings.key.clone_from(&wanted.settings.key);
+    settings.click = wanted.settings.click;
+    settings.count_in_bars = wanted.settings.count_in_bars;
+    settings.master_fader_db = wanted.settings.master_fader_db;
+    values_from(
+        &mut settings.master_inserts,
+        &wanted.settings.master_inserts,
+    );
+    EngineSong::build(settings, old.rate, nodes, clips)
+}
+
+/// Take the values of the same plugins in the same order; anything else
+/// waits. A kept state waits too: it would be loaded into a playing plugin.
+fn values_from(list: &mut [BridgeInsert], new: &[BridgeInsert]) {
+    let same = keep_inserts(list, new)
+        .iter()
+        .enumerate()
+        .all(|(k, &o)| o == k as i32)
+        && list.len() == new.len()
+        && list
+            .iter()
+            .zip(new)
+            .all(|(a, b)| has_match_pair(a) == has_match_pair(b));
+    if !same {
+        return;
+    }
+    for (a, b) in list.iter_mut().zip(new) {
+        a.values.clone_from(&b.values);
+        (a.bypass, a.gain_match, a.delta) = (b.bypass, b.gain_match, b.delta);
+    }
+}
+
+#[cfg(test)]
+#[path = "steps_tests.rs"]
+mod tests;

@@ -19,6 +19,15 @@ void ClipGainPlugin::initialise (const tracktion::PluginInitialisationInfo& info
     deviceRate = info.sampleRate > 0.0 ? info.sampleRate : 48000.0;
 }
 
+juce::String ClipGainPlugin::describe() const
+{
+    double sum = 0;
+    for (size_t k = 0; k < table.size(); ++k)
+        sum += (double) table[k] * (double) (k % 97 + 1);
+    return juce::String ((int) table.size()) + " from " + juce::String (origin, 1) + " by " + juce::String (step, 1)
+         + " sum " + juce::String (sum, 3);
+}
+
 float ClipGainPlugin::gainAt (double at) const noexcept
 {
     if (table.empty())

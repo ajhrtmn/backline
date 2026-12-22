@@ -53,6 +53,43 @@ jobs:
           path: crates/*/proptest-regressions
           if-no-files-found: ignore
 
+  engine-fuzz:
+    name: Deep engine fuzz
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+      - name: Submodules
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --recursive --depth 1
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: app
+          cache-directories: build/cargo
+          save-if: false
+      - uses: hendrikmuhs/ccache-action@v1.2
+        with:
+          key: app-Linux x64-Debug
+          max-size: 2G
+          save: false
+      - name: Linux packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libjack-jackd2-dev libfreetype-dev \
+            libfontconfig1-dev libx11-dev libxcomposite-dev libxcursor-dev libxext-dev libxinerama-dev \
+            libxrandr-dev libxrender-dev libglu1-mesa-dev mesa-common-dev libcurl4-openssl-dev xvfb mold
+      - name: Build
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build --parallel --target cargo-build_bl_bridge
+          cmake --build build --parallel --target BacklineTests
+      # New edits every night: the seed is printed with a failure, and
+      # BL_FUZZ_SEED=<it> BL_FUZZ_CASES=1 plays that run again.
+      - name: Any run of edits ends at the same engine as a rebuild
+        run: BL_FUZZ_SEED=$(( GITHUB_RUN_NUMBER * 1000 )) BL_FUZZ_CASES=400 build/tests/cpp/BacklineTests --only "any run of edits"
+
   advisories:
     name: Dependency advisories
     runs-on: ubuntu-24.04
@@ -64,7 +101,7 @@ jobs:
 
   report:
     name: Open an issue on failure
-    needs: [fuzz, advisories]
+    needs: [fuzz, engine-fuzz, advisories]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
     steps:

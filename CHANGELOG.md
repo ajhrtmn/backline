@@ -173,3 +173,13 @@
 - Audio files dropped on the canvas import where they land.
 - A frame while playing takes a third less time: a clip is drawn with fewer shapes, and its notes are no longer copied every frame.
 - Speed tests: a frame while playing with 1,000 clips in view stays under 4 ms, and a stopped, idle canvas draws nothing. The library search test lets one stalled search go but still fails a slow one.
+- **The sound keeps going while you edit** (ADR-0010). Only what changed goes into the engine, so everything else plays on, sample for sample. Until now every edit, a fader move included, built the whole song again: over 100 ms on 64 tracks, and a reverb's tail was cut for over a second. Now a fader or clip move takes under 1 ms.
+- Edits during a take go in at once when they can't harm it: faders, plugin settings, sends, clips on other tracks. The rest still waits until recording stops.
+- A changed tempo, meter or sample rate still builds the song again. Diagnostics counts those and says why.
+- **Low latency mode really takes the delay away.** It switched plugins off but their delay stayed. The badge now shows what's left too: a delaying plugin on a track you aren't monitoring still holds everything back.
+- Fixed: a recording could stop by itself a moment after it began, while Backline went on showing it.
+- Fixed: a bypassed built-in plugin that adds delay (the limiter) made its track play early, by 1.6 ms.
+- Fixed: takes in a new song were placed 1.6 ms early, for the bypassed limiter on its master.
+- Fixed: the settings file grew by two lines for every track ever made, each song and edit included, and slowed everything that used it. The old lines go at the next start.
+- Hosted plugins on the master gain-match and delta-listen like anywhere else.
+- Meters no longer read the whole song 30 times a second.

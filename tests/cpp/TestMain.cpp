@@ -3,227 +3,10 @@
 // Run: BacklineTests [--update-golden]
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-#include "BacklineEngine.h"
-#include "BuiltInPlugins.h"
-#include "CrashReporter.h"
-#include "EditBinder.h"
-#include "InstrumentPlugin.h"
-#include "MidiInputs.h"
-#include "MatchPlugin.h"
-#include "RealtimeGuard.h"
-#include "SessionState.h"
-#include "Transport.h"
-#include "DevNotes.h"
-#include "ClipGainPlugin.h"
-#include "DspPlugin.h"
-#include "PreviewPlugin.h"
+#include "Harness.h"
 
-#include <atomic>
-#include <functional>
-#include <iostream>
-#include <limits>
-#include <thread>
-
-namespace te = tracktion;
-
-namespace
-{
-int failures = 0;
-int checks = 0;
-bool updateGolden = false;
-/** `--only text`: just the tests with this in their name (while working). */
-juce::String only;
-
-void check (bool ok, const char* what, const char* file, int line)
-{
-    ++checks;
-    if (! ok)
-    {
-        ++failures;
-        std::cerr << "  FAIL " << file << ":" << line << ": " << what << "\n";
-    }
-}
-#define CHECK(x) check ((x), #x, __FILE__, __LINE__)
-
-void run (const char* name, const std::function<void()>& fn)
-{
-    if (only.isNotEmpty() && ! juce::String (name).containsIgnoreCase (only))
-        return;
-    std::cout << "[ RUN  ] " << name << "\n";
-    const int before = failures;
-    try { fn(); }
-    catch (const std::exception& e) { ++failures; std::cerr << "  EXCEPTION: " << e.what() << "\n"; }
-    std::cout << (failures == before ? "[  OK  ] " : "[ FAIL ] ") << name << "\n";
-}
-
-struct HeadlessBehaviour : bl::EngineBehaviour
-{
-    bool autoInitialiseDeviceManager() override { return false; }
-};
-
-
-/** A test plugin: delays by `delay` samples (and says so, so the engine
-    compensates), and can flip polarity. */
-class DelayInvertPlugin : public te::Plugin
-{
-public:
-    static const char* getPluginName() { return "BL test delay"; }
-    static inline const char* xmlTypeName = "bl_test_delay";
-
-    explicit DelayInvertPlugin (te::PluginCreationInfo info) : te::Plugin (info) {}
-    ~DelayInvertPlugin() override { notifyListenersOfDeletion(); }
-
-    juce::String getName() const override              { return getPluginName(); }
-    juce::String getPluginType() override               { return xmlTypeName; }
-    juce::String getSelectableDescription() override    { return getName(); }
-    int delaySamples() const                            { return (int) state.getProperty ("delay", 0); }
-    bool inverts() const                                { return (bool) state.getProperty ("invert", false); }
-    double getLatencySeconds() override                 { return rate > 0 ? delaySamples() / rate : 0.0; }
-
-    void initialise (const te::PluginInitialisationInfo& info) override
-    {
-        rate = info.sampleRate;
-        line.setSize (2, juce::jmax (1, delaySamples()));
-        line.clear();
-        pos = 0;
-    }
-    void deinitialise() override {}
-
-    void applyToBuffer (const te::PluginRenderContext& fc) override
-    {
-        if (fc.destBuffer == nullptr)
-            return;
-        const int d = delaySamples();
-        const float sign = inverts() ? -1.0f : 1.0f;
-        for (int ch = 0; ch < fc.destBuffer->getNumChannels(); ++ch)
-        {
-            auto* x = fc.destBuffer->getWritePointer (ch, fc.bufferStartSample);
-            auto* l = line.getWritePointer (juce::jmin (ch, 1));
-            int p = pos;
-            for (int i = 0; i < fc.bufferNumSamples; ++i)
-            {
-                float in = x[i];
-                if (d > 0)
-                {
-                    float out = l[p];
-                    l[p] = in;
-                    p = (p + 1) % d;
-                    in = out; // a line of d cells: exactly d samples late
-                }
-                x[i] = sign * in;
-            }
-            if (ch == fc.destBuffer->getNumChannels() - 1)
-                pos = p;
-        }
-    }
-
-private:
-    double rate = 0;
-    juce::AudioBuffer<float> line;
-    int pos = 0;
-};
-
-/** A mono test tone, written as a WAV file. */
-void writeTone (const juce::File& f, double rate, double hz, double seconds, double phase = 0.0)
-{
-    juce::WavAudioFormat wav;
-    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), rate, 1, 24, {}, 0));
-    juce::AudioBuffer<float> b (1, (int) (rate * seconds));
-    for (int i = 0; i < b.getNumSamples(); ++i)
-        b.setSample (0, i, 0.25f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * i / rate + phase));
-    w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
-}
-
-/** A stereo test tone with sound on the left only, written as a WAV file. */
-void writeLeftOnly (const juce::File& f, double rate, double hz, double seconds)
-{
-    juce::WavAudioFormat wav;
-    std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), rate, 2, 24, {}, 0));
-    juce::AudioBuffer<float> b (2, (int) (rate * seconds));
-    b.clear();
-    for (int i = 0; i < b.getNumSamples(); ++i)
-        b.setSample (0, i, 0.25f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * i / rate));
-    w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
-}
-
-/** The biggest difference between left and right. */
-float sideOf (const juce::AudioBuffer<float>& b)
-{
-    float m = 0;
-    if (b.getNumChannels() >= 2)
-        for (int i = 0; i < b.getNumSamples(); ++i)
-            m = juce::jmax (m, std::abs (b.getSample (0, i) - b.getSample (1, i)));
-    return m;
-}
-
-/** The sample rate of the last offline render. */
-double lastRenderRate = 0;
-
-/** Render the whole Edit offline and read it back. */
-juce::AudioBuffer<float> render (te::Edit& edit, double& millis)
-{
-    juce::TemporaryFile out (".wav");
-    const auto t0 = juce::Time::getMillisecondCounterHiRes();
-    te::Renderer::renderToFile (edit, out.getFile(), false);
-    millis = juce::Time::getMillisecondCounterHiRes() - t0;
-    juce::AudioFormatManager fm;
-    fm.registerBasicFormats();
-    std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out.getFile()));
-    juce::AudioBuffer<float> b;
-    if (r != nullptr)
-    {
-        lastRenderRate = r->sampleRate;
-        b.setSize ((int) r->numChannels, (int) r->lengthInSamples);
-        r->read (&b, 0, (int) r->lengthInSamples, 0, true, true);
-    }
-    return b;
-}
-
-float peakOf (const juce::AudioBuffer<float>& b)
-{
-    float m = 0;
-    for (int c = 0; c < b.getNumChannels(); ++c)
-        m = juce::jmax (m, b.getMagnitude (c, 0, b.getNumSamples()));
-    return m;
-}
-
-int nodeIndex (const bl::Project& p, const char* name)
-{
-    auto nodes = p.nodes();
-    for (size_t i = 0; i < nodes.size(); ++i)
-        if (bl::toJuce (nodes[i].name) == name)
-            return (int) i;
-    return -1;
-}
-
-juce::File goldenDir()  { return juce::File (BL_GOLDEN_DIR); }
-
-void compareGolden (const juce::String& name, const juce::String& actual)
-{
-    auto f = goldenDir().getChildFile (name);
-    if (updateGolden || ! f.existsAsFile())
-    {
-        const bool missing = ! f.existsAsFile();
-        f.replaceWithText (actual);
-        std::cout << "  wrote golden " << f.getFullPathName() << "\n----- golden begin -----\n" << actual << "----- golden end -----\n";
-
-        // On CI a missing golden is a failure: review the uploaded file and commit it.
-        if (missing && ! updateGolden && juce::SystemStats::getEnvironmentVariable ("CI", {}).isNotEmpty())
-            check (false, "golden file exists (new one written; review and commit it)", __FILE__, __LINE__);
-        return;
-    }
-    auto expected = f.loadFileAsString().replace ("\r\n", "\n");
-    if (expected != actual)
-    {
-        std::cerr << "  golden mismatch for " << name << "\n--- expected\n" << expected << "--- actual\n" << actual;
-        check (false, "golden matches", __FILE__, __LINE__);
-    }
-    else
-    {
-        check (true, "golden matches", __FILE__, __LINE__);
-    }
-}
-} // namespace
+/** Tests in files of their own. */
+void keepsPlayingTests();
 
 int main (int argc, char** argv)
 {
@@ -311,7 +94,7 @@ int main (int argc, char** argv)
 
     run ("binder: demo project builds the expected Tracktion edit (golden)", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         auto edit = bl::createBindableEdit (engine);
         bl::EditBinder binder (*edit);
@@ -336,7 +119,7 @@ int main (int argc, char** argv)
 
     run ("binder: clip fades and gain reach the engine", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         auto edit = bl::createBindableEdit (engine);
         bl::EditBinder binder (*edit);
@@ -380,7 +163,7 @@ int main (int argc, char** argv)
 
     run ("mono on a track and on the master sums left and right", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile a (".wav");
         writeLeftOnly (a.getFile(), 48000, 440, 1.0);
@@ -426,7 +209,7 @@ int main (int argc, char** argv)
 
     run ("smart meters read a track and the master after a render", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile a (".wav");
         writeTone (a.getFile(), 48000, 1000, 2.0); // 0.25 peak: -12 dBFS
@@ -485,7 +268,7 @@ int main (int argc, char** argv)
 
     run ("built-in inserts change the sound, bypass, and generate", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile a (".wav");
         writeTone (a.getFile(), 48000, 1000, 2.0); // -12 dBFS peak
@@ -534,7 +317,7 @@ int main (int argc, char** argv)
 
     run ("engine effects take their settings; a missing Stripline passes sound through", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile a (".wav");
         writeTone (a.getFile(), 48000, 1000, 2.0); // -12 dBFS peak
@@ -564,7 +347,7 @@ int main (int argc, char** argv)
 
     run ("gain match trims a louder insert back to the dry loudness; delta of a gain is silence", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile a (".wav");
         writeTone (a.getFile(), 48000, 1000, 14.0); // -12 dBFS peak
@@ -592,7 +375,7 @@ int main (int argc, char** argv)
 
     run ("M4: gain match works around a plugin Backline doesn't run (the engine's EQ stands in for a third-party one)", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile a (".wav");
         writeTone (a.getFile(), 48000, 1000, 14.0); // -12 dBFS peak
@@ -629,7 +412,7 @@ int main (int argc, char** argv)
 
     run ("ADR-0006: an installed plugin keeps its state and window across edits, saves and reopening (the engine's EQ stands in)", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         auto dir = juce::File::createTempFile ("") .getSiblingFile ("bl-state-" + juce::String (juce::Random::getSystemRandom().nextInt64()));
         auto p = bl::project_create_at (bl::toRust (dir.getFullPathName()), "State");
@@ -741,7 +524,7 @@ int main (int argc, char** argv)
 
     run ("the master's inserts play before its fader; a bypassed one passes", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile a (".wav");
         writeTone (a.getFile(), 48000, 1000, 2.0); // -12 dBFS peak
@@ -780,7 +563,7 @@ int main (int argc, char** argv)
 
     run ("M3: overlapping clips crossfade; equal gain over the same audio nulls against one clip", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile a (".wav");
         writeTone (a.getFile(), 48000, 440, 3.0);
@@ -817,7 +600,7 @@ int main (int argc, char** argv)
 
     run ("M3 exit: a summing stack nulls against the same tracks routed to a bus", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile a (".wav"), b (".wav");
         writeTone (a.getFile(), 48000, 440, 2.0);
@@ -860,7 +643,7 @@ int main (int argc, char** argv)
 
     run ("M3 exit: paths with different latency stay phase-aligned (PDC)", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         engine.getPluginManager().createBuiltInType<DelayInvertPlugin>();
         juce::TemporaryFile a (".wav");
@@ -903,7 +686,7 @@ int main (int argc, char** argv)
 
     run ("M4: an instrument track plays its MIDI clip through the stock synth, from the note's own sample", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         auto p = bl::project_new();
         // 120 bpm: one beat is half a second. One note on beat 2, a beat
@@ -951,7 +734,7 @@ int main (int argc, char** argv)
 
     run ("M4: a split MIDI clip plays each note once; an empty clip is silent", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         auto p = bl::project_new();
         for (auto line : { "track.add instrument Keys", "clip.new Keys 0 2s", "note.add Keys#1 C4 0 1/2",
@@ -978,7 +761,7 @@ int main (int argc, char** argv)
 
     run ("M5: a looped clip plays as one unbroken sound, and a looped MIDI clip plays every note", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile shortTone (".wav"), longTone (".wav");
         // A whole number of cycles in a quarter second: repeated to the
@@ -1069,7 +852,7 @@ int main (int argc, char** argv)
 
     run ("M4: a typed note reaches the selected track's instrument and sounds from the next block", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         auto p = bl::project_new();
         for (auto line : { "track.add instrument Lead", "clip.new Lead 0 1s", "track.add audio Vox" })
@@ -1132,7 +915,7 @@ int main (int argc, char** argv)
 
     run ("M4: live MIDI inputs route to the listening track only, and nowhere when none listens", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         auto p = bl::project_new();
         for (auto line : { "track.add instrument Lead", "track.add instrument Pad" })
@@ -1163,7 +946,7 @@ int main (int argc, char** argv)
 
     run ("M4: an instrument track's MIDI FX change its notes before the instrument", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         auto p = bl::project_new();
         for (auto line : { "track.add instrument Lead", "midifx.add Lead chord", "midifx.add Lead transpose",
@@ -1210,7 +993,7 @@ int main (int argc, char** argv)
 
     run ("M4 finish: MIDI FX play in front of an installed instrument (a stock synth stands in)", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         auto e = bl::createBindableEdit (engine);
         auto made = e->getPluginCache().createNewPlugin (bl::InstrumentPlugin::xmlTypeName, {});
@@ -1300,7 +1083,7 @@ int main (int argc, char** argv)
 
     run ("M4 finish: an off track loads nothing and plays nothing; a muted clip isn't placed", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile a (".wav");
         writeTone (a.getFile(), 48000, 1000, 2.0);
@@ -1348,7 +1131,7 @@ int main (int argc, char** argv)
 
     run ("M5: a full master keeps every insert, and the preview is heard after them but never rendered", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile home (".library");
         const auto sound = home.getFile().getChildFile ("Sounds/Tone Loop_120.wav");
@@ -1481,7 +1264,7 @@ int main (int argc, char** argv)
 
     run ("M3 finish: a compressor keyed from another track ducks only while that track plays", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile kick (".wav"), bass (".wav");
         writeTone (kick.getFile(), 48000, 100, 1.0);
@@ -1540,7 +1323,7 @@ int main (int argc, char** argv)
 
     run ("M3 finish: low latency mode bypasses plugins that add delay where you're monitoring", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         auto p = bl::project_new();
         for (auto line : { "track.add stack Band", "track.add audio Vox --in Band", "track.add audio Gtr",
@@ -1561,7 +1344,8 @@ int main (int argc, char** argv)
         b.rebuild (*p, resolve);
         const auto& r = b.getLowLatencyReport();
         std::cout << "  armed Vox: " << r.beforeMs << " ms -> " << r.afterMs << " ms; bypassed " << r.changed.joinIntoString (", ") << "\n";
-        CHECK (r.beforeMs > 1.0 && r.afterMs == 0.0);
+        // Gtr's limiter stays on, and every track waits for it.
+        CHECK (r.beforeMs > 4.0 && r.afterMs > 1.0 && r.afterMs < 2.0);
         CHECK (! enabled ("Vox", 0) && enabled ("Vox", 1)); // the limiter goes, the compressor stays
         CHECK (! enabled ("Band", 0));                         // the stack above it
         CHECK (enabled ("Gtr", 0));                            // not monitored
@@ -1572,6 +1356,7 @@ int main (int argc, char** argv)
         p->run_command ("arm Band/Vox off", 0);
         b.rebuild (*p, resolve);
         CHECK (! enabled ("Gtr", 0) && ! enabled ("Vox", 0));
+        CHECK (b.getLowLatencyReport().afterMs == 0.0);
         b.setLowLatency (false);
         b.rebuild (*p, resolve);
         CHECK (enabled ("Gtr", 0) && enabled ("Vox", 0) && enabled ("Band", 0));
@@ -1580,7 +1365,7 @@ int main (int argc, char** argv)
 
     run ("M3 finish: a frozen track sounds the same, keeps its fader live, and plays live once edited", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         auto dir = juce::File::createTempFile ("").getSiblingFile ("bl-freeze-" + juce::String (juce::Random::getSystemRandom().nextInt64()));
         auto p = bl::project_create_at (bl::toRust (dir.getFullPathName()), "Freeze");
@@ -1659,7 +1444,7 @@ int main (int argc, char** argv)
 
     run ("modulators move a plugin's settings in time with the song, the same live, rebuilt and frozen", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile tone (".wav");
         writeTone (tone.getFile(), 48000, 1000, 2.0); // -12 dBFS peak
@@ -1750,7 +1535,7 @@ int main (int argc, char** argv)
 
     run ("M3 finish: Airwindows effects take their settings and all 186 play safely", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         auto dir = juce::File::createTempFile ("").getSiblingFile ("bl-air-" + juce::String (juce::Random::getSystemRandom().nextInt64()));
         auto p = bl::project_create_at (bl::toRust (dir.getFullPathName()), "Air");
@@ -1827,7 +1612,7 @@ int main (int argc, char** argv)
 
     run ("M3 finish: overlapping clips: the top one plays, an equal-gain join nulls, nothing doubles", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile a (".wav");
         // At the rate the test engine renders (44.1 kHz), as the app runs
@@ -1876,7 +1661,7 @@ int main (int argc, char** argv)
 
     run ("M1 gap: the metronome plays its whole level range, -60 to +6 dB", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         auto e = bl::createBindableEdit (engine);
         bl::EditBinder b (*e);
@@ -1940,7 +1725,7 @@ int main (int argc, char** argv)
 
     run ("M3 finish: a clip's gain line is heard, in every piece of it", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile a (".wav");
         writeTone (a.getFile(), 44100, 1000, 3.0);
@@ -1997,7 +1782,7 @@ int main (int argc, char** argv)
 
     run ("M6: the transport plays, stops and moves; refuses in words; and keeps what was recorded", []
     {
-        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
         bl::registerBuiltInPlugins (engine);
         juce::TemporaryFile tmp (".backline");
         auto p = bl::project_create_at (bl::toRust (tmp.getFile().getFullPathName()), "Transport");
@@ -2335,6 +2120,8 @@ int main (int argc, char** argv)
         CHECK (bl::metrics_snapshot().xruns == before + 1);
         CHECK (bl::metrics_snapshot().audio_load == 0.25f);
     });
+
+    keepsPlayingTests();
 
     std::cout << "\n" << checks << " checks, " << failures << " failed\n";
     return failures == 0 ? 0 : 1;

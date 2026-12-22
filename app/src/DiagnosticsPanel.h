@@ -21,11 +21,11 @@ public:
 
     struct Stats
     {
-        uint64_t xruns = 0, droppedEvents = 0, rtViolations = 0;
+        uint64_t xruns = 0, droppedEvents = 0, rtViolations = 0, fullRebuilds = 0;
         float audioLoad = 0, audioLoadPeak = 0, uiFrameMs = 0;
         double sampleRate = 0, outputLatencyMs = 0;
         int blockSize = 0;
-        juce::String deviceName;
+        juce::String deviceName, lastRebuild;
     };
 
     const Stats& getStats() const noexcept { return stats; }

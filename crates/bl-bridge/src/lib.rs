@@ -149,6 +149,87 @@ mod ffi {
         gain_line_origin: i64,
     }
 
+    /// One kind of change in the engine (steps.rs). `row` is the new song's
+    /// row, or -1 for the master, except where it says otherwise.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    enum StepKind {
+        /// Take away the old song's row and everything in it.
+        Remove,
+        /// Make a track in row `other` (-1 the top) after its sibling
+        /// `after` (-1 first), with its name, fader and switches.
+        Add,
+        /// Put a kept track there.
+        Move,
+        Name,
+        Fader,
+        /// Mute and solo.
+        Switches,
+        /// The plugins on the strip, in order, going on with the ones kept.
+        Chain,
+        /// Values, matching and state of the insert in `slot`.
+        Insert,
+        /// Values and state of the instrument and its MIDI FX.
+        Instrument,
+        /// Bus and level of the send in `slot`.
+        Send,
+        /// Output into row `other`, or -1 for where it sits.
+        Output,
+        /// Key the insert in `slot` from row `other`, or -1 for nothing.
+        Key,
+        Clips,
+        Click,
+        ClickLevel,
+        CountIn,
+        /// Look again at which plugins are on (bypass, low latency mode).
+        PluginsOn,
+    }
+
+    /// What becomes of one clip in a `Clips` step.
+    #[derive(Debug, Clone, PartialEq)]
+    struct BridgeClipChange {
+        /// The old clip it goes on as, or -1 for a new one.
+        from: i32,
+        /// Nothing about it changed.
+        same: bool,
+        /// Where it sits, what it loops or its fades changed.
+        placed: bool,
+        /// Its gain line changed.
+        line: bool,
+        /// Its notes: at `notes_at`, `notes_out` old ones go and `notes_in`
+        /// of the new clip's come.
+        notes_at: u32,
+        notes_out: u32,
+        notes_in: u32,
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    struct BridgeStep {
+        what: StepKind,
+        row: i32,
+        slot: i32,
+        other: i32,
+        after: i32,
+        /// Chain: the old slot each insert and send goes on from, or -1.
+        keep: Vec<i32>,
+        keep_sends: Vec<i32>,
+        keep_instrument: bool,
+        keep_midi_fx: bool,
+        /// Clips: one for each of the row's new clips.
+        clips: Vec<BridgeClipChange>,
+    }
+
+    /// The steps from one song to another.
+    #[derive(Debug, Clone, PartialEq)]
+    struct BridgePlan {
+        /// Take everything away first; the steps start from nothing.
+        full: bool,
+        /// Why it's a full rebuild.
+        why: String,
+        /// The old row each new row goes on as, or -1.
+        from: Vec<i32>,
+        steps: Vec<BridgeStep>,
+    }
+
     /// A named point in the song's history.
     #[derive(Debug, Clone)]
     struct BridgeVersion {
@@ -334,13 +415,16 @@ mod ffi {
         range_lu: f64,
     }
 
-    #[derive(Debug, Clone, Copy)]
+    #[derive(Debug, Clone)]
     struct MetricsSnapshot {
         xruns: u64,
         dropped_events: u64,
         audio_load: f32,
         audio_load_peak: f32,
         ui_frame_ms: f32,
+        /// Times the engine's song was built from nothing (ADR-0010).
+        full_rebuilds: u64,
+        last_rebuild: String,
     }
 
     extern "Rust" {
@@ -357,6 +441,33 @@ mod ffi {
         fn clips(self: &Project) -> Vec<BridgeClip>;
         fn snapshot_json(self: &Project) -> String;
         fn settings(self: &Project) -> BridgeSettings;
+
+        /// The song as the engine plays it (ADR-0010; steps.rs).
+        type EngineSong;
+        /// The song before anything is built.
+        fn engine_song_blank() -> Box<EngineSong>;
+        /// This song now; what `last` already worked out is shared.
+        fn engine_song(self: &Project, last: &EngineSong) -> Box<EngineSong>;
+        fn nodes(self: &EngineSong) -> &Vec<BridgeNode>;
+        fn settings(self: &EngineSong) -> &BridgeSettings;
+        fn sample_rate(self: &EngineSong) -> u32;
+        fn is_blank(self: &EngineSong) -> bool;
+        fn clips(self: &EngineSong, row: usize) -> &[BridgeClip];
+        /// The aux bus row `row` returns (-1 none), and its sends' busses.
+        fn return_bus(self: &EngineSong, row: usize) -> i32;
+        fn send_busses(self: &EngineSong, row: usize) -> &[i32];
+        /// The bus row `row` outputs into, or -1 for where it sits.
+        fn output_row(self: &EngineSong, row: usize) -> i32;
+        /// The steps from the song the engine has to the one it should have.
+        fn engine_plan(old: &EngineSong, new_song: &EngineSong) -> BridgePlan;
+        /// The part of `wanted` that may go in while these nodes record.
+        fn engine_song_during_take(
+            old: &EngineSong,
+            wanted: &EngineSong,
+            recording: &[String],
+        ) -> Box<EngineSong>;
+        /// Count a full rebuild, and why, for Diagnostics.
+        fn note_full_rebuild(why: &str);
         fn set_fader_db(self: &mut Project, node_id: &str, db: f64) -> Result<()>;
         fn undo(self: &mut Project) -> Result<bool>;
         fn redo(self: &mut Project) -> Result<bool>;
@@ -643,6 +754,8 @@ mod ffi {
         fn reduction_db(self: &Dsp) -> f32;
         fn reset_soon(self: &Dsp);
         fn set_matching(self: &Dsp, gain_match: bool, delta: bool);
+        /// Pass the dry sound, exactly as late as the processed one.
+        fn set_bypass(self: &Dsp, bypass: bool);
         fn match_trim_db(self: &Dsp) -> f32;
         /// Audio thread: process in place. `right` may be null (mono).
         unsafe fn rt_process(self: &Dsp, left: *mut f32, right: *mut f32, frames: u32);
@@ -717,18 +830,23 @@ mod meters;
 mod modulation;
 mod preview;
 mod sounds;
+mod steps;
 #[cfg(test)]
 mod stuck_notes;
 mod xfade;
 
 use canvas::{canvas_new, Canvas, CanvasPainter};
 use dsp::{dsp_new, Dsp};
-use ffi::{BridgeClip, BridgeInsert, BridgeNode, BridgeSettings, BridgeVersion, MetricsSnapshot};
+use ffi::{
+    BridgeClip, BridgeInsert, BridgeNode, BridgePlan, BridgeSettings, BridgeVersion,
+    MetricsSnapshot,
+};
 use instrument::{instrument_new, midi_fx_new, Instr};
 use matcher::{matcher_new, Matcher};
 use meters::{meter_bank_new, MeterBank};
 use preview::{preview_new, Preview};
 use sounds::{library_open, project_create_from, Sounds};
+use steps::{engine_song_blank, ClipSource, EngineSong};
 
 /// Errors crossing the bridge become C++ exceptions (`rust::Error`) carrying this text.
 type BridgeResult<T> = Result<T, Box<dyn std::error::Error>>;
@@ -961,6 +1079,56 @@ fn kind_str(k: bl_model::NodeKind) -> &'static str {
     }
 }
 
+/// One track's clips as the engine plays them.
+fn source_clips(row: u32, s: &ClipSource, rate: u32, bpm: f64) -> Vec<BridgeClip> {
+    if !s.on {
+        return Vec::new();
+    }
+    if let Some((asset, length)) = &s.frozen {
+        let c = bl_model::Clip {
+            asset: asset.clone(),
+            start: 0,
+            length: *length,
+            ..Default::default()
+        };
+        return xfade::engine_clips(row, &[c], rate, bpm);
+    }
+    // Muted clips stay in the song; the engine skips them.
+    let playing: Vec<bl_model::Clip> = s.clips.iter().filter(|c| !c.muted).cloned().collect();
+    xfade::engine_clips(row, &playing, rate, bpm)
+}
+
+impl EngineSong {
+    fn nodes(&self) -> &Vec<BridgeNode> {
+        self.rows()
+    }
+    fn settings(&self) -> &BridgeSettings {
+        self.song_settings()
+    }
+    fn sample_rate(&self) -> u32 {
+        self.rate()
+    }
+    fn clips(&self, row: usize) -> &[BridgeClip] {
+        self.clips_of(row)
+    }
+}
+
+fn engine_plan(old: &EngineSong, new_song: &EngineSong) -> BridgePlan {
+    steps::plan(old, new_song)
+}
+
+fn engine_song_during_take(
+    old: &EngineSong,
+    wanted: &EngineSong,
+    recording: &[String],
+) -> Box<EngineSong> {
+    Box::new(steps::during_take(old, wanted, recording))
+}
+
+fn note_full_rebuild(why: &str) {
+    bl_metrics::full_rebuild(why);
+}
+
 impl Project {
     fn save(&self) -> Result<Vec<u8>, bl_model::ModelError> {
         self.model().save()
@@ -975,7 +1143,9 @@ impl Project {
         self.model().snapshot().tempo_bpm
     }
 
-    fn flatten(&self) -> (Vec<BridgeNode>, Vec<BridgeClip>) {
+    /// Every node as the engine needs it, depth first, and where its clips
+    /// come from.
+    fn flatten(&self) -> (Vec<BridgeNode>, Vec<ClipSource>) {
         fn go(
             snap: &bl_model::ProjectSnapshot,
             n: &bl_model::NodeSnapshot,
@@ -983,7 +1153,7 @@ impl Project {
             parent: i32,
             parents_on: bool,
             nodes: &mut Vec<BridgeNode>,
-            clips: &mut Vec<BridgeClip>,
+            sources: &mut Vec<ClipSource>,
         ) {
             let me = nodes.len() as u32;
             let on = n.on(parents_on);
@@ -1029,38 +1199,19 @@ impl Project {
                     .map(bridge_insert)
                     .collect(),
             });
-            if let (true, Some(f)) = (on, frozen) {
-                let c = bl_model::Clip {
-                    asset: f.asset.clone(),
-                    start: 0,
-                    length: f.length,
-                    ..Default::default()
-                };
-                clips.extend(xfade::engine_clips(
-                    me,
-                    &[c],
-                    snap.sample_rate,
-                    snap.tempo_bpm,
-                ));
-            } else if on {
-                // Muted clips stay in the song; the engine skips them.
-                let playing: Vec<bl_model::Clip> =
-                    n.clips.iter().filter(|c| !c.muted).cloned().collect();
-                clips.extend(xfade::engine_clips(
-                    me,
-                    &playing,
-                    snap.sample_rate,
-                    snap.tempo_bpm,
-                ));
-            }
+            sources.push(ClipSource {
+                clips: n.clips.clone(),
+                on,
+                frozen: frozen.map(|f| (f.asset.clone(), f.length)),
+            });
             for ch in &n.children {
-                go(snap, ch, depth + 1, me as i32, on, nodes, clips);
+                go(snap, ch, depth + 1, me as i32, on, nodes, sources);
             }
         }
         let s = self.model().snapshot();
-        let (mut nodes, mut clips) = (Vec::new(), Vec::new());
+        let (mut nodes, mut sources) = (Vec::new(), Vec::new());
         for r in &s.roots {
-            go(&s, r, 0, -1, true, &mut nodes, &mut clips);
+            go(&s, r, 0, -1, true, &mut nodes, &mut sources);
         }
         // Routing by index; a route to a bus that no longer exists is dropped.
         let index: std::collections::HashMap<String, i32> = nodes
@@ -1093,14 +1244,29 @@ impl Project {
                 })
                 .collect();
         }
-        (nodes, clips)
+        (nodes, sources)
     }
 
     fn nodes(&self) -> Vec<BridgeNode> {
         self.flatten().0
     }
     fn clips(&self) -> Vec<BridgeClip> {
-        self.flatten().1
+        let (rate, bpm) = (self.sample_rate(), self.tempo_bpm());
+        let sources = self.flatten().1;
+        (0..)
+            .zip(&sources)
+            .flat_map(|(row, s)| source_clips(row, s, rate, bpm))
+            .collect()
+    }
+    fn engine_song(&self, last: &EngineSong) -> Box<EngineSong> {
+        let (nodes, sources) = self.flatten();
+        Box::new(EngineSong::new(
+            self.settings(),
+            self.sample_rate(),
+            nodes,
+            sources,
+            last,
+        ))
     }
     fn settings(&self) -> BridgeSettings {
         let s = self.model().snapshot();
@@ -1492,6 +1658,8 @@ fn metrics_snapshot() -> MetricsSnapshot {
         audio_load: s.audio_load,
         audio_load_peak: s.audio_load_peak,
         ui_frame_ms: s.ui_frame_ms,
+        full_rebuilds: s.full_rebuilds,
+        last_rebuild: bl_metrics::last_rebuild_reason(),
     }
 }
 fn metrics_reset_peak() {

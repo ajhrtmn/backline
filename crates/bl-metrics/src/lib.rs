@@ -53,6 +53,8 @@ pub struct Metrics {
     audio_load_bits: AtomicU32,
     audio_load_peak_bits: AtomicU32,
     ui_frame_ms_bits: AtomicU32,
+    full_rebuilds: AtomicU64,
+    last_rebuild: Mutex<String>,
     track_ns: Box<[AtomicU32]>,
     producer_busy: AtomicBool,
     producer: std::cell::UnsafeCell<rtrb::Producer<RtEvent>>,
@@ -75,6 +77,8 @@ pub fn metrics() -> &'static Metrics {
             audio_load_bits: AtomicU32::new(0),
             audio_load_peak_bits: AtomicU32::new(0),
             ui_frame_ms_bits: AtomicU32::new(0),
+            full_rebuilds: AtomicU64::new(0),
+            last_rebuild: Mutex::new(String::new()),
             track_ns: (0..MAX_TRACKS).map(|_| AtomicU32::new(0)).collect(),
             producer_busy: AtomicBool::new(false),
             producer: std::cell::UnsafeCell::new(p),
@@ -138,6 +142,25 @@ pub fn ui_frame_ms(ms: f32) {
     metrics().ui_frame_ms_bits.store(ms.to_bits(), Relaxed);
 }
 
+/// The engine's song was built again from nothing instead of step by step
+/// (ADR-0010), and why. Counted, and a line in the event log.
+pub fn full_rebuild(why: &str) {
+    let m = metrics();
+    m.full_rebuilds.fetch_add(1, Relaxed);
+    *m.last_rebuild.lock().unwrap_or_else(|p| p.into_inner()) = why.to_owned();
+    tracing::info!(target: "engine", "full rebuild: {why}");
+    remember(format!("engine: full rebuild: {why}"));
+}
+
+/// Why the last full rebuild was one ("" before the first).
+pub fn last_rebuild_reason() -> String {
+    metrics()
+        .last_rebuild
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Snapshot {
     pub xruns: u64,
@@ -145,6 +168,7 @@ pub struct Snapshot {
     pub audio_load: f32,
     pub audio_load_peak: f32,
     pub ui_frame_ms: f32,
+    pub full_rebuilds: u64,
 }
 
 pub fn snapshot() -> Snapshot {
@@ -155,6 +179,7 @@ pub fn snapshot() -> Snapshot {
         audio_load: f32::from_bits(m.audio_load_bits.load(Relaxed)),
         audio_load_peak: f32::from_bits(m.audio_load_peak_bits.load(Relaxed)),
         ui_frame_ms: f32::from_bits(m.ui_frame_ms_bits.load(Relaxed)),
+        full_rebuilds: m.full_rebuilds.load(Relaxed),
     }
 }
 
@@ -248,6 +273,14 @@ pub fn init_logging(dir: &Path) -> std::io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn full_rebuilds_are_counted_with_their_reason() {
+        let before = snapshot().full_rebuilds;
+        full_rebuild("the tempo changed");
+        assert_eq!(snapshot().full_rebuilds, before + 1);
+        assert_eq!(last_rebuild_reason(), "the tempo changed");
+    }
 
     // Metrics are process-global, so this is one test that checks in order.
     #[test]

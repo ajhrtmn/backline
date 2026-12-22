@@ -243,6 +243,15 @@ jobs:
       - name: C++ tests
         shell: bash
         run: ${{ matrix.tests }}
+      # ADR-0010: one fader move and one clip move on 64 tracks. By itself, so
+      # nothing else runs beside it; most of these are Debug builds on shared
+      # machines, so this only catches big regressions.
+      - name: Engine budgets
+        shell: bash
+        run: ${{ matrix.tests }} --only budget
+        env:
+          BL_BUDGET: "1"
+          BL_PERF_SLACK: "10"
       - name: UI smoke test
         if: always() && steps.build.outcome == 'success'
         shell: bash

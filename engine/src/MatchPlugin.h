@@ -20,6 +20,8 @@ struct MatchShared
     std::optional<rust::Box<Matcher>> matcher;
     double rate = 0;
     bool gainMatch = false, delta = false;
+    /** Message thread, at any time. */
+    void setMatching (bool match, bool deltaListen);
 };
 
 class MatchPlugin : public tracktion::Plugin
@@ -35,6 +37,8 @@ public:
 
     /** Message thread, before the plugin joins a track. */
     void setup (Role, std::shared_ptr<MatchShared>);
+    /** Its side of the pair and what they do, in words (EditBinder::describeAll). */
+    juce::String describe() const;
     /** The trim now, dB (0 before any audio). */
     float trimDb() const;
 
