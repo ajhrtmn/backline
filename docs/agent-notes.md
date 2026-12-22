@@ -102,8 +102,11 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   renders in the C++ tests run at 44.1 kHz: use `lastRenderRate`.
 - A command that makes several model edits wraps them in
   `Project::together`, or each is its own undo.
-- Synthetic drags and wheel don't reach the canvas in the browser pane;
-  clicks and typing do (test drags with egui events in Rust, as roll.rs does).
+- The browser pane's own drag and wheel don't reach the canvas. A drag sent
+  from script does, if each step is both a `PointerEvent` and a `MouseEvent`
+  on the canvas (`pointermove` and `mousemove`, and so on); with `altKey` for
+  an Alt-drag. Leave out the release to picture it halfway. Tests still drag
+  with egui events in Rust, as roll.rs does.
 - Local `wsl-check.sh app`: the smoke test can hang under xvfb while JUCE
   opens its windows (both tries, 5 min each) after all C++ checks pass;
   that is the documented flake, not a failure of the change.
