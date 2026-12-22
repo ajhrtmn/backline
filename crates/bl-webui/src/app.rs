@@ -372,7 +372,8 @@ impl App {
     }
 
     fn run_now(&mut self, song: &mut dyn Song, line: &str, now_ms: i64) {
-        // A range command with no range means the time selection.
+        self.note = None; // about what was done before this
+                          // A range command with no range means the time selection.
         let filled = self.fill_range(line);
         let line = filled.as_deref().unwrap_or(line);
         // Window commands change this window, not the song.
@@ -665,10 +666,8 @@ impl App {
     /// brought in.
     pub fn say(&mut self, text: &str, refused: bool) {
         self.answer = Some((text.to_owned(), refused));
-        if refused {
-            // Shown even with the command bar folded away.
-            self.note = Some(text.to_owned());
-        }
+        // With the command bar folded away, over the tracks instead.
+        self.note = (refused && !self.panes.command).then(|| text.to_owned());
     }
 
     /// The piano roll window for the selected MIDI clip, with a keyboard
@@ -2049,7 +2048,7 @@ impl App {
         // Output (with I/O), pan with its readout, mono, two rows of switches.
         let controls = if sec.io { 2.0 * row } else { 0.0 } + 40.0 + 16.0 + 3.0 * row + 12.0;
         // Level, readout, chip, name, BUS, frame margins.
-        let below = 4.0 * row + 3.0 + 30.0;
+        let below = 5.0 * row + 3.0 + 30.0;
         let height = (ui.available_height() - top - controls - below - 12.0).clamp(120.0, 900.0);
 
         let tree: Vec<(&str, usize)> = nodes.iter().map(|n| (n.id.as_str(), n.depth)).collect();

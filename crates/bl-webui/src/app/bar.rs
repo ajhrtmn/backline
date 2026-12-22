@@ -82,8 +82,12 @@ impl App {
                     continue;
                 }
                 let from = ui.cursor().left();
+                // The bar's whole height, so a tall readout and a short button
+                // share a middle line and neither hangs out of the bar.
+                let size = vec2(ui.available_width(), ui.available_height());
+                let row = egui::Layout::left_to_right(egui::Align::Center);
                 let w = ui
-                    .horizontal(|ui| self.group(ui, &t, g, out))
+                    .allocate_ui_with_layout(size, row, |ui| self.group(ui, &t, g, out))
                     .response
                     .rect
                     .width();
@@ -564,7 +568,12 @@ fn icon_button(ui: &mut egui::Ui, t: &Theme, icon: Icon, on: bool, name: &str) -
     } else {
         t.accent
     };
+    // Following is a setting, lit like the other switches; playing and
+    // recording are happening now, and stand out.
+    let setting = icon == Icon::Follow;
+    let lit = if setting { t.accent_deep } else { lit };
     let ink = match (on, r.hovered()) {
+        (true, _) if setting => t.text,
         (true, _) => Color32::BLACK,
         (false, true) => t.text,
         (false, false) if icon == Icon::Record => t.clip,
@@ -639,6 +648,12 @@ fn readout_box(
         .show(ui, |ui| {
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
+                // One that opens or drags looks like the others until the
+                // pointer is on it.
+                let still = &mut ui.visuals_mut().widgets.inactive;
+                still.weak_bg_fill = Color32::TRANSPARENT;
+                still.bg_fill = Color32::TRANSPARENT;
+                still.bg_stroke = Stroke::NONE;
                 ui.label(RichText::new(caption).size(t.size(0) - 1.0).color(t.muted));
                 value(ui)
             })
