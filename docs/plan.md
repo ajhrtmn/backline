@@ -761,6 +761,16 @@ Working name **House Band** (an original name; AJ to confirm).
     overhead and room mics. The stock kit is synthesized today, so this needs
     recorded drums we have the rights to, or good support for kits people
     already own. Ties in with The Riser.
+  - *Smart by mixing and matching, not AI (AJ, Dec 22, 2026).* Patterns are
+    written by hand in parts (kick, snare, hats or ride, percussion, fills),
+    each tagged with style, energy, density, feel and what it goes with. The
+    drummer scores the parts against the song (the followed track's hits and
+    accents, the section, the settings), picks ones that fit it and each
+    other, and joins them by rules: no more hits than two hands and two feet
+    can play, fills that lead into the next section, a verse that comes back
+    sounding like itself. The seed chooses among the good fits, so "another
+    idea" is a new seed. It can say why it picked a part ("kick follows the
+    bass").
   - *Listening is analysis only:* transient, tempo and chord detection by
     plain signal processing. What gets played still comes from hand-written
     patterns and seeded rules, and the same tracks, settings and seed give
