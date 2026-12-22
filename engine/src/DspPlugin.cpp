@@ -50,16 +50,13 @@ juce::String DspPlugin::describe() const
     juce::String out (kind);
     for (auto v : values)
         out << " " << juce::String (v, 4);
-    out << (gainMatch ? " matched" : "") << (deltaListen ? " delta" : "") << (leftOut ? " left out" : "") << describeModulators (modulators)
-        << " at " << juce::String (bpm, 2) << "/" << juce::String (quartersPerBar, 2);
+    out << (gainMatch ? " matched" : "") << (deltaListen ? " delta" : "") << (leftOut ? " left out" : "") << describeModulators (modulators);
     return out;
 }
 
-void DspPlugin::setModulators (std::vector<BridgeModulator> m, double tempo, double quarters)
+void DspPlugin::setModulators (std::vector<BridgeModulator> m)
 {
     modulators = std::move (m);
-    bpm = tempo;
-    quartersPerBar = quarters;
 }
 
 void DspPlugin::setMatching (bool m, bool d)
@@ -96,7 +93,8 @@ void DspPlugin::initialise (const tracktion::PluginInitialisationInfo& info)
             (*dsp)->set_param ((uint32_t) i, values[i]);
         (*dsp)->set_matching (gainMatch, deltaListen);
         (*dsp)->set_bypass (bypassed);
-        (*dsp)->set_song (bpm, quartersPerBar);
+        if (clock)
+            (*dsp)->set_clock (**clock);
         for (const auto& m : modulators)
         {
             try { (*dsp)->add_modulator (m); }

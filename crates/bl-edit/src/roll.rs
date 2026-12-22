@@ -5,7 +5,7 @@
 //! command line, so it is one undo step, logged, and snapped by scale lock
 //! like any other note edit.
 
-use bl_model::{MAX_TICK, TICKS_PER_QUARTER};
+use bl_model::{NoteClock, MAX_TICK, TICKS_PER_QUARTER};
 
 /// How close to a note's right end (in points) the pointer changes its length.
 pub const END_GRAB: f32 = 6.0;
@@ -32,19 +32,31 @@ impl RollNote {
 /// Ticks across, pitches down. `x0` is where tick 0 (the clip's content
 /// origin) is; `top` is the pitch whose row starts at `y0` (higher pitches
 /// are above it, off the top).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Axes {
+#[derive(Debug, Clone, PartialEq)]
+pub struct Axes<'a> {
     pub x0: f32,
     pub px_per_tick: f32,
     pub y0: f32,
     pub top: f32,
     pub row: f32,
+    /// On the song's own timeline, where the tempo changes under the clip:
+    /// ticks aren't evenly spaced.
+    pub bent: Option<Bent<'a>>,
 }
 
-impl Axes {
+/// Ticks placed by the song's tempo map.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bent<'a> {
+    pub clock: NoteClock<'a>,
+    /// The song sample at x = 0, and samples to a point.
+    pub zero: f64,
+    pub samples_per_px: f64,
+}
+
+impl<'a> Axes<'a> {
     /// Axes that fit `pitches` (with a little room) into a height, for the
     /// in-place view; an empty clip shows the octave around middle C.
-    pub fn fit(x0: f32, px_per_tick: f32, y0: f32, height: f32, pitches: &[u8]) -> Axes {
+    pub fn fit(x0: f32, px_per_tick: f32, y0: f32, height: f32, pitches: &[u8]) -> Axes<'a> {
         let (lo, hi) = match (pitches.iter().min(), pitches.iter().max()) {
             (Some(&lo), Some(&hi)) => (lo, hi),
             _ => (60, 71),
@@ -64,16 +76,29 @@ impl Axes {
             y0,
             top: hi as f32,
             row: sane(height / rows, 1.0),
+            bent: None,
         }
     }
 
     pub fn x(&self, tick: i64) -> f32 {
-        self.x0 + tick as f32 * self.px_per_tick
+        self.x_at(tick as f64)
+    }
+
+    /// Between ticks too.
+    pub fn x_at(&self, tick: f64) -> f32 {
+        match &self.bent {
+            None => self.x0 + tick as f32 * self.px_per_tick,
+            Some(b) => ((b.clock.frame(tick) - b.zero) / b.samples_per_px) as f32,
+        }
     }
 
     /// The tick at `x` (not snapped), never before the clip's origin.
     pub fn tick(&self, x: f32) -> i64 {
-        (((x - self.x0) / self.px_per_tick).round() as i64).clamp(0, MAX_TICK - 1)
+        let tick = match &self.bent {
+            None => f64::from((x - self.x0) / self.px_per_tick),
+            Some(b) => b.clock.tick(b.zero + f64::from(x) * b.samples_per_px),
+        };
+        (tick.round() as i64).clamp(0, MAX_TICK - 1)
     }
 
     /// The top of a pitch's row.
@@ -263,7 +288,7 @@ mod tests {
 
     const Q: i64 = TICKS_PER_QUARTER;
 
-    fn axes() -> Axes {
+    fn axes() -> Axes<'static> {
         // A quarter note is 40 points; rows are 10 points, C5 (72) on top.
         Axes {
             x0: 100.0,
@@ -271,6 +296,7 @@ mod tests {
             y0: 0.0,
             top: 72.0,
             row: 10.0,
+            bent: None,
         }
     }
 

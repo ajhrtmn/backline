@@ -39,6 +39,28 @@ impl Meter {
         }
         Ok(Meter { beats, unit })
     }
+
+    /// This meter, or the nearest one a bar can have.
+    pub fn checked(self) -> Self {
+        Meter {
+            beats: self.beats.clamp(1, Self::MAX_BEATS),
+            unit: if Self::UNITS.contains(&self.unit) {
+                self.unit
+            } else {
+                4
+            },
+        }
+    }
+
+    /// One of its beats, in quarter notes.
+    pub fn beat_quarters(self) -> f64 {
+        4.0 / f64::from(self.unit.max(1))
+    }
+
+    /// One bar, in quarter notes.
+    pub fn quarters(self) -> f64 {
+        f64::from(self.beats) * self.beat_quarters()
+    }
 }
 
 impl fmt::Display for Meter {

@@ -32,7 +32,10 @@ fn building_a_small_mix_by_typing() {
     ok(&mut p, "mute Kick");
     ok(&mut p, "solo \"Lead Vox\" on");
     let s = p.snapshot();
-    assert_eq!((s.title.as_str(), s.tempo_bpm), ("Night Drive", 92.0));
+    assert_eq!(
+        (s.title.as_str(), s.tempo.start_bpm()),
+        ("Night Drive", 92.0)
+    );
     let drums = &s.roots[0];
     assert_eq!(drums.children.len(), 2);
     assert!(drums.children[0].mute);

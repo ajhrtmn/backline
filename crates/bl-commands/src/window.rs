@@ -19,6 +19,8 @@ pub enum WindowChange {
     Capture,
     /// The piano roll window on (for the selected MIDI clip), off or toggled.
     PianoRoll(Option<bool>),
+    /// The ruler's tempo and meter row shown, hidden or flipped.
+    TempoRow(Option<bool>),
     /// List this computer's MIDI inputs.
     MidiInputs,
     /// Switch MIDI input `device` (1-based; `None` = all) on, off or over.
@@ -310,6 +312,9 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 tracks: a.flag("tracks").map(str::to_owned),
             }),
             "select.clear" => Ok(WindowChange::SelectNone),
+            "tempo.row" => Ok(WindowChange::TempoRow(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
             "roll" => Ok(WindowChange::PianoRoll(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
@@ -340,7 +345,7 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
 /// A place in the song as typed, if it could be one. Where it is depends
 /// on the song's tempo, meter and rate, so the window works that out.
 fn place(a: &Args, i: usize) -> Result<String> {
-    let any = bl_edit::Grid::new(
+    let any = bl_edit::Grid::steady(
         bl_edit::Division::Quarter,
         120.0,
         bl_model::Meter { beats: 32, unit: 4 },
@@ -605,6 +610,15 @@ CommandSpec {
             "musical typing needs a Backline window to type into".into(),
         ))
     },
+},
+CommandSpec {
+    name: "tempo.row",
+    aliases: &[],
+    usage: "tempo.row [on|off]",
+    summary: "Show or hide the tempo and meter row on the ruler. With one tempo and one meter it isn't there.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
 },
 CommandSpec {
     name: "roll",

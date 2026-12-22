@@ -11,7 +11,7 @@ use crate::theme::Theme;
 use bl_edit::keys::{Action, Chord, Keymap};
 use bl_edit::zones::{self, ClipBox, Tool, Zone};
 use bl_edit::{Division, EditMode, Grid, Timeline};
-use bl_model::{Clip, ClipId, Fade, FadeShape, GainPoint, Meter};
+use bl_model::{Clip, ClipId, Fade, FadeShape, GainPoint};
 use bl_web::{ClipView, NodeView, SongView};
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke,
@@ -20,7 +20,7 @@ use egui::{
 
 /// Width of the track headers, in points.
 pub const HEADER: f32 = 232.0;
-/// Height of the ruler.
+/// Height of the ruler's bars; the tempo and meter row goes on top of it.
 pub const RULER: f32 = 22.0;
 /// Track heights you can zoom between (Alt+scroll). Taller tracks will hold
 /// automation lanes and, with MIDI, the piano roll in place (plan §2j).
@@ -165,6 +165,9 @@ pub struct EditState {
     pub rows: Vec<(String, Rect)>,
     /// The area clips are drawn in, last frame.
     pub lanes: Rect,
+    /// The tempo and meter row, and the ruler's height with it.
+    pub tempo_row: crate::tempo_row::TempoRow,
+    pub ruler: f32,
     /// A note drag in an in-place piano roll.
     pub roll: crate::roll::RollState,
     drag: Option<Drag>,
@@ -184,6 +187,8 @@ impl Default for EditState {
             keep_fitting: false,
             folded: Default::default(),
             scroll_y: 0.0,
+            tempo_row: Default::default(),
+            ruler: RULER,
             selected_clip: None,
             selected_track: None,
             range: None,
@@ -226,7 +231,7 @@ pub fn model(c: &ClipView) -> Clip {
             .collect(),
         // Only the gain and fades are drawn from this; notes come with the
         // piano roll.
-        notes: Vec::new(),
+        notes: Default::default(),
         muted: c.muted,
         colour: c.colour,
         layer: c.layer,
@@ -235,6 +240,8 @@ pub fn model(c: &ClipView) -> Clip {
             from: c.repeat_from,
             length: c.repeat_length,
         },
+        place: c.place,
+        own_time: c.own_time,
     }
 }
 
@@ -258,17 +265,7 @@ fn y_to_db(y: f32, r: Rect) -> f64 {
 }
 
 pub(crate) fn grid(view: &SongView, division: Division) -> Grid {
-    let meter = view
-        .meter
-        .split_once('/')
-        .and_then(|(b, u)| {
-            Some(Meter {
-                beats: b.parse().ok()?,
-                unit: u.parse().ok()?,
-            })
-        })
-        .unwrap_or_default();
-    Grid::new(division, view.tempo_bpm, meter, view.sample_rate)
+    Grid::new(division, view.tempo.clone())
 }
 
 fn quote(s: &str) -> String {
@@ -304,6 +301,7 @@ impl EditState {
             self.selecting = None;
         }
         self.playhead = playhead;
+        self.ruler = RULER + self.tempo_row.height(&view.tempo);
     }
 
     /// The view was put somewhere on purpose: don't fit the song to it.
@@ -313,7 +311,7 @@ impl EditState {
 
     /// A drag is under way.
     pub(crate) fn busy(&self) -> bool {
-        self.drag.is_some() || self.selecting.is_some()
+        self.drag.is_some() || self.selecting.is_some() || self.tempo_row.busy()
     }
 
     /// Select from where the drag was pressed to `p`.
@@ -696,7 +694,7 @@ pub fn wheel(ui: &egui::Ui, st: &mut EditState, area: Rect, lanes_left: f32, con
             st.scroll_y -= scroll.y;
         }
     }
-    let max = (content_height - (area.height() - RULER)).max(0.0);
+    let max = (content_height - (area.height() - st.ruler)).max(0.0);
     st.scroll_y = st.scroll_y.clamp(0.0, max);
 }
 
@@ -725,19 +723,22 @@ pub fn lanes(
 
     // Grid: as fine as the chosen division while lines stay 10 px apart.
     let mut shown = grid(view, st.division);
-    while shown.step() / tl.samples_per_px < 10.0 && shown.division != Division::Bar {
-        shown = grid(view, shown.division.coarser());
-    }
-    let bars_every = ((10.0 * tl.samples_per_px / shown.bar()).ceil() as i64).max(1);
     let start = tl.sample_at(0.0);
     let end = tl.sample_at(area.width() as f64);
+    while shown.tightest(start, end) / tl.samples_per_px < 10.0 && shown.division != Division::Bar {
+        shown = grid(view, shown.division.coarser());
+    }
+    let bar = grid(view, Division::Bar).tightest(start, end);
+    let bars_every = ((10.0 * tl.samples_per_px / bar).ceil() as i64).max(1);
     let lines = shown.lines(start, end, 4_000);
-    let label_bar = (60.0 * tl.samples_per_px / shown.bar()).ceil().max(1.0) as i64;
-    let ruler = Rect::from_min_size(area.min, vec2(area.width(), RULER));
+    let label_bar = (60.0 * tl.samples_per_px / bar).ceil().max(1.0) as i64;
+    // The tempo and meter on top, then the bars.
+    let whole = Rect::from_min_size(area.min, vec2(area.width(), st.ruler));
+    let (tempo_row, ruler) = whole.split_top_bottom_at_y(area.top() + st.ruler - RULER);
     painter.rect_filled(ruler, CornerRadius::ZERO, t.raise);
-    for (at, is_bar) in lines {
-        let x = area.left() + tl.x_of(at) as f32;
-        let bar_no = (at / shown.bar()).round() as i64;
+    for line in lines {
+        let x = area.left() + tl.x_of(line.at) as f32;
+        let (is_bar, bar_no) = (line.bar.is_some(), line.bar.unwrap_or(1) - 1);
         if shown.division == Division::Bar && bar_no % bars_every != 0 {
             continue;
         }
@@ -765,10 +766,14 @@ pub fn lanes(
         }
     }
 
+    if tempo_row.height() > 0.0 {
+        let g = grid(view, st.division);
+        st.tempo_row.show(ui, t, &g, &tl, tempo_row, out);
+    }
+
     // Clips, below the ruler.
-    let below_ruler = Rect::from_min_max(pos2(area.left(), area.top() + RULER), area.max);
+    let below_ruler = Rect::from_min_max(pos2(area.left(), area.top() + st.ruler), area.max);
     let painter = painter.with_clip_rect(below_ruler);
-    let tps = bl_model::ticks_per_sample(view.tempo_bpm, view.sample_rate);
     let mut rolls = Vec::new();
     st.hits.clear();
     let hover = resp.hover_pos();
@@ -818,44 +823,67 @@ pub fn lanes(
             let m = model(c);
             let selected = st.selected_clip.as_deref() == Some(c.id.as_str());
             draw_clip(&painter, t, &m, r, colour, selected, &tl, area.left());
-            draw_notches(&painter, t, &m, r, &tl, area.left());
-            if n.kind == "instrument_track" && tps > 0.0 {
+            draw_notches(&painter, t, &m, r, &tl, area.left(), &view.tempo);
+            if n.kind == "instrument_track" {
                 // Notes: a piano roll in place on tall tracks, a sketch of
                 // them on short ones. The header strip and the edges stay
                 // the clip's own (move, trim).
                 // A looped clip's notes are edited in its first pass; the
                 // repeats show them again.
-                let first = x_of(c.start.saturating_add(m.first_pass()));
+                let clock = m.note_clock(&view.tempo);
+                let pass = clock.first_pass();
+                let first = x_of(clock.frame(pass.1).round() as i64);
                 let body = Rect::from_min_max(
                     pos2(r.left() + ROLL_EDGE, r.top() + ROLL_HEADER),
                     pos2((r.right() - zones::EDGE).min(first), r.bottom()),
                 );
-                let ppt = (1.0 / (tps * tl.samples_per_px)) as f32;
+                let zero = tl.sample_at(-f64::from(area.left()));
+                let quarter = bl_model::TICKS_PER_QUARTER as f64;
+                let ppt = (clock.frame(quarter) - clock.frame(0.0)) / quarter / tl.samples_per_px;
                 let pitches: Vec<u8> = c.notes.iter().map(|n| n.pitch).collect();
-                let axes = bl_edit::roll::Axes::fit(
-                    x_of(c.start - c.offset),
-                    ppt,
+                let mut axes = bl_edit::roll::Axes::fit(
+                    ((clock.frame(0.0) - zero) / tl.samples_per_px) as f32,
+                    ppt as f32,
                     body.top(),
                     body.height(),
                     &pitches,
                 );
-                let window = (
-                    (c.offset as f64 * tps) as i64,
-                    ((c.offset + m.first_pass()) as f64 * tps) as i64,
-                );
+                if clock.bends() {
+                    axes.bent = Some(bl_edit::roll::Bent {
+                        clock: clock.clone(),
+                        zero,
+                        samples_per_px: tl.samples_per_px,
+                    });
+                }
+                let window = (pass.0 as i64, pass.1 as i64);
                 let rolled = hit.rolled && body.width() > 24.0;
                 if rolled {
                     let shown = body.intersect(below_ruler);
                     if shown.height() > 8.0 {
-                        rolls.push((c.clone(), n.id.clone(), shown, axes, window, colour));
+                        rolls.push((c.clone(), n.id.clone(), shown, axes.clone(), window, colour));
                     }
                 }
                 if body.height() > 4.0 && !(rolled && !m.is_looped()) {
                     // All of it, or the repeats beside an open roll.
-                    let from = if rolled { m.first_pass() } else { 0 };
-                    let p = painter.with_clip_rect(r.intersect(below_ruler));
-                    sketch_notes(&p, t, c, &m, &axes, tps, &tl, from);
+                    let from = if rolled { first } else { r.left() };
+                    let shown = r
+                        .intersect(below_ruler)
+                        .intersect(Rect::everything_right_of(from));
+                    let p = painter.with_clip_rect(shown);
+                    let sample = |x: f32| tl.sample_at(f64::from(x - area.left()));
+                    let heard = (
+                        sample(shown.left()) as i64,
+                        sample(shown.right()) as i64 + 1,
+                    );
+                    sketch_notes(&p, t, c, &clock, &axes, heard);
                 }
+            }
+            if c.own_time.is_some() {
+                crate::tempo_row::own_time_mark(
+                    &painter.with_clip_rect(r.intersect(below_ruler)),
+                    t,
+                    r,
+                );
             }
             if let Some(p) = hover {
                 let gy = line_y_at(&m, r, &tl, area.left(), p.x);
@@ -1024,7 +1052,7 @@ pub fn lanes(
     } else if let (Some(d), Some(p)) = (st.drag.clone(), resp.interact_pointer_pos().or(hover)) {
         let preview = gesture(st, view, rows, &d, p, fine);
         if let Some(g) = &preview {
-            draw_preview(&painter, t, g, &d, &tl, area.left());
+            draw_preview(&painter, t, g, &d, &tl, area.left(), &view.tempo);
         }
         if resp.drag_stopped() {
             if let Some(g) = preview {
@@ -1084,6 +1112,12 @@ pub fn lanes(
     }
     // Right-click a clip: select it, then mute or colour it.
     if resp.secondary_clicked() {
+        let on_ruler = resp
+            .interact_pointer_pos()
+            .filter(|p| !below_ruler.contains(*p));
+        let g = grid(view, st.division);
+        let spot = on_ruler.map(|p| crate::tempo_row::spot(&g, &tl, area, p.x));
+        st.tempo_row.ask(spot);
         if let Some((hit, _)) = resp.interact_pointer_pos().and_then(|p| hit_at(st, p)) {
             st.selected_clip = Some(hit.clip.id.clone());
             st.selected_track = Some(hit.track.clone());
@@ -1100,9 +1134,14 @@ pub fn lanes(
         })
         .map(|(n, c)| {
             let audio = n.kind == "audio_track";
-            (c.id.clone(), c.muted, c.colour, audio, c.repeat_length > 0)
+            let follows = c.own_time.is_none();
+            let looped = c.repeat_length > 0;
+            (c.id.clone(), c.muted, c.colour, audio, looped, follows)
         });
-    if let Some((id, muted, colour, audio, looped)) = menu_clip {
+    if st.tempo_row.asked() {
+        let g = grid(view, st.division);
+        resp.context_menu(|ui| st.tempo_row.menu(ui, &g, out));
+    } else if let Some((id, muted, colour, audio, looped, follows)) = menu_clip {
         resp.context_menu(|ui| {
             if audio
                 && ui
@@ -1143,6 +1182,19 @@ pub fn lanes(
             .response
             .on_hover_text("Or drag the top of the clip's right edge")
             .explains("edit.loop");
+            let mut on = follows;
+            if ui
+                .checkbox(&mut on, "Follow the song's tempo")
+                .on_hover_text("Keep its bars when the tempo changes, or keep its own time")
+                .explains("edit.follow")
+                .clicked()
+            {
+                out.push(format!(
+                    "clip.follow {id} {}",
+                    if on { "on" } else { "off" }
+                ));
+                ui.close();
+            }
             ui.menu_button("Colour", |ui| {
                 if ui.selectable_label(colour == 0, "Track's colour").clicked() {
                     out.push(format!("clip.colour {id} auto"));
@@ -1223,15 +1275,7 @@ fn draw_range(
             painter.line_segment([pos2(x, y), pos2(x + inward, y)], line);
         }
     }
-    let g = grid(view, st.division);
-    let beats = (r.to - r.from) as f64 / (g.quarter() * 4.0 / f64::from(g.meter.unit.max(1)));
-    let per_bar = f64::from(g.meter.beats.max(1));
-    let said = if (beats / per_bar).fract() < 1e-3 {
-        let bars = (beats / per_bar).round();
-        format!("{bars} bar{}", if bars == 1.0 { "" } else { "s" })
-    } else {
-        format!("{} beats", (beats * 100.0).round() / 100.0)
-    };
+    let said = long(&view.tempo, r.from, r.to);
     let text = painter.layout_no_wrap(said, FontId::monospace(t.size(0)), t.text);
     if text.size().x + 12.0 < band.width() {
         let at = pos2(
@@ -1241,6 +1285,31 @@ fn draw_range(
         let back = Rect::from_min_size(at, text.size()).expand(2.0);
         painter.rect_filled(back, CornerRadius::same(2), t.bg);
         painter.galley(at, text, t.text);
+    }
+}
+
+/// How long a stretch of the song is, in bars when it's whole ones.
+fn long(map: &bl_model::TempoMap, from: i64, to: i64) -> String {
+    let (a, b) = (map.quarter(from as f64), map.quarter(to as f64));
+    let beats = map.meter_beats(b) - map.meter_beats(a);
+    let (first, last) = (map.bar_beat(a + 1e-4), map.bar_beat(b - 1e-4));
+    let meter = map.meter_of_bar(first.bar);
+    let bars = if meter == map.meter_of_bar(last.bar) {
+        beats / f64::from(meter.beats)
+    } else {
+        // Across a meter change: whole bars only from line to line.
+        let on = |q: f64, bar| (q - map.bar_quarter(bar)).abs() < 1e-3;
+        if on(a, first.bar) && on(b, last.bar + 1) {
+            (last.bar + 1 - first.bar) as f64
+        } else {
+            f64::NAN
+        }
+    };
+    if (bars - bars.round()).abs() < 1e-3 {
+        let bars = bars.round();
+        format!("{bars} bar{}", if bars == 1.0 { "" } else { "s" })
+    } else {
+        format!("{} beats", (beats * 100.0).round() / 100.0)
     }
 }
 
@@ -1602,71 +1671,54 @@ fn draw_clip(
     }
 }
 
-/// A MIDI clip's notes as thin bars, in every pass from `from` samples into
-/// the clip on.
-#[allow(clippy::too_many_arguments)]
+/// Most notes one clip's sketch draws.
+const MOST_SKETCHED: usize = 20_000;
+
+/// A MIDI clip's notes as thin bars, in every pass, between two places in
+/// the song.
 fn sketch_notes(
     painter: &egui::Painter,
     t: &Theme,
     c: &ClipView,
-    m: &Clip,
+    clock: &bl_model::NoteClock,
     axes: &bl_edit::roll::Axes,
-    tps: f64,
-    tl: &Timeline,
-    from: i64,
+    (from, to): (i64, i64),
 ) {
-    // Only what's in view, and a bound on how much is drawn.
-    let view = painter.clip_rect();
-    let start = axes.x((c.offset as f64 * tps) as i64);
-    let at = |x: f32| ((x - start) as f64 * tl.samples_per_px) as i64;
-    let mut left = 20_000usize;
-    for pass in m.passes(
-        from.max(at(view.left())),
-        at(view.right()).saturating_add(1),
-    ) {
-        let shift = ((pass.at - (pass.offset - c.offset)) as f64 / tl.samples_per_px) as f32;
-        let window = (
-            (pass.offset as f64 * tps) as i64,
-            ((pass.offset + pass.length) as f64 * tps) as i64,
+    for h in clock.heard(&c.notes, from, to, MOST_SKETCHED) {
+        let (x0, x1) = (axes.x_at(h.start), axes.x_at(h.end));
+        let y = axes.y(c.notes[h.note].pitch);
+        painter.rect_filled(
+            Rect::from_min_max(pos2(x0, y), pos2(x1.max(x0 + 1.0), y + axes.row.max(1.0))),
+            CornerRadius::ZERO,
+            t.text.gamma_multiply(0.8),
         );
-        for note in c.notes.iter().take(4000) {
-            if left == 0 {
-                return;
-            }
-            left -= 1;
-            let end = note.start.saturating_add(note.length).min(window.1);
-            if note.start >= window.1 || end <= window.0 {
-                continue;
-            }
-            let x0 = axes.x(note.start.max(window.0)) + shift;
-            let x1 = axes.x(end) + shift;
-            let y = axes.y(note.pitch);
-            painter.rect_filled(
-                Rect::from_min_max(pos2(x0, y), pos2(x1.max(x0 + 1.0), y + axes.row.max(1.0))),
-                CornerRadius::ZERO,
-                t.text.gamma_multiply(0.8),
-            );
-        }
     }
 }
 
 /// A looped clip's repeats: a line where the sound comes round, notched top
 /// and bottom (§2m).
-fn draw_notches(painter: &egui::Painter, t: &Theme, c: &Clip, r: Rect, tl: &Timeline, left: f32) {
-    let unit = c.loop_length() as f64 / tl.samples_per_px;
-    if !c.is_looped() || unit <= 0.0 {
+fn draw_notches(
+    painter: &egui::Painter,
+    t: &Theme,
+    c: &Clip,
+    r: Rect,
+    tl: &Timeline,
+    left: f32,
+    map: &bl_model::TempoMap,
+) {
+    if !c.is_looped() {
         return;
     }
-    let x_of = |at: i64| left + tl.x_of((c.start + at) as f64) as f32;
+    let x_of = |at: i64| left + tl.x_of(at as f64) as f32;
     // Only the seams in view, and never closer than 3 px.
-    let every = (3.0 / unit).ceil().max(1.0) as i64;
-    let first = c.first_pass();
-    let seams = (c.length - 1 - first).div_euclid(c.loop_length());
+    let unit = f64::from(r.width()) / c.times().max(1.0);
+    let every = (3.0 / unit.max(1e-9)).ceil().max(1.0) as i64;
     let view = painter.clip_rect();
-    let from = (((view.left() - x_of(first)) as f64 / unit).floor() as i64).max(0);
+    let shown = tl.sample_at(f64::from(view.left() - left)) as i64;
+    let from = (c.times_to(shown, map).floor() as i64 - 1).max(0);
     let mut k = from - from.rem_euclid(every);
-    while k <= seams {
-        let x = x_of(first + k * c.loop_length());
+    while let Some(at) = c.end_after(k + 1, map).filter(|at| *at < c.end()) {
+        let x = x_of(at);
         if x > view.right() {
             break;
         }
@@ -1942,12 +1994,12 @@ fn gesture(
             // To whole repeats when near one, else as the edit mode says;
             // never into the first pass, never past the most repeats.
             let m = model(c);
-            let (first, unit) = (c.start + m.first_pass(), m.loop_length().max(1));
+            let after = |times| m.end_after(times, &view.tempo).unwrap_or(c.end());
             let raw = c.end().saturating_add(ds);
-            let k = ((raw - first) as f64 / unit as f64).round().max(0.0);
-            let whole = first.saturating_add((k * unit as f64) as i64);
+            let times = m.times_to(raw, &view.tempo).round().max(1.0) as i64;
+            let (first, whole) = (after(1), after(times));
             let near = (whole - raw).abs() as f64 / tl.samples_per_px <= LOOP_SNAP as f64;
-            let most = first.saturating_add(unit.saturating_mul(bl_model::MAX_PASSES - 1));
+            let most = after(bl_model::MAX_PASSES).max(first);
             let end = if near { whole } else { snap(raw) };
             Gesture::Loop {
                 end: end.clamp(first, most),
@@ -1964,6 +2016,7 @@ fn draw_preview(
     d: &Drag,
     tl: &Timeline,
     left: f32,
+    map: &bl_model::TempoMap,
 ) {
     let c = &d.hit.clip;
     let r = d.hit.rect;
@@ -1986,10 +2039,11 @@ fn draw_preview(
             let y = to.as_ref().map_or(r.y_range(), |(_, row)| {
                 ((row.top() + 2.0)..=(row.bottom() - 2.0)).into()
             });
-            ghost(Rect::from_x_y_ranges(
-                x_of(*start)..=x_of(start + c.length),
-                y,
-            ));
+            // Its bars are what it keeps: across a tempo change it lands
+            // longer or shorter.
+            let mut m = model(c);
+            m.move_to(*start, map);
+            ghost(Rect::from_x_y_ranges(x_of(m.start)..=x_of(m.end()), y));
         }
         Gesture::Trim { start, at } => {
             let (a, b) = if *start {
@@ -2001,10 +2055,10 @@ fn draw_preview(
         }
         Gesture::Loop { end } => {
             let mut m = model(c);
-            if m.loop_to(*end).is_ok() {
+            if m.loop_at(*end, map).is_ok() {
                 let to = Rect::from_x_y_ranges(x_of(c.start)..=x_of(*end), r.y_range());
                 ghost(to);
-                draw_notches(painter, t, &m, to, tl, left);
+                draw_notches(painter, t, &m, to, tl, left, map);
                 let n = (m.times() * 100.0).round() / 100.0;
                 let text = if m.is_looped() {
                     format!("×{n}")

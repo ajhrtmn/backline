@@ -14,7 +14,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         name: "song.meter",
         aliases: &["meter", "song.timesig"],
         usage: "song.meter <beats/unit, e.g. 4/4 or 6/8>",
-        summary: "Set the song's time signature.",
+        summary: "Set the meter the song starts in; meter.add changes it further on.",
         positional: (1, 1),
         flags: &[],
         run: |ws, a, _| {

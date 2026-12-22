@@ -192,7 +192,7 @@ proptest! {
 fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
     use bl_model::limits::*;
     prop_assert!((SAMPLE_RATE_MIN..=SAMPLE_RATE_MAX).contains(&s.sample_rate));
-    prop_assert!((TEMPO_MIN..=TEMPO_MAX).contains(&s.tempo_bpm));
+    prop_assert!((TEMPO_MIN..=TEMPO_MAX).contains(&s.tempo.start_bpm()));
     for (depth, n) in s.walk() {
         prop_assert!(depth < MAX_DEPTH);
         prop_assert!((FADER_MIN_DB..=FADER_MAX_DB).contains(&n.fader_db));

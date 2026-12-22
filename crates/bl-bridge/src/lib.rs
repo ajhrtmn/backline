@@ -101,12 +101,25 @@ mod ffi {
         pre: bool,
     }
 
+    /// A tempo from `beat` on. A beat is one of the meter's units, as
+    /// Tracktion counts; `bpm` is in quarter notes a minute, as shown.
+    struct BridgeTempo {
+        beat: f64,
+        bpm: f64,
+        /// Held to the next one as it is (steps.rs says why).
+        hold: bool,
+    }
+
+    /// A meter from `beat` (one of Tracktion's) on.
+    struct BridgeMeter {
+        beat: f64,
+        beats: u32,
+        unit: u32,
+    }
+
     /// Song-wide settings the engine follows (bl-model song.rs).
     #[derive(Debug, Clone)]
     struct BridgeSettings {
-        tempo_bpm: f64,
-        meter_beats: u32,
-        meter_unit: u32,
         /// "" when no key is set, else e.g. "F# minor".
         key: String,
         /// 0 = off, 1 = while recording, 2 = always.
@@ -153,6 +166,8 @@ mod ffi {
     /// row, or -1 for the master, except where it says otherwise.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     enum StepKind {
+        /// The tempo and meter map, before anything placed by it.
+        Tempo,
         /// Take away the old song's row and everything in it.
         Remove,
         /// Make a track in row `other` (-1 the top) after its sibling
@@ -436,7 +451,11 @@ mod ffi {
         fn save(self: &Project) -> Result<Vec<u8>>;
         fn title(self: &Project) -> String;
         fn sample_rate(self: &Project) -> u32;
+        /// The tempo and meter the song starts in.
         fn tempo_bpm(self: &Project) -> f64;
+        fn meter_text(self: &Project) -> String;
+        /// Where the bars start, in seconds, up to `seconds` (or 10,000 bars).
+        fn bar_starts(self: &Project, seconds: f64) -> Vec<f64>;
         fn nodes(self: &Project) -> Vec<BridgeNode>;
         fn clips(self: &Project) -> Vec<BridgeClip>;
         fn snapshot_json(self: &Project) -> String;
@@ -446,6 +465,10 @@ mod ffi {
         type EngineSong;
         /// The song before anything is built.
         fn engine_song_blank() -> Box<EngineSong>;
+        /// Where the tempo and the meter change, for Tracktion's sequence:
+        /// ramps as steps, places in its beats.
+        fn tempo_steps(self: &EngineSong) -> Vec<BridgeTempo>;
+        fn meter_steps(self: &EngineSong) -> Vec<BridgeMeter>;
         /// This song now; what `last` already worked out is shared.
         fn engine_song(self: &Project, last: &EngineSong) -> Box<EngineSong>;
         fn nodes(self: &EngineSong) -> &Vec<BridgeNode>;
@@ -577,13 +600,21 @@ mod ffi {
             from_template: &str,
             sounds: &Sounds,
         ) -> Result<Box<Project>>;
+        /// The song's tempo map, shared with everything that keeps time
+        /// with it on the audio thread.
+        type SongClock;
+        fn song_clock_new() -> Box<SongClock>;
+        fn share(self: &SongClock) -> Box<SongClock>;
+        fn follow(self: &SongClock, song: &EngineSong);
+        fn describe(self: &SongClock) -> String;
+
         type Preview;
-        fn preview_new() -> Box<Preview>;
+        /// `clock` is the song's, for its bars.
+        fn preview_new(clock: &SongClock) -> Box<Preview>;
         /// The canvas plays its previews on this deck.
         fn use_preview(self: &mut Canvas, deck: &Preview);
         /// The rate the engine is about to play at.
         fn prepare(self: &Preview, rate: f64);
-        fn set_song(self: &Preview, bpm: f64, quarters_per_bar: f64);
         /// Audio thread: add the preview to this block. `song` is the
         /// song's position in frames, or -1 while it's stopped.
         unsafe fn rt_preview(
@@ -687,10 +718,10 @@ mod ffi {
         fn set_param(self: &Instr, index: u32, value: f32);
         /// Its modulators, before it plays (these allocate).
         fn add_modulator(self: &mut Instr, modulator: &BridgeModulator) -> Result<()>;
-        fn set_song(self: &mut Instr, bpm: f64, quarters_per_bar: f64);
-        /// Audio thread, before rt_render while the song plays: the song
-        /// position of the block's first frame.
-        fn rt_place(self: &Instr, sample: i64);
+        fn set_clock(self: &mut Instr, clock: &SongClock);
+        /// Audio thread, before rt_render: the song position of the
+        /// block's first frame, and whether the song plays.
+        fn rt_place(self: &Instr, sample: i64, playing: bool);
         /// Where a moved setting stands (0..=1 of its travel), or -1.
         fn modulated(self: &Instr, index: u32) -> f32;
         /// Any thread: release every note / stop every voice, next block.
@@ -713,9 +744,8 @@ mod ffi {
         ) -> BridgeMidiOut;
         /// Before it plays: add a MIDI FX (settings in catalogue order).
         fn add_midi_fx(self: &mut Instr, kind: &str, values: &[f32]) -> Result<()>;
-        /// Any thread: a MIDI FX setting, or the song's tempo, next block.
+        /// Any thread: a MIDI FX setting, next block.
         fn set_fx_param(self: &Instr, slot: u32, index: u32, value: f32);
-        fn set_tempo(self: &Instr, bpm: f64);
         /// Audio thread: render a block, playing `events` (in frame order).
         /// `right` may be null (mono).
         unsafe fn rt_render(
@@ -744,7 +774,7 @@ mod ffi {
         fn set_param(self: &Dsp, index: u32, value: f32);
         /// Its modulators, before it plays (these allocate).
         fn add_modulator(self: &mut Dsp, modulator: &BridgeModulator) -> Result<()>;
-        fn set_song(self: &mut Dsp, bpm: f64, quarters_per_bar: f64);
+        fn set_clock(self: &mut Dsp, clock: &SongClock);
         /// Audio thread, before rt_process while the song plays: the song
         /// position of the block's first frame.
         fn rt_place(self: &Dsp, sample: i64);
@@ -821,6 +851,7 @@ mod ffi {
 }
 
 mod canvas;
+mod clock;
 
 mod dsp;
 mod instrument;
@@ -836,6 +867,7 @@ mod stuck_notes;
 mod xfade;
 
 use canvas::{canvas_new, Canvas, CanvasPainter};
+use clock::{song_clock_new, SongClock};
 use dsp::{dsp_new, Dsp};
 use ffi::{
     BridgeClip, BridgeInsert, BridgeNode, BridgePlan, BridgeSettings, BridgeVersion,
@@ -1080,7 +1112,7 @@ fn kind_str(k: bl_model::NodeKind) -> &'static str {
 }
 
 /// One track's clips as the engine plays them.
-fn source_clips(row: u32, s: &ClipSource, rate: u32, bpm: f64) -> Vec<BridgeClip> {
+fn source_clips(row: u32, s: &ClipSource, map: &bl_model::TempoMap) -> Vec<BridgeClip> {
     if !s.on {
         return Vec::new();
     }
@@ -1091,11 +1123,11 @@ fn source_clips(row: u32, s: &ClipSource, rate: u32, bpm: f64) -> Vec<BridgeClip
             length: *length,
             ..Default::default()
         };
-        return xfade::engine_clips(row, &[c], rate, bpm);
+        return xfade::engine_clips(row, &[c], map);
     }
     // Muted clips stay in the song; the engine skips them.
     let playing: Vec<bl_model::Clip> = s.clips.iter().filter(|c| !c.muted).cloned().collect();
-    xfade::engine_clips(row, &playing, rate, bpm)
+    xfade::engine_clips(row, &playing, map)
 }
 
 impl EngineSong {
@@ -1140,7 +1172,17 @@ impl Project {
         self.model().snapshot().sample_rate
     }
     fn tempo_bpm(&self) -> f64 {
-        self.model().snapshot().tempo_bpm
+        self.model().tempo_map().start_bpm()
+    }
+    fn meter_text(&self) -> String {
+        self.model().tempo_map().start_meter().to_string()
+    }
+    fn bar_starts(&self, seconds: f64) -> Vec<f64> {
+        let map = self.model().tempo_map();
+        (1..=10_000)
+            .map(|bar| map.frame(map.bar_quarter(bar)) / f64::from(map.rate()))
+            .take_while(|at| *at <= seconds)
+            .collect()
     }
 
     /// Every node as the engine needs it, depth first, and where its clips
@@ -1251,18 +1293,18 @@ impl Project {
         self.flatten().0
     }
     fn clips(&self) -> Vec<BridgeClip> {
-        let (rate, bpm) = (self.sample_rate(), self.tempo_bpm());
+        let tempo = self.model().tempo_map();
         let sources = self.flatten().1;
         (0..)
             .zip(&sources)
-            .flat_map(|(row, s)| source_clips(row, s, rate, bpm))
+            .flat_map(|(row, s)| source_clips(row, s, &tempo))
             .collect()
     }
     fn engine_song(&self, last: &EngineSong) -> Box<EngineSong> {
         let (nodes, sources) = self.flatten();
         Box::new(EngineSong::new(
             self.settings(),
-            self.sample_rate(),
+            self.model().tempo_map(),
             nodes,
             sources,
             last,
@@ -1272,9 +1314,6 @@ impl Project {
         let s = self.model().snapshot();
         let st = s.settings;
         BridgeSettings {
-            tempo_bpm: s.tempo_bpm,
-            meter_beats: st.meter.beats as u32,
-            meter_unit: st.meter.unit as u32,
             key: st.key.map(|k| k.to_string()).unwrap_or_default(),
             click: match st.click {
                 bl_model::ClickMode::Off => 0,
@@ -1705,6 +1744,8 @@ fn rt_plugin_latency_changed(track: u32, samples: u32) {
 }
 
 #[cfg(test)]
+mod m5_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1818,9 +1859,9 @@ mod tests {
         let s = p.settings();
         assert_eq!(
             (
-                s.tempo_bpm,
-                s.meter_beats,
-                s.meter_unit,
+                p.tempo_bpm(),
+                p.engine_song(&engine_song_blank()).meter_steps()[0].beats,
+                p.engine_song(&engine_song_blank()).meter_steps()[0].unit,
                 s.click,
                 s.count_in_bars
             ),
@@ -1841,9 +1882,9 @@ mod tests {
         let s = p.settings();
         assert_eq!(
             (
-                s.tempo_bpm,
-                s.meter_beats,
-                s.meter_unit,
+                p.tempo_bpm(),
+                p.engine_song(&engine_song_blank()).meter_steps()[0].beats,
+                p.engine_song(&engine_song_blank()).meter_steps()[0].unit,
                 s.click,
                 s.count_in_bars
             ),

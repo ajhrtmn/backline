@@ -4,6 +4,15 @@ use crate::lookup::with_paths;
 use crate::registry::CommandSpec;
 use crate::{CommandError, Outcome};
 
+/// "120 BPM", or "120 BPM and 3 changes".
+fn changes(first: impl std::fmt::Display, all: usize) -> String {
+    match all {
+        0 | 1 => first.to_string(),
+        2 => format!("{first} and 1 change"),
+        n => format!("{first} and {} changes", n - 1),
+    }
+}
+
 pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "info",
@@ -29,11 +38,11 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 bl_model::ClickMode::Always => "click always",
             };
             Ok(Outcome::said(format!(
-                "\"{}\" · {} Hz · {} BPM · {}{key}\n{click} ({:+.1} dB), count-in {} bar(s)\n{} tracks and stacks, {clips} clips, {versions} Versions{place}",
+                "\"{}\" · {} Hz · {} · {}{key}\n{click} ({:+.1} dB), count-in {} bar(s)\n{} tracks and stacks, {clips} clips, {versions} Versions{place}",
                 s.title,
                 s.sample_rate,
-                s.tempo_bpm,
-                st.meter,
+                changes(format!("{} BPM", s.tempo.start_bpm()), s.tempo.tempos().len()),
+                changes(st.meter, s.tempo.meters().len()),
                 st.click_level_db,
                 st.count_in_bars,
                 all.len()
@@ -101,13 +110,13 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         name: "song.tempo",
         aliases: &["tempo"],
         usage: "song.tempo <bpm>",
-        summary: "Set the song's tempo (20 to 999 BPM).",
+        summary: "Set the tempo the song starts in (20 to 999 BPM). Clips keep their bars; tempo.add changes it further on.",
         positional: (1, 1),
         flags: &[],
         run: |ws, a, _| {
             let bpm = a.number(0, "the tempo")?;
             ws.project_mut().set_tempo(bpm)?;
-            let t = ws.project().snapshot().tempo_bpm;
+            let t = ws.project().tempo_map().start_bpm();
             Ok(Outcome::changed(format!("tempo {t} BPM")))
         },
     },

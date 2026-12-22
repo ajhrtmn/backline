@@ -3,6 +3,7 @@
 //! thread, with where each moved setting stands kept in atomics for the
 //! GUI's knobs to show.
 
+use crate::clock::{song_clock_new, SongClock};
 use crate::ffi::BridgeModulator;
 use bl_dsp::{ModRack, ParamSpec};
 use std::cell::UnsafeCell;
@@ -15,6 +16,8 @@ pub(crate) struct Modulation {
     params: &'static [ParamSpec],
     /// Touched only by the audio thread once the plugin plays.
     rack: UnsafeCell<ModRack>,
+    /// The song's time, for lengths in notes and bars.
+    pub(crate) clock: SongClock,
     /// Where each setting stands on its travel, by index.
     shown: Box<[AtomicU32]>,
 }
@@ -29,6 +32,7 @@ impl Modulation {
         Modulation {
             params,
             rack: UnsafeCell::new(ModRack::new(rate)),
+            clock: *song_clock_new(),
             shown: params
                 .iter()
                 .map(|_| AtomicU32::new(NOT_MOVED.to_bits()))
@@ -56,9 +60,9 @@ impl Modulation {
         }
     }
 
-    /// Before it plays: the song's tempo and bar length.
-    pub(crate) fn set_song(&mut self, bpm: f64, quarters_per_bar: f64) {
-        self.rack.get_mut().set_song(bpm, quarters_per_bar);
+    /// Before it plays: the clock to keep time with.
+    pub(crate) fn set_clock(&mut self, clock: &SongClock) {
+        self.clock = *clock.share();
     }
 
     /// # Safety

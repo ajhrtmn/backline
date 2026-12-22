@@ -20,11 +20,12 @@
 //! their settings and the song's tempo arrive through atomics like the
 //! instrument's. All notes off and silence reach them first.
 
+use crate::clock::SongClock;
 use crate::ffi::{BridgeModulator, BridgeNoteEvent};
 use crate::modulation::Modulation;
 use bl_dsp::{Instrument, MidiChain, NoteEvent, MAX_BLOCK, MAX_EVENTS};
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 
 /// Live notes waiting for the audio thread.
@@ -51,7 +52,9 @@ pub struct Instr {
     chain: UnsafeCell<MidiChain>,
     fx_values: Vec<Box<[AtomicU32]>>,
     fx_dirty: AtomicBool,
-    /// The song's tempo in BPM, as f32 bits; 0 = not set.
+    /// Where the song is, or stands, in seconds (f64 bits), and the tempo
+    /// the MIDI FX were last given (f32 bits). Audio thread.
+    at: AtomicU64,
     tempo: AtomicU32,
     /// What moves the instrument's settings by itself.
     modulation: Modulation,
@@ -125,6 +128,7 @@ fn make(inst: Box<dyn Instrument>, params: &'static [bl_dsp::ParamSpec], rate: f
         chain: UnsafeCell::new(MidiChain::default()),
         fx_values: Vec::new(),
         fx_dirty: AtomicBool::new(false),
+        at: AtomicU64::new(0f64.to_bits()),
         tempo: AtomicU32::new(0),
     })
 }
@@ -156,14 +160,20 @@ impl Instr {
         self.modulation.add(modulator)
     }
 
-    pub fn set_song(&mut self, bpm: f64, quarters_per_bar: f64) {
-        self.modulation.set_song(bpm, quarters_per_bar);
+    /// Before it plays: the song's time, for what keeps time with it.
+    pub fn set_clock(&mut self, clock: &SongClock) {
+        self.modulation.set_clock(clock);
     }
 
-    /// Audio thread, before a block while the song plays: where it is.
-    pub fn rt_place(&self, sample: i64) {
-        // SAFETY: audio thread, between blocks (see the type's note).
-        unsafe { self.modulation.rt_rack() }.place(sample);
+    /// Audio thread, before a block: where the song is. Stopped, only the
+    /// tempo there counts, for MIDI FX timed in beats.
+    pub fn rt_place(&self, sample: i64, playing: bool) {
+        let seconds = sample as f64 / self.rate;
+        self.at.store(seconds.to_bits(), Ordering::Relaxed);
+        if playing {
+            // SAFETY: audio thread, between blocks (see the type's note).
+            unsafe { self.modulation.rt_rack() }.place(sample);
+        }
     }
 
     pub fn modulated(&self, index: u32) -> f32 {
@@ -178,14 +188,6 @@ impl Instr {
             .and_then(|f| f.get(index as usize))
         {
             v.store(value.to_bits(), Ordering::Relaxed);
-            self.fx_dirty.store(true, Ordering::Release);
-        }
-    }
-
-    /// Any thread: the song's tempo, for MIDI FX timed in beats.
-    pub fn set_tempo(&self, bpm: f64) {
-        if bpm.is_finite() && bpm > 0.0 {
-            self.tempo.store((bpm as f32).to_bits(), Ordering::Relaxed);
             self.fx_dirty.store(true, Ordering::Release);
         }
     }
@@ -260,8 +262,11 @@ impl Instr {
                     chain.set(slot, i, f32::from_bits(v.load(Ordering::Relaxed)));
                 }
             }
-            let bpm = f32::from_bits(self.tempo.load(Ordering::Relaxed));
-            if bpm > 0.0 {
+        }
+        if !self.fx_values.is_empty() {
+            let at = f64::from_bits(self.at.load(Ordering::Relaxed));
+            let bpm = self.modulation.clock.rt_bpm(at) as f32;
+            if self.tempo.swap(bpm.to_bits(), Ordering::Relaxed) != bpm.to_bits() {
                 chain.set_tempo(bpm);
             }
         }
@@ -415,7 +420,12 @@ impl Instr {
                         rack.note(e.is_on());
                     }
                     let base = |i: usize| f32::from_bits(self.values[i].load(Ordering::Relaxed));
-                    rack.step(len, base, |i, v| inst.set(i, v));
+                    rack.step(
+                        len,
+                        |s| self.modulation.clock.rt_beats(s),
+                        base,
+                        |i, v| inst.set(i, v),
+                    );
                 }
                 // What it plays is what its modulators hear, a step later.
                 let mut hear = |ch: &[&mut [f32]]| {
@@ -553,7 +563,6 @@ mod tests {
         assert_eq!(i.held(), 0);
         let mut j = instrument_new("synth", 48_000.0).unwrap();
         j.add_midi_fx("arp", &[]).unwrap();
-        j.set_tempo(120.0);
         render(&j, &[ev(0, 60, 100), ev(0, 67, 100)], 128);
         assert_eq!(j.held(), 1, "an arpeggio plays one note at a time");
         j.all_notes_off_soon();
@@ -567,7 +576,6 @@ mod tests {
         }
         assert!(j.add_midi_fx("transpose", &[]).is_err(), "capped");
         j.set_fx_param(9, 9, 1.0); // ignored
-        j.set_tempo(f64::NAN); // ignored
     }
 
     fn midi(
@@ -669,7 +677,10 @@ mod tests {
                 })
                 .unwrap();
             }
-            i.set_song(137.0, 3.5);
+            let clock = crate::clock::song_clock_new();
+            let meter = bl_model::Meter { beats: 7, unit: 8 };
+            clock.set(bl_model::TempoMap::steady(137.0, meter, 48_000).into());
+            i.set_clock(&clock);
             for _ in 0..400 {
                 let n = 1 + next(700) as usize;
                 let mut events: Vec<_> = (0..next(6))
@@ -677,7 +688,7 @@ mod tests {
                     .collect();
                 events.sort_by_key(|e| e.frame);
                 if next(4) > 0 {
-                    i.rt_place(next(1 << 40) as i64 - (1 << 39));
+                    i.rt_place(next(1 << 40) as i64 - (1 << 39), next(2) == 0);
                 }
                 let l = render(&i, &events, n);
                 assert!(

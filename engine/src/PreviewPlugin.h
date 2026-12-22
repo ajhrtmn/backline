@@ -13,7 +13,9 @@ namespace bl
     PreviewPlugin it placed, so one still playing after a rebuild is safe. */
 struct PreviewDeck
 {
-    PreviewDeck() : deck (preview_new()) {}
+    PreviewDeck() : clock (song_clock_new()), deck (preview_new (*clock)) {}
+    /** The song's time, for everything that keeps to it: one for the app. */
+    rust::Box<SongClock> clock;
     rust::Box<Preview> deck;
 };
 

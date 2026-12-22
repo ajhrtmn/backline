@@ -257,11 +257,30 @@ struct Moved {
     pos: f32,
 }
 
+/// A place in the song counted in quarter notes and in bars, whatever the
+/// tempo and meter did on the way there.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Beats {
+    pub quarters: f64,
+    pub bars: f64,
+}
+
+impl Beats {
+    /// In a song of one tempo and bar length.
+    pub fn steady(seconds: f64, bpm: f64, quarters_per_bar: f64) -> Beats {
+        let quarters = seconds * bpm / 60.0;
+        Beats {
+            quarters,
+            bars: quarters / quarters_per_bar,
+        }
+    }
+}
+
 /// What a step knows that every modulator shares.
 struct Now {
     frames: f32,
     seconds: f64,
-    quarters: f64,
+    beats: Beats,
     level_db: f32,
     note_on: bool,
     held: bool,
@@ -271,8 +290,6 @@ pub struct ModRack {
     rate: f64,
     mods: Vec<Running>,
     moved: Vec<Moved>,
-    bpm: f64,
-    quarters_per_bar: f64,
     /// Song position of the next frame.
     sample: i64,
     /// Peak level heard, falling slowly enough to bridge a bass note's cycles.
@@ -294,8 +311,6 @@ impl ModRack {
             rate: f64::from(crate::clamp_rate(rate)),
             mods: Vec::new(),
             moved: Vec::new(),
-            bpm: 120.0,
-            quarters_per_bar: 4.0,
             sample: 0,
             level: 0.0,
             held: 0,
@@ -384,16 +399,6 @@ impl ModRack {
         true
     }
 
-    /// The song's tempo and bar length, for lengths in notes and bars.
-    pub fn set_song(&mut self, bpm: f64, quarters_per_bar: f64) {
-        if bpm.is_finite() && bpm > 0.0 {
-            self.bpm = bpm.clamp(1.0, 2_000.0);
-        }
-        if quarters_per_bar.is_finite() && quarters_per_bar > 0.0 {
-            self.quarters_per_bar = quarters_per_bar.clamp(0.0625, 256.0);
-        }
-    }
-
     /// Where the song is at the start of a block. Not called while it's
     /// stopped, so the modulators run on.
     pub fn place(&mut self, sample: i64) {
@@ -434,10 +439,12 @@ impl ModRack {
 
     /// Work out the next `frames` frames (from [`step_len`](Self::step_len)):
     /// `set` gets each moved setting's index and value. `base` gives a
-    /// setting's own value, where its knob stands.
+    /// setting's own value, where its knob stands; `beats` turns a time in
+    /// the song, in seconds, into its beats.
     pub fn step(
         &mut self,
         frames: usize,
+        beats: impl Fn(f64) -> Beats,
         base: impl Fn(usize) -> f32,
         mut set: impl FnMut(usize, f32),
     ) {
@@ -448,14 +455,14 @@ impl ModRack {
         let now = Now {
             frames: frames as f32,
             seconds,
-            quarters: seconds * self.bpm / 60.0,
+            beats: beats(seconds),
             level_db: 20.0 * self.level.max(1e-6).log10(),
             note_on: self.note_on,
             held: self.held > 0,
         };
-        let (rate, bar) = (self.rate as f32, self.quarters_per_bar);
+        let rate = self.rate as f32;
         for m in &mut self.mods {
-            m.memory.value = m.kind.advance(&mut m.memory, &now, rate, bar);
+            m.memory.value = m.kind.advance(&mut m.memory, &now, rate);
         }
         for t in &mut self.moved {
             let push: f32 = t
@@ -493,10 +500,13 @@ fn settle(speed: f32, ms: f32, frames: f32, rate: f32) -> f32 {
 }
 
 /// Which cycle of a length the song is in, and how far into it (0..1).
-fn cycle(quarters: f64, length: usize, bar: f64) -> (i64, f64) {
+fn cycle(at: Beats, length: usize) -> (i64, f64) {
     let q = DIVISIONS.get(length).map_or(1.0, |d| d.1);
-    let q = if q <= 0.0 { -q * bar } else { q };
-    split(quarters / q)
+    split(if q <= 0.0 {
+        at.bars / -q
+    } else {
+        at.quarters / q
+    })
 }
 
 fn split(turns: f64) -> (i64, f64) {
@@ -544,7 +554,7 @@ fn wave(shape: usize, f: f64, cycle: i64, seed: u64) -> f32 {
 impl Kind {
     /// This modulator's value for the step: an LFO's -1..=1 (or 0..=1 one
     /// way), the others' 0..=1.
-    fn advance(&self, mem: &mut Memory, now: &Now, rate: f32, bar: f64) -> f32 {
+    fn advance(&self, mem: &mut Memory, now: &Now, rate: f32) -> f32 {
         match *self {
             Kind::Lfo {
                 shape,
@@ -555,7 +565,7 @@ impl Kind {
                 seed,
             } => {
                 let (whole, f) = match length {
-                    Some(l) => cycle(now.quarters, l, bar),
+                    Some(l) => cycle(now.beats, l),
                     None => split(now.seconds * hz),
                 };
                 let (more, f) = split(f + phase);
@@ -582,7 +592,7 @@ impl Kind {
                         (gate && !mem.gate, gate)
                     }
                     1 => {
-                        let (whole, f) = cycle(now.quarters, length, bar);
+                        let (whole, f) = cycle(now.beats, length);
                         let start = mem.cycle != Some(whole);
                         mem.cycle = Some(whole);
                         (start, f < 0.5)

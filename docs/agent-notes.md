@@ -41,6 +41,8 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   between a move in the GUI and the sound.
 - Refactoring code and data structures for this is wanted. So are async work
   and threads where they help; the audio thread never waits for another.
+- Update only what changed (the rule is in `CLAUDE.md`, Design): change events,
+  shared data, no checking again every frame. Put it in every handoff prompt.
 - Measure before and after, and write down misses too. No claim of being as
   good as another DAW without a measurement.
 

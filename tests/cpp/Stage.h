@@ -1,0 +1,173 @@
+// A song in the engine on a device run by hand, and what came out of it: for
+// the tests of what is heard while something plays.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "Harness.h"
+#include "RealtimeGuard.h"
+#include "Recorder.h"
+#include "Transport.h"
+
+#include <random>
+#include <thread>
+
+namespace
+{
+constexpr double rate = 48000.0;
+constexpr int block = 256;
+
+double nowMs() { return juce::Time::getMillisecondCounterHiRes(); }
+
+/** All of the audio on the device's own thread, to watch it. */
+struct OneThread : HeadlessBehaviour
+{
+    int getNumberOfCPUsToUseForAudio() override { return 1; }
+};
+
+/** A minute of tone and a minute of silence: written once, for every Stage. */
+struct Sounds
+{
+    juce::TemporaryFile tone { ".wav" }, quiet { ".wav" };
+
+    Sounds()
+    {
+        writeTone (tone.getFile(), rate, 441.0, 60.0);
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (quiet.getFile()), rate, 1, 24, {}, 0));
+        juce::AudioBuffer<float> none (1, (int) rate * 60);
+        none.clear();
+        w->writeFromAudioSampleBuffer (none, 0, none.getNumSamples());
+    }
+};
+
+/** A song in the engine, on a device run by hand. */
+struct Stage
+{
+    te::Engine engine;
+    static Sounds& sounds() { static Sounds s; return s; }
+    juce::TemporaryFile& tone = sounds().tone;
+    juce::TemporaryFile& quiet = sounds().quiet;
+    rust::Box<bl::Project> song { bl::project_new() };
+    std::unique_ptr<te::Edit> edit;
+    std::unique_ptr<bl::EditBinder> binder;
+    juce::AudioBuffer<float> buf { 2, block };
+    std::vector<float> heard;
+
+    explicit Stage (std::unique_ptr<HeadlessBehaviour> behaviour = std::make_unique<HeadlessBehaviour>())
+        : engine (std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::move (behaviour))
+    {
+        bl::registerBuiltInPlugins (engine);
+        engine.getPluginManager().createBuiltInType<DelayInvertPlugin>();
+        edit = bl::createBindableEdit (engine);
+        binder = std::make_unique<bl::EditBinder> (*edit);
+        auto& dm = engine.getDeviceManager();
+        te::HostedAudioDeviceInterface::Parameters p;
+        p.sampleRate = rate;
+        p.blockSize = block;
+        io().initialise (p);
+        io().prepareToPlay (rate, block);
+        dm.dispatchPendingUpdates();
+        // Tracktion's first look at the MIDI devices stops the transport, and
+        // comes seconds later by itself: have it now.
+        dm.rescanMidiDeviceList();
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (60);
+        dm.dispatchPendingUpdates();
+        for (const char* line : { "click off", "countin 0", "track.add audio Tone", "clip.add Tone tone 0s 60s" })
+            song->run_command (line, 0);
+    }
+
+    ~Stage()
+    {
+        edit->getTransport().stop (false, true);
+        binder = nullptr;
+        edit = nullptr;
+        engine.getDeviceManager().deviceManager.closeAudioDevice();
+        engine.getDeviceManager().removeHostedAudioDeviceInterface();
+    }
+
+    te::HostedAudioDeviceInterface& io()  { return engine.getDeviceManager().getHostedAudioDeviceInterface(); }
+    void run (const juce::String& line)   { song->run_command (bl::toRust (line), 0); }
+    bl::EditBinder::AssetResolver files()
+    {
+        return [this] (const juce::String& id) { return id.startsWith ("tone") ? tone.getFile() : quiet.getFile(); };
+    }
+    void bind()   { binder->rebuild (*song, files()); }
+    void apply()  { binder->apply (*song, files()); }
+    /** What the engine still has to do on this thread, now. */
+    void settle() { edit->dispatchPendingUpdatesSynchronously(); }
+
+    /** `count` tracks of silence with `clips` clips and two plugins each. */
+    void others (int count, int clips)
+    {
+        for (int t = 1; t <= count; ++t)
+        {
+            const auto name = "T" + juce::String (t);
+            run ("track.add audio " + name);
+            for (int c = 0; c < clips; ++c)
+                run ("clip.add " + name + " quiet " + juce::String (c * 5) + "s 4s");
+            run ("insert.add " + name + " compressor");
+            run ("insert.add " + name + " gate");
+        }
+    }
+
+    /** Playing, with the first block already out: Tracktion's timer takes a
+        playhead that hasn't moved yet for one that was stopped, and here no
+        device runs by itself. */
+    void start()
+    {
+        settle();
+        edit->getTransport().setPosition (te::TimePosition());
+        edit->getTransport().play (false);
+        sound();
+    }
+
+    /** From the top, everything new. Tracktion opens a clip's file when it's
+        first played and is silent until it has, so again until the tone is
+        there from the first block on (`atOnce`): every run starts alike. */
+    void play (bool atOnce = true)
+    {
+        start();
+        for (int i = 0; i < 40; ++i)
+        {
+            sound();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (2);
+        }
+        for (int tries = 0; tries < 50; ++tries)
+        {
+            edit->getTransport().stop (false, false);
+            bind();
+            settle();
+            sound (4);
+            heard.clear();
+            start();
+            if (! atOnce || std::any_of (heard.begin(), heard.end(), [] (float x) { return x != 0.0f; }))
+                return;
+        }
+        CHECK (false); // the tone never came
+    }
+
+    /** Whether something is still heard at the end. */
+    bool soundsYet() const
+    {
+        return heard.size() > 4096 && std::any_of (heard.end() - 4096, heard.end(), [] (float x) { return std::abs (x) > 0.005f; });
+    }
+
+    /** One block through the device; what came out is kept (left). */
+    void sound (int blocks = 1)
+    {
+        for (int i = 0; i < blocks; ++i)
+        {
+            buf.clear();
+            juce::MidiBuffer midi;
+            io().processBlock (buf, midi);
+            const auto* l = buf.getReadPointer (0);
+            heard.insert (heard.end(), l, l + block);
+        }
+    }
+};
+
+/** Everything the binder set, and the time plugins keep. */
+juce::String everything (const Stage& s)
+{
+    return bl::EditBinder::describeAll (*s.edit) + "clock " + s.binder->describeClock() + "\n";
+}
+} // namespace

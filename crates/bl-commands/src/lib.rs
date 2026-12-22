@@ -41,6 +41,7 @@ pub mod start;
 mod strips;
 mod syntax;
 pub mod templates;
+mod tempo;
 mod time;
 mod timing;
 mod tracks;

@@ -5,28 +5,25 @@ namespace bl
 {
 
 void InstrumentPlugin::setup (const juce::String& k, std::vector<float> v,
-                              std::vector<MidiFx> fx, double tempo)
+                              std::vector<MidiFx> fx)
 {
     kind = k;
     displayName = k.substring (0, 1).toUpperCase() + k.substring (1);
     values = std::move (v);
     midiFx = std::move (fx);
-    bpm = tempo;
 }
 
-void InstrumentPlugin::setupMidiOnly (std::vector<MidiFx> fx, double tempo)
+void InstrumentPlugin::setupMidiOnly (std::vector<MidiFx> fx)
 {
     midiOnly = true;
     kind = {};
     displayName = "MIDI FX";
     midiFx = std::move (fx);
-    bpm = tempo;
 }
 
-void InstrumentPlugin::setModulators (std::vector<BridgeModulator> m, double quarters)
+void InstrumentPlugin::setModulators (std::vector<BridgeModulator> m)
 {
     modulators = std::move (m);
-    quartersPerBar = quarters;
 }
 
 juce::String describeModulators (const std::vector<BridgeModulator>&); // DspPlugin.cpp
@@ -42,7 +39,7 @@ juce::String InstrumentPlugin::describe() const
         for (auto v : f.values)
             out << " " << juce::String (v, 4);
     }
-    out << describeModulators (modulators) << " at " << juce::String (bpm, 2);
+    out << describeModulators (modulators);
     return out;
 }
 
@@ -90,8 +87,8 @@ void InstrumentPlugin::initialise (const tracktion::PluginInitialisationInfo& in
                 log_warn (("MIDI FX \"" + fx.kind + "\": " + e.what()).toStdString());
             }
         }
-        made->set_tempo (bpm);
-        made->set_song (bpm, quartersPerBar);
+        if (clock)
+            made->set_clock (**clock);
         for (const auto& m : modulators)
         {
             try { made->add_modulator (m); }
@@ -190,9 +187,9 @@ void InstrumentPlugin::applyToBuffer (const tracktion::PluginRenderContext& fc)
         return;
     }
 
-    // Modulators keep time with the song; stopped, they run on freely.
-    if (fc.isPlaying || fc.isRendering)
-        (*instr)->rt_place ((int64_t) std::llround (fc.editTime.getStart().inSeconds() * rate));
+    // Modulators and MIDI FX keep the song's time where it is; stopped,
+    // modulators run on freely.
+    (*instr)->rt_place ((int64_t) std::llround (fc.editTime.getStart().inSeconds() * rate), fc.isPlaying || fc.isRendering);
     const auto n = gather (fc);
     float* left = b.getNumChannels() > 0 ? b.getWritePointer (0, fc.bufferStartSample) : nullptr;
     float* right = b.getNumChannels() > 1 ? b.getWritePointer (1, fc.bufferStartSample) : nullptr;
@@ -210,6 +207,7 @@ void InstrumentPlugin::applyMidi (const tracktion::PluginRenderContext& fc)
     auto* midi = fc.bufferForMidiMessages;
     if (! instr || midi == nullptr)
         return;
+    (*instr)->rt_place ((int64_t) std::llround (fc.editTime.getStart().inSeconds() * rate), fc.isPlaying || fc.isRendering);
     const auto n = gather (fc);
     const auto r = (*instr)->rt_midi (rust::Slice<const BridgeNoteEvent> (events.data(), n),
                                       rust::Slice<BridgeNoteEvent> (outEvents.data(), outEvents.size()),

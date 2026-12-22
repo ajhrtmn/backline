@@ -83,7 +83,12 @@ fn every_built_in_stays_in_budget_with_all_its_modulators_running() {
                     let len = rack.step_len(512 - done);
                     let mut ch = [&mut l[done..done + len], &mut r[done..done + len]];
                     rack.hear(peak_of(&ch), len);
-                    rack.step(len, |i| base[i], |i, v| p.set(i, v));
+                    rack.step(
+                        len,
+                        |s| bl_dsp::Beats::steady(s, 120.0, 4.0),
+                        |i| base[i],
+                        |i, v| p.set(i, v),
+                    );
                     p.process(&mut ch);
                     done += len;
                 }
@@ -142,7 +147,12 @@ fn every_instrument_plays_sixteen_modulated_notes_in_budget() {
                             &[]
                         };
                         let mut ch = [&mut l[done..done + len], &mut r[done..done + len]];
-                        rack.step(len, |i| base[i], |i, v| inst.set(i, v));
+                        rack.step(
+                            len,
+                            |s| bl_dsp::Beats::steady(s, 120.0, 4.0),
+                            |i| base[i],
+                            |i, v| inst.set(i, v),
+                        );
                         inst.render(events, &mut ch);
                         rack.hear(peak_of(&ch), len);
                         done += len;

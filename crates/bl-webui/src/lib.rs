@@ -20,6 +20,7 @@ pub mod midi;
 pub mod pads;
 pub mod roll;
 pub mod taper;
+mod tempo_row;
 pub mod theme;
 mod toggle;
 pub mod transport;

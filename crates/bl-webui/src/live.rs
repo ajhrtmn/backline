@@ -220,11 +220,15 @@ impl Live {
 
     /// `capture`: the command that turns the last minute played into a
     /// clip at `position` (samples), or why there's nothing to keep.
-    pub fn capture_line(&mut self, bpm: f64, position: i64) -> Result<String, String> {
+    pub fn capture_line(
+        &mut self,
+        map: &bl_model::TempoMap,
+        position: i64,
+    ) -> Result<String, String> {
         let Some(node) = self.node.clone() else {
             return Err("Select an instrument track and play something first".into());
         };
-        let notes = self.capture.notes(self.now, bpm);
+        let notes = self.capture.notes(self.now, position.max(0), map);
         if notes.is_empty() {
             return Err("Nothing played on this track in the last minute".into());
         }
@@ -498,6 +502,10 @@ fn name(key: egui::Key) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn at_120() -> bl_model::TempoMap {
+        bl_model::TempoMap::steady(120.0, Default::default(), 48_000)
+    }
     use egui::{Event, Key, Modifiers};
 
     fn song() -> (bl_web::Session, String) {
@@ -725,7 +733,7 @@ mod tests {
         let v = s.view();
         let mut l = Live::default();
         l.set(Some(true));
-        assert!(l.capture_line(120.0, 0).is_err(), "no track yet");
+        assert!(l.capture_line(&at_120(), 0).is_err(), "no track yet");
         let at = |l: &mut Live, t: f64, events: Vec<Event>| {
             let ctx = egui::Context::default();
             let input = egui::RawInput {
@@ -737,11 +745,11 @@ mod tests {
             out.textures_delta.clear();
         };
         at(&mut l, 1.0, vec![]);
-        assert!(l.capture_line(120.0, 0).is_err(), "nothing played");
+        assert!(l.capture_line(&at_120(), 0).is_err(), "nothing played");
         at(&mut l, 2.0, vec![key(Key::A, true)]);
         at(&mut l, 2.5, vec![key(Key::A, false), key(Key::D, true)]);
         at(&mut l, 3.0, vec![]);
-        let line = l.capture_line(120.0, 48_000).unwrap();
+        let line = l.capture_line(&at_120(), 48_000).unwrap();
         assert_eq!(
             line,
             format!(
@@ -752,7 +760,7 @@ mod tests {
         );
         let m = s.run(&line, 0).unwrap();
         assert!(m.contains("captured 2 notes"), "{m}");
-        assert!(l.capture_line(120.0, 0).is_err(), "taken once");
+        assert!(l.capture_line(&at_120(), 0).is_err(), "taken once");
     }
 
     #[test]

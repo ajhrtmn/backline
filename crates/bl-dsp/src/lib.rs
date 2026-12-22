@@ -44,7 +44,7 @@ pub use midifx::{
 
 mod modulate;
 pub use modulate::{
-    modulator_spec, peak_of, ModRack, MODULATORS, MOD_LENGTHS, MOD_STEP, MOD_TRIGGERS,
+    modulator_spec, peak_of, Beats, ModRack, MODULATORS, MOD_LENGTHS, MOD_STEP, MOD_TRIGGERS,
 };
 
 /// Who runs a plugin.

@@ -70,7 +70,7 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (Theme::colour (color::muted));
     auto s = project->settings();
     static const char* clickNames[] = { "click off", "click rec", "click on" };
-    auto info = juce::String (s.tempo_bpm, 0) + " BPM  ·  " + juce::String ((int) s.meter_beats) + "/" + juce::String ((int) s.meter_unit)
+    auto info = juce::String (project->tempo_bpm(), 0) + " BPM  ·  " + toJuce (project->meter_text())
               + (s.key.empty() ? juce::String() : "  ·  " + toJuce (s.key))
               + "  ·  " + clickNames[juce::jlimit (0, 2, (int) s.click)] + "  ·  " + juce::String ((int) project->sample_rate()) + " Hz  ·  "
               + juce::String ((int) binder.getNumBoundTracks()) + " tracks  ·  Ctrl+K commands";

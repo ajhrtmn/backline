@@ -6,9 +6,19 @@
 //! Clips live in each track's `clips` list as maps. A clip's id is stored in
 //! its map (`id`); clips written before ids existed use the id of their map
 //! container, which is just as stable, so old songs need no conversion.
+//!
+//! In a song whose tempo has been changed, a clip that follows it also has a
+//! place in quarter notes (`place.rs`): `at`, `beats` and, for MIDI,
+//! `offset_beats` and `repeat_beats`. Each is stored with the sample value it
+//! replaces, which is left as it was. If the two no longer agree, somebody
+//! who hadn't yet heard of the tempo change moved the clip, and the samples
+//! they wrote are what counts.
 
+use crate::changes::SongTime;
 use crate::notes::{self, MAX_NOTES_PER_CLIP};
-use crate::{get_str, limits, Clip, ModelError, NodeId, NodeKind, Project, Result};
+use crate::place::grains_from;
+use crate::tempo::grain_quarters;
+use crate::{get_str, limits, Clip, ModelError, NodeId, NodeKind, Place, Project, Repeat, Result};
 use loro::{ContainerID, ContainerTrait, LoroList, LoroMap, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
 
@@ -110,6 +120,9 @@ pub enum Edge {
     Start,
     End,
 }
+
+/// Most clips one command changes at once.
+const AT_ONCE: usize = 10_000;
 
 /// Most points one clip's gain line may hold.
 pub const MAX_GAIN_POINTS: usize = 4096;
@@ -477,16 +490,127 @@ fn points_from(v: &Fields) -> Vec<GainPoint> {
 
 /// Read one clip map. `None` for clips that can't be placed (damaged or
 /// hostile values), so they never reach the engine.
-pub(crate) fn read_clip(m: &LoroMap) -> Option<Clip> {
+pub(crate) fn read_clip(m: &LoroMap, time: &SongTime) -> Option<Clip> {
     let LoroValue::Map(v) = m.get_deep_value() else {
         return None;
     };
-    clip_from_fields(&v, || container_clip_id(m))
+    clip_from_fields(&v, time, || container_clip_id(m))
+}
+
+/// A musical value stored as `[quarter notes, the samples it replaces]`,
+/// while those samples are still what the clip says.
+fn musical(v: &Fields, k: &str, samples: i64) -> Option<i64> {
+    let LoroValue::List(f) = v.get(k)? else {
+        return None;
+    };
+    let quarters = match f.first()? {
+        LoroValue::Double(x) => *x,
+        LoroValue::I64(x) => *x as f64,
+        _ => return None,
+    };
+    match f.get(1)? {
+        LoroValue::I64(s) if *s == samples => grains_from(quarters),
+        _ => None,
+    }
+}
+
+/// `[from, length, the samples they replace]`, in quarter notes; a length
+/// of 0 is a clip that no longer repeats.
+fn musical_repeat(v: &Fields, samples: Repeat) -> Option<Repeat> {
+    let LoroValue::List(f) = v.get("repeat_beats")? else {
+        return None;
+    };
+    let quarters = |i: usize| match f.get(i) {
+        Some(LoroValue::Double(x)) => grains_from(*x),
+        Some(LoroValue::I64(x)) => grains_from(*x as f64),
+        _ => None,
+    };
+    let was = |i: usize| matches!(f.get(i), Some(LoroValue::I64(_)));
+    let same = matches!((f.get(2), f.get(3)), (Some(LoroValue::I64(a)), Some(LoroValue::I64(b)))
+        if (*a, *b) == (samples.from, samples.length));
+    (was(2) && same).then_some(Repeat {
+        from: quarters(0)?.max(0),
+        length: quarters(1)?.max(0),
+    })
+}
+
+/// The musical place of a clip read from the song: what's stored, and for
+/// what isn't, its samples at the one tempo the song had before.
+fn place_of(v: &Fields, c: &Clip, time: &SongTime) -> Option<Place> {
+    let at = musical(v, "at", c.start);
+    let before = match (&time.before, at) {
+        (Some(b), _) => b,
+        // Its song has gone back to before its first tempo change, but this
+        // clip was put on a bar since.
+        (None, Some(_)) => &time.map,
+        (None, None) => return None,
+    };
+    let mut p = c.place_from_samples(before);
+    let samples = p;
+    if let Some(at) = at {
+        p.at = at.max(0);
+    }
+    p.length = musical(v, "beats", c.length)
+        .unwrap_or(samples.length)
+        .max(1);
+    if c.is_midi() {
+        p.offset = musical(v, "offset_beats", c.offset)
+            .unwrap_or(samples.offset)
+            .max(0);
+        p.repeat = musical_repeat(v, c.repeat).unwrap_or(samples.repeat);
+        p.mend();
+    }
+    Some(p)
+}
+
+/// The same clips on their bars in another tempo map.
+pub(crate) fn placed_again(
+    clips: &std::sync::Arc<[Clip]>,
+    time: &SongTime,
+) -> std::sync::Arc<[Clip]> {
+    if clips.iter().all(|c| c.place.is_none()) {
+        return clips.clone();
+    }
+    let place = |c: &Clip| {
+        let mut c = c.clone();
+        c.sit(&time.map);
+        c
+    };
+    clips.iter().map(place).collect()
+}
+
+/// The song's tempo is about to change for the first time: write down which
+/// bar a clip that follows it is on. The rest of its place is worked out
+/// from its samples and `before` until it's edited.
+pub(crate) fn write_first_place(m: &LoroMap, before: &crate::TempoMap) -> Result<()> {
+    if m.get("own_time").is_some() || m.get("at").is_some() {
+        return Ok(());
+    }
+    let Some(ValueOrContainer::Value(LoroValue::I64(start))) = m.get("start") else {
+        return Ok(());
+    };
+    if start >= 0 {
+        write_musical(m, "at", before.grain_at(start), start)?;
+    }
+    Ok(())
+}
+
+fn write_musical(m: &LoroMap, key: &str, grains: i64, samples: i64) -> Result<()> {
+    let v = vec![
+        LoroValue::Double(grain_quarters(grains)),
+        LoroValue::I64(samples),
+    ];
+    m.insert(key, LoroValue::List(v.into()))?;
+    Ok(())
 }
 
 /// Build a clip from its fields; `fallback_id` is asked only when the clip
 /// has no stored id (clips written before M2).
-fn clip_from_fields(v: &Fields, fallback_id: impl FnOnce() -> ClipId) -> Option<Clip> {
+fn clip_from_fields(
+    v: &Fields,
+    time: &SongTime,
+    fallback_id: impl FnOnce() -> ClipId,
+) -> Option<Clip> {
     // MIDI clips have no file; audio tracks drop file-less clips when read.
     let asset = text(v, "asset").unwrap_or_default().to_string();
     let id = match text(v, "id") {
@@ -503,7 +627,7 @@ fn clip_from_fields(v: &Fields, fallback_id: impl FnOnce() -> ClipId) -> Option<
         fade_in: fade_from(v, "fade_in"),
         fade_out: fade_from(v, "fade_out"),
         gain_points: points_from(v),
-        notes: notes::read_notes(v.get("notes")),
+        notes: notes::read_notes(v.get("notes")).into(),
         muted: matches!(v.get("muted"), Some(LoroValue::Bool(true))),
         colour: match v.get("colour") {
             Some(LoroValue::I64(k)) if (1..=crate::CLIP_COLOURS.len() as i64).contains(k) => {
@@ -520,18 +644,26 @@ fn clip_from_fields(v: &Fields, fallback_id: impl FnOnce() -> ClipId) -> Option<
             from: whole(v, "repeat_from").unwrap_or(0),
             length: whole(v, "repeat_length").unwrap_or(0),
         },
+        place: None,
+        own_time: num(v, "own_time").map(limits::tempo),
     };
     // A loop that makes no sense (a damaged song): the clip plays once.
     if !c.loop_ok() {
         c.repeat = crate::Repeat::default();
     }
-    (c.length > 0 && c.start >= 0 && c.offset >= 0 && c.start.checked_add(c.length).is_some())
-        .then_some(c)
+    if c.length <= 0 || c.start < 0 || c.offset < 0 || c.start.checked_add(c.length).is_none() {
+        return None;
+    }
+    if c.own_time.is_none() {
+        c.place = place_of(v, &c, time);
+        c.sit(&time.map);
+    }
+    Some(c)
 }
 
 /// A track's clips, read in one call. Only clips without a stored id (from
 /// before M2) need their container looked up for one.
-pub(crate) fn read_clips(list: &LoroList) -> Vec<Clip> {
+pub(crate) fn read_clips(list: &LoroList, time: &SongTime) -> Vec<Clip> {
     let LoroValue::List(items) = list.get_deep_value() else {
         return Vec::new();
     };
@@ -539,7 +671,7 @@ pub(crate) fn read_clips(list: &LoroList) -> Vec<Clip> {
         .iter()
         .enumerate()
         .filter_map(|(i, item)| match item {
-            LoroValue::Map(v) => clip_from_fields(v, || match list.get(i) {
+            LoroValue::Map(v) => clip_from_fields(v, time, || match list.get(i) {
                 Some(ValueOrContainer::Container(loro::Container::Map(m))) => container_clip_id(&m),
                 _ => ClipId(format!("clip-{i}")),
             }),
@@ -557,7 +689,9 @@ fn check(c: &Clip) -> Result<()> {
     {
         return Err(ModelError::Invalid(format!("not a valid clip: {c:?}")));
     }
-    if !c.loop_ok() {
+    // A MIDI clip on its bars is checked there: its samples only follow.
+    let musical = c.is_midi() && c.place.is_some();
+    if !musical && !c.loop_ok() {
         return Err(ModelError::Invalid(
             "that isn't a loop a clip can play".into(),
         ));
@@ -588,12 +722,71 @@ fn check(c: &Clip) -> Result<()> {
     Ok(())
 }
 
+/// Which of a clip's samples its musical place stands for, as stored in `m`:
+/// left as they are, so whoever changed them last without knowing of the
+/// place can be told apart. A clip new to the song stores what it has now.
+fn stored(m: &LoroMap, key: &str, now: i64) -> Result<i64> {
+    match m.get(key) {
+        Some(ValueOrContainer::Value(LoroValue::I64(s))) => Ok(s),
+        _ => {
+            m.insert(key, now)?;
+            Ok(now)
+        }
+    }
+}
+
+/// Where the clip is and what of its source it plays.
+fn write_geometry(m: &LoroMap, c: &Clip) -> Result<()> {
+    let Some(p) = c.place else {
+        m.insert("start", c.start)?;
+        m.insert("length", c.length)?;
+        m.insert("offset", c.offset)?;
+        for key in ["at", "beats", "offset_beats", "repeat_beats"] {
+            if m.get(key).is_some() {
+                m.delete(key)?;
+            }
+        }
+        return write_repeat(m, c);
+    };
+    write_musical(m, "at", p.at, stored(m, "start", c.start)?)?;
+    write_musical(m, "beats", p.length, stored(m, "length", c.length)?)?;
+    if !c.is_midi() {
+        m.insert("offset", c.offset)?;
+        return write_repeat(m, c);
+    }
+    write_musical(m, "offset_beats", p.offset, stored(m, "offset", c.offset)?)?;
+    let had = |key: &str| match m.get(key) {
+        Some(ValueOrContainer::Value(LoroValue::I64(s))) => s,
+        _ => 0,
+    };
+    let was = (had("repeat_from"), had("repeat_length"));
+    if p.repeat.length > 0 || was.1 != 0 || m.get("repeat_beats").is_some() {
+        let v = vec![
+            LoroValue::Double(grain_quarters(p.repeat.from)),
+            LoroValue::Double(grain_quarters(p.repeat.length)),
+            LoroValue::I64(was.0),
+            LoroValue::I64(was.1),
+        ];
+        m.insert("repeat_beats", LoroValue::List(v.into()))?;
+    }
+    Ok(())
+}
+
+fn write_repeat(m: &LoroMap, c: &Clip) -> Result<()> {
+    if c.is_looped() {
+        m.insert("repeat_from", c.repeat.from)?;
+        m.insert("repeat_length", c.repeat.length)?;
+    } else if m.get("repeat_length").is_some() {
+        m.delete("repeat_from")?;
+        m.delete("repeat_length")?;
+    }
+    Ok(())
+}
+
 /// Write every field of `c` into `m` (the id is written once, on creation).
 fn write_clip(m: &LoroMap, c: &Clip) -> Result<()> {
     m.insert("asset", c.asset.as_str())?;
-    m.insert("start", c.start)?;
-    m.insert("length", c.length)?;
-    m.insert("offset", c.offset)?;
+    write_geometry(m, c)?;
     m.insert("gain_db", limits::clip_gain_db(c.gain_db))?;
     write_fade(m, "fade_in", c.fade_in)?;
     write_fade(m, "fade_out", c.fade_out)?;
@@ -623,12 +816,10 @@ fn write_clip(m: &LoroMap, c: &Clip) -> Result<()> {
     } else if m.get("transpose").is_some() {
         m.delete("transpose")?;
     }
-    if c.is_looped() {
-        m.insert("repeat_from", c.repeat.from)?;
-        m.insert("repeat_length", c.repeat.length)?;
-    } else if m.get("repeat_length").is_some() {
-        m.delete("repeat_from")?;
-        m.delete("repeat_length")?;
+    match c.own_time {
+        Some(bpm) => m.insert("own_time", limits::tempo(bpm))?,
+        None if m.get("own_time").is_some() => m.delete("own_time")?,
+        None => {}
     }
     Ok(())
 }
@@ -750,6 +941,8 @@ impl Project {
         let notes = notes::with_ids(self, &clip.notes);
         let list = self.clip_list(track, true)?;
         let mut clip = clip.clone();
+        let time = self.song_time();
+        clip.settle_in(&time.map, time.before.is_some());
         clip.layer = self.next_layer(track)?;
         let m = list.push_container(LoroMap::new())?;
         let id = container_clip_id(&m);
@@ -769,7 +962,7 @@ impl Project {
     /// A clip and the track it's on.
     pub fn clip(&self, id: &ClipId) -> Result<(NodeId, Clip)> {
         let f = self.find_clip(id)?;
-        let c = read_clip(&f.map)
+        let c = read_clip(&f.map, &self.song_time())
             .ok_or_else(|| ModelError::Invalid(format!("clip {id} is damaged")))?;
         Ok((f.track, c))
     }
@@ -778,12 +971,13 @@ impl Project {
     fn update_clip(
         &mut self,
         id: &ClipId,
-        change: impl FnOnce(&mut Clip) -> Result<()>,
+        change: impl FnOnce(&mut Clip, &crate::TempoMap) -> Result<()>,
     ) -> Result<Clip> {
+        let time = self.song_time();
         let f = self.find_clip(id)?;
-        let mut c = read_clip(&f.map)
+        let mut c = read_clip(&f.map, &time)
             .ok_or_else(|| ModelError::Invalid(format!("clip {id} is damaged")))?;
-        change(&mut c)?;
+        change(&mut c, &time.map)?;
         check(&c)?;
         write_clip(&f.map, &c)?;
         self.doc.commit();
@@ -810,9 +1004,10 @@ impl Project {
                     };
                     return Err(ModelError::Invalid(format!("{clip} can't go on {track}")));
                 }
-                let mut c = read_clip(&f.map)
+                let time = self.song_time();
+                let mut c = read_clip(&f.map, &time)
                     .ok_or_else(|| ModelError::Invalid(format!("clip {id} is damaged")))?;
-                c.start = start;
+                c.move_to(start, &time.map);
                 check(&c)?;
                 let dest = self.clip_list(t, true)?;
                 c.layer = self.next_layer(t)?;
@@ -826,8 +1021,8 @@ impl Project {
             }
             _ => {
                 let top = self.next_layer(f.track)?;
-                self.update_clip(id, |c| {
-                    c.start = start;
+                self.update_clip(id, |c, map| {
+                    c.move_to(start, map);
                     c.layer = top;
                     Ok(())
                 })
@@ -839,8 +1034,8 @@ impl Project {
     /// Trim one edge to `at` (a song position). Trimming the start keeps the
     /// audio where it was in time: the source offset moves with it.
     pub fn trim_clip(&mut self, id: &ClipId, edge: Edge, at: i64) -> Result<()> {
-        self.update_clip(id, |c| {
-            c.trim(edge, at)
+        self.update_clip(id, |c, map| {
+            c.trim_at(edge, at, map)
                 .map_err(|why| ModelError::Invalid(why.into()))
         })
         .map(|_| ())
@@ -849,8 +1044,8 @@ impl Project {
     /// Repeat a clip up to `end` (a song position), or, dragged back to its
     /// first pass, stop it repeating (§2m).
     pub fn loop_clip(&mut self, id: &ClipId, end: i64) -> Result<()> {
-        self.update_clip(id, |c| {
-            c.loop_to(end)
+        self.update_clip(id, |c, map| {
+            c.loop_at(end, map)
                 .map_err(|why| ModelError::Invalid(why.into()))
         })
         .map(|_| ())
@@ -861,7 +1056,7 @@ impl Project {
     /// the fade-out. Returns the right part's id.
     pub fn split_clip(&mut self, id: &ClipId, at: i64) -> Result<ClipId> {
         let f = self.find_clip(id)?;
-        let c = read_clip(&f.map)
+        let c = read_clip(&f.map, &self.song_time())
             .ok_or_else(|| ModelError::Invalid(format!("clip {id} is damaged")))?;
         if at <= c.start || at >= c.end() {
             return Err(ModelError::Invalid(
@@ -869,6 +1064,8 @@ impl Project {
             ));
         }
         let cut = at - c.start;
+        let map = self.tempo_map();
+        let places = c.split_places(at, &map);
         let mut left = c.clone();
         left.length = cut;
         left.fade_out = Fade::default();
@@ -889,6 +1086,11 @@ impl Project {
             dedup(&mut left.gain_points);
             dedup(&mut right.gain_points);
         }
+        if let Some((l, r)) = places {
+            (left.place, right.place) = (Some(l), Some(r));
+            left.sit(&map);
+            right.sit(&map);
+        }
         write_clip(&f.map, &left)?;
         let m = f.list.insert_container(f.index + 1, LoroMap::new())?;
         let new_id = container_clip_id(&m);
@@ -897,6 +1099,57 @@ impl Project {
         notes::write_all_notes(&m, &right.notes)?;
         self.doc.commit();
         Ok(new_id)
+    }
+
+    /// Change several clips and write them back: one undo step, and unknown
+    /// ids are refused before anything changes.
+    pub(crate) fn change_clips(
+        &mut self,
+        ids: &[ClipId],
+        change: impl Fn(&mut Clip),
+    ) -> Result<()> {
+        if ids.len() > AT_ONCE {
+            return Err(ModelError::Invalid(format!(
+                "at most {AT_ONCE} clips at once"
+            )));
+        }
+        for id in ids {
+            self.find_clip(id)?;
+        }
+        self.together(|p| {
+            for id in ids {
+                p.update_clip(id, |c, _| {
+                    change(c);
+                    Ok(())
+                })?;
+            }
+            Ok(())
+        })
+    }
+
+    /// Every clip in the song, as its map.
+    pub(crate) fn each_clip(&self, mut f: impl FnMut(&LoroMap) -> Result<()>) -> Result<()> {
+        let tree = self.tree();
+        for tid in tree.nodes() {
+            // A deleted track's clips can't be written to. If the track
+            // comes back, they're placed by the tempo they were made in.
+            if tree.is_node_deleted(&tid).unwrap_or(true) {
+                continue;
+            }
+            let Ok(meta) = tree.get_meta(tid) else {
+                continue;
+            };
+            let Some(ValueOrContainer::Container(loro::Container::List(list))) = meta.get("clips")
+            else {
+                continue;
+            };
+            for i in 0..list.len() {
+                if let Some(ValueOrContainer::Container(loro::Container::Map(m))) = list.get(i) {
+                    f(&m)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     pub fn delete_clip(&mut self, id: &ClipId) -> Result<()> {
@@ -917,7 +1170,7 @@ impl Project {
         if length < 0 {
             return Err(ModelError::Invalid("a fade can't be negative".into()));
         }
-        self.update_clip(id, |c| {
+        self.update_clip(id, |c, _| {
             let fade = Fade {
                 length: length.min(c.length),
                 shape,
@@ -937,7 +1190,7 @@ impl Project {
                 "clip gain {db} is not a number"
             )));
         }
-        self.update_clip(id, |c| {
+        self.update_clip(id, |c, _| {
             c.gain_db = limits::clip_gain_db(db);
             Ok(())
         })
@@ -973,7 +1226,6 @@ impl Project {
         key: &str,
         value: Option<LoroValue>,
     ) -> Result<()> {
-        const AT_ONCE: usize = 10_000;
         if ids.len() > AT_ONCE {
             return Err(ModelError::Invalid(format!(
                 "at most {AT_ONCE} clips at once"
@@ -1009,7 +1261,7 @@ impl Project {
                 "gain points need a place in the clip and a level".into(),
             ));
         }
-        self.update_clip(id, |c| {
+        self.update_clip(id, |c, _| {
             let mut pts: Vec<GainPoint> = points
                 .iter()
                 .filter(|p| p.at <= c.length)

@@ -20,7 +20,7 @@ fn song_with_midi_clip() -> (Project, NodeId, ClipId) {
 }
 
 fn notes_of(p: &Project, clip: &ClipId) -> Vec<Note> {
-    p.clip(clip).unwrap().1.notes
+    p.clip(clip).unwrap().1.notes.to_vec()
 }
 
 #[test]
@@ -227,8 +227,12 @@ fn a_clip_holds_at_most_the_note_cap() {
 
 #[test]
 fn ticks_follow_tempo_and_rate() {
-    assert!((ticks_per_sample(120.0, 48_000) - 0.04).abs() < 1e-12);
-    assert!(ticks_per_sample(f64::NAN, 0).is_finite());
+    let map = crate::TempoMap::steady(120.0, crate::Meter::default(), 48_000);
+    let clock = crate::Clip::default().note_clock(&map);
+    assert_eq!(
+        (clock.tick(24_000.0), clock.frame(960.0)),
+        (960.0, 24_000.0)
+    );
 }
 
 #[test]

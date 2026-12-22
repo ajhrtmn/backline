@@ -31,9 +31,9 @@ pub(crate) fn parse_position(s: &str, rate: u32) -> Option<i64> {
 
 /// A place in the song: a position as above, or a bar and beat ("5.1").
 pub fn song_place(s: &str, grid: &bl_edit::Grid) -> Option<i64> {
-    parse_position(s, grid.rate).or_else(|| {
+    parse_position(s, grid.rate()).or_else(|| {
         grid.at_bar_beat(s)
-            .filter(|at| *at as f64 <= MAX_SECONDS * f64::from(grid.rate))
+            .filter(|at| *at as f64 <= MAX_SECONDS * f64::from(grid.rate()))
     })
 }
 

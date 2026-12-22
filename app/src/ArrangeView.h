@@ -56,7 +56,9 @@ private:
     std::vector<BridgeClip> clips;
     std::vector<bool> collapsed;
     juce::StringArray pendingCollapsed;
-    double sampleRate = 48000.0, tempo = 120.0;
+    double sampleRate = 48000.0;
+    /** Where each bar starts, in seconds: the first hour. */
+    std::vector<double> bars;
     double pixelsPerSecond = 40.0;
     double playheadSeconds = 0.0;
 

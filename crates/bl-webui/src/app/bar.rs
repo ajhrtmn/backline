@@ -125,7 +125,12 @@ impl App {
         let grid = self.grid();
         let places = [self.transport.position(), self.edit.cursor];
         places
-            .map(|p| (grid.bar_beat(p).len(), format_position(p, grid.rate).len()))
+            .map(|p| {
+                (
+                    grid.bar_beat(p).len(),
+                    format_position(p, grid.rate()).len(),
+                )
+            })
             .hash(&mut h);
         format!("{:.1}", v.tempo_bpm).len().hash(&mut h);
         self.transport.state().is_some().hash(&mut h);
@@ -214,7 +219,7 @@ impl App {
             }
             Group::Time => {
                 if self.transport.state().is_some() {
-                    let at = format_position(self.transport.position(), grid.rate);
+                    let at = format_position(self.transport.position(), grid.rate());
                     readout(ui, t, "TIME", &at, "song.playhead");
                 }
             }

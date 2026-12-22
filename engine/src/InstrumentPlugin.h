@@ -31,26 +31,28 @@ public:
         std::vector<float> values;
     };
 
-    /** What to play and its values (catalogue order), the MIDI FX before it
-        and the song's tempo. Message thread, before the plugin joins a
+    /** What to play and its values (catalogue order), and the MIDI FX before it.
+        Message thread, before the plugin joins a
         track; values may change later with setValue. */
     void setup (const juce::String& kind, std::vector<float> values,
-                std::vector<MidiFx> midiFx = {}, double bpm = 120.0);
+                std::vector<MidiFx> midiFx = {});
     /** MIDI FX alone, in front of an instrument Backline doesn't run (an
         installed plugin): the block's notes go through them and on to it;
         other MIDI (controllers, pitch bend) passes untouched; the audio
         isn't touched. */
-    void setupMidiOnly (std::vector<MidiFx> midiFx, double bpm);
+    void setupMidiOnly (std::vector<MidiFx> midiFx);
     bool isMidiOnly() const noexcept { return midiOnly; }
     void setValue (size_t index, float value);
     /** Setting `index` of MIDI FX `slot`, while it plays. */
     void setFxValue (size_t slot, size_t index, float value);
     /** Everything set on it, in words (EditBinder::describeAll). */
     juce::String describe() const;
-    /** What moves its settings by itself (plan §2d), and the length of the
-        bars they keep time with (the tempo is setup's). Message thread,
-        before the plugin joins a track. */
-    void setModulators (std::vector<BridgeModulator>, double quartersPerBar);
+    /** What moves its settings by itself (plan §2d). Message thread, before
+        the plugin joins a track. */
+    void setModulators (std::vector<BridgeModulator>);
+    /** The song's time, which it follows from then on wherever it changes.
+        Message thread, before the plugin joins a track. */
+    void setClock (const SongClock& c) { clock.emplace (c.share()); }
     /** Where setting `index` stands on its travel (0..1), or -1 if nothing
         moves it. Message thread, as the note counts are. */
     float getModulated (size_t index) const { return instr ? (*instr)->modulated ((uint32_t) index) : -1.0f; }
@@ -86,7 +88,7 @@ private:
     std::vector<float> values;
     std::vector<MidiFx> midiFx;
     std::vector<BridgeModulator> modulators;
-    double bpm = 120.0, quartersPerBar = 4.0;
+    std::optional<rust::Box<SongClock>> clock;
     std::optional<rust::Box<Instr>> instr;
     /** Keeps `instr` alive while another thread hands it a live note; the
         audio thread never takes it. */

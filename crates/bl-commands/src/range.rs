@@ -7,7 +7,7 @@ use crate::registry::CommandSpec;
 use crate::time::{format_position, song_place, MAX_SECONDS};
 use crate::{Args, CommandError, Outcome, Result};
 use bl_edit::{Division, Grid};
-use bl_model::{Clip, Edge, Fade, ModelError, NodeId, NodeSnapshot, ProjectSnapshot};
+use bl_model::{Clip, Edge, Fade, ModelError, NodeId, NodeSnapshot, ProjectSnapshot, TempoMap};
 use std::collections::HashSet;
 
 const FLAGS: &[(&str, bool)] = &[("from", true), ("to", true), ("tracks", true)];
@@ -81,8 +81,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let r = range(a, &s)?;
-            let length = r.to - r.from;
-            if r.to + length > longest(s.sample_rate) {
+            if r.moved(r.to, &s.tempo) > longest(s.sample_rate) {
                 return Err(a.wrong("--to leaves no room for a copy: a song is at most 24 hours long"));
             }
             let hit: Vec<(NodeId, Clip)> = r.clips(&s).map(|(t, c)| (t, c.clone())).collect();
@@ -94,14 +93,14 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                     let mut copy = c.clone();
                     let cut = |why: &str| ModelError::Invalid(why.into());
                     if c.start < r.from {
-                        copy.trim(Edge::Start, r.from).map_err(cut)?;
+                        copy.trim_at(Edge::Start, r.from, &s.tempo).map_err(cut)?;
                         copy.fade_in = Fade::default();
                     }
                     if c.end() > r.to {
-                        copy.trim(Edge::End, r.to).map_err(cut)?;
+                        copy.trim_at(Edge::End, r.to, &s.tempo).map_err(cut)?;
                         copy.fade_out = Fade::default();
                     }
-                    copy.start += length;
+                    copy.move_to(r.moved(copy.start, &s.tempo), &s.tempo);
                     p.add_clip(*track, &copy)?;
                 }
                 Ok(())
@@ -128,6 +127,16 @@ impl Range {
             .filter(|(_, c)| c.start < self.to && c.end() > self.from)
     }
 
+    /// Where something in it lands when it's copied to right after it: as
+    /// many beats on, so in time with the bars there.
+    fn moved(&self, at: i64, map: &TempoMap) -> i64 {
+        if map.one_tempo() {
+            return at + self.to - self.from;
+        }
+        let by = map.grain_at(self.to) - map.grain_at(self.from);
+        map.grain_sample(map.grain_at(at) + by)
+    }
+
     fn said(&self, s: &ProjectSnapshot) -> String {
         format!(
             "{} to {}",
@@ -150,12 +159,7 @@ fn longest(rate: u32) -> i64 {
 }
 
 fn range(a: &Args, s: &ProjectSnapshot) -> Result<Range> {
-    let grid = Grid::new(
-        Division::Quarter,
-        s.tempo_bpm,
-        s.settings.meter,
-        s.sample_rate,
-    );
+    let grid = Grid::new(Division::Quarter, s.tempo.clone());
     let at = |flag: &str| -> Result<i64> {
         let text = a
             .flag(flag)

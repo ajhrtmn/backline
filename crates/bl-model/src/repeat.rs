@@ -30,8 +30,10 @@ pub struct Pass {
     pub offset: i64,
 }
 
+const TOO_MANY: &str = "a clip repeats at most 1,000 times";
+
 impl Repeat {
-    fn end(&self) -> i64 {
+    pub(crate) fn end(&self) -> i64 {
         self.from.saturating_add(self.length)
     }
 }
@@ -62,7 +64,12 @@ impl Clip {
 
     /// How many times its sound plays, in full passes: 2.5 is twice and a half.
     pub fn times(&self) -> f64 {
-        self.length as f64 / self.loop_length().max(1) as f64
+        match self.place {
+            Some(p) if self.is_midi() && p.repeat.length > 0 => {
+                p.length as f64 / p.repeat.length as f64
+            }
+            _ => self.length as f64 / self.loop_length().max(1) as f64,
+        }
     }
 
     /// The passes that play between `from` and `to` (samples from the clip's
@@ -125,7 +132,7 @@ impl Clip {
     /// Repeat the clip up to `end` (a song position). The first time, the
     /// whole clip as it is becomes the loop. Never cuts into the first pass:
     /// dragged all the way back, it stops repeating.
-    pub fn loop_to(&mut self, end: i64) -> Result<(), &'static str> {
+    pub(crate) fn loop_to(&mut self, end: i64) -> Result<(), &'static str> {
         if !self.is_looped() {
             self.repeat = Repeat {
                 from: self.offset,
@@ -134,7 +141,7 @@ impl Clip {
         }
         self.length = end.saturating_sub(self.start).max(self.first_pass());
         if !self.loop_ok() {
-            return Err("a clip repeats at most 1,000 times");
+            return Err(TOO_MANY);
         }
         self.settle();
         shift_points(&mut self.gain_points, 0, self.length);
@@ -144,7 +151,7 @@ impl Clip {
     /// Move one edge to `at` (a song position). Trimming the start keeps the
     /// sound where it was in time; a looped clip can be pulled out either
     /// way, and goes on repeating.
-    pub fn trim(&mut self, edge: Edge, at: i64) -> Result<(), &'static str> {
+    pub(crate) fn trim(&mut self, edge: Edge, at: i64) -> Result<(), &'static str> {
         const NOTHING: &str = "that trim would leave nothing of the clip";
         match edge {
             Edge::Start => {
@@ -169,7 +176,7 @@ impl Clip {
             }
         }
         if !self.loop_ok() {
-            return Err("a clip repeats at most 1,000 times");
+            return Err(TOO_MANY);
         }
         self.settle();
         Ok(())

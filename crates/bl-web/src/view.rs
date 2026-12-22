@@ -7,6 +7,10 @@ use serde::Serialize;
 #[derive(Debug, Clone, Serialize)]
 pub struct SongView {
     pub title: String,
+    /// Where the tempo and meter change; `tempo_bpm` and `meter` are what
+    /// the song starts in. Shared with the model.
+    #[serde(skip)]
+    pub tempo: std::sync::Arc<bl_model::TempoMap>,
     pub tempo_bpm: f64,
     pub sample_rate: u32,
     /// "4/4"
@@ -278,8 +282,15 @@ pub struct ClipView {
     /// (samples from the clip's start, dB)
     pub gain_points: Vec<(i64, f64)>,
     /// A MIDI clip's notes, by start (empty for audio clips).
-    /// Shared: the canvas keeps a copy of each clip it draws, every frame.
-    pub notes: std::sync::Arc<Vec<NoteView>>,
+    /// The model's own list, shared.
+    #[serde(serialize_with = "each_note")]
+    pub notes: bl_model::Notes,
+    /// Where it is in musical time, for drawing edits as they'll land.
+    #[serde(skip)]
+    pub place: Option<bl_model::Place>,
+    /// Set when it keeps its own time instead of following the song's: the
+    /// tempo its notes play at.
+    pub own_time: Option<f64>,
     /// Muted: drawn hollow, not played (§2m).
     pub muted: bool,
     /// 0 follows the track, 1–6 a band colour.
@@ -305,14 +316,8 @@ pub struct CrossfadeView {
     pub shape: &'static str,
 }
 
-/// One note of a MIDI clip; times in ticks from the clip's content origin.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct NoteView {
-    pub id: String,
-    pub pitch: u8,
-    pub start: i64,
-    pub length: i64,
-    pub velocity: u8,
+fn each_note<S: serde::Serializer>(notes: &bl_model::Notes, s: S) -> Result<S::Ok, S::Error> {
+    s.collect_seq(notes.iter())
 }
 
 impl ClipView {
@@ -336,18 +341,9 @@ impl ClipView {
             repeat_from: c.repeat.from,
             repeat_length: c.repeat.length,
             gain_points: c.gain_points.iter().map(|p| (p.at, p.db)).collect(),
-            notes: std::sync::Arc::new(
-                c.notes
-                    .iter()
-                    .map(|n| NoteView {
-                        id: n.id.0.clone(),
-                        pitch: n.pitch,
-                        start: n.start,
-                        length: n.length,
-                        velocity: n.velocity,
-                    })
-                    .collect(),
-            ),
+            notes: c.notes.clone(),
+            place: c.place,
+            own_time: c.own_time,
         }
     }
 
@@ -449,7 +445,8 @@ impl SongView {
         }
         SongView {
             title: bl_privacy::redact(&snap.title),
-            tempo_bpm: snap.tempo_bpm,
+            tempo_bpm: snap.tempo.start_bpm(),
+            tempo: snap.tempo.clone(),
             sample_rate: snap.sample_rate,
             meter: snap.settings.meter.to_string(),
             key: snap.settings.key.map(|k| k.to_string()).unwrap_or_default(),

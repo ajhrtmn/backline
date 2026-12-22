@@ -341,7 +341,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 }
             }
             // A quarter note at the song's tempo, as far as the delay goes.
-            let quarter_ms = (60_000.0 / s.tempo_bpm.max(1.0)).clamp(1.0, 2_000.0);
+            let quarter_ms = (60_000.0 / s.tempo.start_bpm()).clamp(1.0, 2_000.0);
             let mut made = Vec::new();
             ws.project_mut().together(|p| {
                 for (base, strip) in sp.returns {

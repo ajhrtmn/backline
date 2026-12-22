@@ -170,6 +170,44 @@ fn clip_command() -> impl Strategy<Value = String> {
     ]
 }
 
+/// Tempo and meter changes, and clips that follow them or don't.
+fn tempo_command() -> impl Strategy<Value = String> {
+    let place = || {
+        prop_oneof![
+            3 => (1i64..24, 1i64..5).prop_map(|(bar, beat)| format!("{bar}.{beat}")),
+            2 => pos(),
+        ]
+    };
+    let change = || {
+        prop_oneof![
+            3 => (0usize..6).prop_map(|n| format!("#{n}")),
+            1 => place(),
+            1 => prop::sample::select(vec!["start", "", "x", "#", "#99999999999999999999"]).prop_map(String::from),
+        ]
+    };
+    let bpm = || {
+        prop_oneof![
+            4 => (10.0f64..1_100.0).prop_map(|v| format!("{v:.2}")),
+            1 => number(),
+        ]
+    };
+    let switch = || prop::sample::select(vec!["", " on", " off", " maybe"]);
+    prop_oneof![
+        5 => (place(), bpm(), any::<bool>()).prop_map(|(at, v, r)| {
+            format!("tempo.add {} {}{}", quote(&at), quote(&v), if r { " --ramp" } else { "" })
+        }),
+        2 => (change(), place()).prop_map(|(c, at)| format!("tempo.move {} {}", quote(&c), quote(&at))),
+        1 => change().prop_map(|c| format!("tempo.remove {}", quote(&c))),
+        2 => (change(), switch()).prop_map(|(c, on)| format!("tempo.ramp {}{on}", quote(&c))),
+        2 => (0i64..20, prop::sample::select(vec!["3/4", "7/8", "6/8", "1/32", "32/1", "4/3", "x"]))
+            .prop_map(|(b, m)| format!("meter.add {b} {m}")),
+        1 => (0i64..20).prop_map(|b| format!("meter.remove {b}")),
+        3 => (clip_ref(), switch()).prop_map(|(c, on)| format!("clip.follow {c}{on}")),
+        2 => (20.0f64..400.0).prop_map(|v| format!("song.tempo {v:.1}")),
+        1 => Just("tempo.list".to_string()),
+    ]
+}
+
 /// The time selection's commands, over tracks, runs of tracks and stacks.
 fn range_command() -> impl Strategy<Value = String> {
     (
@@ -254,6 +292,7 @@ fn command() -> impl Strategy<Value = String> {
         1 => prop::sample::select(vec!["0", "1", "2", "3", "5", "-1", "1.5", "x"]).prop_map(|n| format!("countin {n}")),
         2 => (name(), prop::sample::select(vec!["", " on", " off"])).prop_map(|(n, s)| format!("arm {}{s}", quote(&n))),
         8 => clip_command(),
+        5 => tempo_command(),
         3 => range_command(),
         1 => prop::sample::select(vec!["transport.play", "transport.record", "transport.goto 5.1", "transport.goto x", "select.range 0 1s", "select.clear"]).prop_map(String::from),
         2 => Just("undo".to_string()),
@@ -266,13 +305,20 @@ fn command() -> impl Strategy<Value = String> {
 }
 
 fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
-    prop_assert!((limits::TEMPO_MIN..=limits::TEMPO_MAX).contains(&s.tempo_bpm));
+    prop_assert!((limits::TEMPO_MIN..=limits::TEMPO_MAX).contains(&s.tempo.start_bpm()));
     let st = &s.settings;
     prop_assert!(
         (1..=32).contains(&st.meter.beats) && [1, 2, 4, 8, 16, 32].contains(&st.meter.unit)
     );
     prop_assert!(st.key.is_none_or(|k| k.tonic < 12));
     prop_assert!((-60.0..=6.0).contains(&st.click_level_db) && st.count_in_bars <= 2);
+    let tempos = s.tempo.tempos();
+    prop_assert!(tempos.len() <= bl_model::MAX_CHANGES && tempos[0].at == 0);
+    prop_assert!(tempos.windows(2).all(|w| w[0].at < w[1].at));
+    prop_assert!(tempos
+        .iter()
+        .all(|t| (limits::TEMPO_MIN..=limits::TEMPO_MAX).contains(&t.bpm)));
+    prop_assert!(s.tempo.meters().windows(2).all(|w| w[0].bar < w[1].bar));
     for (depth, n) in s.walk() {
         prop_assert!(depth < limits::MAX_DEPTH);
         prop_assert!((limits::FADER_MIN_DB..=limits::FADER_MAX_DB).contains(&n.fader_db));

@@ -1,0 +1,19 @@
+song.tempo BPM
+track.add audio Gtr
+track.add instrument Keys
+clip.add Gtr a1 1.37s 4s --offset 0.25s
+clip.add Gtr a2 5s 3.21s
+clip.add Gtr a3 7s 2s
+clip.fade Gtr#1 in 0.1s
+clip.loop Gtr#3 --to 14s
+clip.gain Gtr#2 -4.5
+clip.new Keys 0 4s
+note.add Keys#1 C4 0 1/4
+note.add Keys#1 E4 1 1/8
+note.add Keys#1 G4 1.333 320t
+note.add Keys#1 B4 3.75 1/16
+clip.loop Keys#1 --to 13.3s
+clip.new Keys 15.017s 3s
+note.add Keys#2 A3 0.5 1/2
+note.add Keys#2 D4 2 1/4
+clip.trim Keys#2 start 15.6s

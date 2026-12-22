@@ -285,7 +285,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             ("limit", true),
         ],
         run: |ws, a, _| {
-            let song = crate::media::song_for_loops(&ws.project().snapshot());
+            let song = crate::media::song_for_loops(&ws.project().snapshot(), 0);
             let q = query(a, song)?;
             let page = library(ws)?.search(&q).map_err(CommandError::Failed)?;
             if page.total == 0 {

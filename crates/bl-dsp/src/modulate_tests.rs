@@ -23,9 +23,25 @@ fn choice(kind: &str, id: &str, name: &str) -> f32 {
     }
 }
 
+/// A song at 120 in 4/4.
+fn song(seconds: f64) -> Beats {
+    Beats::steady(seconds, 120.0, 4.0)
+}
+
 /// Run `frames` in blocks of `block`, hearing `sound`, and return the moved
 /// setting's position for every frame.
 fn run(r: &mut ModRack, from: i64, frames: usize, block: usize, sound: f32) -> Vec<f32> {
+    run_in(song, r, from, frames, block, sound)
+}
+
+fn run_in(
+    song: fn(f64) -> Beats,
+    r: &mut ModRack,
+    from: i64,
+    frames: usize,
+    block: usize,
+    sound: f32,
+) -> Vec<f32> {
     let mut out = Vec::new();
     while out.len() < frames {
         let n = block.min(frames - out.len());
@@ -34,7 +50,7 @@ fn run(r: &mut ModRack, from: i64, frames: usize, block: usize, sound: f32) -> V
         while done < n {
             let len = r.step_len(n - done);
             r.hear(sound, len);
-            r.step(len, |_| -12.0, |_, _| ());
+            r.step(len, song, |_| -12.0, |_, _| ());
             let pos = r.positions().next().unwrap().1;
             out.extend(std::iter::repeat_n(pos, len));
             done += len;
@@ -111,16 +127,23 @@ fn the_buffer_size_and_where_you_start_make_no_difference_to_an_lfo() {
 fn bars_follow_the_meter_and_free_rates_dont_follow_the_tempo() {
     let bar = choice("lfo", "length", "1 bar");
     let mut r = rack("lfo", &[("length", bar), ("shape", 2.0)], 0.5);
-    r.set_song(120.0, 3.0); // 3/4: a bar is 72,000 frames
-    let x = run(&mut r, 0, 80_000, 512, 0.0);
+    // 3/4: a bar is 72,000 frames.
+    let x = run_in(
+        |s| Beats::steady(s, 120.0, 3.0),
+        &mut r,
+        0,
+        80_000,
+        512,
+        0.0,
+    );
     let drop = (1..x.len()).find(|&i| x[i] < x[i - 1] - 0.5).unwrap();
     assert!((drop as i64 - 72_000).abs() <= MOD_STEP as i64, "{drop}");
 
     let free = [("sync", 0.0), ("rate", 2.0)];
     let a = run(&mut rack("lfo", &free, 0.5), 0, 9_000, 512, 0.0);
     let mut fast = rack("lfo", &free, 0.5);
-    fast.set_song(200.0, 4.0);
-    assert!(a == run(&mut fast, 0, 9_000, 512, 0.0));
+    let song = |s| Beats::steady(s, 200.0, 4.0);
+    assert!(a == run_in(song, &mut fast, 0, 9_000, 512, 0.0));
 }
 
 #[test]
@@ -137,7 +160,7 @@ fn a_stopped_song_lets_modulators_run_on() {
     let mut seen = Vec::new();
     for _ in 0..400 {
         let n = r.step_len(64);
-        r.step(n, |_| -12.0, |_, v| seen.push(v));
+        r.step(n, song, |_| -12.0, |_, v| seen.push(v));
     }
     let moved = seen.iter().any(|v| *v > 0.0) && seen.windows(2).any(|w| w[0] != w[1]);
     assert!(moved);
@@ -167,7 +190,7 @@ fn a_low_note_doesnt_set_the_sound_trigger_off_again_every_cycle() {
     for k in 0..3_000 {
         let t = (k * MOD_STEP) as f32 / RATE as f32;
         r.hear(0.2 * (t * 30.0 * std::f32::consts::TAU).sin(), MOD_STEP);
-        r.step(MOD_STEP, |_| -12.0, |_, _| ());
+        r.step(MOD_STEP, song, |_| -12.0, |_, _| ());
         let v = r.positions().next().unwrap().1;
         if v > last + 0.01 && !rising {
             starts += 1;
@@ -197,7 +220,7 @@ fn notes_set_an_envelope_off_hold_it_and_let_it_go() {
     let mut r = rack("envelope", &set, 0.5);
     let go = |r: &mut ModRack, steps: usize| {
         for _ in 0..steps {
-            r.step(MOD_STEP, |_| -12.0, |_, _| ());
+            r.step(MOD_STEP, song, |_| -12.0, |_, _| ());
         }
         r.positions().next().unwrap().1
     };
@@ -235,13 +258,13 @@ fn modulators_on_one_setting_add_up_and_stay_in_range() {
         assert!(r.add(gain(), "lfo", &square, &[(0, depth)]));
     }
     r.place(0);
-    r.step(32, |_| -12.0, |i, _| assert_eq!(i, 0));
+    r.step(32, song, |_| -12.0, |i, _| assert_eq!(i, 0));
     let pos = r.positions().next().unwrap().1;
     assert!((pos - 0.75).abs() < 1e-5, "{pos}");
     for _ in 0..3 {
         r.add(gain(), "lfo", &square, &[(0, 1.0)]);
     }
-    r.step(32, |_| -12.0, |_, v| assert!(v <= 24.0));
+    r.step(32, song, |_| -12.0, |_, v| assert!(v <= 24.0));
     assert_eq!(r.positions().next().unwrap().1, 1.0);
 }
 
@@ -266,7 +289,6 @@ fn a_rack_survives_hostile_input() {
                 let all: Vec<(usize, f32)> = (0..40).map(|i| (i, o)).collect();
                 r.add(params, s.kind, &[o; 3], &all);
                 r.add(params, s.kind, &[o; 50], &[(5, 1.0), (5, -1.0)]);
-                r.set_song(f64::from(o), f64::from(o));
                 for at in [i64::MIN, -1, 0, 31, i64::MAX] {
                     r.place(at);
                     for left in [0, 1, 33, usize::MAX] {
@@ -276,6 +298,7 @@ fn a_rack_survives_hostile_input() {
                         r.note(at > 0);
                         r.step(
                             n,
+                            |s| Beats::steady(s, f64::from(o), f64::from(o)),
                             |_| o,
                             |i, v| {
                                 assert!((params[i].min..=params[i].max).contains(&v));

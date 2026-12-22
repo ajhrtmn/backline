@@ -7,6 +7,7 @@
 //! finished with come back through another to be freed on the GUI's thread.
 //! The rules of when and where it plays are `bl_dsp::preview`.
 
+use crate::clock::SongClock;
 use bl_canvas::{PreviewAsk, PreviewRequest as Request, PreviewStatus as Status};
 use bl_dsp::preview::{Place, Player, Sound, State};
 use std::cell::UnsafeCell;
@@ -27,9 +28,8 @@ enum Order {
 #[derive(Default)]
 struct Asked {
     request: Option<Request>,
-    /// The rate and tempo it was made for.
+    /// The rate it was made for.
     rate: u32,
-    bpm: f64,
     loading: bool,
     error: Option<String>,
 }
@@ -49,9 +49,8 @@ struct Shared {
     /// ready isn't played if something else was asked for since.
     number: AtomicU64,
     rate: AtomicU32,
-    /// f64 bits.
-    bpm: AtomicU64,
-    quarters: AtomicU64,
+    /// The song's time, for its bars.
+    clock: SongClock,
     /// Linear gain, f32 bits.
     level: AtomicU32,
     state: AtomicU8,
@@ -73,7 +72,7 @@ pub struct Preview {
     jobs: Sender<(u64, Request)>,
 }
 
-pub fn preview_new() -> Box<Preview> {
+pub fn preview_new(clock: &SongClock) -> Box<Preview> {
     let (order_in, order_out) = rtrb::RingBuffer::new(QUEUE);
     // Room for everything the audio thread can hold and be sent.
     let (done_in, done_out) = rtrb::RingBuffer::new(QUEUE * 4);
@@ -87,8 +86,7 @@ pub fn preview_new() -> Box<Preview> {
         asked: Mutex::new(Asked::default()),
         number: AtomicU64::new(0),
         rate: AtomicU32::new(0),
-        bpm: AtomicU64::new(120f64.to_bits()),
-        quarters: AtomicU64::new(4f64.to_bits()),
+        clock: *clock.share(),
         level: AtomicU32::new(1f32.to_bits()),
         state: AtomicU8::new(0),
         progress: AtomicU32::new(0),
@@ -117,9 +115,8 @@ fn get_ready(shared: &Shared, jobs: &Receiver<(u64, Request)>) {
             continue;
         }
         let rate = shared.rate.load(Ordering::Acquire);
-        let bpm = f64::from_bits(shared.bpm.load(Ordering::Acquire));
         let made = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            sound_for(&request, rate, bpm, &current)
+            sound_for(&request, rate, &current)
         }))
         .unwrap_or_else(|_| Err("Backline couldn't make sense of this file".into()));
         let mut asked = lock(&shared.asked);
@@ -131,7 +128,6 @@ fn get_ready(shared: &Shared, jobs: &Receiver<(u64, Request)>) {
         match made {
             Ok(sound) => {
                 asked.rate = rate;
-                asked.bpm = bpm;
                 asked.error = None;
                 if lock(&shared.inbox)
                     .push(Order::Play(Arc::new(sound)))
@@ -150,7 +146,7 @@ fn get_ready(shared: &Shared, jobs: &Receiver<(u64, Request)>) {
 
 /// Read and stretch a file as the song plays it, at the engine's rate,
 /// for as long as `wanted`: a newer choice doesn't wait for an older one.
-fn sound_for(r: &Request, rate: u32, bpm: f64, wanted: &dyn Fn() -> bool) -> Result<Sound, String> {
+fn sound_for(r: &Request, rate: u32, wanted: &dyn Fn() -> bool) -> Result<Sound, String> {
     if rate == 0 {
         return Err("the audio isn't running".into());
     }
@@ -166,11 +162,17 @@ fn sound_for(r: &Request, rate: u32, bpm: f64, wanted: &dyn Fn() -> bool) -> Res
     let channels: Vec<Vec<f32>> = (0..ch.min(2))
         .map(|c| samples.iter().skip(c).step_by(ch).copied().collect())
         .collect();
+    let bpm = if r.bpm.is_finite() && r.bpm > 0.0 {
+        r.bpm.clamp(20.0, 999.0)
+    } else {
+        120.0
+    };
     let beats = info.frames as f64 / f64::from(rate) * bpm / 60.0;
     let whole = beats.round();
     Ok(Sound {
         channels,
         once: r.once,
+        beat: f64::from(rate) * 60.0 / bpm,
         beats: (!r.once && whole >= 1.0 && (beats - whole).abs() < 0.1).then_some(whole as u32),
     })
 }
@@ -225,18 +227,6 @@ impl Preview {
     pub fn prepare(&self, rate: f64) {
         if rate.is_finite() && (1_000.0..=768_000.0).contains(&rate) {
             self.shared.rate.store(rate as u32, Ordering::Release);
-        }
-    }
-
-    /// The song's tempo and the length of its bars.
-    pub fn set_song(&self, bpm: f64, quarters_per_bar: f64) {
-        for (to, v) in [
-            (&self.shared.bpm, bpm),
-            (&self.shared.quarters, quarters_per_bar),
-        ] {
-            if v.is_finite() && v > 0.0 {
-                to.store(v.to_bits(), Ordering::Release);
-            }
         }
     }
 
@@ -308,11 +298,15 @@ impl Preview {
         let r = (!right.is_null() && right != left)
             .then(|| unsafe { std::slice::from_raw_parts_mut(right, n) });
         let rate = f64::from(s.rate.load(Ordering::Relaxed));
-        let beat = rate * 60.0 / f64::from_bits(s.bpm.load(Ordering::Relaxed));
+        let (bar, next_bar) = if song >= 0 {
+            s.clock.rt_bar(song as f64 / rate.max(1.0))
+        } else {
+            (0.0, 0.0)
+        };
         let place = Place {
             song: (song >= 0).then_some(song),
-            beat,
-            bar: beat * f64::from_bits(s.quarters.load(Ordering::Relaxed)),
+            bar: bar * rate,
+            next_bar: next_bar * rate,
         };
         player.render(
             l,
@@ -375,10 +369,17 @@ mod tests {
         }
     }
 
+    fn at_125() -> Box<SongClock> {
+        let clock = crate::clock::song_clock_new();
+        clock.set(bl_model::TempoMap::steady(125.0, Default::default(), 48_000).into());
+        clock
+    }
+
     fn request(path: &Path, stretch: Stretch) -> Request {
         Request {
             path: path.to_string_lossy().into_owned(),
             stretch,
+            bpm: 125.0,
             once: false,
         }
     }
@@ -389,9 +390,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let wav = d.path().join("Loop_100_Am.wav");
         loop_wav(&wav, 100.0, 8);
-        let p = preview_new();
+        let p = preview_new(&at_125());
         p.prepare(48_000.0);
-        p.set_song(125.0, 4.0);
         let facts = bl_assets::loops::listen(&wav).unwrap().facts;
         let song = bl_loops::Song {
             tempo: 125.0,
@@ -435,7 +435,7 @@ mod tests {
         let (slow, quick) = (d.path().join("slow.wav"), d.path().join("quick.wav"));
         loop_wav(&slow, 60.0, 60);
         loop_wav(&quick, 120.0, 4);
-        let p = preview_new();
+        let p = preview_new(&at_125());
         p.play(request(&quick, Stretch::NONE));
         assert!(loaded(&p).error.unwrap().contains("audio"), "no rate yet");
         p.prepare(44_100.0);
@@ -463,7 +463,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let wav = d.path().join("a.wav");
         loop_wav(&wav, 120.0, 4);
-        let p = preview_new();
+        let p = preview_new(&at_125());
         p.prepare(44_100.0);
         p.play(request(&wav, Stretch::NONE));
         assert_eq!(loaded(&p).error, None);
@@ -477,9 +477,8 @@ mod tests {
 
     #[test]
     fn bad_blocks_are_ignored() {
-        let p = preview_new();
+        let p = preview_new(&at_125());
         p.prepare(f64::NAN);
-        p.set_song(0.0, f64::INFINITY);
         p.set_level(f64::NAN);
         let mut x = [0.0f32; 8];
         unsafe {

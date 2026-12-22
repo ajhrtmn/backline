@@ -48,6 +48,7 @@ struct Engine {
     rows: Vec<Id>,
     master: Vec<Plug>,
     master_set: (f64, bool, u32, f64, u32, Vec<bool>),
+    tempo: Option<Arc<TempoMap>>,
     next: Id,
     fulls: usize,
 }
@@ -136,6 +137,7 @@ impl Engine {
         if s.row == MASTER {
             let set = &new.settings;
             match s.what {
+                StepKind::Tempo => self.tempo = Some(new.tempo.clone()),
                 StepKind::Click => self.master_set.2 = set.click,
                 StepKind::ClickLevel => self.master_set.3 = set.click_level_db,
                 StepKind::CountIn => self.master_set.4 = set.count_in_bars,
@@ -289,7 +291,7 @@ impl Engine {
                 t.map_or("GONE".into(), |t| t.name.clone())
             })
         };
-        let mut out = format!("{:?}\n", self.master_set);
+        let mut out = format!("{:?} {:?}\n", self.master_set, self.tempo);
         for p in &self.master {
             out += &format!("master {} {:?} {:?}\n", p.kind, p.values, p.matching);
         }
@@ -412,12 +414,40 @@ fn a_new_plugin_keeps_the_others_on_the_strip() {
 }
 
 #[test]
-fn only_what_cant_be_changed_in_place_rebuilds_everything_and_says_why() {
+fn a_new_tempo_or_meter_is_a_step_of_its_own() {
+    // The first thing done, then the clips it moved: nothing is made again.
     let p = steps_of(BAND, &["tempo 93"]);
-    assert!(p.full);
-    assert_eq!(p.why, "the tempo changed");
-    let p = steps_of(BAND, &["meter 3/4"]);
-    assert_eq!(p.why, "the meter changed");
+    assert!(!p.full, "{}", p.why);
+    assert_eq!(p.steps[0].what, StepKind::Tempo);
+    assert!(whats(&p)[1..].iter().all(|w| *w == StepKind::Clips));
+    for line in ["tempo.add 9.1 80", "meter.add 5 3/4", "meter 3/4"] {
+        let p = steps_of(BAND, &[line]);
+        assert!(!p.full && p.steps[0].what == StepKind::Tempo, "{line}");
+    }
+}
+
+#[test]
+fn tempo_steps_are_in_the_engines_beats() {
+    let mut p = song(BAND);
+    run(
+        &mut p,
+        &["meter 6/8", "tempo.add 2.1 90", "meter.add 3 3/4"],
+    );
+    let e = p.engine_song(&engine_song_blank());
+    let near = |v: f64| (v * 1e6).round() / 1e6;
+    let t: Vec<_> = e
+        .tempo_steps()
+        .iter()
+        .map(|t| (t.beat, near(t.bpm)))
+        .collect();
+    // The first is said again where the second starts.
+    assert_eq!(t, [(0.0, 120.0), (6.0, 120.0), (6.0, 90.0)]);
+    let m: Vec<_> = e
+        .meter_steps()
+        .iter()
+        .map(|m| (m.beat, m.beats, m.unit))
+        .collect();
+    assert_eq!(m, [(0.0, 6, 8), (12.0, 3, 4)]);
 }
 
 #[test]
@@ -463,10 +493,8 @@ fn during_a_take_only_what_is_safe_goes_in() {
         [StepKind::Fader],
         "clips wait too: the tempo moved them"
     );
-    assert!(
-        plan(&take(&p), &p.engine_song(&a)).full,
-        "the rest is still wanted"
-    );
+    let left = plan(&take(&p), &p.engine_song(&a));
+    assert!(whats(&left).contains(&StepKind::Tempo) && whats(&left).contains(&StepKind::Add));
 }
 
 #[test]
@@ -498,7 +526,13 @@ fn routes_that_loop_or_lead_nowhere_still_build() {
         }];
     }
     nodes[1].parent = 77;
-    let bad = EngineSong::build(s.settings.clone(), s.rate, nodes, s.clips.clone());
+    let bad = EngineSong::build(
+        s.settings.clone(),
+        s.rate,
+        s.tempo.clone(),
+        nodes,
+        s.clips.clone(),
+    );
     assert_eq!(bad.order.len(), 3, "every track is somewhere");
     let mut e = Engine::default();
     e.apply(&s);
@@ -525,7 +559,7 @@ fn more_busses_than_the_engine_has_leaves_the_last_ones_out() {
         })
         .collect();
     let clips = vec![s.clips[0].clone(); 41];
-    let many = EngineSong::build(s.settings.clone(), s.rate, nodes, clips);
+    let many = EngineSong::build(s.settings.clone(), s.rate, s.tempo.clone(), nodes, clips);
     assert_eq!(
         many.busses[0].iter().filter(|&&b| b >= 0).count(),
         MAX_BUSSES
@@ -668,14 +702,15 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
             rows.retain(|r| seen.insert(r.0.id.clone()));
             let (nodes, clips) = rows.into_iter().unzip();
             let settings = BridgeSettings {
-                tempo_bpm: if tempo == 0 { 90.0 } else { 120.0 },
                 click,
                 master_mono: click == 1,
                 master_fader_db: fader as f64,
                 master_inserts,
                 ..blank_settings()
             };
-            EngineSong::build(settings, 48000, nodes, clips)
+            let bpm = if tempo == 0 { 90.0 } else { 120.0 };
+            let map = Arc::new(TempoMap::steady(bpm, Default::default(), 48_000));
+            EngineSong::build(settings, 48000, map, nodes, clips)
         })
 }
 

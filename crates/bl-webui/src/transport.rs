@@ -123,7 +123,7 @@ impl Transport {
                     return (format!("there's no {place} in this song's meter"), true);
                 };
                 state.position = at;
-                let (bar, time) = (grid.bar_beat(at), format_position(at, grid.rate));
+                let (bar, time) = (grid.bar_beat(at), format_position(at, grid.rate()));
                 (Request::Goto(at), format!("playhead at {bar} ({time})"))
             }
             TransportAsk::Follow(_) => return Default::default(),

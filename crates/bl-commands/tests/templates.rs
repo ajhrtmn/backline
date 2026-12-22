@@ -163,7 +163,10 @@ fn a_song_becomes_a_template_and_a_song_again() {
     assert_eq!(fill_song(&mut ws, "us live").unwrap(), "");
     assert!(fill_song(&mut ws, "nope").is_err());
     let s = p.snapshot();
-    assert_eq!((s.tempo_bpm, s.settings.key), (97.0, before.settings.key));
+    assert_eq!(
+        (s.tempo.start_bpm(), s.settings.key),
+        (97.0, before.settings.key)
+    );
     assert_eq!(s.walk().len(), before.walk().len());
 }
 

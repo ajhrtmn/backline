@@ -1,6 +1,7 @@
-//! The grid: bars and note divisions from the song's tempo and meter.
+//! The grid: bars and note divisions on the song's tempo map.
 
-use bl_model::Meter;
+use bl_model::{Meter, TempoMap};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Division {
@@ -55,7 +56,7 @@ impl Division {
     /// Length in quarter notes (bars use the meter).
     fn quarters(self, meter: Meter) -> f64 {
         match self {
-            Division::Bar => meter.beats as f64 * 4.0 / meter.unit.max(1) as f64,
+            Division::Bar => meter.quarters(),
             Division::Half => 2.0,
             Division::Quarter => 1.0,
             Division::Eighth => 0.5,
@@ -92,128 +93,208 @@ impl Division {
     }
 }
 
-/// The grid for a song: tempo (quarter notes per minute), meter and rate.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// The grid for a song: a division of its bars, on its tempo map. Lines
+/// start again at every bar, so a bar line is always a grid line whatever
+/// the meter.
+#[derive(Debug, Clone, PartialEq)]
 pub struct Grid {
     pub division: Division,
-    pub bpm: f64,
-    pub meter: Meter,
-    pub rate: u32,
+    map: Arc<TempoMap>,
 }
 
+/// One line of the grid.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Line {
+    /// In samples and parts of one.
+    pub at: f64,
+    /// The bar that starts here (the first is 1), when one does.
+    pub bar: Option<i64>,
+}
+
+/// Quarter notes closer than this are the same place: the last digits of
+/// the arithmetic, far less than a sample.
+const SAME: f64 = 1e-7;
+/// Most grid steps one nudge goes.
+const MAX_NUDGE: i64 = 100_000;
+
 impl Grid {
-    pub fn new(division: Division, bpm: f64, meter: Meter, rate: u32) -> Self {
-        let bpm = if bpm.is_finite() {
-            bpm.clamp(5.0, 999.0)
+    pub fn new(division: Division, map: Arc<TempoMap>) -> Self {
+        Grid { division, map }
+    }
+
+    /// A grid for a song of one tempo and meter.
+    pub fn steady(division: Division, bpm: f64, meter: Meter, rate: u32) -> Self {
+        Grid::new(division, Arc::new(TempoMap::steady(bpm, meter, rate)))
+    }
+
+    pub fn map(&self) -> &Arc<TempoMap> {
+        &self.map
+    }
+
+    pub fn rate(&self) -> u32 {
+        self.map.rate()
+    }
+
+    /// The bar a place in quarter notes is in: where it starts, and how far
+    /// apart its lines are, in quarter notes.
+    fn bar_of(&self, quarter: f64) -> (i64, f64, f64) {
+        let bar = self.map.bar_beat(quarter.max(0.0)).bar;
+        let start = self.map.bar_quarter(bar);
+        (
+            bar,
+            start,
+            self.division.quarters(self.map.meter_of_bar(bar)),
+        )
+    }
+
+    /// The grid line at or before a place, in quarter notes.
+    fn line_before(&self, quarter: f64) -> f64 {
+        let (_, start, step) = self.bar_of(quarter);
+        start + ((quarter.max(0.0) - start + SAME) / step).floor().max(0.0) * step
+    }
+
+    /// The first grid line after a line, in quarter notes.
+    fn line_after(&self, line: f64) -> f64 {
+        let (bar, start, step) = self.bar_of(line + SAME);
+        // Counted from the bar, so nothing adds up along the way.
+        let k = ((line - start) / step).round() + 1.0;
+        let next = self.map.bar_quarter(bar + 1);
+        (start + k * step).min(next)
+    }
+
+    /// The nearest line to a sample, in quarter notes.
+    fn nearest(&self, pos: i64) -> f64 {
+        let pos = pos.max(0) as f64;
+        let before = self.line_before(self.map.quarter(pos));
+        let after = self.line_after(before);
+        if pos - self.map.frame(before) < self.map.frame(after) - pos {
+            before
         } else {
-            120.0
-        };
-        Grid {
-            division,
-            bpm,
-            meter,
-            rate: rate.clamp(8_000, 384_000),
+            after
         }
-    }
-
-    /// Samples per quarter note.
-    pub fn quarter(&self) -> f64 {
-        self.rate as f64 * 60.0 / self.bpm
-    }
-
-    /// Samples per grid step.
-    pub fn step(&self) -> f64 {
-        self.quarter() * self.division.quarters(self.meter)
-    }
-
-    /// Samples per bar.
-    pub fn bar(&self) -> f64 {
-        self.quarter() * Division::Bar.quarters(self.meter)
     }
 
     /// The nearest grid line to `pos` (never before 0).
     pub fn snap(&self, pos: i64) -> i64 {
-        let step = self.step();
-        ((pos.max(0) as f64 / step).round() * step).round() as i64
+        self.map.sample(self.nearest(pos))
     }
 
     /// The grid line `n` steps from `pos`'s nearest line.
     pub fn nudge(&self, pos: i64, steps: i64) -> i64 {
-        let step = self.step();
-        let line = (pos.max(0) as f64 / step).round();
-        ((line + steps as f64) * step).round().max(0.0) as i64
+        let mut line = self.nearest(pos);
+        for _ in 0..steps.unsigned_abs().min(MAX_NUDGE as u64) {
+            if steps > 0 {
+                line = self.line_after(line);
+            } else if line <= SAME {
+                return 0;
+            } else {
+                line = self.line_before(line - 3.0 * SAME);
+            }
+        }
+        self.map.sample(line)
     }
 
-    /// Grid lines between `start` and `end` (samples), each with whether it
-    /// starts a bar, at most `max` of them (coarser lines are dropped first by
-    /// the caller choosing a coarser division).
-    pub fn lines(&self, start: f64, end: f64, max: usize) -> Vec<(f64, bool)> {
-        let step = self.step();
-        let bar = self.bar();
+    /// `pos` moved by `n` steps, as long as they are where it is, without
+    /// going onto a line; and how far that is in quarter notes.
+    pub fn slide(&self, pos: i64, steps: i64) -> (i64, f64) {
+        let quarter = self.map.quarter(pos.max(0) as f64);
+        let step = self.bar_of(quarter).2;
+        let by = steps.clamp(-MAX_NUDGE, MAX_NUDGE) as f64 * step;
+        let to = (quarter + by).max(0.0);
+        (self.map.sample(to), to - quarter)
+    }
+
+    /// The closest two lines get between two places (samples), in samples.
+    pub fn tightest(&self, start: f64, end: f64) -> f64 {
+        let (a, b) = (self.map.quarter(start), self.map.quarter(end));
+        let step = self.division.quarters(self.map.meter_at(a));
+        let steps = self.map.meters().iter().zip(1..);
+        // The shortest step of any meter seen, at the fastest tempo seen.
+        let least = steps
+            .filter(|(m, _)| (a..b).contains(&self.map.bar_quarter(m.bar)))
+            .map(|(m, _)| self.division.quarters(m.meter))
+            .fold(step, f64::min);
+        least * self.map.fastest(a, b)
+    }
+
+    /// Grid lines between `start` and `end` (samples), at most `max` of
+    /// them (the caller chooses a coarser division before it comes to that).
+    pub fn lines(&self, start: f64, end: f64, max: usize) -> Vec<Line> {
         if !(start.is_finite() && end.is_finite()) || end <= start {
             return Vec::new();
         }
-        let first = (start.max(0.0) / step).ceil() as i64;
         let mut out = Vec::new();
-        let mut i = first;
+        let mut line = self.line_before(self.map.quarter(start.max(0.0)));
         while out.len() < max {
-            let at = i as f64 * step;
+            let at = self.map.frame(line);
             if at > end {
                 break;
             }
-            let is_bar = ((at / bar) - (at / bar).round()).abs() < 1e-6;
-            out.push((at, is_bar));
-            i += 1;
+            if at >= start {
+                let (bar, from, _) = self.bar_of(line + SAME);
+                let bar = ((line - from).abs() < 2.0 * SAME).then_some(bar);
+                out.push(Line { at, bar });
+            }
+            line = self.line_after(line);
         }
         out
     }
 
-    /// "bar.beat" for a position, counting from 1 (the readout above the grid).
+    /// "bar.beat" for a position, counting from 1 (the readout above the
+    /// grid). A beat starts on the sample its grid line is on.
     pub fn bar_beat(&self, pos: i64) -> String {
-        let beat_len = self.quarter() * 4.0 / self.meter.unit.max(1) as f64;
-        let beats = (pos.max(0) as f64 / beat_len).floor() as i64;
-        let per_bar = self.meter.beats.max(1) as i64;
-        format!("{}.{}", beats / per_bar + 1, beats % per_bar + 1)
+        // Half a sample on (short of the half that rounds up): a line's
+        // sample may be just before the line itself.
+        let b = self
+            .map
+            .bar_beat(self.map.quarter(pos.max(0) as f64 + 0.499_99));
+        format!("{}.{}", b.bar, b.beat)
     }
 
     /// Where a "bar.beat" starts, counting from 1: `bar_beat` backwards.
-    /// `None` if it isn't one, the meter has no such beat, or it's past
+    /// `None` if it isn't one, that bar has no such beat, or it's past
     /// what a song can hold.
     pub fn at_bar_beat(&self, text: &str) -> Option<i64> {
+        self.bar_beat_quarter(text).map(|q| self.map.sample(q))
+    }
+
+    /// The same place in quarter notes.
+    pub fn bar_beat_quarter(&self, text: &str) -> Option<f64> {
         let (bar, beat) = text.trim().split_once('.')?;
         let (bar, beat): (i64, i64) = (bar.parse().ok()?, beat.parse().ok()?);
-        let per_bar = self.meter.beats.max(1) as i64;
-        if !(1..=10_000_000).contains(&bar) || !(1..=per_bar).contains(&beat) {
+        if !(1..=10_000_000).contains(&bar) {
             return None;
         }
-        let beats = (bar - 1) * per_bar + beat - 1;
-        let beat_len = self.quarter() * 4.0 / self.meter.unit.max(1) as f64;
-        // The first whole sample that counts as this beat.
-        let at = (beats as f64 * beat_len).round() as i64;
-        Some(if (at as f64 / beat_len).floor() < beats as f64 {
-            at + 1
-        } else {
-            at
-        })
+        let meter = self.map.meter_of_bar(bar);
+        (1..=i64::from(meter.beats))
+            .contains(&beat)
+            .then(|| self.map.bar_quarter(bar) + (beat - 1) as f64 * meter.beat_quarters())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bl_model::{MeterChange, TempoChange, TempoId};
 
     fn g(d: Division) -> Grid {
-        Grid::new(d, 120.0, Meter { beats: 4, unit: 4 }, 48_000)
+        Grid::steady(d, 120.0, Meter { beats: 4, unit: 4 }, 48_000)
+    }
+
+    /// Samples between a grid's first two lines.
+    fn step(g: &Grid) -> f64 {
+        let l = g.lines(0.0, 1e7, 2);
+        l[1].at - l[0].at
     }
 
     #[test]
     fn steps_follow_tempo_and_meter() {
-        assert_eq!(g(Division::Quarter).step(), 24_000.0);
-        assert_eq!(g(Division::Bar).step(), 96_000.0);
-        assert_eq!(g(Division::Sixteenth).step(), 6_000.0);
-        assert_eq!(g(Division::EighthTriplet).step(), 8_000.0);
-        let six_eight = Grid::new(Division::Bar, 120.0, Meter { beats: 6, unit: 8 }, 48_000);
-        assert_eq!(six_eight.step(), 72_000.0);
+        assert_eq!(step(&g(Division::Quarter)), 24_000.0);
+        assert_eq!(step(&g(Division::Bar)), 96_000.0);
+        assert_eq!(step(&g(Division::Sixteenth)), 6_000.0);
+        assert_eq!(step(&g(Division::EighthTriplet)), 8_000.0);
+        let six_eight = Grid::steady(Division::Bar, 120.0, Meter { beats: 6, unit: 8 }, 48_000);
+        assert_eq!(step(&six_eight), 72_000.0);
         assert_eq!(six_eight.bar_beat(72_000), "2.1");
         assert_eq!(six_eight.bar_beat(84_000), "2.2");
     }
@@ -226,29 +307,92 @@ mod tests {
         assert_eq!(q.snap(-500), 0);
         assert_eq!(q.nudge(25_000, 1), 48_000);
         assert_eq!(q.nudge(25_000, -5), 0, "never before the start");
-        let lines = g(Division::Quarter).lines(0.0, 96_000.0, 100);
-        assert_eq!(lines.len(), 5);
-        assert!(lines[0].1 && !lines[1].1 && lines[4].1);
-        assert!(
-            g(Division::Quarter).lines(0.0, 1e12, 50).len() == 50,
-            "capped"
-        );
+        assert_eq!(q.slide(25_000, 1).0, 49_000);
+        let lines = q.lines(0.0, 96_000.0, 100);
+        let bars: Vec<Option<i64>> = lines.iter().map(|l| l.bar).collect();
+        assert_eq!(bars, [Some(1), None, None, None, Some(2)]);
+        assert_eq!(q.lines(0.0, 1e12, 50).len(), 50, "capped");
     }
 
     #[test]
     fn divisions_round_trip_and_step() {
         for d in Division::ALL {
             assert_eq!(Division::parse(d.as_str()), Some(d));
-            assert!(g(d.finer()).step() <= g(d).step());
-            assert!(g(d.coarser()).step() >= g(d).step());
+            assert!(step(&g(d.finer())) <= step(&g(d)));
+            assert!(step(&g(d.coarser())) >= step(&g(d)));
         }
-        let hostile = Grid::new(Division::Bar, f64::NAN, Meter { beats: 0, unit: 0 }, 0);
-        assert!(hostile.step().is_finite() && hostile.step() >= 0.0);
+        let hostile = Grid::steady(Division::Bar, f64::NAN, Meter { beats: 0, unit: 0 }, 0);
+        assert!(step(&hostile).is_finite() && step(&hostile) > 0.0);
+    }
+
+    /// The song in `tests/golden/reference_song.py`.
+    fn reference(d: Division) -> Grid {
+        let t = |id: &str, at: i64, bpm, ramp| TempoChange {
+            id: TempoId(id.into()),
+            at: at * 480,
+            bpm,
+            ramp,
+        };
+        let m = |bar, beats, unit| MeterChange {
+            bar,
+            meter: Meter { beats, unit },
+        };
+        let tempos = vec![
+            t("start", 0, 120.0, false),
+            t("a", 32, 90.0, false),
+            t("b", 46, 140.0, true),
+            t("c", 72, 72.5, false),
+            t("d", 81, 200.0, false),
+        ];
+        let meters = vec![m(1, 4, 4), m(5, 7, 8), m(9, 3, 4)];
+        Grid::new(d, Arc::new(TempoMap::new(48_000, tempos, meters)))
+    }
+
+    #[test]
+    fn the_grid_of_the_reference_song_is_on_its_written_out_samples() {
+        let text = include_str!("../../../tests/golden/reference_song.txt");
+        let g = reference(Division::Eighth);
+        let (mut beats, mut last) = (0, 0);
+        for line in text.lines() {
+            let Some(rest) = line.strip_prefix("beat ") else {
+                continue;
+            };
+            let f: Vec<&str> = rest.split(" | ").collect();
+            let at: i64 = f[2].parse().unwrap();
+            assert_eq!(g.at_bar_beat(f[0]), Some(at), "{line}");
+            assert_eq!(g.bar_beat(at), f[0], "{line}");
+            assert_eq!(g.snap(at + 40), at, "{line}");
+            assert_eq!(g.snap(at - 40), at.max(0), "{line}");
+            if beats > 0 {
+                assert_ne!(g.bar_beat(at - 1), f[0], "{line}");
+            }
+            (beats, last) = (beats + 1, at);
+        }
+        assert_eq!(beats, 4 * 4 + 4 * 7 + 12 * 3);
+        // Walking there line by line, and back, lands on the same lines.
+        let lines = g.lines(0.0, last as f64 + 1.0, 10_000);
+        let there: Vec<i64> = (0..lines.len() as i64).map(|k| g.nudge(0, k)).collect();
+        let back: Vec<i64> = (0..lines.len() as i64).map(|k| g.nudge(last, -k)).collect();
+        assert_eq!(there, back.into_iter().rev().collect::<Vec<_>>());
+        for (l, at) in lines.iter().zip(&there) {
+            assert!((l.at - *at as f64).abs() <= 0.500_01);
+        }
+        let bars: Vec<i64> = lines.iter().filter_map(|l| l.bar).collect();
+        assert_eq!(bars, (1..=20).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn a_line_starts_every_bar_whatever_the_meter() {
+        // Half notes in 7/8: from the bar on, and again at the next one.
+        let g = Grid::steady(Division::Half, 120.0, Meter { beats: 7, unit: 8 }, 48_000);
+        let at: Vec<f64> = g.lines(0.0, 170_000.0, 10).iter().map(|l| l.at).collect();
+        assert_eq!(at, [0.0, 48_000.0, 84_000.0, 132_000.0, 168_000.0]);
+        assert_eq!(g.snap(80_000), 84_000);
     }
 
     #[test]
     fn a_bar_and_beat_reads_back_as_the_same_place() {
-        let g = Grid::new(Division::Quarter, 97.3, Meter { beats: 7, unit: 8 }, 44_100);
+        let g = Grid::steady(Division::Quarter, 97.3, Meter { beats: 7, unit: 8 }, 44_100);
         for bar in [1i64, 2, 9, 1000] {
             for beat in 1..=7 {
                 let at = g.at_bar_beat(&format!("{bar}.{beat}")).unwrap();

@@ -12,8 +12,9 @@
 
 use crate::theme::Theme;
 use bl_edit::roll::{self, Axes, Edit, Part, RollNote};
+use bl_model::Note;
 use bl_model::{ScaleLock, TICKS_PER_QUARTER};
-use bl_web::{ClipView, NoteView};
+use bl_web::ClipView;
 use egui::{pos2, Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke};
 
 /// Width of the keyboard strip in the editor window.
@@ -37,9 +38,9 @@ pub fn notes_of(c: &ClipView) -> Vec<RollNote> {
     c.notes.iter().map(note).collect()
 }
 
-fn note(n: &NoteView) -> RollNote {
+fn note(n: &Note) -> RollNote {
     RollNote {
-        id: n.id.clone(),
+        id: n.id.0.clone(),
         pitch: n.pitch,
         start: n.start,
         length: n.length,
@@ -56,7 +57,7 @@ pub struct PianoRoll<'a> {
     pub clip: &'a ClipView,
     /// How to name the clip in commands (quoted).
     pub clip_ref: String,
-    pub axes: Axes,
+    pub axes: Axes<'a>,
     /// Grid in ticks (below 2: no grid).
     pub grid: i64,
     pub lock: Option<ScaleLock>,
@@ -82,7 +83,7 @@ impl PianoRoll<'_> {
         let id = ui.scope_id().with(("roll", &self.clip.id, self.keyboard));
         let resp = ui.interact(rect, id, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
-        let a = self.axes;
+        let a = self.axes.clone();
         let notes_rect = if self.keyboard {
             Rect::from_min_max(pos2(rect.left() + KEYS, rect.top()), rect.max)
         } else {
@@ -337,13 +338,14 @@ mod tests {
     }
 
     /// Axes: a quarter note is 40 points from x = 0; rows 10 points, B4 (71) on top.
-    fn axes() -> Axes {
+    fn axes() -> Axes<'static> {
         Axes {
             x0: 0.0,
             px_per_tick: 40.0 / Q as f32,
             y0: 0.0,
             top: 71.0,
             row: 10.0,
+            bent: None,
         }
     }
 
@@ -453,9 +455,9 @@ mod tests {
     #[test]
     fn a_dense_clip_and_hostile_axes_still_draw() {
         let mut c = clip();
-        let notes: Vec<NoteView> = (0..20_000)
-            .map(|i| NoteView {
-                id: format!("n{i}"),
+        let notes: Vec<Note> = (0..20_000)
+            .map(|i| Note {
+                id: bl_model::NoteId(format!("n{i}")),
                 pitch: (i % 128) as u8,
                 start: i as i64 * 7,
                 length: 1 + i as i64 % 500,
@@ -482,7 +484,7 @@ mod tests {
                 PianoRoll {
                     clip: &c,
                     clip_ref: "c".into(),
-                    axes: a,
+                    axes: a.clone(),
                     grid: 1,
                     lock: Some(bl_model::ScaleLock {
                         tonic: 0,

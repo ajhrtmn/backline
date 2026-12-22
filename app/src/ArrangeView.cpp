@@ -26,7 +26,8 @@ void ArrangeView::setProject (const Project& p)
     for (size_t i = 0; i < nodes.size(); ++i)
         collapsed[i] = wasCollapsed.contains (toJuce (nodes[i].id));
     sampleRate = p.sample_rate();
-    tempo = p.tempo_bpm();
+    const auto starts = p.bar_starts (3600.0);
+    bars.assign (starts.begin(), starts.end());
     repaint();
 }
 
@@ -130,10 +131,9 @@ void ArrangeView::paintRuler (juce::Graphics& g, juce::Rectangle<int> r)
     g.fillRect (r.removeFromBottom (1));
 
     g.setFont (Theme::value (Theme::size (1)));
-    const double secondsPerBar = 4.0 * 60.0 / tempo;
-    for (int bar = 0;; ++bar)
+    for (int bar = 0; bar < (int) bars.size(); ++bar)
     {
-        auto x = headerWidth + (int) (bar * secondsPerBar * pixelsPerSecond);
+        auto x = headerWidth + (int) (bars[(size_t) bar] * pixelsPerSecond);
         if (x > getWidth()) break;
         g.setColour (Theme::colour (color::line));
         g.fillRect (x, r.getBottom() - 8, 1, 8);

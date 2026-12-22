@@ -33,6 +33,8 @@ const LEVEL_START: f64 = -6.0;
 pub struct PreviewRequest {
     pub path: String,
     pub stretch: Stretch,
+    /// The song's tempo it's played for.
+    pub bpm: f64,
     /// Once through (a one-shot) rather than round and round.
     pub once: bool,
 }
@@ -71,6 +73,8 @@ enum Kind {
 /// A sound being heard.
 struct Heard {
     sound: Sound,
+    /// The place in the song whose tempo it follows.
+    at: i64,
     sent: Option<PreviewRequest>,
     /// When it was last asked for or seen sounding (egui's clock).
     alive: f64,
@@ -85,6 +89,10 @@ pub struct Browser {
     pub follow: Follow,
     level_db: f64,
     pub width: f32,
+    /// The edit cursor, where a sound would land, and where the song is
+    /// while it plays: the tempo can differ along the song.
+    pub cursor: i64,
+    pub playhead: Option<i64>,
 
     state: LibraryState,
     /// There is a library here at all.
@@ -126,6 +134,8 @@ impl Default for Browser {
             follow: Follow::default(),
             level_db: LEVEL_START,
             width: 300.0,
+            cursor: 0,
+            playhead: None,
             state: LibraryState::default(),
             open: false,
             asked_at: None,
@@ -149,10 +159,10 @@ impl Default for Browser {
     }
 }
 
-/// The song, as loops follow it.
-pub fn song_of(view: &SongView) -> Song {
+/// The song, as loops follow it at a place in it (a sample).
+pub fn song_of(view: &SongView, at: i64) -> Song {
     Song {
-        tempo: view.tempo_bpm,
+        tempo: view.tempo.bpm_at(view.tempo.quarter(at as f64)),
         key: view.key.parse::<Key>().ok(),
     }
 }
@@ -234,6 +244,7 @@ impl Browser {
         let name = sound.name.clone();
         self.heard = Some(Heard {
             sound,
+            at: self.playhead.unwrap_or(self.cursor),
             sent: None,
             alive: f64::INFINITY,
         });
@@ -254,7 +265,7 @@ impl Browser {
                 Kind::Loops => Some(true),
                 Kind::OneShots => Some(false),
             },
-            fits: self.fits.then(|| song_of(view)),
+            fits: self.fits.then(|| song_of(view, self.cursor)),
             favourites: self.favourites,
             folder: self.folder.clone(),
             tempo: None,
@@ -349,9 +360,11 @@ impl Browser {
     /// has finished. Every frame.
     pub fn follow_song(&mut self, view: &SongView, now: f64) {
         let Some(h) = &mut self.heard else { return };
+        let song = song_of(view, h.at);
         let want = PreviewRequest {
             path: h.sound.path.clone(),
-            stretch: fit(&h.sound.facts, &song_of(view), self.follow),
+            stretch: fit(&h.sound.facts, &song, self.follow),
+            bpm: song.tempo,
             once: !h.sound.facts.is_loop(),
         };
         if h.sent.as_ref() != Some(&want) {
@@ -412,7 +425,7 @@ impl Browser {
 
     /// Onto the selected track at the cursor, or a new track.
     fn add_line(&self, s: &Sound, view: &SongView, edit: &EditState) -> String {
-        let how = fit(&s.facts, &song_of(view), self.follow);
+        let how = fit(&s.facts, &song_of(view, edit.cursor), self.follow);
         let track = edit
             .selected_track
             .as_ref()
@@ -637,7 +650,7 @@ impl Browser {
                 area = area.vertical_scroll_offset((i + 1 - seen) as f32 * ROW);
             }
         }
-        let song = song_of(view);
+        let song = song_of(view, edit.cursor);
         let total = self.total;
         let mut range = 0..0;
         area.show_rows(ui, ROW, total, |ui, r| {
@@ -950,7 +963,7 @@ impl Browser {
         let lanes = edit.lanes;
         let mut line = None;
         let mut label = s.name.clone();
-        if lanes.contains(pos) && pos.y > lanes.top() + crate::edit::RULER {
+        if lanes.contains(pos) && pos.y > lanes.top() + edit.ruler {
             let at = edit.drop_at(view, pos.x, free);
             let len = s
                 .seconds
@@ -963,7 +976,7 @@ impl Browser {
             let track = over.and_then(|(id, _)| view.nodes.iter().find(|n| n.id == *id));
             let bottom = rows
                 .last()
-                .map_or(lanes.top() + crate::edit::RULER, |r| r.1.bottom());
+                .map_or(lanes.top() + edit.ruler, |r| r.1.bottom());
             match (track, over) {
                 (Some(n), Some((_, r))) if n.kind == "audio_track" => {
                     let ghost = Rect::from_min_max(

@@ -8,10 +8,10 @@ use bl_assets::AssetProblem;
 use bl_model::Stretch;
 use std::path::Path;
 
-/// What the song asks of a loop.
-pub(crate) fn song_for_loops(s: &bl_model::ProjectSnapshot) -> bl_loops::Song {
+/// What the song asks of a loop put at song sample `at`.
+pub(crate) fn song_for_loops(s: &bl_model::ProjectSnapshot, at: i64) -> bl_loops::Song {
     bl_loops::Song {
-        tempo: s.tempo_bpm,
+        tempo: s.tempo.bpm_at(s.tempo.quarter(at as f64)),
         key: s.settings.key,
     }
 }
@@ -53,7 +53,12 @@ fn placed(
 }
 
 /// How `--fit`, `--speed` and `--transpose` say an import plays.
-fn stretch_asked(a: &Args, path: &Path, s: &bl_model::ProjectSnapshot) -> Result<Stretch> {
+fn stretch_asked(
+    a: &Args,
+    path: &Path,
+    s: &bl_model::ProjectSnapshot,
+    start: i64,
+) -> Result<Stretch> {
     use bl_model::limits::{CLIP_SPEED_MAX, CLIP_SPEED_MIN, CLIP_TRANSPOSE_MAX};
     let mut how = Stretch::NONE;
     if a.has("fit") {
@@ -66,7 +71,7 @@ fn stretch_asked(a: &Args, path: &Path, s: &bl_model::ProjectSnapshot) -> Result
             .map_err(|e| CommandError::Failed(format!("{}: {e}", path.display())))?;
         return Ok(bl_loops::fit(
             &look.facts,
-            &song_for_loops(s),
+            &song_for_loops(s, start),
             bl_loops::Follow::default(),
         ));
     }
@@ -109,7 +114,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let n = node(&s, a.at(0))?;
             let id = n.id;
             let start = start_asked(a, s.sample_rate)?;
-            let how = stretch_asked(a, Path::new(a.at(1)), &s)?;
+            let how = stretch_asked(a, Path::new(a.at(1)), &s, start)?;
             let imported = saved(ws)?.import_stretched(a.at(1), id, start, how)?;
             Ok(Outcome::changed(placed(&s, id, &imported.clip, how)))
         },
@@ -125,7 +130,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let s = ws.project().snapshot();
             let start = start_asked(a, s.sample_rate)?;
             let file = Path::new(a.at(0));
-            let how = stretch_asked(a, file, &s)?;
+            let how = stretch_asked(a, file, &s, start)?;
             let strip = crate::strips::default_for(ws, bl_model::NodeKind::AudioTrack);
             let b = saved(ws)?;
             let name = file

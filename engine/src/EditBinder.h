@@ -122,6 +122,8 @@ public:
         whether they're on, busses, keys, clip offsets, loops, gains, fades
         and notes. What the fuzz test compares. */
     static juce::String describeAll (tracktion::Edit&);
+    /** The tempo and meter changes plugins and the preview keep time with. */
+    juce::String describeClock() const;
 
     //==============================================================================
     /** Installed plugins' own state (ADR-0006). A plugin that goes on
@@ -200,7 +202,8 @@ private:
     std::map<juce::String, juce::File> files;
 
     void carryOut (rust::Box<EngineSong> next, const BridgePlan&, const AssetResolver&, bool recording);
-    void clearAll (const BridgeSettings&);
+    void clearAll();
+    void setTempo();
     void removeRow (size_t row);
     void addTrack (size_t row, int parentRow, int afterRow);
     void putTrack (size_t row, int parentRow, int afterRow);

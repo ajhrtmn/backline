@@ -154,7 +154,7 @@ impl Recents {
         let new = Song {
             title: s.title.clone(),
             opened_ms: now_ms,
-            tempo: s.tempo_bpm,
+            tempo: s.tempo.start_bpm(),
             key: s.settings.key.map(|k| k.to_string()),
             seconds: end as f64 / f64::from(s.sample_rate.max(1)),
             tracks: s.walk().len(),

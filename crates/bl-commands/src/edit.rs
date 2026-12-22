@@ -32,10 +32,7 @@ fn mode_and_grid(a: &Args, s: &ProjectSnapshot) -> Result<(EditMode, Grid)> {
             ))
         })?,
     };
-    Ok((
-        mode,
-        Grid::new(division, s.tempo_bpm, s.settings.meter, s.sample_rate),
-    ))
+    Ok((mode, Grid::new(division, s.tempo.clone())))
 }
 
 fn failed(e: modes::PlanError) -> CommandError {
@@ -278,10 +275,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                     if mode == EditMode::Grid {
                         mode = EditMode::Slip;
                     }
-                    (n - 1)
-                        .checked_mul(c.loop_length())
-                        .and_then(|more| more.checked_add(c.first_pass()))
-                        .and_then(|len| len.checked_add(c.start))
+                    c.end_after(n, &s.tempo)
                         .ok_or_else(|| a.wrong("that's too long"))?
                 }
                 _ => return Err(a.wrong("say how many times it plays, off, or --to a position")),

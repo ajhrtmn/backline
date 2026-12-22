@@ -7,6 +7,7 @@
 
 /** Tests in files of their own. */
 void keepsPlayingTests();
+void tempoMapTests();
 
 int main (int argc, char** argv)
 {
@@ -1003,7 +1004,7 @@ int main (int argc, char** argv)
         CHECK (fx != nullptr && synth != nullptr);
         if (fx == nullptr || synth == nullptr)
             return;
-        fx->setupMidiOnly ({ { "chord", {} } }, 120.0);
+        fx->setupMidiOnly ({ { "chord", {} } });
         synth->setup ("synth", {});
         CHECK (fx->isMidiOnly() && ! fx->isSynth() && fx->takesAudioInput());
         const int block = 128;
@@ -2122,6 +2123,7 @@ int main (int argc, char** argv)
     });
 
     keepsPlayingTests();
+    tempoMapTests();
 
     std::cout << "\n" << checks << " checks, " << failures << " failed\n";
     return failures == 0 ? 0 : 1;

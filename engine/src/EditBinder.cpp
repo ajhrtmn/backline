@@ -123,28 +123,13 @@ static std::vector<InstrumentPlugin::MidiFx> midiFxOf (const BridgeNode& n)
     return fx;
 }
 
-static double bpmOf (tracktion::Edit& edit)
-{
-    if (auto* t = edit.tempoSequence.getTempo (0))
-        return t->getBpm();
-    return 120.0;
-}
-
-/** How long a bar is, in quarter notes: what modulators count bars by. */
-static double quartersPerBarOf (tracktion::Edit& edit)
-{
-    if (auto* t = edit.tempoSequence.getTimeSig (0))
-        return 4.0 * t->numerator / juce::jmax (1, t->denominator.get());
-    return 4.0;
-}
-
 static std::vector<BridgeModulator> modulatorsOf (const BridgeInsert& ins)
 {
     return { ins.modulators.begin(), ins.modulators.end() };
 }
 
 /** MIDI FX in front of an installed instrument, or null if none play. */
-static tracktion::Plugin::Ptr makeMidiFx (tracktion::Edit& edit, const BridgeNode& n)
+static tracktion::Plugin::Ptr makeMidiFx (tracktion::Edit& edit, const BridgeNode& n, const SongClock& clock)
 {
     auto fx = midiFxOf (n);
     if (fx.empty())
@@ -152,13 +137,14 @@ static tracktion::Plugin::Ptr makeMidiFx (tracktion::Edit& edit, const BridgeNod
     if (auto p = edit.getPluginCache().createNewPlugin (InstrumentPlugin::xmlTypeName, {}))
         if (auto* i = dynamic_cast<InstrumentPlugin*> (p.get()))
         {
-            i->setupMidiOnly (std::move (fx), bpmOf (edit));
+            i->setupMidiOnly (std::move (fx));
+            i->setClock (clock);
             return p;
         }
     return {};
 }
 
-static tracktion::Plugin::Ptr makeInstrument (tracktion::Edit& edit, const BridgeNode& n)
+static tracktion::Plugin::Ptr makeInstrument (tracktion::Edit& edit, const BridgeNode& n, const SongClock& clock)
 {
     const auto& ins = n.instrument[0];
     if (ins.host == 2)
@@ -166,13 +152,13 @@ static tracktion::Plugin::Ptr makeInstrument (tracktion::Edit& edit, const Bridg
     if (ins.host != 0)
         return {};
     auto fx = midiFxOf (n);
-    const auto bpm = bpmOf (edit);
     if (auto p = edit.getPluginCache().createNewPlugin (InstrumentPlugin::xmlTypeName, {}))
         if (auto* i = dynamic_cast<InstrumentPlugin*> (p.get()))
         {
             i->setup (juce::String (std::string (ins.kind)),
-                      std::vector<float> (ins.values.begin(), ins.values.end()), std::move (fx), bpm);
-            i->setModulators (modulatorsOf (ins), quartersPerBarOf (edit));
+                      std::vector<float> (ins.values.begin(), ins.values.end()), std::move (fx));
+            i->setModulators (modulatorsOf (ins));
+            i->setClock (clock);
             return p;
         }
     return {};
@@ -199,7 +185,7 @@ static void setEngineValues (tracktion::Plugin& p, const BridgeInsert& ins)
     p.restorePluginStateFromValueTree (v);
 }
 
-static tracktion::Plugin::Ptr makeInsert (tracktion::Edit& edit, const BridgeInsert& ins)
+static tracktion::Plugin::Ptr makeInsert (tracktion::Edit& edit, const BridgeInsert& ins, const SongClock& clock)
 {
     auto& cache = edit.getPluginCache();
     switch (ins.host)
@@ -211,7 +197,8 @@ static tracktion::Plugin::Ptr makeInsert (tracktion::Edit& edit, const BridgeIns
                     d->setup (juce::String (std::string (ins.kind)),
                               std::vector<float> (ins.values.begin(), ins.values.end()));
                     d->setMatching (ins.gain_match, ins.delta);
-                    d->setModulators (modulatorsOf (ins), bpmOf (edit), quartersPerBarOf (edit));
+                    d->setModulators (modulatorsOf (ins));
+                    d->setClock (clock);
                     return p;
                 }
             return {};
@@ -276,7 +263,7 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
 }
 
 /** Take everything we made away, keeping installed plugins' state. */
-void EditBinder::clearAll (const BridgeSettings& settings)
+void EditBinder::clearAll()
 {
     kept.clear();
     for (size_t i = 0; i < rows.size(); ++i)
@@ -293,26 +280,18 @@ void EditBinder::clearAll (const BridgeSettings& settings)
             p->deleteFromParent();
     master = {};
 
-    if (auto* tempo = edit.tempoSequence.getTempo (0))
-        tempo->setBpm (settings.tempo_bpm);
-    if (auto* sig = edit.tempoSequence.getTimeSig (0))
-    {
-        sig->numerator = (int) settings.meter_beats;
-        sig->denominator = (int) settings.meter_unit;
-    }
     edit.clickTrackEmphasiseBars = true;
     // Tracktion's master volume comes after the whole plugin list, which
     // would put the fader after the meter, so it stays at 0 dB and the fader
     // is a volume plugin of ours.
     if (auto vol = edit.getMasterVolumePlugin())
         vol->setVolumeDb (0.0f);
-    preview->deck->set_song (bpmOf (edit), quartersPerBarOf (edit));
 }
 
 void EditBinder::carryOut (rust::Box<EngineSong> next, const BridgePlan& plan, const AssetResolver& resolve, bool recording)
 {
     if (plan.full || song->is_blank())
-        clearAll (next->settings());
+        clearAll();
 
     bool routesChanged = false, valuesOnly = ! plan.steps.empty(), settle = std::exchange (lowLatencyChanged, false) || (settleWaits && ! recording);
     for (const auto& s : plan.steps)
@@ -376,6 +355,7 @@ void EditBinder::carryOut (rust::Box<EngineSong> next, const BridgePlan& plan, c
             case StepKind::Output:     valuesOnly = false; routesChanged = true; break;
             case StepKind::Key:        setKey (i, (size_t) juce::jmax (0, (int) s.slot), s.other); valuesOnly = false; break;
             case StepKind::Clips:      changeClips (i, s.clips, resolve); break;
+            case StepKind::Tempo:      setTempo(); break;
             case StepKind::Click:
                 edit.clickTrackEnabled = song->settings().click != 0;
                 edit.clickTrackRecordingOnly = song->settings().click == 1;
@@ -402,6 +382,32 @@ void EditBinder::carryOut (rust::Box<EngineSong> next, const BridgePlan& plan, c
     }
     if (settle)
         settleWaits = ! settlePlugins (recording);
+}
+
+/** The song's tempo and meter changes, all of them, as Tracktion's own. The
+    list is put in whole: Tracktion works the new times out first and holds
+    the audio only to move them in, and what plays goes on from the same
+    beat. Ramps are already steps (bl-model tempo.rs), so both sides add up
+    the same numbers; Tracktion's own ramps are never used. */
+void EditBinder::setTempo()
+{
+    juce::ValueTree list (te::IDs::TEMPOSEQUENCE);
+    for (const auto& t : song->tempo_steps())
+        list.appendChild (te::TempoSetting::create (te::BeatPosition::fromBeats (t.beat), t.bpm, t.hold ? 0.0f : 1.0f), nullptr);
+    for (const auto& m : song->meter_steps())
+        list.appendChild (te::createValueTree (te::IDs::TIMESIG,
+                                               te::IDs::numerator, (int) m.beats,
+                                               te::IDs::denominator, (int) m.unit,
+                                               te::IDs::startBeat, m.beat), nullptr);
+    auto old = edit.state.getChildWithName (te::IDs::TEMPOSEQUENCE);
+    const auto at = edit.state.indexOf (old);
+    edit.state.addChild (list, at, nullptr);
+    edit.tempoSequence.setState (list, false);
+    if (at >= 0)
+        edit.state.removeChild (old, nullptr);
+    preview->clock->follow (*song);
+    edit.invalidateStoredLength();
+    edit.restartPlayback(); // Tracktion only notices changes inside the list
 }
 
 //==============================================================================
@@ -593,7 +599,7 @@ void EditBinder::makeInserts (Row& r, const rust::Vec<BridgeInsert>& want, const
         const auto& ins = want[s];
         if (slot.plugin == nullptr)
         {
-            slot.plugin = makeInsert (edit, ins);
+            slot.plugin = makeInsert (edit, ins, *preview->clock);
             if (isKept (ins))
                 unstash (slot, ins, nodeId + "/" + slotKey (want, s));
         }
@@ -664,13 +670,13 @@ void EditBinder::arrangeTrack (size_t row, const BridgeStep& step, const BridgeN
         r.instrument = {};
     else if (r.instrument.plugin == nullptr)
     {
-        r.instrument.plugin = makeInstrument (edit, n);
+        r.instrument.plugin = makeInstrument (edit, n, *preview->clock);
         if (isKept (n.instrument[0]))
             unstash (r.instrument, n.instrument[0], r.id + "/inst");
     }
     if (! step.keep_midi_fx)
         r.midiFx = nullptr;
-    keepIf (r.midiFx, r.instrument.plugin != nullptr && n.instrument[0].host == 2, [&] { return makeMidiFx (edit, n); });
+    keepIf (r.midiFx, r.instrument.plugin != nullptr && n.instrument[0].host == 2, [&] { return makeMidiFx (edit, n, *preview->clock); });
 
     makeInserts (r, n.inserts, step.keep, had != nullptr ? &had->inserts : nullptr, r.id);
     // Mono after the inserts, so the pan knob places the mono sound.
@@ -1702,15 +1708,19 @@ static juce::String describeEdit (te::Edit&, bool all);
 
 juce::String EditBinder::describe (te::Edit& edit)      { return describeEdit (edit, false); }
 juce::String EditBinder::describeAll (te::Edit& edit)   { return describeEdit (edit, true); }
+juce::String EditBinder::describeClock() const          { return toJuce (preview->clock->describe()); }
 
 static juce::String describeEdit (te::Edit& edit, bool all)
 {
     juce::String out;
-    auto* tempo = edit.tempoSequence.getTempo (0);
-    auto* sig = edit.tempoSequence.getTimeSig (0);
-    out << "song " << (tempo != nullptr ? juce::String (tempo->getBpm(), 1) : "?") << " BPM "
-        << (sig != nullptr ? juce::String (sig->numerator.get()) + "/" + juce::String (sig->denominator.get()) : "?")
-        << ", click " << (! edit.clickTrackEnabled ? "off" : edit.clickTrackRecordingOnly ? "recording" : "always")
+    out << "song ";
+    const auto place = [] (te::BeatPosition b) { return b.inBeats() > 0 ? " @" + juce::String (b.inBeats(), 4) + " " : juce::String(); };
+    for (auto* t : edit.tempoSequence.getTempos())
+        out << place (t->startBeatNumber) << juce::String (t->getBpm(), all ? 6 : 1);
+    out << " BPM ";
+    for (auto* m : edit.tempoSequence.getTimeSigs())
+        out << place (m->startBeatNumber) << m->numerator.get() << "/" << m->denominator.get();
+    out << ", click " << (! edit.clickTrackEnabled ? "off" : edit.clickTrackRecordingOnly ? "recording" : "always")
         << ", count-in " << edit.getNumCountInBeats() << " beats\n";
     for (auto p : edit.getMasterPluginList().getPlugins())
         if (dynamic_cast<MonoPlugin*> (p) != nullptr)

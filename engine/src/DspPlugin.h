@@ -27,10 +27,12 @@ public:
     float getValue (size_t index) const { return index < values.size() ? values[index] : 0.0f; }
     /** Everything set on it, in words (EditBinder::describeAll). */
     juce::String describe() const;
-    /** What moves its settings by itself (plan §2d), and the song's tempo
-        and bar length they keep time with. Message thread, before the
-        plugin joins a track. */
-    void setModulators (std::vector<BridgeModulator>, double bpm, double quartersPerBar);
+    /** What moves its settings by itself (plan §2d). Message thread, before
+        the plugin joins a track. */
+    void setModulators (std::vector<BridgeModulator>);
+    /** The song's time, which it follows from then on wherever it changes.
+        Message thread, before the plugin joins a track. */
+    void setClock (const SongClock& c) { clock.emplace (c.share()); }
     /** Where setting `index` stands on its travel (0..1), or -1 if nothing
         moves it. Any thread. */
     float getModulated (size_t index) const { return dsp ? (*dsp)->modulated ((uint32_t) index) : -1.0f; }
@@ -73,7 +75,7 @@ private:
     juce::String kind, displayName { getPluginName() };
     std::vector<float> values;
     std::vector<BridgeModulator> modulators;
-    double bpm = 120.0, quartersPerBar = 4.0;
+    std::optional<rust::Box<SongClock>> clock;
     bool gainMatch = false, deltaListen = false, bypassed = false, leftOut = false;
     std::optional<rust::Box<Dsp>> dsp;
     double rate = 0, expectedLatency = 0;

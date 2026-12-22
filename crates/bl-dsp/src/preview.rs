@@ -25,6 +25,8 @@ pub struct Sound {
     /// Its length in the song's beats (quarter notes), when it's a whole
     /// number of them: what keeps it in time.
     pub beats: Option<u32>,
+    /// Frames to a beat, at the tempo it was made for (above 0).
+    pub beat: f64,
 }
 
 impl Sound {
@@ -44,9 +46,10 @@ impl Sound {
 pub struct Place {
     /// The song's position in frames, or `None` while it's stopped.
     pub song: Option<i64>,
-    /// Frames in a beat and in a bar (both above 0).
-    pub beat: f64,
+    /// Where its bar starts, and the next bar line at or after it, in song
+    /// frames.
     pub bar: f64,
+    pub next_bar: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -72,17 +75,17 @@ struct Voice {
 impl Voice {
     /// How long one time round is: whole beats when it has them, so rounding
     /// never adds up.
-    fn round(&self, beat: f64) -> f64 {
+    fn round(&self) -> f64 {
         match self.sound.beats {
-            Some(b) => (f64::from(b) * beat).max(1.0),
+            Some(b) => (f64::from(b) * self.sound.beat).max(1.0),
             None => self.sound.frames() as f64,
         }
     }
 
     /// Put it where the song says.
-    fn lock(&mut self, song: f64, beat: f64) {
+    fn lock(&mut self, song: f64) {
         if self.sound.beats.is_some() {
-            self.at = (song - self.anchor).rem_euclid(self.round(beat));
+            self.at = (song - self.anchor).rem_euclid(self.round());
         }
     }
 
@@ -193,14 +196,7 @@ impl Player {
         if n == 0 {
             return;
         }
-        let sane = |v: f64| {
-            if v.is_finite() && v >= 1.0 {
-                v
-            } else {
-                48_000.0
-            }
-        };
-        let (beat, bar) = (sane(place.beat), sane(place.bar));
+        let bar_line = |v: f64| if v.is_finite() { v } else { 0.0 };
         let level = if level.is_finite() {
             level.clamp(0.0, 4.0)
         } else {
@@ -218,9 +214,9 @@ impl Player {
                     let song = song as f64;
                     if self.expect.is_none() {
                         // It ran freely: its first beat goes on this bar.
-                        v.anchor = (song / bar).floor() * bar;
+                        v.anchor = bar_line(place.bar);
                     }
-                    v.lock(song, beat);
+                    v.lock(song);
                     if (v.at - from.at).abs() > 1.0 {
                         v.gain = 0.0;
                         v.slope = 1.0 / FADE;
@@ -231,16 +227,15 @@ impl Player {
                 }
             }
         } else if let (Some(song), Some(v)) = (place.song, &mut self.now) {
-            v.lock(song as f64, beat);
+            v.lock(song as f64);
         }
         self.expect = place.song.map(|s| s.saturating_add(n as i64));
 
         // Where in this block the waiting sound starts.
         let start = self.next.as_ref().and_then(|s| match place.song {
             Some(song) if !s.once => {
-                let song = song as f64;
-                let at = (song / bar).ceil() * bar;
-                let k = (at - song).ceil();
+                let at = bar_line(place.next_bar);
+                let k = (at - song as f64).ceil().max(0.0);
                 (k < n as f64).then_some((k as usize, at))
             }
             _ => Some((0, place.song.unwrap_or(0) as f64)),
@@ -280,7 +275,7 @@ impl Player {
                 let round = if v.sound.once {
                     f64::INFINITY
                 } else {
-                    v.round(beat)
+                    v.round()
                 };
                 match v.next(round) {
                     Some((a, b)) => {
@@ -313,15 +308,26 @@ mod tests {
     /// 4 beats of 100 frames; every frame holds its own number.
     const PLACE: Place = Place {
         song: None,
-        beat: 100.0,
-        bar: 400.0,
+        bar: 0.0,
+        next_bar: 0.0,
     };
+
+    /// `song` in a song of bars `bar` frames long.
+    fn at(song: Option<i64>, bar: f64) -> Place {
+        let bars = song.unwrap_or(0) as f64 / bar;
+        Place {
+            song,
+            bar: bars.floor() * bar,
+            next_bar: bars.ceil() * bar,
+        }
+    }
 
     fn counting(beats: u32) -> Arc<Sound> {
         Arc::new(Sound {
             channels: vec![(0..beats * 100).map(|i| i as f32 + 1.0).collect()],
             once: false,
             beats: Some(beats),
+            beat: 100.0,
         })
     }
 
@@ -331,10 +337,7 @@ mod tests {
         let mut at = 0;
         while at < n {
             let end = (at + block).min(n);
-            let place = Place {
-                song: song.map(|s| s + at as i64),
-                ..PLACE
-            };
+            let place = super::tests::at(song.map(|s| s + at as i64), 400.0);
             p.render(
                 &mut l[at..end],
                 Some(&mut r[at..end]),
@@ -393,15 +396,11 @@ mod tests {
     #[test]
     fn beats_that_are_not_whole_frames_never_drift() {
         // 128.9 frames to a beat: an hour later it's still on the beat.
-        let place = Place {
-            song: Some(0),
-            beat: 128.9,
-            bar: 515.6,
-        };
         let s = Arc::new(Sound {
             channels: vec![(0..516).map(|i| i as f32).collect()],
             once: false,
             beats: Some(4),
+            beat: 128.9,
         });
         let mut p = started();
         p.play(s, &mut |_| {});
@@ -413,10 +412,7 @@ mod tests {
             if i == 100 {
                 song = 172_800_000;
             }
-            let place = Place {
-                song: Some(song),
-                ..place
-            };
+            let place = at(Some(song), 515.6);
             p.render(&mut out, None, place, 1.0, &mut |_| {});
             song += 512;
         }
@@ -464,6 +460,7 @@ mod tests {
             channels: vec![vec![10_000.0; 400]],
             once: false,
             beats: Some(4),
+            beat: 100.0,
         });
         p.play(tens, &mut |_| {});
         assert_eq!(p.state(), State::Waiting);
@@ -480,14 +477,12 @@ mod tests {
             channels: vec![vec![1.0; 50], vec![1.0; 50]],
             once: true,
             beats: None,
+            beat: 100.0,
         });
         let mut freed = Vec::new();
         p.play(hit, &mut |_| {});
         let (mut l, mut r) = ([0.0; 100], [0.0; 100]);
-        let place = Place {
-            song: Some(33),
-            ..PLACE
-        };
+        let place = at(Some(33), 400.0);
         p.render(&mut l, Some(&mut r), place, 1.0, &mut |s| freed.push(s));
         assert_eq!(l.iter().sum::<f32>(), 50.0);
         assert_eq!((l[0], l[49], l[50]), (1.0, 1.0, 0.0));
@@ -529,6 +524,7 @@ mod tests {
                     channels: sound,
                     once,
                     beats: Some(0),
+                    beat: 0.0,
                 }),
                 &mut |_| {},
             );
@@ -536,8 +532,8 @@ mod tests {
                 for beat in [f64::NAN, 0.0, -1.0, f64::INFINITY, 1e300] {
                     let place = Place {
                         song,
-                        beat,
                         bar: beat,
+                        next_bar: beat,
                     };
                     let mut l = [0.0; 33];
                     p.render(&mut l, None, place, f32::NAN, &mut |_| {});

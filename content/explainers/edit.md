@@ -144,6 +144,12 @@ How far apart the grid lines are, in notes or bars.
 
 Try: 1/16 for drums, 1 bar for moving whole sections.
 
+## follow: Follow the tempo
+
+Whether a clip keeps its bars when the song's tempo changes. A clip that keeps its own time stays at its minutes and seconds instead, and says so on its label.
+
+Try: Let the music follow, and give speech or a sound effect its own time.
+
 ## fades: Fades
 
 Brings a clip in from silence at its start, or out at its end. A few milliseconds stop clicks; seconds make an ending.

@@ -36,7 +36,7 @@ pub fn fingerprint(snap: &ProjectSnapshot, n: &NodeSnapshot) -> String {
     let mut what = format!(
         "{}|{}|{}|{:?}|{:?}|{:?}|{:?}|{}",
         snap.sample_rate,
-        snap.tempo_bpm,
+        snap.tempo.start_bpm(),
         n.kind.as_str(),
         n.clips,
         n.inserts,
@@ -50,6 +50,8 @@ pub fn fingerprint(snap: &ProjectSnapshot, n: &NodeSnapshot) -> String {
     if modulated.into_iter().any(|i| !i.modulators.is_empty()) {
         what.push_str(&format!("|{}", snap.settings.meter));
     }
+    // Tempo and meter changes, where the song has any.
+    what.push_str(&snap.tempo.changes_text());
     // FNV-1a, 64-bit: enough to notice a change, the same everywhere.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in what.bytes() {

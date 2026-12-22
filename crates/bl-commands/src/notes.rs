@@ -13,8 +13,8 @@ use crate::registry::CommandSpec;
 use crate::time::format_position;
 use crate::{Args, Outcome, Result};
 use bl_model::{
-    parse_pitch, pitch_name, ticks_per_sample, Clip, ClipId, Edge, NodeKind, Note, NoteId,
-    MAX_TICK, TICKS_PER_QUARTER,
+    parse_pitch, pitch_name, Clip, ClipId, Edge, NodeKind, Note, NoteId, MAX_TICK,
+    TICKS_PER_QUARTER,
 };
 
 /// Ticks from a beat count ("1.5", "3/4") or ticks ("480t").
@@ -71,7 +71,7 @@ pub(crate) fn midi_clip(
     let s = ws.project().snapshot();
     let (track, c) = clip(&s, what)?;
     match s.find(track).map(|n| n.kind) {
-        Some(NodeKind::InstrumentTrack) => Ok((c.id, c.notes)),
+        Some(NodeKind::InstrumentTrack) => Ok((c.id, c.notes.to_vec())),
         _ => Err(a.wrong(format!(
             "{} is an audio clip; notes go in MIDI clips on instrument tracks",
             c.id
@@ -140,11 +140,8 @@ pub(crate) fn grow(p: &mut bl_model::Project, id: &ClipId, end: i64) -> bl_model
     if c.is_looped() {
         return Ok(());
     }
-    let tps = ticks_per_sample(s.tempo_bpm, s.sample_rate);
-    if tps.is_nan() || tps <= 0.0 {
-        return Ok(());
-    }
-    let to = (c.start - c.offset).saturating_add((end as f64 / tps).ceil() as i64);
+    // Up to the sample the last tick is on; not one more for a last digit.
+    let to = (c.note_clock(&s.tempo).frame(end as f64) - 1e-6).ceil() as i64;
     if to > c.end() {
         p.trim_clip(id, Edge::End, to)?;
     }
@@ -408,15 +405,13 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 return Err(a.wrong("nothing was captured"));
             }
             let end = notes.iter().map(Note::end).max().unwrap_or(1);
-            let tps = ticks_per_sample(s.tempo_bpm, rate);
-            let one = if tps > 0.0 { (1.0 / tps).ceil() as i64 } else { 1 };
             let count = notes.len();
             let id = ws.project_mut().together(|p| {
                 let id = p.add_clip(
                     track,
                     &Clip {
                         start,
-                        length: one.max(1),
+                        length: 1, // grown to its notes below
                         ..Default::default()
                     },
                 )?;

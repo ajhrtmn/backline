@@ -472,6 +472,12 @@ impl App {
                     );
                     (msg, false)
                 }
+                Ok(bl_commands::WindowChange::TempoRow(on)) => {
+                    let row = &mut self.edit.tempo_row;
+                    row.shown = on.unwrap_or(!row.shown);
+                    let said = if row.shown { "shown" } else { "hidden" };
+                    (format!("the tempo and meter row is {said}"), false)
+                }
                 Ok(bl_commands::WindowChange::PianoRoll(on)) => {
                     self.roll_open = on.unwrap_or(!self.roll_open);
                     let msg = if self.roll_open {
@@ -528,10 +534,7 @@ impl App {
                     (format!("previews follow {what}"), false)
                 }
                 Ok(bl_commands::WindowChange::Capture) => {
-                    match self
-                        .live
-                        .capture_line(self.view.tempo_bpm, self.edit.cursor)
-                    {
+                    match self.live.capture_line(&self.view.tempo, self.edit.cursor) {
                         Ok(line) => return self.run(song, &line, now_ms),
                         Err(e) => (e, true),
                     }
@@ -674,7 +677,6 @@ impl App {
     /// scrolls pitch, Shift+wheel time, Cmd/Ctrl+wheel zooms.
     fn roll_window(&mut self, ctx: &egui::Context, out: &mut Vec<String>) {
         let t = self.theme.clone();
-        let tps = bl_model::ticks_per_sample(self.view.tempo_bpm, self.view.sample_rate);
         let found = self.edit.selected_clip.as_deref().and_then(|id| {
             self.view.nodes.iter().enumerate().find_map(|(i, n)| {
                 let c = n.clips.iter().find(|c| c.id == id)?;
@@ -684,26 +686,26 @@ impl App {
         // Ghosts: notes of other instrument tracks, in this clip's ticks.
         let ghosts: Vec<bl_edit::roll::RollNote> = match &found {
             Some((i, _, c)) => {
-                let origin = c.start - c.offset;
-                let (w0, w1) = (
-                    (c.offset as f64 * tps) as i64,
-                    ((c.offset + c.length) as f64 * tps) as i64,
-                );
+                let clock = edit::model(c).note_clock(&self.view.tempo);
+                let window = clock.window();
+                let (w0, w1) = (window.0 as i64, window.1 as i64);
                 let mut g = Vec::new();
                 for (j, n) in self.view.nodes.iter().enumerate() {
                     if j == *i || n.kind != "instrument_track" {
                         continue;
                     }
                     for oc in n.clips.iter() {
-                        let off = ((oc.start - oc.offset - origin) as f64 * tps).round() as i64;
                         let left = crate::roll::MAX_GHOSTS.saturating_sub(g.len());
-                        g.extend(bl_edit::roll::ghosts(
-                            &crate::roll::notes_of(oc),
-                            off,
-                            w0,
-                            w1,
-                            left,
-                        ));
+                        let theirs = edit::model(oc).note_clock(&self.view.tempo);
+                        // As this clip counts, wherever the tempo changes.
+                        let here = |t: i64| clock.tick(theirs.frame(t as f64)).round() as i64;
+                        let mut notes = crate::roll::notes_of(oc);
+                        for n in &mut notes {
+                            let end = here(n.end());
+                            n.start = here(n.start);
+                            n.length = (end - n.start).max(1);
+                        }
+                        g.extend(bl_edit::roll::ghosts(&notes, 0, w0, w1, left));
                     }
                 }
                 g
@@ -741,10 +743,9 @@ impl App {
                 if rect.width() < crate::roll::KEYS + 20.0 || rect.height() < 40.0 {
                     return;
                 }
-                let w0 = (c.offset as f64 * tps) as i64;
                 // A looped clip's notes are edited in one pass.
-                let first = edit::model(c).first_pass();
-                let w1 = ((c.offset + first) as f64 * tps) as i64;
+                let pass = edit::model(c).note_clock(&self.view.tempo).first_pass();
+                let (w0, w1) = (pass.0 as i64, pass.1 as i64);
                 let v = roll_view.get_or_insert_with(|| RollView::fit(c, w0, w1, rect));
                 if v.clip != c.id {
                     *v = RollView::fit(c, w0, w1, rect);
@@ -813,7 +814,6 @@ impl App {
             );
         }
         let length = length.unwrap_or(bl_model::TICKS_PER_QUARTER / 4);
-        let tps = bl_model::ticks_per_sample(self.view.tempo_bpm, self.view.sample_rate);
         // The edit cursor if it's inside the clip, else the clip's start;
         // on the step grid.
         let at = if (c.start..c.start + c.length).contains(&self.edit.cursor) {
@@ -822,8 +822,9 @@ impl App {
             c.start
         };
         // In a repeat, the same place in the loop.
-        let into = edit::model(c).source_at(at - c.start);
-        let ticks = (into as f64 * tps).max(0.0) as i64;
+        let clock = edit::model(c).note_clock(&self.view.tempo);
+        // The last digits of a grid line don't put it a step early.
+        let ticks = (clock.source_tick(clock.tick(at as f64)) + 1e-3).max(0.0) as i64;
         let ticks = ticks - ticks % length.max(1);
         let (clip, node) = (c.id.clone(), n.id.clone());
         self.edit.selected_track = Some(node.clone());
@@ -834,14 +835,15 @@ impl App {
     pub fn prefs(&self) -> String {
         let e = &self.edit;
         format!(
-            "left={}\nright={}\ncommand={}\nrow_height={}\nkeys={}\nsingle_key={}\ngrid={}\n",
+            "left={}\nright={}\ncommand={}\nrow_height={}\nkeys={}\nsingle_key={}\ngrid={}\ntempo_row={}\n",
             self.panes.left,
             self.panes.right,
             self.panes.command,
             e.row_height,
             e.keymap.preset.as_str(),
             e.keymap.single_key,
-            e.division.as_str()
+            e.division.as_str(),
+            e.tempo_row.shown
         ) + &format!("keep_fitting={}\n", e.keep_fitting)
             + &format!(
                 "low_latency_auto={}\nfollow={}\n",
@@ -982,6 +984,9 @@ impl App {
                         }
                     }
                 }
+                ("tempo_row", _) => {
+                    self.edit.tempo_row.shown = v.trim().parse().unwrap_or(true);
+                }
                 ("keys", _) => {
                     if let Some(p) = bl_edit::Preset::parse(v) {
                         self.edit.keymap.preset = p;
@@ -1034,6 +1039,9 @@ impl App {
         self.shortcuts(ctx, &mut commands);
         self.saved_frame(ctx, song, now_ms);
         let now = ctx.input(|i| i.time);
+        self.browser.cursor = self.edit.cursor;
+        let playing = self.transport.playing();
+        self.browser.playhead = playing.then(|| self.transport.position());
         self.browser.follow_song(&self.view, now);
         let start = self.saved.open;
         // Room beside the song again: the pane goes back there.
@@ -1281,7 +1289,7 @@ impl App {
         let shown = edit::visible_rows(&tree, &self.edit.folded);
         let ids: Vec<&str> = shown.iter().map(|&i| view.nodes[i].id.as_str()).collect();
         if self.edit.keep_fitting || std::mem::take(&mut self.fit_now) {
-            self.edit.fit_rows(&ids, area.height() - edit::RULER);
+            self.edit.fit_rows(&ids, area.height() - self.edit.ruler);
         }
         // Each track's own height (Logic-style), laid out top to bottom.
         let heights: Vec<f32> = ids.iter().map(|id| self.edit.height_of(id)).collect();
@@ -1290,8 +1298,11 @@ impl App {
         let header_w = edit::HEADER.min(area.width() * 0.5).max(0.0);
         let lanes_left = area.left() + header_w;
         edit::wheel(ui, &mut self.edit, area, lanes_left, content);
-        let top = area.top() + edit::RULER - self.edit.scroll_y;
-        let body = Rect::from_min_max(egui::pos2(area.left(), area.top() + edit::RULER), area.max);
+        let top = area.top() + self.edit.ruler - self.edit.scroll_y;
+        let body = Rect::from_min_max(
+            egui::pos2(area.left(), area.top() + self.edit.ruler),
+            area.max,
+        );
         let mut y = top;
         let rows: Vec<(usize, Rect)> = heights
             .iter()
@@ -1322,12 +1333,12 @@ impl App {
             egui::pos2(lanes_left, area.bottom()),
         ));
         g.rect_filled(
-            Rect::from_min_size(area.min, vec2(header_w, edit::RULER)),
+            Rect::from_min_size(area.min, vec2(header_w, self.edit.ruler)),
             CornerRadius::ZERO,
             t.raise,
         );
         g.text(
-            egui::pos2(area.left() + 8.0, area.top() + edit::RULER / 2.0),
+            egui::pos2(area.left() + 8.0, area.top() + self.edit.ruler / 2.0),
             Align2::LEFT_CENTER,
             format!(
                 "{} tracks",
@@ -2692,13 +2703,14 @@ impl RollView {
         }
     }
 
-    fn axes(&self, rect: egui::Rect) -> bl_edit::roll::Axes {
+    fn axes(&self, rect: egui::Rect) -> bl_edit::roll::Axes<'static> {
         bl_edit::roll::Axes {
             x0: rect.left() + crate::roll::KEYS - (self.left as f32) * self.ppt,
             px_per_tick: self.ppt,
             y0: rect.top(),
             top: self.top,
             row: self.row,
+            bent: None,
         }
     }
 }
@@ -2709,5 +2721,7 @@ pub(crate) fn quote(s: &str) -> String {
 
 #[cfg(test)]
 mod play_tests;
+#[cfg(test)]
+mod tempo_tests;
 #[cfg(test)]
 mod tests;

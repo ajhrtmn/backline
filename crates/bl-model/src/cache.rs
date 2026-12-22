@@ -5,9 +5,13 @@
 //! to it, so a change to one clip marks only that track's list and strip for
 //! re-reading, and a fader move only the strip. The tree itself (which nodes
 //! exist, and where) is always read. Imports (merging someone else's changes)
-//! and checkouts throw the whole cache away. The sequence fuzzer compares the
+//! and checkouts throw the whole cache away. The tempo map is read again only
+//! when the song's own settings change, and shared: while it's the same map,
+//! it's the same object, and so is every clip list. When it does change,
+//! clips are placed again from what's kept, without reading them. The sequence fuzzer compares the
 //! cached snapshot with a fresh load, so a stale entry would fail it.
 
+use crate::changes::{read_time, SongTime};
 use crate::{Clip, NodeSnapshot, NodeSource};
 use loro::{
     ContainerID, ContainerTrait, EventTriggerKind, LoroDoc, LoroList, LoroMap, Subscription, TreeID,
@@ -18,6 +22,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 #[derive(Default)]
 struct Stale {
     everything: bool,
+    /// The song's settings, its tempo map among them, may have changed.
+    time: bool,
     containers: HashSet<ContainerID>,
 }
 
@@ -47,7 +53,24 @@ struct Shelves {
     /// Each node's own fields, by its map.
     strips: Shelf<NodeSnapshot>,
     /// Each track's clips, by their list. Shared with the snapshots.
-    lists: Shelf<Arc<[Clip]>>,
+    lists: Shelf<Placed>,
+    /// The song's tempo map, as last read.
+    time: Option<SongTime>,
+}
+
+/// A track's clips, and the map their samples were worked out with.
+#[derive(Clone)]
+struct Placed {
+    clips: Arc<[Clip]>,
+    by: SongTime,
+}
+
+impl SongTime {
+    /// Clips placed with either are at the same samples. The maps are
+    /// shared while they stay the same, so this is one comparison.
+    fn places_alike(&self, o: &SongTime) -> bool {
+        Arc::ptr_eq(&self.map, &o.map) && self.before == o.before
+    }
 }
 
 pub(crate) struct SnapshotCache {
@@ -66,16 +89,20 @@ impl SnapshotCache {
     pub(crate) fn new(doc: &LoroDoc) -> Self {
         let stale = Arc::new(Mutex::new(Stale::default()));
         let marks = stale.clone();
+        let song = doc.get_map("song").id();
         let sub = doc.subscribe_root(Arc::new(move |e| {
             let mut s = lock(&marks);
             if e.triggered_by != EventTriggerKind::Local {
                 s.everything = true;
+                s.time = true;
                 return;
             }
             for d in &e.events {
                 if d.is_unknown {
                     s.everything = true;
+                    s.time = true;
                 }
+                s.time |= d.target == &song;
                 s.containers.insert(d.target.clone());
                 s.containers.extend(d.path.iter().map(|(c, _)| c.clone()));
             }
@@ -86,6 +113,7 @@ impl SnapshotCache {
                 now: 0,
                 strips: Shelf(HashMap::new()),
                 lists: Shelf(HashMap::new()),
+                time: None,
             }),
             _subscription: sub,
         }
@@ -106,7 +134,31 @@ impl SnapshotCache {
                 kept.lists.0.remove(c);
             }
         }
-        *s = Stale::default();
+        *s = Stale {
+            time: s.time,
+            ..Stale::default()
+        };
+    }
+
+    /// The song's tempo map: read again only if it may have changed, and
+    /// the same object as before if it turns out not to have. Call after
+    /// committing.
+    pub(crate) fn song_time(&self, doc: &LoroDoc) -> SongTime {
+        let changed = std::mem::take(&mut lock(&self.stale).time);
+        let mut kept = lock(&self.kept);
+        match &kept.time {
+            Some(t) if !changed => t.clone(),
+            old => {
+                let mut fresh = read_time(&doc.get_map("song"));
+                if let Some(old) = old {
+                    if old.map == fresh.map {
+                        fresh.map = old.map.clone();
+                    }
+                }
+                kept.time = Some(fresh.clone());
+                fresh
+            }
+        }
     }
 
     /// Drop what the snapshot just taken didn't use: tracks that were
@@ -140,15 +192,27 @@ impl NodeSource for SnapshotCache {
         Some(fresh)
     }
 
-    fn clips(&self, list: &LoroList) -> Arc<[Clip]> {
+    fn clips(&self, list: &LoroList, time: &SongTime) -> Arc<[Clip]> {
         let key = list.id();
         let mut kept = lock(&self.kept);
         let now = kept.now;
-        if let Some(c) = kept.lists.take(&key, now) {
-            return c;
-        }
-        let fresh: Arc<[Clip]> = crate::clips::read_clips(list).into();
-        kept.lists.keep(key, fresh.clone(), now);
-        fresh
+        let clips: Arc<[Clip]> = match kept.lists.take(&key, now) {
+            Some(p) if p.by.places_alike(time) => return p.clips,
+            // Only the map changed: the same clips, on their bars in it. (The
+            // tempo they were first placed at decides which bars, so a change
+            // of that has to read them again.)
+            Some(p) if p.by.before == time.before => crate::clips::placed_again(&p.clips, time),
+            _ => crate::clips::read_clips(list, time).into(),
+        };
+        let placed = Placed {
+            clips: clips.clone(),
+            by: time.clone(),
+        };
+        kept.lists.keep(key, placed, now);
+        clips
+    }
+
+    fn time(&self, doc: &LoroDoc) -> SongTime {
+        self.song_time(doc)
     }
 }

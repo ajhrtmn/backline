@@ -40,6 +40,29 @@ How beats are counted into bars. 4/4 is four beats a bar, 3/4 is a waltz.
 
 Try: Clap on every "one". If the claps feel wrong, it's another meter.
 
+## tempochange: Tempo change
+
+A place where the song gets faster or slower. It holds until the next change, or ramps there: a steady slide from one tempo to the other.
+
+```figure
+caption A step up, then a ramp down
+line 5,15 35,15 35,42 60,42 90,10 96,10
+label 18,22 step
+label 82,34 ramp
+```
+
+Clips keep their bars when the tempo changes. Audio still plays at the speed it was recorded at. Right-click the ruler to change the tempo from there on, or type tempo.add 9.1 140. Once a song has a change, they're all in a row on the ruler: drag one to move it.
+
+Try: Two or three BPM faster in the chorus lifts it without anyone noticing why.
+
+## meterchange: Meter change
+
+A bar where the counting changes, like one bar of 2/4 before a chorus. It holds until the next change.
+
+Right-click the ruler to pick one from that bar on, or type meter.add 9 7/8.
+
+Try: Count out loud across the change. The click counts the new meter from its first bar.
+
 ## key: Key
 
 The note and scale the song is built on. Backline uses it to help you stay in tune.

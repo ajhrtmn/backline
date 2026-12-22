@@ -2,3 +2,4 @@
 *.png binary
 *.ttf binary
 *.bat eol=crlf
+*.song binary

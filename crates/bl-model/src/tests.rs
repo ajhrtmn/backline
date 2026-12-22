@@ -214,7 +214,7 @@ fn a_hostile_document_is_safe_to_read() {
     assert!(all.iter().all(|(_, n)| n.fader_db == 0.0 && n.pan == 0.0));
     assert_eq!(all[0].1.name, "xy");
     assert_eq!(s.sample_rate, 48_000);
-    assert_eq!(s.tempo_bpm, 120.0);
+    assert_eq!(s.tempo.start_bpm(), 120.0);
     // And it survives a save/load round trip without growing new problems.
     let q = Project::load(&p.save().unwrap(), Some(2)).unwrap();
     assert_eq!(q.snapshot(), s);

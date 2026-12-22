@@ -2,6 +2,7 @@
 //! one `Dsp` per insert, sets values from the message thread, and runs it
 //! on the audio thread; neither side ever waits for the other.
 
+use crate::clock::SongClock;
 use crate::ffi::BridgeModulator;
 use crate::modulation::Modulation;
 use std::cell::UnsafeCell;
@@ -153,8 +154,9 @@ impl Dsp {
         self.modulation.add(modulator)
     }
 
-    pub fn set_song(&mut self, bpm: f64, quarters_per_bar: f64) {
-        self.modulation.set_song(bpm, quarters_per_bar);
+    /// Before it plays: the song's time, for what keeps time with it.
+    pub fn set_clock(&mut self, clock: &SongClock) {
+        self.modulation.set_clock(clock);
     }
 
     /// Audio thread, before a block while the song plays: where it is.
@@ -283,7 +285,12 @@ impl Dsp {
                         rack.hear(bl_dsp::peak_of(ch), len);
                         let base =
                             |i: usize| f32::from_bits(self.values[i].load(Ordering::Relaxed));
-                        rack.step(len, base, |i, v| p.set(i, v));
+                        rack.step(
+                            len,
+                            |s| self.modulation.clock.rt_beats(s),
+                            base,
+                            |i, v| p.set(i, v),
+                        );
                     }
                 };
                 if right.is_null() || right == left {
@@ -399,7 +406,6 @@ mod tests {
                     ..lfo(0, 1.0)
                 })
                 .is_err());
-            d.set_song(120.0, 4.0);
             d.set_param(0, -12.0);
             assert_eq!((d.modulated(0), d.modulated(99)), (-1.0, -1.0));
             let (mut l, mut r) = (vec![1.0f32; 24_000], vec![1.0f32; 24_000]);

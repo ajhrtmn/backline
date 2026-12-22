@@ -231,6 +231,8 @@ fn fuzz(kind: &str, chain: &[&str], seconds: u64, every: u64, seed: u64) -> Run 
             down: None,
         }
     };
+    let clock = crate::clock::song_clock_new();
+    i.i.set_clock(&clock);
     for fx in chain {
         i.i.add_midi_fx(fx, &[]).unwrap();
     }
@@ -329,7 +331,8 @@ fn fuzz(kind: &str, chain: &[&str], seconds: u64, every: u64, seed: u64) -> Run 
             i.set_fx_param(slot as u32, rng.below(n) as u32, rng.value());
         }
         if rng.chance(1_000) {
-            i.set_tempo(f64::from(rng.value()));
+            let bpm = 20.0 + f64::from(rng.value()).abs() % 900.0;
+            clock.set(bl_model::TempoMap::steady(bpm, Default::default(), 48_000).into());
         }
         // Transport stops and jumps.
         if rng.chance(2_000) {

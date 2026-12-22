@@ -8,9 +8,10 @@
 //! bridge doesn't compile until someone has decided what it changes.
 
 use super::ffi::{
-    BridgeClip, BridgeClipChange, BridgeInsert, BridgeModulator, BridgeNode, BridgeNote,
-    BridgePlan, BridgeSend, BridgeSettings, BridgeStep, StepKind,
+    BridgeClip, BridgeClipChange, BridgeInsert, BridgeMeter, BridgeModulator, BridgeNode,
+    BridgeNote, BridgePlan, BridgeSend, BridgeSettings, BridgeStep, BridgeTempo, StepKind,
 };
+use bl_model::TempoMap;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -51,6 +52,7 @@ pub struct EngineSong {
     blank: bool,
     rate: u32,
     settings: BridgeSettings,
+    tempo: Arc<TempoMap>,
     nodes: Vec<BridgeNode>,
     clips: Vec<RowClips>,
     /// Each row's place in the engine: the row of the track it sits in (-1
@@ -65,16 +67,14 @@ pub struct EngineSong {
 }
 
 pub(super) fn engine_song_blank() -> Box<EngineSong> {
-    let mut s = EngineSong::build(blank_settings(), 0, Vec::new(), Vec::new());
+    let tempo = Arc::new(TempoMap::steady(120.0, Default::default(), 48_000));
+    let mut s = EngineSong::build(blank_settings(), 0, tempo, Vec::new(), Vec::new());
     s.blank = true;
     Box::new(s)
 }
 
 fn blank_settings() -> BridgeSettings {
     BridgeSettings {
-        tempo_bpm: 120.0,
-        meter_beats: 4,
-        meter_unit: 4,
         key: String::new(),
         click: 0,
         click_level_db: 0.0,
@@ -85,39 +85,58 @@ fn blank_settings() -> BridgeSettings {
     }
 }
 
+/// How much later Tracktion has every beat, in seconds, once the tempo has
+/// changed; with one tempo, how much for each second into the song.
+///
+/// It looks for clicks and notes a block at a time. For a beat exactly
+/// where a block starts, the last digit of its sums decides which block has
+/// it, and whether it's the first beat of a bar: the click was then the
+/// wrong one, and a note a sample early. This much later, less than a
+/// thousandth of a sample, every beat is plainly inside its block.
+const LATE_BY: f64 = 1e-9;
+const LATE: f64 = 1e-11;
+
 impl EngineSong {
     /// The song from its nodes and where their clips come from. What `last`
     /// already worked out is shared, not made again.
     pub(super) fn new(
         settings: BridgeSettings,
-        rate: u32,
+        tempo: Arc<TempoMap>,
         nodes: Vec<BridgeNode>,
         sources: Vec<ClipSource>,
         last: &EngineSong,
     ) -> EngineSong {
-        let reusable = last.rate == rate && last.settings.tempo_bpm == settings.tempo_bpm;
+        let rate = tempo.rate();
+        let same_time = last.tempo == tempo;
         let clips = nodes
             .iter()
             .zip(sources)
             .map(|(n, source)| {
                 let old = last.by_id.get(&n.id).map(|&k| &last.clips[k]);
                 match old {
-                    Some(o) if reusable && o.source.as_ref().is_some_and(|s| s.same(&source)) => {
+                    // Only notes depend on the tempo by themselves; a clip that
+                    // moved with it isn't the same one.
+                    Some(o)
+                        if last.rate == rate
+                            && (same_time || o.clips.iter().all(|c| c.notes.is_empty()))
+                            && o.source.as_ref().is_some_and(|s| s.same(&source)) =>
+                    {
                         o.clone()
                     }
                     _ => RowClips {
-                        clips: super::source_clips(0, &source, rate, settings.tempo_bpm).into(),
+                        clips: super::source_clips(0, &source, &tempo).into(),
                         source: Some(source),
                     },
                 }
             })
             .collect();
-        Self::build(settings, rate, nodes, clips)
+        Self::build(settings, rate, tempo, nodes, clips)
     }
 
     fn build(
         settings: BridgeSettings,
         rate: u32,
+        tempo: Arc<TempoMap>,
         nodes: Vec<BridgeNode>,
         clips: Vec<RowClips>,
     ) -> EngineSong {
@@ -132,6 +151,7 @@ impl EngineSong {
         EngineSong {
             blank: false,
             rate,
+            tempo,
             settings,
             nodes,
             clips,
@@ -148,6 +168,54 @@ impl EngineSong {
     }
     pub(super) fn song_settings(&self) -> &BridgeSettings {
         &self.settings
+    }
+    pub(crate) fn tempo_map(&self) -> &Arc<TempoMap> {
+        &self.tempo
+    }
+    /// The tempo as Tracktion takes it in. Between two changes it rounds a
+    /// tempo to single precision, a sample every ten minutes, unless the
+    /// next one is the same: so a tempo that wouldn't survive that is said
+    /// again (`hold`) where the next one starts.
+    pub(super) fn tempo_steps(&self) -> Vec<BridgeTempo> {
+        let steps: Vec<_> = self.tempo.steps().collect();
+        let at = |q: f64| self.tempo.meter_beats(q);
+        let mut out = Vec::with_capacity(steps.len());
+        for (i, s) in steps.iter().enumerate() {
+            let beat = at(s.at);
+            let Some(next) = steps.get(i + 1) else {
+                let late = if i == 0 { LATE } else { 0.0 };
+                let bpm = s.bpm * (1.0 - late);
+                out.push(BridgeTempo {
+                    beat,
+                    bpm,
+                    hold: false,
+                });
+                break;
+            };
+            let bpm = if i == 0 {
+                let seconds = (next.at - s.at) * 60.0 / s.bpm;
+                s.bpm * seconds / (seconds + LATE_BY)
+            } else {
+                s.bpm
+            };
+            let hold = f64::from(bpm as f32) != bpm;
+            out.push(BridgeTempo { beat, bpm, hold });
+            if hold {
+                let beat = at(next.at);
+                out.push(BridgeTempo { beat, bpm, hold });
+            }
+        }
+        out
+    }
+    pub(super) fn meter_steps(&self) -> Vec<BridgeMeter> {
+        let meters = self.tempo.meters().iter();
+        meters
+            .map(|m| BridgeMeter {
+                beat: self.tempo.meter_beats(self.tempo.bar_quarter(m.bar)),
+                beats: m.meter.beats.into(),
+                unit: m.meter.unit.into(),
+            })
+            .collect()
     }
     pub(super) fn rate(&self) -> u32 {
         self.rate
@@ -545,26 +613,10 @@ fn step(what: StepKind, row: i32) -> BridgeStep {
 
 /// Why the engine's song has to be built again from nothing, or "".
 fn why_full(old: &EngineSong, new: &EngineSong) -> &'static str {
-    let BridgeSettings {
-        tempo_bpm,
-        meter_beats,
-        meter_unit,
-        key: _,
-        click: _,
-        click_level_db: _,
-        count_in_bars: _,
-        master_mono: _,
-        master_fader_db: _,
-        master_inserts: _,
-    } = &new.settings;
     if old.blank {
         "nothing was built yet"
     } else if old.rate != new.rate {
         "the song's sample rate changed"
-    } else if old.settings.tempo_bpm != *tempo_bpm {
-        "the tempo changed"
-    } else if old.settings.meter_beats != *meter_beats || old.settings.meter_unit != *meter_unit {
-        "the meter changed"
     } else {
         ""
     }
@@ -619,6 +671,10 @@ fn compare(old: &EngineSong, new: &EngineSong) -> BridgePlan {
         if to[o] < 0 && (p < 0 || to[p as usize] >= 0) {
             steps.push(step(StepKind::Remove, o as i32));
         }
+    }
+    // The time first: clips and plugins are placed by it.
+    if old.blank || old.tempo != new.tempo {
+        steps.push(step(StepKind::Tempo, MASTER));
     }
     place(old, new, &from, &mut steps);
     let mut plugins_changed = false;
@@ -919,9 +975,6 @@ fn keep_sends(old: (&[BridgeSend], &[i32]), new: (&[BridgeSend], &[i32])) -> Vec
 
 fn master_steps(old: &EngineSong, new: &EngineSong, steps: &mut Vec<BridgeStep>) -> bool {
     let BridgeSettings {
-        tempo_bpm: _, // a full rebuild (why_full)
-        meter_beats: _,
-        meter_unit: _,
         key: _, // the canvas's
         click,
         click_level_db,
@@ -990,7 +1043,8 @@ pub(super) fn during_take(
     if old.blank || old.rate != wanted.rate {
         return old.clone();
     }
-    let same_time = why_full(old, wanted).is_empty();
+    // A new tempo waits, and so does every clip it moved.
+    let same_time = old.tempo == wanted.tempo;
     let mut clips = old.clips.clone();
     let nodes = old
         .nodes
@@ -1049,7 +1103,7 @@ pub(super) fn during_take(
         &mut settings.master_inserts,
         &wanted.settings.master_inserts,
     );
-    EngineSong::build(settings, old.rate, nodes, clips)
+    EngineSong::build(settings, old.rate, old.tempo.clone(), nodes, clips)
 }
 
 /// Take the values of the same plugins in the same order; anything else

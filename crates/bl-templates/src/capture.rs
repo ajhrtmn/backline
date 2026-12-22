@@ -57,7 +57,7 @@ pub fn song(name: &str, p: &Project) -> Template {
         song: &s,
     };
     t.song = Some(SongT {
-        tempo: s.tempo_bpm,
+        tempo: s.tempo.start_bpm(),
         meter: g.meter.to_string(),
         key: g.key.map(|k| k.to_string()),
         scale_lock: g.scale_lock.map(|k| k.to_string()),

@@ -9,8 +9,9 @@
 //! - `scopes` (tree): one node per track or stack; the node's metadata map holds
 //!   its properties, and tracks hold a `clips` list of clip maps.
 //! - `versions` (map): version id → { name, frontiers, created_ms, author }.
-//! - `song` (map): tempo, sample rate, title, and the settings in `song.rs`
-//!   (meter, key, metronome, count-in).
+//! - `song` (map): tempo, sample rate, title, the settings in `song.rs`
+//!   (meter, key, metronome, count-in), and the tempo and meter changes
+//!   (`changes.rs`).
 
 use loro::{
     ExportMode, Frontiers, LoroDoc, LoroList, LoroMap, LoroTree, LoroValue, TreeID, TreeParentId,
@@ -20,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 mod cache;
+mod changes;
 mod clips;
 pub mod freeze;
 mod inserts;
@@ -30,11 +32,14 @@ mod plugin_state;
 pub use freeze::Frozen;
 pub use plugin_state::{Slot, STATE_ORIGIN};
 mod notes;
+mod place;
 mod repeat;
 mod routing;
 mod scale;
 mod song;
+mod tempo;
 mod versions;
+pub use changes::TempoEdit;
 pub use clips::{
     crossfades, db_to_gain, layout, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, Layout,
     Piece, JOIN_CROSSFADE_MS, MAX_GAIN_POINTS,
@@ -43,13 +48,17 @@ pub use inserts::{is_state_hash, Insert, Strip, MAX_INSERTS, MAX_PARAMS};
 pub use midifx::MAX_MIDI_FX;
 pub use modulators::{Modulator, MAX_MODULATORS, MAX_MOD_TARGETS};
 pub use notes::{
-    parse_pitch, pitch_name, ticks_per_sample, Note, NoteId, MAX_NOTES_PER_CLIP, MAX_TICK,
-    TICKS_PER_QUARTER,
+    parse_pitch, pitch_name, Note, NoteId, Notes, MAX_NOTES_PER_CLIP, MAX_TICK, TICKS_PER_QUARTER,
 };
+pub use place::{Heard, NoteClock, Place};
 pub use repeat::{Pass, Repeat, MAX_PASSES};
 pub use routing::{is_bus, Input, Output, Send, MAX_SENDS};
 pub use scale::{Scale, ScaleLock};
 pub use song::{ClickMode, Key, Meter, SongSettings, LOUDNESS_TARGET_MAX, LOUDNESS_TARGET_MIN};
+pub use tempo::{
+    grain_quarters, quarters, to_grain, BarBeat, MeterChange, TempoChange, TempoId, TempoMap,
+    TempoStep, GRAINS_PER_QUARTER, GRAINS_PER_TICK, MAX_CHANGES, MAX_METER_BAR,
+};
 pub use versions::Version;
 
 #[derive(Debug, thiserror::Error)]
@@ -176,7 +185,7 @@ pub struct Clip {
     pub gain_points: Vec<GainPoint>,
     /// A MIDI clip's notes, sorted by start (empty for audio clips).
     #[serde(default)]
-    pub notes: Vec<Note>,
+    pub notes: Notes,
     /// Muted: kept and editable, drawn hollow, not played (§2m).
     #[serde(default)]
     pub muted: bool,
@@ -197,9 +206,19 @@ pub struct Clip {
     /// The stretch of its source that repeats, when it's looped (§2m).
     #[serde(default)]
     pub repeat: Repeat,
+    /// Its place in musical time, in a song whose tempo has been changed:
+    /// what `start` and `length` were worked out from. `None` in a song
+    /// that has only ever had one tempo, where samples say the same thing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
+    /// It keeps its own time: it stays at its seconds when the tempo
+    /// changes, and its notes go at this tempo. `None` follows the song.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_time: Option<f64>,
 }
 
-/// As derived, with the stretch and the loop only when there is one: a freeze's
+/// As derived, with the stretch and the loop only when there is one, and
+/// without its musical place (its samples follow from it): a freeze's
 /// fingerprint is made from this text, so a track frozen before clips could
 /// be stretched must still read the same.
 impl std::fmt::Debug for Clip {
@@ -223,6 +242,9 @@ impl std::fmt::Debug for Clip {
         }
         if self.is_looped() {
             s.field("repeat", &self.repeat);
+        }
+        if let Some(bpm) = self.own_time {
+            s.field("own_time", &bpm);
         }
         s.finish()
     }
@@ -346,7 +368,9 @@ impl NodeSnapshot {
 pub struct ProjectSnapshot {
     pub title: String,
     pub sample_rate: u32,
-    pub tempo_bpm: f64,
+    /// Its tempo and meter, from start to end: what turns beats into
+    /// samples. Shared: the same map until a tempo or meter changes.
+    pub tempo: Arc<TempoMap>,
     pub settings: SongSettings,
     pub roots: Vec<NodeSnapshot>,
 }
@@ -675,18 +699,6 @@ impl Project {
         Ok(())
     }
 
-    /// Song tempo in BPM, clamped to the model's limits.
-    pub fn set_tempo(&mut self, bpm: f64) -> Result<()> {
-        if !bpm.is_finite() {
-            return Err(ModelError::Invalid(format!("tempo {bpm} is not a number")));
-        }
-        self.doc
-            .get_map("song")
-            .insert("tempo_bpm", limits::tempo(bpm))?;
-        self.doc.commit();
-        Ok(())
-    }
-
     /// Undo this user's last change (never other collaborators').
     pub fn undo(&mut self) -> Result<bool> {
         Ok(self.undo.undo()?)
@@ -725,6 +737,13 @@ impl Project {
         snapshot
     }
 
+    /// The song's tempo map and what its clips are placed with. As of the
+    /// last commit: it doesn't commit itself, since an edit asks partway
+    /// through, and that would make two undo steps of it.
+    pub(crate) fn song_time(&self) -> changes::SongTime {
+        self.cache.song_time(&self.doc)
+    }
+
     pub(crate) fn doc(&self) -> &LoroDoc {
         &self.doc
     }
@@ -739,7 +758,8 @@ trait NodeSource {
     /// Everything about a node but its clips and children, which are left
     /// empty. `None` if it's damaged beyond reading.
     fn strip(&self, id: TreeID, meta: &LoroMap) -> Option<NodeSnapshot>;
-    fn clips(&self, list: &LoroList) -> Arc<[Clip]>;
+    fn clips(&self, list: &LoroList, time: &changes::SongTime) -> Arc<[Clip]>;
+    fn time(&self, doc: &LoroDoc) -> changes::SongTime;
 }
 
 /// Reads everything from the document.
@@ -750,24 +770,29 @@ impl NodeSource for Fresh {
         read_strip(id, meta)
     }
 
-    fn clips(&self, list: &LoroList) -> Arc<[Clip]> {
-        clips::read_clips(list).into()
+    fn clips(&self, list: &LoroList, time: &changes::SongTime) -> Arc<[Clip]> {
+        clips::read_clips(list, time).into()
+    }
+
+    fn time(&self, doc: &LoroDoc) -> changes::SongTime {
+        changes::read_time(&doc.get_map("song"))
     }
 }
 
 fn snapshot_with(doc: &LoroDoc, from: &impl NodeSource) -> ProjectSnapshot {
     let song = doc.get_map("song");
     let tree = doc.get_tree("scopes");
+    let time = from.time(doc);
     let roots = tree
         .children(TreeParentId::Root)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|id| node_snapshot(&tree, id, 0, from))
+        .filter_map(|id| node_snapshot(&tree, id, 0, from, &time))
         .collect();
     ProjectSnapshot {
         title: limits::name(&get_str(&song, "title").unwrap_or_default()),
-        sample_rate: limits::sample_rate(get_f64(&song, "sample_rate").unwrap_or(48_000.0)),
-        tempo_bpm: limits::tempo(get_f64(&song, "tempo_bpm").unwrap_or(120.0)),
+        sample_rate: time.map.rate(),
+        tempo: time.map,
         settings: song::read(&song),
         roots,
     }
@@ -781,6 +806,7 @@ fn node_snapshot(
     id: TreeID,
     depth: usize,
     from: &impl NodeSource,
+    time: &changes::SongTime,
 ) -> Option<NodeSnapshot> {
     if depth >= limits::MAX_DEPTH {
         return None;
@@ -788,7 +814,7 @@ fn node_snapshot(
     let m = tree.get_meta(id).ok()?;
     let mut node = from.strip(id, &m)?;
     if let Some(ValueOrContainer::Container(loro::Container::List(l))) = m.get("clips") {
-        node.clips = from.clips(&l);
+        node.clips = from.clips(&l, time);
     }
     // An audio clip without a file can't play; a damaged song may hold one.
     if node.kind == NodeKind::AudioTrack && node.clips.iter().any(|c| c.asset.is_empty()) {
@@ -799,7 +825,7 @@ fn node_snapshot(
         .children(TreeParentId::Node(id))
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|c| node_snapshot(tree, c, depth + 1, from))
+        .filter_map(|c| node_snapshot(tree, c, depth + 1, from, time))
         .collect();
     Some(node)
 }

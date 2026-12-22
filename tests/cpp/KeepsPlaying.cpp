@@ -1,169 +1,10 @@
 // The sound keeps going while you edit (ADR-0010): what an edit costs, and
 // what is heard while it's made.
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "Harness.h"
-#include "RealtimeGuard.h"
-#include "Recorder.h"
-#include "Transport.h"
-
-#include <random>
-#include <thread>
+#include "Stage.h"
 
 namespace
 {
-constexpr double rate = 48000.0;
-constexpr int block = 256;
-
-double nowMs() { return juce::Time::getMillisecondCounterHiRes(); }
-
-/** All of the audio on the device's own thread, to watch it. */
-struct OneThread : HeadlessBehaviour
-{
-    int getNumberOfCPUsToUseForAudio() override { return 1; }
-};
-
-/** A minute of tone and a minute of silence: written once, for every Stage. */
-struct Sounds
-{
-    juce::TemporaryFile tone { ".wav" }, quiet { ".wav" };
-
-    Sounds()
-    {
-        writeTone (tone.getFile(), rate, 441.0, 60.0);
-        juce::WavAudioFormat wav;
-        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (quiet.getFile()), rate, 1, 24, {}, 0));
-        juce::AudioBuffer<float> none (1, (int) rate * 60);
-        none.clear();
-        w->writeFromAudioSampleBuffer (none, 0, none.getNumSamples());
-    }
-};
-
-/** A song in the engine, on a device run by hand. */
-struct Stage
-{
-    te::Engine engine;
-    static Sounds& sounds() { static Sounds s; return s; }
-    juce::TemporaryFile& tone = sounds().tone;
-    juce::TemporaryFile& quiet = sounds().quiet;
-    rust::Box<bl::Project> song { bl::project_new() };
-    std::unique_ptr<te::Edit> edit;
-    std::unique_ptr<bl::EditBinder> binder;
-    juce::AudioBuffer<float> buf { 2, block };
-    std::vector<float> heard;
-
-    explicit Stage (std::unique_ptr<HeadlessBehaviour> behaviour = std::make_unique<HeadlessBehaviour>())
-        : engine (std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::move (behaviour))
-    {
-        bl::registerBuiltInPlugins (engine);
-        engine.getPluginManager().createBuiltInType<DelayInvertPlugin>();
-        edit = bl::createBindableEdit (engine);
-        binder = std::make_unique<bl::EditBinder> (*edit);
-        auto& dm = engine.getDeviceManager();
-        te::HostedAudioDeviceInterface::Parameters p;
-        p.sampleRate = rate;
-        p.blockSize = block;
-        io().initialise (p);
-        io().prepareToPlay (rate, block);
-        dm.dispatchPendingUpdates();
-        // Tracktion's first look at the MIDI devices stops the transport, and
-        // comes seconds later by itself: have it now.
-        dm.rescanMidiDeviceList();
-        juce::MessageManager::getInstance()->runDispatchLoopUntil (60);
-        dm.dispatchPendingUpdates();
-        for (const char* line : { "click off", "countin 0", "track.add audio Tone", "clip.add Tone tone 0s 60s" })
-            song->run_command (line, 0);
-    }
-
-    ~Stage()
-    {
-        edit->getTransport().stop (false, true);
-        binder = nullptr;
-        edit = nullptr;
-        engine.getDeviceManager().deviceManager.closeAudioDevice();
-        engine.getDeviceManager().removeHostedAudioDeviceInterface();
-    }
-
-    te::HostedAudioDeviceInterface& io()  { return engine.getDeviceManager().getHostedAudioDeviceInterface(); }
-    void run (const juce::String& line)   { song->run_command (bl::toRust (line), 0); }
-    bl::EditBinder::AssetResolver files()
-    {
-        return [this] (const juce::String& id) { return id.startsWith ("tone") ? tone.getFile() : quiet.getFile(); };
-    }
-    void bind()   { binder->rebuild (*song, files()); }
-    void apply()  { binder->apply (*song, files()); }
-    /** What the engine still has to do on this thread, now. */
-    void settle() { edit->dispatchPendingUpdatesSynchronously(); }
-
-    /** `count` tracks of silence with `clips` clips and two plugins each. */
-    void others (int count, int clips)
-    {
-        for (int t = 1; t <= count; ++t)
-        {
-            const auto name = "T" + juce::String (t);
-            run ("track.add audio " + name);
-            for (int c = 0; c < clips; ++c)
-                run ("clip.add " + name + " quiet " + juce::String (c * 5) + "s 4s");
-            run ("insert.add " + name + " compressor");
-            run ("insert.add " + name + " gate");
-        }
-    }
-
-    /** Playing, with the first block already out: Tracktion's timer takes a
-        playhead that hasn't moved yet for one that was stopped, and here no
-        device runs by itself. */
-    void start()
-    {
-        settle();
-        edit->getTransport().setPosition (te::TimePosition());
-        edit->getTransport().play (false);
-        sound();
-    }
-
-    /** From the top, everything new. Tracktion opens a clip's file when it's
-        first played and is silent until it has, so again until the tone is
-        there from the first block on (`atOnce`): every run starts alike. */
-    void play (bool atOnce = true)
-    {
-        start();
-        for (int i = 0; i < 40; ++i)
-        {
-            sound();
-            juce::MessageManager::getInstance()->runDispatchLoopUntil (2);
-        }
-        for (int tries = 0; tries < 50; ++tries)
-        {
-            edit->getTransport().stop (false, false);
-            bind();
-            settle();
-            sound (4);
-            heard.clear();
-            start();
-            if (! atOnce || std::any_of (heard.begin(), heard.end(), [] (float x) { return x != 0.0f; }))
-                return;
-        }
-        CHECK (false); // the tone never came
-    }
-
-    /** Whether something is still heard at the end. */
-    bool soundsYet() const
-    {
-        return heard.size() > 4096 && std::any_of (heard.end() - 4096, heard.end(), [] (float x) { return std::abs (x) > 0.005f; });
-    }
-
-    /** One block through the device; what came out is kept (left). */
-    void sound (int blocks = 1)
-    {
-        for (int i = 0; i < blocks; ++i)
-        {
-            buf.clear();
-            juce::MidiBuffer midi;
-            io().processBlock (buf, midi);
-            const auto* l = buf.getReadPointer (0);
-            heard.insert (heard.end(), l, l + block);
-        }
-    }
-};
-
 /** From its first sound on. */
 std::vector<float> fromTheStart (const std::vector<float>& x)
 {
@@ -241,6 +82,7 @@ struct AnyEdit
     juce::String place()  { return juce::String (upTo (48) * 0.25, 2) + "s"; }
     juce::String clip()   { return any ({ "Kick", "Snare", "Vox", "Bass" }) + "#" + juce::String (1 + upTo (4)); }
     juce::String keys()   { return any ({ "Keys", "Pad" }); }
+    juce::String bar()    { return juce::String (1 + upTo (6)); }
     juce::String slot()   { return juce::String (1 + upTo (4)); }
     juce::String onOff()  { return any ({ "on", "off" }); }
     juce::String db()     { return juce::String (upTo (40) - 30); }
@@ -259,7 +101,7 @@ struct AnyEdit
 
     juce::String next()
     {
-        switch (upTo (62))
+        switch (upTo (66))
         {
             case 0:  return "track.add " + any ({ "audio", "instrument", "aux", "stack", "folder", "vca" }) + " " + track();
             case 1:  return "track.add " + any ({ "audio", "instrument", "stack" }) + " " + track() + " --in " + any ({ "Drums", "Gtrs" });
@@ -316,6 +158,10 @@ struct AnyEdit
             case 58: return any ({ "click off", "click always", "click recording", "countin 0", "countin 2", "click.level -20", "click.level 0", "song.key Bb" });
             case 59: return any ({ "song.tempo 90", "song.tempo 120", "song.meter 3/4", "song.meter 4/4", "version.save A", "version.restore A" });
             case 60: return "low latency";
+            case 61: return "tempo.add " + bar() + ".1 " + juce::String (40 + upTo (200)) + any ({ "", "", " --ramp" });
+            case 62: return any ({ "tempo.move " + bar() + ".1 " + bar() + ".3", "tempo.remove " + bar() + ".1", "tempo.ramp " + bar() + ".1 " + onOff() });
+            case 63: return any ({ "meter.add " + bar() + " " + any ({ "3/4", "6/8", "7/8", "5/4" }), "meter.remove " + bar() });
+            case 64: return "clip.follow " + any ({ clip(), keys() + "#1" }) + " " + onOff();
             default: return any ({ "undo", "redo", "redo" });
         }
     }
@@ -397,7 +243,7 @@ static void anyRunOfEdits()
                 if (k % 8 == 0)
                     s.settle(); // the graph gets built from it, too
                 fresh.binder->rebuild (*s.song, s.files());
-                const auto have = bl::EditBinder::describeAll (*s.edit), want = bl::EditBinder::describeAll (*fresh.edit);
+                const auto have = everything (s), want = everything (fresh);
                 const bool same = have == want && bl::EditBinder::describe (*s.edit) == bl::EditBinder::describe (*fresh.edit);
                 CHECK (same);
                 if (! same)
@@ -696,11 +542,11 @@ static void takes()
             if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice)
                 CHECK (in->getTargets().isEmpty());
         CHECK (s.binder->getNumBoundTracks() == rows + 1);
-        const auto have = bl::EditBinder::describeAll (*s.edit);
+        const auto have = everything (s);
         Stage fresh;
         fresh.binder->setLowLatency (true);
         fresh.binder->rebuild (*s.song, files);
-        const auto want = bl::EditBinder::describeAll (*fresh.edit);
+        const auto want = everything (fresh);
         CHECK (have == want);
         if (have != want)
             std::cerr << "  " << firstDifference (have, want) << "\n";
@@ -774,7 +620,7 @@ static void anyInput()
         auto same = [&] (const bl::EditBinder::AssetResolver& r)
         {
             fresh.binder->rebuild (*s.song, r);
-            const auto have = bl::EditBinder::describeAll (*s.edit), want = bl::EditBinder::describeAll (*fresh.edit);
+            const auto have = everything (s), want = everything (fresh);
             CHECK (have == want);
             if (have != want)
                 std::cerr << "  " << firstDifference (have, want) << "\n";
@@ -808,13 +654,15 @@ static void anyInput()
         bl::EditBinder early (*edit);
         CHECK (early.apply (*s.song, s.files(), { "nope" }));
         CHECK (early.getNumBoundTracks() == 0);
-        // A tempo change can't be done in steps: everything again, and counted.
+        // A new tempo or meter is a step like any other: nothing is made again.
         const auto before = bl::metrics_snapshot().full_rebuilds;
-        s.run ("song.tempo 91");
-        s.apply();
-        same (s.files());
-        CHECK (bl::metrics_snapshot().full_rebuilds == before + 1);
-        CHECK (bl::toJuce (bl::metrics_snapshot().last_rebuild).contains ("tempo"));
+        for (const char* line : { "song.tempo 91", "tempo.add 3.1 140", "meter.add 2 6/8", "tempo.ramp #1 on", "undo" })
+        {
+            s.run (line);
+            s.apply();
+            same (s.files());
+        }
+        CHECK (bl::metrics_snapshot().full_rebuilds == before);
     });
 }
 
@@ -847,6 +695,49 @@ static void budget()
         time ("fader.set T1 -%", 1.0);
         time ("insert.set T1 1 threshold -1%", 1.0);
         time ("clip.move T1#1 0.%s", 5.0);
+    });
+}
+
+/** What a tempo map costs the engine: taking a change in, and playing a
+    block with it, up to the most changes a song takes. */
+static void measureTempo()
+{
+    run ("measure tempo: changes taken in and played", []
+    {
+        for (int changes : { 1, 100, 1000, 3000, 10000 })
+        {
+            Stage s;
+            s.others (63, 10);
+            s.bind();
+            for (int i = 1; i < changes; ++i)
+                s.run ("tempo.add " + juce::String (1 + i / 4) + "." + juce::String (1 + i % 4) + " "
+                       + juce::String (80 + (i * 37) % 90) + (i % 3 == 1 ? " --ramp" : ""));
+            s.apply();
+            s.play();
+            s.settle();
+            s.sound (4);
+            std::vector<double> took, rebuilt, block;
+            for (int i = 0; i < 9; ++i)
+            {
+                s.run ("song.tempo " + juce::String (100 + i));
+                auto t = nowMs();
+                s.apply();
+                took.push_back (nowMs() - t);
+                s.settle();
+                t = nowMs();
+                s.sound (20);
+                block.push_back ((nowMs() - t) / 20);
+                t = nowMs();
+                s.bind();
+                rebuilt.push_back (nowMs() - t);
+                s.settle();
+            }
+            for (auto* v : { &took, &rebuilt, &block })
+                std::sort (v->begin(), v->end());
+            std::cout << "  " << changes << " changes (" << s.edit->tempoSequence.getNumTempos() << " in Tracktion): change "
+                      << took[4] << " ms (worst " << took[8] << "), full rebuild " << rebuilt[4]
+                      << " ms, one block of sound " << block[4] << " ms\n" << std::flush;
+        }
     });
 }
 
@@ -971,5 +862,8 @@ void keepsPlayingTests()
     if (fromEnvironment ("BL_BUDGET", 0) > 0)
         budget();
     if (juce::SystemStats::getEnvironmentVariable ("BL_MEASURE", {}).isNotEmpty())
+    {
+        measureTempo();
         measure();
+    }
 }

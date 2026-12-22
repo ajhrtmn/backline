@@ -11,7 +11,7 @@
 //! step by step on a copy, and only then applied, as one undo step.
 
 use crate::grid::Grid;
-use bl_model::{Clip, ClipId, Edge, ModelError, NodeId, Project, ProjectSnapshot};
+use bl_model::{Clip, ClipId, Edge, ModelError, NodeId, Project, ProjectSnapshot, TempoMap};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -180,19 +180,19 @@ impl Plan {
                         }
                         *track = *t;
                     }
-                    c.start = *start;
+                    c.move_to(*start, &snap.tempo);
                 }
                 Step::Trim { clip, edge, at } => {
                     let (_, c) = clips
                         .get_mut(clip)
                         .ok_or_else(|| PlanError::NoSuchClip(clip.clone()))?;
-                    c.trim(*edge, *at).or_else(refuse)?;
+                    c.trim_at(*edge, *at, &snap.tempo).or_else(refuse)?;
                 }
                 Step::Loop { clip, end } => {
                     let (_, c) = clips
                         .get_mut(clip)
                         .ok_or_else(|| PlanError::NoSuchClip(clip.clone()))?;
-                    c.loop_to(*end).or_else(refuse)?;
+                    c.loop_at(*end, &snap.tempo).or_else(refuse)?;
                 }
                 Step::Split { clip, at } => {
                     let (_, c) = clips
@@ -238,6 +238,43 @@ impl Plan {
     }
 }
 
+/// How far clips slide along when one before them goes, comes or changes
+/// length: in samples while the song has one tempo, else in musical time,
+/// so what follows keeps its beats and clips that touched still touch.
+enum Shift<'a> {
+    Samples(i64),
+    Musical(&'a TempoMap, i64),
+}
+
+impl<'a> Shift<'a> {
+    fn between(map: &'a TempoMap, from: i64, to: i64) -> Shift<'a> {
+        if map.one_tempo() {
+            Shift::Samples(to - from)
+        } else {
+            Shift::Musical(map, map.grain_at(to) - map.grain_at(from))
+        }
+    }
+
+    /// By the length of a clip.
+    fn across(map: &'a TempoMap, c: &Clip) -> Shift<'a> {
+        if map.one_tempo() {
+            Shift::Samples(c.length)
+        } else {
+            let (from, to) = c.grains(map);
+            Shift::Musical(map, to - from)
+        }
+    }
+
+    /// Where a clip starts once it has slid, later (1) or earlier (-1).
+    fn of(&self, c: &Clip, way: i64) -> i64 {
+        match self {
+            Shift::Samples(by) => c.start + by * way,
+            Shift::Musical(map, by) => map.grain_sample(c.grains(map).0 + by * way),
+        }
+        .max(0)
+    }
+}
+
 /// Clips that start at or after `from` on a track, except `skip`.
 fn after<'a>(
     clips: &'a [Clip],
@@ -261,15 +298,15 @@ pub fn plan_loop(
     grid: &Grid,
 ) -> Result<Plan> {
     let (track, c) = find(snap, id)?;
-    let past_first = end.saturating_sub(c.start.saturating_add(c.first_pass()));
-    let whole = past_first >= 0 && past_first % c.loop_length().max(1) == 0;
+    let times = c.times_to(end, &snap.tempo).round();
+    let whole = times >= 1.0 && c.end_after(times as i64, &snap.tempo) == Some(end);
     let end = if mode == EditMode::Grid && !whole {
         grid.snap(end)
     } else {
         end.max(0)
     };
     let mut now = c.clone();
-    now.loop_to(end).or_else(refuse)?;
+    now.loop_at(end, &snap.tempo).or_else(refuse)?;
     let mut plan = Plan::default();
     if now.end() == c.end() {
         return Ok(plan);
@@ -279,11 +316,11 @@ pub fn plan_loop(
         end,
     });
     if mode == EditMode::Shuffle {
-        let delta = now.end() - c.end();
+        let by = Shift::between(&snap.tempo, c.end(), now.end());
         for o in after(&track_clips(snap, track), c.end(), id) {
             plan.push(Step::Move {
                 clip: o.id.clone(),
-                start: (o.start + delta).max(0),
+                start: by.of(o, 1),
                 to: None,
             });
         }
@@ -318,9 +355,10 @@ pub fn plan_move(
         EditMode::Shuffle => {
             // Take it out: close the gap on its own track.
             let source = track_clips(snap, from);
+            let gap = Shift::across(&snap.tempo, &c);
             let mut starts: HashMap<ClipId, i64> = HashMap::new();
             for o in after(&source, c.end(), id) {
-                starts.insert(o.id.clone(), o.start - c.length);
+                starts.insert(o.id.clone(), gap.of(o, -1));
             }
             // Put it in at the nearest clip boundary on the destination,
             // pushing what follows along.
@@ -329,7 +367,7 @@ pub fn plan_move(
                 .filter(|o| o.id != *id)
                 .map(|mut o| {
                     if let Some(s) = starts.get(&o.id) {
-                        o.start = *s;
+                        o.move_to(*s, &snap.tempo);
                     }
                     o
                 })
@@ -343,7 +381,7 @@ pub fn plan_move(
                 .min_by_key(|p| (p - start).abs())
                 .unwrap_or(start.max(0));
             for o in dest_clips.iter().filter(|o| o.start >= at) {
-                starts.insert(o.id.clone(), o.start + c.length);
+                starts.insert(o.id.clone(), gap.of(o, 1));
             }
             plan.push(Step::Move {
                 clip: id.clone(),
@@ -403,18 +441,18 @@ pub fn plan_trim(
         let later: Vec<&Clip> = after(&clips, c.end(), id).collect();
         match edge {
             Edge::End => {
-                let delta = at - c.end();
+                let by = Shift::between(&snap.tempo, c.end(), at);
                 for o in later {
                     plan.push(Step::Move {
                         clip: o.id.clone(),
-                        start: (o.start + delta).max(0),
+                        start: by.of(o, 1),
                         to: None,
                     });
                 }
             }
             Edge::Start => {
                 // The clip keeps its place; it and what follows move by the trim.
-                let delta = at - c.start;
+                let by = Shift::between(&snap.tempo, c.start, at);
                 plan.push(Step::Move {
                     clip: id.clone(),
                     start: c.start,
@@ -423,7 +461,7 @@ pub fn plan_trim(
                 for o in later {
                     plan.push(Step::Move {
                         clip: o.id.clone(),
-                        start: (o.start - delta).max(0),
+                        start: by.of(o, -1),
                         to: None,
                     });
                 }
@@ -439,10 +477,11 @@ pub fn plan_delete(snap: &ProjectSnapshot, id: &ClipId, mode: EditMode) -> Resul
     let mut plan = Plan::default();
     plan.push(Step::Delete { clip: id.clone() });
     if mode == EditMode::Shuffle {
+        let gap = Shift::across(&snap.tempo, &c);
         for o in after(&track_clips(snap, track), c.end(), id) {
             plan.push(Step::Move {
                 clip: o.id.clone(),
-                start: o.start - c.length,
+                start: gap.of(o, -1),
                 to: None,
             });
         }
@@ -496,17 +535,15 @@ pub fn plan_nudge(
     let target = if mode == EditMode::Grid {
         grid.nudge(first.start, steps)
     } else {
-        (first.start as f64 + steps as f64 * grid.step())
-            .round()
-            .max(0.0) as i64
+        grid.slide(first.start, steps).0
     };
-    let delta = target - first.start;
+    let by = Shift::between(&snap.tempo, first.start, target);
     Ok(Plan {
         steps: chosen
             .iter()
             .map(|c| Step::Move {
                 clip: c.id.clone(),
-                start: c.start + delta,
+                start: by.of(c, 1),
                 to: None,
             })
             .collect(),
@@ -545,7 +582,7 @@ mod tests {
                 .unwrap()
             })
             .collect();
-        let grid = Grid::new(
+        let grid = Grid::steady(
             crate::Division::Quarter,
             120.0,
             Meter { beats: 4, unit: 4 },

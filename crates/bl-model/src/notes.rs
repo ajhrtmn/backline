@@ -9,9 +9,10 @@
 //! different notes of one clip both keep their edits. Clip edits (move,
 //! trim, fades) never rewrite the notes.
 
-use crate::{limits, ClipId, ModelError, NodeKind, Project, Result};
+use crate::{ClipId, ModelError, NodeKind, Project, Result};
 use loro::{LoroMap, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// Ticks in a quarter note.
 pub const TICKS_PER_QUARTER: i64 = 960;
@@ -170,6 +171,19 @@ impl Project {
         })
     }
 
+    /// An id nothing else in the song has: this peer's next operation
+    /// counter, which no earlier change of this peer used.
+    pub(crate) fn fresh_id(&self, prefix: &str) -> String {
+        let peer = self.doc().peer_id();
+        let next = self
+            .doc()
+            .oplog_vv()
+            .get(&peer)
+            .copied()
+            .unwrap_or_default();
+        format!("{prefix}{next}@{peer}")
+    }
+
     /// Fresh note ids: this peer's next operation counters, which no
     /// earlier note (or other change) of this peer used.
     fn fresh_note_ids(&self, n: usize) -> Vec<NoteId> {
@@ -295,12 +309,45 @@ pub fn parse_pitch(s: &str) -> Option<u8> {
     u8::try_from(n).ok().filter(|n| *n <= 127)
 }
 
-/// Ticks per sample at `bpm` and `rate`, both clamped to the song's limits
-/// (one tempo until the tempo track, M6).
-pub fn ticks_per_sample(bpm: f64, rate: u32) -> f64 {
-    let bpm = limits::tempo(bpm);
-    let rate = limits::sample_rate(f64::from(rate));
-    bpm / 60.0 * TICKS_PER_QUARTER as f64 / f64::from(rate)
+/// A clip's notes, shared between copies of it until one is changed: a
+/// tempo change works out every clip's samples again, and must not copy
+/// every note in the song to do it.
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Notes(Arc<Vec<Note>>);
+
+impl std::ops::Deref for Notes {
+    type Target = Vec<Note>;
+    fn deref(&self) -> &Vec<Note> {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for Notes {
+    fn deref_mut(&mut self) -> &mut Vec<Note> {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl From<Vec<Note>> for Notes {
+    fn from(v: Vec<Note>) -> Self {
+        Notes(Arc::new(v))
+    }
+}
+
+impl<'a> IntoIterator for &'a Notes {
+    type Item = &'a Note;
+    type IntoIter = std::slice::Iter<'a, Note>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+/// As the plain list: freeze fingerprints are made from this text.
+impl std::fmt::Debug for Notes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
 }
 
 #[cfg(test)]

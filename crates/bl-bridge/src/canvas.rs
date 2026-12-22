@@ -528,7 +528,8 @@ mod tests {
         project.save_as(song.to_str().unwrap()).unwrap();
         let shelf = crate::library_open(d.path().join("App").to_str().unwrap(), "").unwrap();
         project.use_library(&shelf);
-        let deck = crate::preview_new();
+        let clock = crate::clock::song_clock_new();
+        let deck = crate::preview_new(&clock);
         deck.prepare(48_000.0);
         let mut c = canvas_new(&project);
         c.use_preview(&deck);
@@ -544,7 +545,7 @@ mod tests {
             let (said, bad) = c.0.app().answer().cloned().unwrap();
             assert!(!bad, "{line}: {said}");
         }
-        deck.set_song(125.0, 4.0);
+        clock.set(bl_model::TempoMap::steady(125.0, Default::default(), 48_000).into());
         let t = std::time::Instant::now();
         while deck.poll().path.is_empty() || deck.poll().loading {
             c.run_frame(&mut project, 1280, 800, 1.0, 0);

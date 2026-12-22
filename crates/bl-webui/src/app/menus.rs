@@ -67,6 +67,7 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Record", Do::Key(Action::Record))),
         Some(("Return to Start", Do::Key(Action::ReturnToStart))),
         None,
+        Some(("Tempo and Meter Row", Do::Line("tempo.row"))),
         Some(("Follow the Playhead", Do::Line("transport.follow"))),
         Some(("Low Latency Mode", Do::Key(Action::LowLatency))),
     ]),

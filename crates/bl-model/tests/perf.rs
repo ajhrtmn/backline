@@ -1,0 +1,157 @@
+//! M6 piece 3's budgets: a position lookup in a map with 1,000 changes, and
+//! what a change to the tempo costs. Run in release:
+//! `cargo test --release -p bl-model --test perf -- --ignored --nocapture`.
+//! `BL_PERF_SLACK` multiplies the budgets on slow machines (CI).
+
+use bl_model::{Clip, Meter, MeterChange, NodeKind, Project, TempoChange, TempoId, TempoMap};
+use std::hint::black_box;
+use std::time::Instant;
+
+fn slack() -> f64 {
+    std::env::var("BL_PERF_SLACK")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s >= 1.0)
+        .unwrap_or(1.0)
+}
+
+/// The middle of nine goes, so one stall of a shared machine doesn't count.
+fn middle(what: &str, unit: &str, budget: f64, mut go: impl FnMut(usize) -> f64) {
+    let budget = budget * slack();
+    let mut took: Vec<f64> = (0..9).map(&mut go).collect();
+    took.sort_by(f64::total_cmp);
+    println!(
+        "{what}: {:.2} {unit} (slowest {:.2}, budget {budget:.0})",
+        took[4], took[8]
+    );
+    assert!(
+        took[4] <= budget,
+        "{what}: {:.2} {unit}, over {budget:.0}",
+        took[4]
+    );
+}
+
+fn ms_since(t: Instant) -> f64 {
+    t.elapsed().as_secs_f64() * 1e3
+}
+
+/// `n` tempo changes four quarters apart, every third a ramp, and a meter
+/// change every eighth bar or so.
+fn changes(n: i64) -> (Vec<TempoChange>, Vec<MeterChange>) {
+    let tempos = (0..n)
+        .map(|i| TempoChange {
+            id: if i == 0 {
+                TempoId::start()
+            } else {
+                TempoId(format!("t{i}"))
+            },
+            at: i * 4 * 960,
+            bpm: 60.0 + ((i * 37) % 120) as f64,
+            ramp: i % 3 == 1,
+        })
+        .collect();
+    let meters = (0..n / 8)
+        .map(|i| MeterChange {
+            bar: 1 + i * 8,
+            meter: Meter {
+                beats: [4, 3, 7][i as usize % 3],
+                unit: [4, 4, 8][i as usize % 3],
+            },
+        })
+        .collect();
+    (tempos, meters)
+}
+
+#[test]
+#[ignore = "performance budget: run in release"]
+fn a_lookup_with_a_thousand_changes_is_under_100_ns() {
+    let (tempos, meters) = changes(1_000);
+    let map = TempoMap::new(48_000, tempos, meters);
+    let quarters = 4_000.0;
+    let end = map.frame(quarters);
+    const N: usize = 200_000;
+    // All over the song, never in order: no luck from the last lookup.
+    let spots: Vec<f64> = (0..N).map(|i| (i * 7_919 % N) as f64 / N as f64).collect();
+    let each = |what: &str, f: &dyn Fn(f64) -> f64| {
+        middle(what, "ns", 100.0, |_| {
+            let t = Instant::now();
+            for s in &spots {
+                black_box(f(black_box(*s)));
+            }
+            t.elapsed().as_secs_f64() * 1e9 / N as f64
+        });
+    };
+    each("beat to sample", &|s| map.sample(s * quarters) as f64);
+    each("sample to beat", &|s| map.quarter(s * end));
+    each("bar and beat", &|s| map.bar_beat(s * quarters).bar as f64);
+}
+
+#[test]
+#[ignore = "performance budget: run in release"]
+fn the_biggest_map_is_built_within_a_frame() {
+    let (tempos, meters) = changes(10_000);
+    middle("a map with 10,000 changes", "ms", 16.0, |_| {
+        let (tempos, meters) = (tempos.clone(), meters.clone());
+        let t = Instant::now();
+        black_box(TempoMap::new(48_000, tempos, meters));
+        ms_since(t)
+    });
+}
+
+/// 1,024 tracks, 10,240 clips.
+fn big_song() -> Project {
+    let mut p = Project::new(Some(1)).unwrap();
+    for t in 0..1_024 {
+        let track = p
+            .add_node(None, NodeKind::AudioTrack, &format!("T{t}"))
+            .unwrap();
+        for c in 0..10 {
+            let clip = Clip {
+                asset: format!("a{c}"),
+                start: c * 96_000,
+                length: 48_000,
+                ..Default::default()
+            };
+            p.add_clip(track, &clip).unwrap();
+        }
+    }
+    p
+}
+
+#[test]
+#[ignore = "performance budget: run in release"]
+fn a_tempo_change_on_a_big_song_is_quick() {
+    let mut p = big_song();
+    black_box(p.snapshot());
+    // The first one writes down which bar every clip is on: once per song.
+    let t = Instant::now();
+    p.set_tempo(121.0).unwrap();
+    let edit = ms_since(t);
+    let t = Instant::now();
+    black_box(p.snapshot());
+    println!(
+        "the first tempo change: {edit:.0} ms, then its snapshot {:.0} ms",
+        ms_since(t)
+    );
+    assert!(edit <= 800.0 * slack(), "{edit:.0} ms");
+    middle("a later tempo change", "ms", 8.0, |i| {
+        let t = Instant::now();
+        p.set_tempo(90.0 + i as f64).unwrap();
+        let took = ms_since(t);
+        black_box(p.snapshot());
+        took
+    });
+    middle("the snapshot after a tempo change", "ms", 8.0, |i| {
+        p.set_tempo(130.0 + i as f64).unwrap();
+        let t = Instant::now();
+        black_box(p.snapshot());
+        ms_since(t)
+    });
+    middle("the snapshot after one clip moves", "ms", 8.0, |i| {
+        let clip = p.snapshot().roots[700].clips[3].id.clone();
+        p.move_clip(&clip, 5_000_000 + i as i64, None).unwrap();
+        let t = Instant::now();
+        black_box(p.snapshot());
+        ms_since(t)
+    });
+}
