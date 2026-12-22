@@ -466,11 +466,13 @@ mod tests {
         let p = preview_new();
         p.prepare(44_100.0);
         p.play(request(&wav, Stretch::NONE));
-        loaded(&p);
+        assert_eq!(loaded(&p).error, None);
+        assert_eq!(lock(&p.shared.asked).rate, 44_100);
         block(&p, -1, 64);
         p.prepare(96_000.0);
-        assert!(p.poll().loading);
+        // Not "it is loading now": a quick machine can be done by then.
         assert_eq!(loaded(&p).error, None);
+        assert_eq!(lock(&p.shared.asked).rate, 96_000);
     }
 
     #[test]
