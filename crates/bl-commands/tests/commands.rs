@@ -1144,3 +1144,63 @@ fn meters_read_pre_or_post_fader_and_undo_passes_over_it() {
     }
     assert!(!pre(&p, 0));
 }
+
+#[test]
+fn clips_loop_by_times_or_to_a_place() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "song.tempo 120");
+    ok(&mut p, "track.add audio Drums");
+    // One beat (half a second), and another clip far along.
+    ok(&mut p, "clip.add Drums hit 0 0.5s");
+    ok(&mut p, "clip.add Drums hit 10s 0.5s");
+    let clip = |p: &Project, k: usize| p.snapshot().roots[0].clips[k].clone();
+
+    let said = ok(&mut p, "clip.loop Drums#1 4");
+    assert!(said.contains("plays 4 times"), "{said}");
+    assert_eq!(
+        (clip(&p, 0).length, clip(&p, 0).repeat.length),
+        (96_000, 24_000)
+    );
+    assert!(ok(&mut p, "clip.list").contains("plays 4 times"));
+    // Asking again counts from one time round, not from the looped length.
+    ok(&mut p, "clip.loop Drums#1 2");
+    assert_eq!(clip(&p, 0).length, 48_000);
+    ok(&mut p, "clip.loop Drums#1 --to 1.75s");
+    assert_eq!(clip(&p, 0).times(), 3.5);
+    // On the grid, but a whole number of repeats is kept.
+    ok(&mut p, "clip.loop Drums#1 --to 1.3s --mode grid --grid 1/4");
+    assert_eq!(clip(&p, 0).length, 72_000);
+    // Shuffle moves what follows along with the end.
+    ok(&mut p, "clip.loop Drums#1 --to 2s --mode shuffle");
+    assert_eq!(clip(&p, 1).start, 480_000 + 24_000);
+    ok(&mut p, "undo");
+    assert_eq!((clip(&p, 0).length, clip(&p, 1).start), (72_000, 480_000));
+    // A split keeps both halves looping in step; off plays it once.
+    ok(&mut p, "clip.split Drums#1 0.75s");
+    let right = p.snapshot().roots[0]
+        .clips
+        .iter()
+        .find(|c| c.start == 36_000)
+        .cloned()
+        .unwrap();
+    assert_eq!((right.offset, right.repeat.length), (12_000, 24_000));
+    let said = ok(&mut p, "clip.loop Drums#1 off");
+    assert!(said.contains("once"), "{said}");
+    assert!(!clip(&p, 0).is_looped());
+
+    for bad in [
+        "clip.loop Drums#1",
+        "clip.loop Drums#1 0",
+        "clip.loop Drums#1 1001",
+        "clip.loop Drums#1 -2",
+        "clip.loop Drums#1 two",
+        "clip.loop Drums#1 2 --to 3s",
+        "clip.loop Drums#1 --to nowhere",
+        "clip.loop Drums#1 --to 9999999s",
+        "clip.loop Nobody#1 2",
+    ] {
+        let before = p.snapshot();
+        err(&mut p, bad);
+        assert_eq!(p.snapshot().roots[0].clips, before.roots[0].clips, "{bad}");
+    }
+}

@@ -37,6 +37,22 @@ pub struct ClipHit {
     /// Clips that move with it: on a folded stack, every child clip in its
     /// range (§2p).
     pub group: Vec<String>,
+    /// A MIDI clip: its fades have no handles (it has no sound of its own).
+    pub midi: bool,
+    /// A piano roll is open in it: only its top strip moves it.
+    pub rolled: bool,
+}
+
+impl ClipHit {
+    /// What it shows that the smart tool's zones follow.
+    fn shown(&self, tl: &Timeline, gain_y: Option<f32>) -> zones::Shown {
+        let px = |s: i64| (s as f64 / tl.samples_per_px) as f32;
+        zones::Shown {
+            gain_y,
+            fades: (!self.midi).then(|| (px(self.clip.fade_in), px(self.clip.fade_out))),
+            header: self.rolled.then_some(ROLL_HEADER),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -194,6 +210,10 @@ pub fn model(c: &ClipView) -> Clip {
         colour: c.colour,
         layer: c.layer,
         stretch: bl_model::Stretch::new(c.speed, c.transpose),
+        repeat: bl_model::Repeat {
+            from: c.repeat_from,
+            length: c.repeat_length,
+        },
     }
 }
 
@@ -695,17 +715,25 @@ pub fn lanes(
                 track_path: n.path.clone(),
                 rect: r,
                 group: Vec::new(),
+                midi: n.kind == "instrument_track",
+                rolled: n.kind == "instrument_track"
+                    && row.height() >= ROLL_IN_PLACE
+                    && r.width() > ROLL_EDGE + zones::EDGE + 24.0,
             };
             let m = model(c);
             let selected = st.selected_clip.as_deref() == Some(c.id.as_str());
             draw_clip(&painter, t, &m, r, colour, selected, &tl, area.left());
+            draw_notches(&painter, t, &m, r, &tl, area.left());
             if n.kind == "instrument_track" && tps > 0.0 {
                 // Notes: a piano roll in place on tall tracks, a sketch of
                 // them on short ones. The header strip and the edges stay
                 // the clip's own (move, trim).
+                // A looped clip's notes are edited in its first pass; the
+                // repeats show them again.
+                let first = x_of(c.start.saturating_add(m.first_pass()));
                 let body = Rect::from_min_max(
                     pos2(r.left() + ROLL_EDGE, r.top() + ROLL_HEADER),
-                    pos2(r.right() - ROLL_EDGE, r.bottom()),
+                    pos2((r.right() - zones::EDGE).min(first), r.bottom()),
                 );
                 let ppt = (1.0 / (tps * tl.samples_per_px)) as f32;
                 let pitches: Vec<u8> = c.notes.iter().map(|n| n.pitch).collect();
@@ -718,38 +746,25 @@ pub fn lanes(
                 );
                 let window = (
                     (c.offset as f64 * tps) as i64,
-                    ((c.offset + c.length) as f64 * tps) as i64,
+                    ((c.offset + m.first_pass()) as f64 * tps) as i64,
                 );
-                if row.height() >= ROLL_IN_PLACE && body.width() > 24.0 {
+                let rolled = hit.rolled && body.width() > 24.0;
+                if rolled {
                     let shown = body.intersect(below_ruler);
                     if shown.height() > 8.0 {
                         rolls.push((c.clone(), n.id.clone(), shown, axes, window, colour));
                     }
-                } else if body.height() > 4.0 {
+                }
+                if body.height() > 4.0 && !(rolled && !m.is_looped()) {
+                    // All of it, or the repeats beside an open roll.
+                    let from = if rolled { m.first_pass() } else { 0 };
                     let p = painter.with_clip_rect(r.intersect(below_ruler));
-                    for note in c.notes.iter().take(4000) {
-                        let x0 = axes.x(note.start).max(r.left());
-                        let x1 = axes
-                            .x(note.start.saturating_add(note.length))
-                            .min(r.right());
-                        if x1 < r.left() || x0 > r.right() {
-                            continue;
-                        }
-                        let y = axes.y(note.pitch);
-                        p.rect_filled(
-                            Rect::from_min_max(
-                                pos2(x0, y),
-                                pos2(x1.max(x0 + 1.0), y + axes.row.max(1.0)),
-                            ),
-                            CornerRadius::ZERO,
-                            t.text.gamma_multiply(0.8),
-                        );
-                    }
+                    sketch_notes(&p, t, c, &m, &axes, tps, &tl, from);
                 }
             }
             if let Some(p) = hover {
                 let gy = line_y_at(&m, r, &tl, area.left(), p.x);
-                if let Some(z) = zones::hit(st.tool, cbox(r), Some(gy), p.x, p.y) {
+                if let Some(z) = zones::hit(st.tool, cbox(r), hit.shown(&tl, Some(gy)), p.x, p.y) {
                     hover_zone = Some((c.id.clone(), z));
                     if z == Zone::Gain {
                         draw_gain_line(&painter, &m, r, &tl, area.left(), t.accent, 2.0);
@@ -831,6 +846,16 @@ pub fn lanes(
         }
     }
 
+    // The handles of the clip under the pointer, the one it would take lit.
+    let pointer = ui
+        .input(|i| i.pointer.hover_pos())
+        .filter(|p| hover.is_some() || rolls_under(st, *p));
+    if st.tool == Tool::Smart && st.drag.is_none() {
+        if let Some((hit, zone)) = pointer.and_then(|p| hit_at(st, p)) {
+            draw_handles(&painter, t, &hit, &tl, zone);
+        }
+    }
+
     // Pointer shape for the zone under it.
     let zone_now = st
         .drag
@@ -843,14 +868,15 @@ pub fn lanes(
             Zone::TrimStart | Zone::TrimEnd => "edit.trim",
             Zone::Gain => "edit.gain",
             Zone::Select => "edit.select",
-            Zone::Loop | Zone::Move => "edit.smart",
+            Zone::Loop => "edit.loop",
+            Zone::Move => "edit.smart",
         };
         crate::explain::here(ui.ctx(), topic);
         ui.ctx().set_cursor_icon(match z {
             Zone::FadeIn => CursorIcon::ResizeNeSw,
             Zone::FadeOut => CursorIcon::ResizeNwSe,
             Zone::TrimStart | Zone::TrimEnd => CursorIcon::ResizeHorizontal,
-            Zone::Loop => CursorIcon::ResizeEast,
+            Zone::Loop => CursorIcon::Copy,
             Zone::Gain => CursorIcon::ResizeVertical,
             Zone::Select => CursorIcon::Text,
             Zone::Move => {
@@ -871,9 +897,6 @@ pub fn lanes(
             .or(resp.interact_pointer_pos());
         if let Some(press) = press {
             st.drag = hit_at(st, press).map(|(hit, zone)| Drag { hit, zone, press });
-            if st.drag.as_ref().is_some_and(|d| d.zone == Zone::Loop) {
-                st.note = Some("looping clips arrives in M6 (plan §2m)".into());
-            }
             if let Some(d) = &st.drag {
                 st.selected_clip = Some(d.hit.clip.id.clone());
                 st.selected_track = Some(d.hit.track.clone());
@@ -944,8 +967,11 @@ pub fn lanes(
                 .flat_map(|n| n.clips.iter().map(move |c| (n, c)))
                 .find(|(_, c)| &c.id == id)
         })
-        .map(|(n, c)| (c.id.clone(), c.muted, c.colour, n.kind == "audio_track"));
-    if let Some((id, muted, colour, audio)) = menu_clip {
+        .map(|(n, c)| {
+            let audio = n.kind == "audio_track";
+            (c.id.clone(), c.muted, c.colour, audio, c.repeat_length > 0)
+        });
+    if let Some((id, muted, colour, audio, looped)) = menu_clip {
         resp.context_menu(|ui| {
             if audio
                 && ui
@@ -968,6 +994,24 @@ pub fn lanes(
                 ));
                 ui.close();
             }
+            ui.menu_button("Repeat", |ui| {
+                for n in [2, 3, 4, 8, 16] {
+                    if ui.button(format!("{n} times")).clicked() {
+                        out.push(format!("clip.loop {id} {n}"));
+                        ui.close();
+                    }
+                }
+                if ui
+                    .add_enabled(looped, egui::Button::new("Play once"))
+                    .clicked()
+                {
+                    out.push(format!("clip.loop {id} off"));
+                    ui.close();
+                }
+            })
+            .response
+            .on_hover_text("Or drag the top of the clip's right edge")
+            .explains("edit.loop");
             ui.menu_button("Colour", |ui| {
                 if ui.selectable_label(colour == 0, "Track's colour").clicked() {
                     out.push(format!("clip.colour {id} auto"));
@@ -1009,10 +1053,13 @@ pub fn lanes(
 
 /// Tracks at least this tall show an editable piano roll in their MIDI clips.
 pub const ROLL_IN_PLACE: f32 = 112.0;
+/// How near (px) a dragged loop comes to a whole repeat to land on it.
+const LOOP_SNAP: f32 = 8.0;
 /// The clip's own strip at the top of an in-place roll (move it from there).
 const ROLL_HEADER: f32 = 14.0;
-/// The clip's own edges beside an in-place roll (trim from there).
-const ROLL_EDGE: f32 = 6.0;
+/// The clip's own left edge beside an in-place roll (trim from there); the
+/// right one is the whole edge strip (loop and trim).
+const ROLL_EDGE: f32 = 8.0;
 
 fn cbox(r: Rect) -> ClipBox {
     ClipBox {
@@ -1032,8 +1079,15 @@ fn hit_at(st: &EditState, p: Pos2) -> Option<(ClipHit, Zone)> {
     st.hits.iter().rev().find_map(|h| {
         let m = model(&h.clip);
         let gy = line_y_at(&m, h.rect, &st.timeline, st.lanes.left(), p.x);
-        zones::hit(st.tool, cbox(h.rect), Some(gy), p.x, p.y).map(|z| (h.clone(), z))
+        let shown = h.shown(&st.timeline, Some(gy));
+        zones::hit(st.tool, cbox(h.rect), shown, p.x, p.y).map(|z| (h.clone(), z))
     })
+}
+
+/// A clip with an in-place roll is under the pointer (the roll takes the
+/// pointer itself, so the lanes don't see it hover).
+fn rolls_under(st: &EditState, p: Pos2) -> bool {
+    st.lanes.contains(p) && st.hits.iter().any(|h| h.rolled && h.rect.contains(p))
 }
 
 fn sample_at(tl: &Timeline, left: f32, x: f32) -> i64 {
@@ -1163,6 +1217,8 @@ fn folded_lane(
                 // The whole row's height, so thin rows are easy to grab.
                 rect: Rect::from_x_y_ranges(r.x_range(), y0..=y0 + h.max(4.0)),
                 group,
+                midi: child.kind == "instrument_track",
+                rolled: false,
             });
         }
     }
@@ -1307,6 +1363,203 @@ fn draw_clip(
     }
 }
 
+/// A MIDI clip's notes as thin bars, in every pass from `from` samples into
+/// the clip on.
+#[allow(clippy::too_many_arguments)]
+fn sketch_notes(
+    painter: &egui::Painter,
+    t: &Theme,
+    c: &ClipView,
+    m: &Clip,
+    axes: &bl_edit::roll::Axes,
+    tps: f64,
+    tl: &Timeline,
+    from: i64,
+) {
+    // Only what's in view, and a bound on how much is drawn.
+    let view = painter.clip_rect();
+    let start = axes.x((c.offset as f64 * tps) as i64);
+    let at = |x: f32| ((x - start) as f64 * tl.samples_per_px) as i64;
+    let mut left = 20_000usize;
+    for pass in m.passes(
+        from.max(at(view.left())),
+        at(view.right()).saturating_add(1),
+    ) {
+        let shift = ((pass.at - (pass.offset - c.offset)) as f64 / tl.samples_per_px) as f32;
+        let window = (
+            (pass.offset as f64 * tps) as i64,
+            ((pass.offset + pass.length) as f64 * tps) as i64,
+        );
+        for note in c.notes.iter().take(4000) {
+            if left == 0 {
+                return;
+            }
+            left -= 1;
+            let end = note.start.saturating_add(note.length).min(window.1);
+            if note.start >= window.1 || end <= window.0 {
+                continue;
+            }
+            let x0 = axes.x(note.start.max(window.0)) + shift;
+            let x1 = axes.x(end) + shift;
+            let y = axes.y(note.pitch);
+            painter.rect_filled(
+                Rect::from_min_max(pos2(x0, y), pos2(x1.max(x0 + 1.0), y + axes.row.max(1.0))),
+                CornerRadius::ZERO,
+                t.text.gamma_multiply(0.8),
+            );
+        }
+    }
+}
+
+/// A looped clip's repeats: a line where the sound comes round, notched top
+/// and bottom (§2m).
+fn draw_notches(painter: &egui::Painter, t: &Theme, c: &Clip, r: Rect, tl: &Timeline, left: f32) {
+    let unit = c.loop_length() as f64 / tl.samples_per_px;
+    if !c.is_looped() || unit <= 0.0 {
+        return;
+    }
+    let x_of = |at: i64| left + tl.x_of((c.start + at) as f64) as f32;
+    // Only the seams in view, and never closer than 3 px.
+    let every = (3.0 / unit).ceil().max(1.0) as i64;
+    let first = c.first_pass();
+    let seams = (c.length - 1 - first).div_euclid(c.loop_length());
+    let view = painter.clip_rect();
+    let from = (((view.left() - x_of(first)) as f64 / unit).floor() as i64).max(0);
+    let mut k = from - from.rem_euclid(every);
+    while k <= seams {
+        let x = x_of(first + k * c.loop_length());
+        if x > view.right() {
+            break;
+        }
+        painter.line_segment(
+            [pos2(x, r.top()), pos2(x, r.bottom())],
+            Stroke::new(1.0, t.bg),
+        );
+        if unit * every as f64 >= 12.0 {
+            for (y, tip) in [(r.top(), 5.0), (r.bottom(), -5.0)] {
+                painter.add(egui::Shape::convex_polygon(
+                    vec![pos2(x - 4.0, y), pos2(x + 4.0, y), pos2(x, y + tip)],
+                    t.bg,
+                    Stroke::NONE,
+                ));
+            }
+        }
+        k += every;
+    }
+}
+
+/// The handles of the clip under the pointer, each where its zone is: fades
+/// by the top corners, loop over trim on the right edge, trim on the left.
+/// The one a press would take is lit and named, never by colour alone
+/// (BL-ENC-01).
+fn draw_handles(painter: &egui::Painter, t: &Theme, hit: &ClipHit, tl: &Timeline, zone: Zone) {
+    let r = hit.rect;
+    let b = cbox(r);
+    if r.height() < zones::THIN || r.width() < 24.0 {
+        return;
+    }
+    let edge = b.edge();
+    let mid = r.center().y;
+    let strip =
+        |x: f32, y0: f32, y1: f32| Rect::from_min_max(pos2(x, y0), pos2(x + edge, y1)).shrink(1.0);
+    let mut handles = vec![
+        (Zone::TrimStart, strip(r.left(), r.top(), r.bottom())),
+        (Zone::Loop, strip(r.right() - edge, r.top(), mid)),
+        (Zone::TrimEnd, strip(r.right() - edge, mid, r.bottom())),
+    ];
+    if let Some([i, o]) = hit.shown(tl, None).fades.and_then(|f| b.fade_handles(f)) {
+        let rect = |b: ClipBox| Rect::from_min_size(pos2(b.x, b.y), vec2(b.w, b.h)).shrink(1.0);
+        handles.push((Zone::FadeIn, rect(i)));
+        handles.push((Zone::FadeOut, rect(o)));
+    }
+    for (z, h) in handles {
+        let lit = z == zone;
+        let (back, ink) = if lit {
+            (t.accent, t.bg)
+        } else {
+            (t.raise.gamma_multiply(0.85), t.muted)
+        };
+        painter.rect_filled(h, CornerRadius::same(2), back);
+        draw_sign(painter, z, h, ink);
+        if !lit || r.width() < 110.0 {
+            continue;
+        }
+        let name = match z {
+            Zone::Loop => "Loop",
+            Zone::FadeIn => "Fade in",
+            Zone::FadeOut => "Fade out",
+            _ => "Trim",
+        };
+        // Beside the handle, on the clip's side of it.
+        let (at, align) = match z {
+            Zone::TrimStart | Zone::FadeIn => {
+                (pos2(h.right() + 5.0, h.center().y), Align2::LEFT_CENTER)
+            }
+            _ => (pos2(h.left() - 5.0, h.center().y), Align2::RIGHT_CENTER),
+        };
+        let text = painter.layout_no_wrap(name.into(), FontId::proportional(t.size(0)), t.text);
+        let place = align.anchor_size(at, text.size());
+        painter.rect_filled(
+            place.expand2(vec2(3.0, 1.0)),
+            CornerRadius::same(2),
+            t.raise,
+        );
+        painter.galley(place.min, text, t.text);
+    }
+}
+
+/// A handle's sign: an arrow going round, a bracket at the edge, or a slope.
+fn draw_sign(painter: &egui::Painter, z: Zone, h: Rect, ink: Color32) {
+    let c = h.center();
+    let line = Stroke::new(1.3, ink);
+    match z {
+        Zone::Loop => {
+            let r = (h.width().min(h.height()) / 2.0 - 1.0).clamp(1.5, 4.0);
+            let at = |a: f32| pos2(c.x + r * a.cos(), c.y + r * a.sin());
+            let turn = std::f32::consts::TAU;
+            let round = (0..=12).map(|k| at(turn * (0.05 + 0.78 * k as f32 / 12.0)));
+            painter.add(egui::Shape::line(round.collect(), line));
+            let tip = at(turn * 0.86);
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    pos2(tip.x + 1.6, tip.y + 1.6),
+                    pos2(tip.x - 2.2, tip.y + 1.0),
+                    pos2(tip.x + 1.0, tip.y - 2.2),
+                ],
+                ink,
+                Stroke::NONE,
+            ));
+        }
+        Zone::TrimStart | Zone::TrimEnd => {
+            let tall = (h.height() / 2.0 - 1.0).clamp(2.0, 7.0);
+            let way = if z == Zone::TrimStart { 1.5 } else { -1.5 };
+            let (x, tip) = (c.x - way, c.x + way);
+            painter.add(egui::Shape::line(
+                vec![
+                    pos2(tip, c.y - tall),
+                    pos2(x, c.y - tall),
+                    pos2(x, c.y + tall),
+                    pos2(tip, c.y + tall),
+                ],
+                line,
+            ));
+        }
+        _ => {
+            let s = h.shrink(2.5);
+            let high = if z == Zone::FadeIn {
+                s.right_top()
+            } else {
+                s.left_top()
+            };
+            painter.add(egui::Shape::convex_polygon(
+                vec![s.left_bottom(), s.right_bottom(), high],
+                ink,
+                Stroke::NONE,
+            ));
+        }
+    }
+}
+
 /// A drag in progress: where it would land.
 #[derive(Debug, Clone)]
 enum Gesture {
@@ -1317,6 +1570,9 @@ enum Gesture {
     Trim {
         start: bool,
         at: i64,
+    },
+    Loop {
+        end: i64,
     },
     Fade {
         out: bool,
@@ -1362,11 +1618,22 @@ impl Gesture {
                     if *start { "start" } else { "end" }
                 )
             }
-            Gesture::Fade { out, len } => format!(
-                "clip.fade {} {} {len}",
-                c.id,
-                if *out { "out" } else { "in" }
-            ),
+            Gesture::Loop { end } => {
+                if *end == c.end() {
+                    return None;
+                }
+                format!("clip.loop {} --to {end}{flags}", c.id)
+            }
+            Gesture::Fade { out, len } => {
+                if *len == if *out { c.fade_out } else { c.fade_in } {
+                    return None;
+                }
+                format!(
+                    "clip.fade {} {} {len}",
+                    c.id,
+                    if *out { "out" } else { "in" }
+                )
+            }
             Gesture::Gain { db } => {
                 if (db - c.gain_db).abs() < 0.05 {
                     return None;
@@ -1418,11 +1685,12 @@ fn gesture(
             at: snap(c.end() + ds).max(c.start + 1),
         },
         Zone::FadeIn => {
-            let len = (sample_at(tl, st.lanes.left(), p.x) - c.start).clamp(0, c.length);
+            // From where the fade ended: grabbing the handle changes nothing.
+            let len = (c.fade_in + ds).clamp(0, c.length);
             Gesture::Fade { out: false, len }
         }
         Zone::FadeOut => {
-            let len = (c.end() - sample_at(tl, st.lanes.left(), p.x)).clamp(0, c.length);
+            let len = (c.fade_out - ds).clamp(0, c.length);
             Gesture::Fade { out: true, len }
         }
         Zone::Gain => {
@@ -1431,7 +1699,22 @@ fn gesture(
                 db: (c.gain_db - dy).clamp(-48.0, 48.0),
             }
         }
-        Zone::Select | Zone::Loop => return None,
+        Zone::Loop => {
+            // To whole repeats when near one, else as the edit mode says;
+            // never into the first pass, never past the most repeats.
+            let m = model(c);
+            let (first, unit) = (c.start + m.first_pass(), m.loop_length().max(1));
+            let raw = c.end().saturating_add(ds);
+            let k = ((raw - first) as f64 / unit as f64).round().max(0.0);
+            let whole = first.saturating_add((k * unit as f64) as i64);
+            let near = (whole - raw).abs() as f64 / tl.samples_per_px <= LOOP_SNAP as f64;
+            let most = first.saturating_add(unit.saturating_mul(bl_model::MAX_PASSES - 1));
+            let end = if near { whole } else { snap(raw) };
+            Gesture::Loop {
+                end: end.clamp(first, most),
+            }
+        }
+        Zone::Select => return None,
     })
 }
 
@@ -1476,6 +1759,27 @@ fn draw_preview(
                 (c.start, *at)
             };
             ghost(Rect::from_x_y_ranges(x_of(a)..=x_of(b), r.y_range()));
+        }
+        Gesture::Loop { end } => {
+            let mut m = model(c);
+            if m.loop_to(*end).is_ok() {
+                let to = Rect::from_x_y_ranges(x_of(c.start)..=x_of(*end), r.y_range());
+                ghost(to);
+                draw_notches(painter, t, &m, to, tl, left);
+                let n = (m.times() * 100.0).round() / 100.0;
+                let text = if m.is_looped() {
+                    format!("×{n}")
+                } else {
+                    "once".into()
+                };
+                painter.text(
+                    pos2(to.right() + 6.0, to.center().y),
+                    Align2::LEFT_CENTER,
+                    text,
+                    FontId::monospace(t.size(1)),
+                    t.accent_bright,
+                );
+            }
         }
         Gesture::Fade { out, len } => {
             let x = if *out {

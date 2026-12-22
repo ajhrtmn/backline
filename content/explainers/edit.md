@@ -6,18 +6,23 @@ Try: Stay on the Smart tool. It does most jobs, depending on where you point.
 
 ## smart: Smart tool
 
-Picks the right tool by where you point in a clip: edges trim, top corners fade, the line sets gain, the top half selects and the bottom half moves.
+Picks the right tool by where you point in a clip. The right edge loops at the top and trims at the bottom, the left edge trims, the small handles along the top fade, the line sets gain, the top half selects and the bottom half moves. Point at a clip and its handles show.
 
 ```figure
-caption Corners fade, edges trim, top selects, bottom moves
+caption The right edge loops above and trims below; fades sit just inside
 line 6,4 6,46 94,46 94,4 6,4
-line faint 16,4 16,46
-line faint 84,4 84,46
-line faint 16,25 84,25
-label 50,36 select
-label 50,14 move
-label 11,40 fade
-label 11,14 trim
+line faint 18,4 18,46
+line faint 80,4 80,46
+line faint 18,25 94,25
+line faint 18,33 32,33 32,46
+line faint 80,33 66,33 66,46
+label 49,30 select
+label 49,14 move
+label 25,39 fade
+label 73,39 fade
+label 87,35 loop
+label 87,14 trim
+label 12,25 trim
 ```
 
 Try: Move slowly over a clip and watch the pointer change.
@@ -36,6 +41,24 @@ wave faint 76,25 92,25 2 9
 ```
 
 Try: Trim to just before the first note, then add a tiny fade so the edge doesn't click.
+
+## loop: Loop a clip
+
+Repeats a clip for as long as you drag. Take the top of its right edge and pull; a notch marks each time round, and it lands on whole repeats when you're close. Drag back to the first notch to play it once. Fades and the gain line belong to the whole length, not to each repeat.
+
+```figure
+caption One bar, dragged out to four
+line 6,10 6,40 94,40 94,10 6,10
+line faint 28,10 28,40
+line faint 50,10 50,40
+line faint 72,10 72,40
+wave 8,25 26,25 1 9
+wave faint 30,25 48,25 1 9
+wave faint 52,25 70,25 1 9
+wave faint 74,25 92,25 1 9
+```
+
+Try: Loop a drum bar four times, then split the last repeat and change its ending.
 
 ## select: Select tool
 

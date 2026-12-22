@@ -145,10 +145,13 @@
 - Previews (`loop.play`, `.stop`, `.level`, `.follow`) play in the song's key and tempo and start on the next bar. They are heard after the master, and are never metered or exported. What you drop is sample for sample what you heard.
 - KEY and TEMPO at the top can be changed there. The right pane resizes, and in a narrow window the side pane you opened last is the one that shows. Long track names are cut short instead of running under the buttons.
 - Strips, patches and templates: save a track's inserts (`strip.save`), a whole track or stack (`patch.save`) or a song's setup (`template.save`), and use them in any song. They are plain files in your library folder; saving over one asks first and keeps the old copy. A saved strip can be the default for new tracks. Patch and Strip menus are in the inspector.
+- Looping, Logic-style: drag the top of a clip's right edge and it repeats, notched at each time round, landing on whole repeats when close; drag back to play it once. `clip.loop <clip> 4`, `--to <position>`, `off`, and Repeat in the clip's menu. Audio and MIDI; trims, splits, moves and fades work on looped clips.
+- The smart tool's edges are easier to grab. The right edge loops above and trims below, the left edge trims, and fades have handles of their own just inside the top corners, where each fade ends. Point at a clip and its handles show and name themselves, on the shortest tracks too. MIDI clips no longer show fades (they never had any effect), and the strip above an open piano roll moves the clip.
 - A start page (`start`): new songs from templates (Songwriter, Band, Beat, Voices and yours), recent songs with their tempo, key, length and Versions, and one search across all of it. A Version opens directly; the song as it was is kept.
 - Opening or starting another song asks first when the open one isn't in a folder yet.
 - Adding a track with its default strip is one undo step.
 - Fixed: the engine silently dropped plugins past the fourth on the master, and tracks past 400.
 - Fixed: arrows, dots, stars and the pane buttons showed as empty boxes in the desktop app. They come from a small symbol font of Backline's own (`scripts/gen_symbols.py`).
 - Fixed: a damaged audio file could make the reader ask for gigabytes and take the app down.
+- Fixed: the master row's volume label was cut off, and KEY folded into a column in a narrow window.
 - Fixed: a new preview waited for the one before it to finish loading.

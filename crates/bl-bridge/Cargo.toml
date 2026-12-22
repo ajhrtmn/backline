@@ -27,6 +27,7 @@ bl-privacy.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
+proptest.workspace = true
 bl-loops.workspace = true
 tempfile.workspace = true
 hound.workspace = true

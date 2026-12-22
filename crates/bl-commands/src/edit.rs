@@ -42,6 +42,12 @@ fn failed(e: modes::PlanError) -> CommandError {
     CommandError::Failed(e.to_string())
 }
 
+/// How many times a looped clip plays: "4", or "2.5".
+fn times(c: &Clip) -> String {
+    let n = (c.times() * 100.0).round() / 100.0;
+    format!("{n}")
+}
+
 /// ", and 3 later clips moved" when an edit rippled.
 fn rippled(plan: &Plan) -> String {
     let n = plan
@@ -172,6 +178,9 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                     if c.fade_out.length > 0 {
                         extra += &format!(", fade out {} {}", format_position(c.fade_out.length, rate), c.fade_out.shape.as_str());
                     }
+                    if c.is_looped() {
+                        extra += &format!(", plays {} times", times(c));
+                    }
                     if !c.gain_points.is_empty() {
                         extra += &format!(", {} gain points", c.gain_points.len());
                     }
@@ -241,6 +250,59 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 format_position(now.end(), s.sample_rate),
                 rippled(&plan)
             )))
+        },
+    },
+    CommandSpec {
+        name: "clip.loop",
+        aliases: &["loop.clip"],
+        usage: "clip.loop <clip> <times|off> | clip.loop <clip> --to <position> [--mode grid|shuffle] [--grid 1/4]",
+        summary: "Repeat a clip a number of times, or up to a song position; off plays it once again.",
+        positional: (1, 2),
+        flags: &[("to", true), ("mode", true), ("grid", true)],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let (_, c) = clip(&s, a.at(0))?;
+            let (mut mode, grid) = mode_and_grid(a, &s)?;
+            let end = match (a.get(1), a.flag("to")) {
+                (None, Some(v)) => parse_position(v, s.sample_rate)
+                    .ok_or_else(|| a.wrong(format!("the position looks like 2.5s, 1:02.5 or a sample count, not \"{v}\"")))?,
+                (Some(v), None) => {
+                    let n = if v.eq_ignore_ascii_case("off") {
+                        1
+                    } else {
+                        v.parse::<i64>().ok().filter(|n| (1..=bl_model::MAX_PASSES).contains(n)).ok_or_else(|| {
+                            a.wrong(format!("times is a whole number from 1 to {}, or off, not \"{v}\"", bl_model::MAX_PASSES))
+                        })?
+                    };
+                    // Whole passes land where they land, on the grid or not.
+                    if mode == EditMode::Grid {
+                        mode = EditMode::Slip;
+                    }
+                    (n - 1)
+                        .checked_mul(c.loop_length())
+                        .and_then(|more| more.checked_add(c.first_pass()))
+                        .and_then(|len| len.checked_add(c.start))
+                        .ok_or_else(|| a.wrong("that's too long"))?
+                }
+                _ => return Err(a.wrong("say how many times it plays, off, or --to a position")),
+            };
+            let plan = modes::plan_loop(&s, &c.id, end, mode, &grid).map_err(failed)?;
+            if plan.steps.is_empty() {
+                return Ok(Outcome::said(format!("{} already ends there", c.id)));
+            }
+            plan.apply(ws.project_mut()).map_err(failed)?;
+            let (_, now) = clip(&ws.project().snapshot(), &c.id.0)?;
+            Ok(Outcome::changed(if now.is_looped() {
+                format!(
+                    "{} plays {} times, to {}{}",
+                    c.id,
+                    times(&now),
+                    format_position(now.end(), s.sample_rate),
+                    rippled(&plan)
+                )
+            } else {
+                format!("{} plays once{}", c.id, rippled(&plan))
+            }))
         },
     },
     CommandSpec {
@@ -503,8 +565,14 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             };
             let mut peaks = Vec::new();
             for c in &clips {
+                // A looped clip: the stretch that goes round.
+                let (from, length) = if c.is_looped() {
+                    (c.repeat.from, c.repeat.length)
+                } else {
+                    (c.offset, c.length)
+                };
                 let p = bundle
-                    .peak_of(&c.asset, c.stretch, c.offset.max(0) as u64, c.length.max(0) as u64)
+                    .peak_of(&c.asset, c.stretch, from.max(0) as u64, length.max(0) as u64)
                     .map_err(|e| a.wrong(format!("couldn't read {}'s audio: {e}", c.id)))?;
                 peaks.push(p);
             }

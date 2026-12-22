@@ -555,6 +555,7 @@ dependencies = [
  "cxx",
  "cxx-build",
  "hound",
+ "proptest",
  "rtrb",
  "tempfile",
  "tracing",

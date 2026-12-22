@@ -596,6 +596,10 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
                                te::TimeDuration::fromSeconds ((double) c.offset / rate) };
         if (auto clip = at->insertWaveClip (it->second.getFileNameWithoutExtension(), it->second, pos, false))
         {
+            // Looped: the reader goes round inside the clip, with no join.
+            if (c.loop_length > 0)
+                clip->setLoopRange ({ te::TimePosition::fromSeconds ((double) c.loop_start / rate),
+                                      te::TimeDuration::fromSeconds ((double) c.loop_length / rate) });
             clip->setGainDB ((float) c.gain_db);
             // Fades: the same four curves the model draws and tests (bl-model clips.rs).
             clip->setFadeInType (fadeCurve (c.fade_in_shape));

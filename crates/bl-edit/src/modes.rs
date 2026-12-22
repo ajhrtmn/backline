@@ -72,6 +72,11 @@ pub enum Step {
         edge: Edge,
         at: i64,
     },
+    /// Repeat a clip up to `end` (§2m).
+    Loop {
+        clip: ClipId,
+        end: i64,
+    },
     Split {
         clip: ClipId,
         at: i64,
@@ -181,25 +186,13 @@ impl Plan {
                     let (_, c) = clips
                         .get_mut(clip)
                         .ok_or_else(|| PlanError::NoSuchClip(clip.clone()))?;
-                    match edge {
-                        Edge::Start => {
-                            let delta = at - c.start;
-                            if *at >= c.end() || c.offset + delta < 0 {
-                                return refuse(
-                                    "that trim would leave nothing, or reach before the audio",
-                                );
-                            }
-                            c.offset += delta;
-                            c.length -= delta;
-                            c.start = *at;
-                        }
-                        Edge::End => {
-                            if *at <= c.start {
-                                return refuse("that trim would leave nothing of the clip");
-                            }
-                            c.length = at - c.start;
-                        }
-                    }
+                    c.trim(*edge, *at).or_else(refuse)?;
+                }
+                Step::Loop { clip, end } => {
+                    let (_, c) = clips
+                        .get_mut(clip)
+                        .ok_or_else(|| PlanError::NoSuchClip(clip.clone()))?;
+                    c.loop_to(*end).or_else(refuse)?;
                 }
                 Step::Split { clip, at } => {
                     let (_, c) = clips
@@ -232,6 +225,7 @@ impl Plan {
                 match step {
                     Step::Move { clip, start, to } => p.move_clip(clip, *start, *to)?,
                     Step::Trim { clip, edge, at } => p.trim_clip(clip, *edge, *at)?,
+                    Step::Loop { clip, end } => p.loop_clip(clip, *end)?,
                     Step::Split { clip, at } => {
                         p.split_clip(clip, *at)?;
                     }
@@ -253,6 +247,48 @@ fn after<'a>(
     clips
         .iter()
         .filter(move |c| c.start >= from && c.id != *skip)
+}
+
+/// Repeat a clip up to `end` (§2m). Grid mode snaps the end to the grid,
+/// except where it is already a whole number of repeats: a loop that isn't
+/// a round number of beats can still be repeated exactly. Shuffle moves
+/// what follows along.
+pub fn plan_loop(
+    snap: &ProjectSnapshot,
+    id: &ClipId,
+    end: i64,
+    mode: EditMode,
+    grid: &Grid,
+) -> Result<Plan> {
+    let (track, c) = find(snap, id)?;
+    let past_first = end.saturating_sub(c.start.saturating_add(c.first_pass()));
+    let whole = past_first >= 0 && past_first % c.loop_length().max(1) == 0;
+    let end = if mode == EditMode::Grid && !whole {
+        grid.snap(end)
+    } else {
+        end.max(0)
+    };
+    let mut now = c.clone();
+    now.loop_to(end).or_else(refuse)?;
+    let mut plan = Plan::default();
+    if now.end() == c.end() {
+        return Ok(plan);
+    }
+    plan.push(Step::Loop {
+        clip: id.clone(),
+        end,
+    });
+    if mode == EditMode::Shuffle {
+        let delta = now.end() - c.end();
+        for o in after(&track_clips(snap, track), c.end(), id) {
+            plan.push(Step::Move {
+                clip: o.id.clone(),
+                start: (o.start + delta).max(0),
+                to: None,
+            });
+        }
+    }
+    Ok(plan)
 }
 
 /// Move a clip to `start` (and onto `to`), as `mode` says.

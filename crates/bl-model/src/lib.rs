@@ -29,6 +29,7 @@ mod plugin_state;
 pub use freeze::Frozen;
 pub use plugin_state::{Slot, STATE_ORIGIN};
 mod notes;
+mod repeat;
 mod routing;
 mod scale;
 mod song;
@@ -44,6 +45,7 @@ pub use notes::{
     parse_pitch, pitch_name, ticks_per_sample, Note, NoteId, MAX_NOTES_PER_CLIP, MAX_TICK,
     TICKS_PER_QUARTER,
 };
+pub use repeat::{Pass, Repeat, MAX_PASSES};
 pub use routing::{is_bus, Input, Output, Send, MAX_SENDS};
 pub use scale::{Scale, ScaleLock};
 pub use song::{ClickMode, Key, Meter, SongSettings, LOUDNESS_TARGET_MAX, LOUDNESS_TARGET_MIN};
@@ -191,9 +193,12 @@ pub struct Clip {
     /// the sound as it plays, after the stretch.
     #[serde(default)]
     pub stretch: Stretch,
+    /// The stretch of its source that repeats, when it's looped (§2m).
+    #[serde(default)]
+    pub repeat: Repeat,
 }
 
-/// As derived, with the stretch only when there is one: a freeze's
+/// As derived, with the stretch and the loop only when there is one: a freeze's
 /// fingerprint is made from this text, so a track frozen before clips could
 /// be stretched must still read the same.
 impl std::fmt::Debug for Clip {
@@ -214,6 +219,9 @@ impl std::fmt::Debug for Clip {
             .field("layer", &self.layer);
         if !self.stretch.is_none() {
             s.field("stretch", &self.stretch);
+        }
+        if self.is_looped() {
+            s.field("repeat", &self.repeat);
         }
         s.finish()
     }

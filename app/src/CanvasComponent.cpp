@@ -187,7 +187,8 @@ void CanvasComponent::runFrame()
             MC::NormalCursor, MC::NoCursor, MC::PointingHandCursor, MC::IBeamCursor, MC::CrosshairCursor,
             MC::UpDownLeftRightResizeCursor, MC::DraggingHandCursor, MC::DraggingHandCursor,
             MC::LeftRightResizeCursor, MC::UpDownResizeCursor, MC::WaitCursor, MC::NormalCursor,
-            MC::TopLeftCornerResizeCursor, MC::TopRightCornerResizeCursor };
+            MC::TopLeftCornerResizeCursor, MC::TopRightCornerResizeCursor,
+            MC::CopyingCursor };
         setMouseCursor (shownCursor < (int) std::size (types) ? MC (types[shownCursor]) : MC (MC::NormalCursor));
     }
     if (f.has_copied)

@@ -136,6 +136,10 @@ pub(crate) fn grow(p: &mut bl_model::Project, id: &ClipId, end: i64) -> bl_model
     else {
         return Ok(());
     };
+    // A looped clip keeps its loop's length; stretching it would only add repeats.
+    if c.is_looped() {
+        return Ok(());
+    }
     let tps = ticks_per_sample(s.tempo_bpm, s.sample_rate);
     if tps.is_nan() || tps <= 0.0 {
         return Ok(());

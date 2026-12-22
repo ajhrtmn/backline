@@ -245,7 +245,8 @@ impl Canvas {
 
 /// The shell's cursor codes: 0 normal, 1 hidden, 2 pointing hand, 3 text,
 /// 4 crosshair, 5 move, 6 grab, 7 grabbing, 8 resize left-right,
-/// 9 resize up-down, 10 wait, 11 not allowed, 12 resize ↖↘, 13 resize ↗↙.
+/// 9 resize up-down, 10 wait, 11 not allowed, 12 resize ↖↘, 13 resize ↗↙,
+/// 14 copy (repeat a clip).
 pub fn cursor_code(c: CursorIcon) -> u8 {
     use CursorIcon::*;
     match c {
@@ -262,6 +263,7 @@ pub fn cursor_code(c: CursorIcon) -> u8 {
         NotAllowed | NoDrop => 11,
         ResizeNwSe | ResizeNorthWest | ResizeSouthEast => 12,
         ResizeNeSw | ResizeNorthEast | ResizeSouthWest => 13,
+        Copy => 14,
         _ => 0,
     }
 }

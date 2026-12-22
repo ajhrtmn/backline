@@ -288,6 +288,10 @@ pub struct ClipView {
     /// Its speed (1 = as recorded) and semitones, when it follows the song.
     pub speed: f64,
     pub transpose: i8,
+    /// Where in its source the stretch that repeats starts, and how long it
+    /// is; a length of 0 plays once (§2m).
+    pub repeat_from: i64,
+    pub repeat_length: i64,
 }
 
 /// A crossfade at a join between two clips on a track (§2p).
@@ -328,6 +332,8 @@ impl ClipView {
             layer: c.layer,
             speed: c.stretch.speed,
             transpose: c.stretch.transpose,
+            repeat_from: c.repeat.from,
+            repeat_length: c.repeat.length,
             gain_points: c.gain_points.iter().map(|p| (p.at, p.db)).collect(),
             notes: c
                 .notes

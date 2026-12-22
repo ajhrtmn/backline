@@ -603,7 +603,9 @@ impl App {
                     return;
                 }
                 let w0 = (c.offset as f64 * tps) as i64;
-                let w1 = ((c.offset + c.length) as f64 * tps) as i64;
+                // A looped clip's notes are edited in one pass.
+                let first = edit::model(c).first_pass();
+                let w1 = ((c.offset + first) as f64 * tps) as i64;
                 let v = roll_view.get_or_insert_with(|| RollView::fit(c, w0, w1, rect));
                 if v.clip != c.id {
                     *v = RollView::fit(c, w0, w1, rect);
@@ -673,7 +675,6 @@ impl App {
         }
         let length = length.unwrap_or(bl_model::TICKS_PER_QUARTER / 4);
         let tps = bl_model::ticks_per_sample(self.view.tempo_bpm, self.view.sample_rate);
-        let origin = c.start - c.offset;
         // The edit cursor if it's inside the clip, else the clip's start;
         // on the step grid.
         let at = if (c.start..c.start + c.length).contains(&self.edit.cursor) {
@@ -681,7 +682,9 @@ impl App {
         } else {
             c.start
         };
-        let ticks = ((at - origin) as f64 * tps).max(0.0) as i64;
+        // In a repeat, the same place in the loop.
+        let into = edit::model(c).source_at(at - c.start);
+        let ticks = (into as f64 * tps).max(0.0) as i64;
         let ticks = ticks - ticks % length.max(1);
         let (clip, node) = (c.id.clone(), n.id.clone());
         self.edit.selected_track = Some(node.clone());
@@ -1003,6 +1006,9 @@ impl App {
         readout_box(ui, t, "KEY", |ui| {
             ui.spacing_mut().button_padding = vec2(2.0, 0.0);
             ui.spacing_mut().interact_size.y = 0.0;
+            // On one line however narrow the window: the box moves to the
+            // next row instead.
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
             ui.menu_button(RichText::new(shown).monospace().color(t.accent), |ui| {
                 ui.set_width(190.0);
                 if ui
@@ -1582,9 +1588,15 @@ impl App {
                 } else {
                     ""
                 };
+                // Above the line, or below it where it would be cut off.
+                let (at, align) = if y - 3.0 - t.size(0) * 1.3 >= lane.top() {
+                    (y - 3.0, Align2::LEFT_BOTTOM)
+                } else {
+                    (y + 3.0, Align2::LEFT_TOP)
+                };
                 g.text(
-                    egui::pos2(lane.left() + 8.0, y - 3.0),
-                    Align2::LEFT_BOTTOM,
+                    egui::pos2(lane.left() + 8.0, at),
+                    align,
                     format!("Volume {} dB{mono}", db_text(db)),
                     FontId::proportional(t.size(0)),
                     t.muted,
@@ -3448,6 +3460,189 @@ mod tests {
         // One undo per gesture.
         app.run(&mut song, "undo", 0);
         assert_eq!(clip_now(&app, &hit.clip.id).unwrap().length, moved.length);
+    }
+
+    /// A clip wide enough to grab, in full view, on a track of `kind`.
+    fn grabbable(app: &App, kind: &str) -> crate::edit::ClipHit {
+        app.edit
+            .hits
+            .iter()
+            .find(|h| {
+                h.rect.width() > 100.0
+                    && h.rect.right() + 200.0 < app.edit.lanes.right()
+                    && app.edit.lanes.contains_rect(h.rect)
+                    && app
+                        .view
+                        .nodes
+                        .iter()
+                        .any(|n| n.id == h.track && n.kind == kind)
+            })
+            .cloned()
+            .unwrap_or_else(|| {
+                panic!(
+                    "no {kind} clip to grab; lanes {:?}, scroll {}, clips {:?}",
+                    app.edit.lanes,
+                    app.edit.scroll_y,
+                    app.edit.hits.iter().map(|h| h.rect).collect::<Vec<_>>()
+                )
+            })
+    }
+
+    /// The edit window at `row` high, zoomed out so there's room to drag.
+    fn edit_window(row: f32) -> (Session, App, egui::Context) {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        app.panes = Panes {
+            left: false,
+            right: false,
+            command: true,
+        };
+        app.edit.row_height = row;
+        for _ in 0..2 {
+            frame(&mut app, &mut song, &ctx, vec![]);
+        }
+        app.edit.timeline.samples_per_px *= 1.6;
+        frame(&mut app, &mut song, &ctx, vec![]);
+        (song, app, ctx)
+    }
+
+    #[test]
+    fn dragging_the_top_right_corner_loops_a_clip_even_on_the_shortest_track() {
+        for row in [crate::edit::ROW_MIN, 44.0] {
+            let (mut song, mut app, ctx) = edit_window(row);
+            let hit = grabbable(&app, "audio_track");
+            let spp = app.edit.timeline.samples_per_px;
+            // The very corner, where a fade used to be. Nearly one more
+            // time round: it lands on the whole repeat.
+            let corner = hit.rect.right_top() + vec2(-2.0, 2.0);
+            let by = hit.clip.length as f64 / spp - 5.0;
+            drag(
+                &mut app,
+                &mut song,
+                &ctx,
+                corner,
+                corner + vec2(by as f32, 0.0),
+            );
+            let now = clip_now(&app, &hit.clip.id).unwrap();
+            assert_eq!(
+                (now.length, now.repeat_length),
+                (hit.clip.length * 2, hit.clip.length),
+                "row {row}: {:?}",
+                app.answer
+            );
+            assert_eq!(
+                (now.fade_out, now.start),
+                (hit.clip.fade_out, hit.clip.start)
+            );
+            // Its times and notches are drawn, and back again plays it once.
+            frame(&mut app, &mut song, &ctx, vec![]);
+            let r = app
+                .edit
+                .hits
+                .iter()
+                .find(|h| h.clip.id == now.id)
+                .unwrap()
+                .rect;
+            let corner = r.right_top() + vec2(-2.0, 2.0);
+            drag(
+                &mut app,
+                &mut song,
+                &ctx,
+                corner,
+                corner - vec2(by as f32 + 60.0, 0.0),
+            );
+            let back = clip_now(&app, &hit.clip.id).unwrap();
+            assert_eq!((back.length, back.repeat_length), (hit.clip.length, 0));
+            // One undo per drag.
+            app.run(&mut song, "undo", 0);
+            assert_eq!(clip_now(&app, &hit.clip.id).unwrap().length, now.length);
+        }
+    }
+
+    #[test]
+    fn every_tool_on_a_clips_edge_can_be_grabbed_and_names_itself() {
+        let (mut song, mut app, ctx) = edit_window(44.0);
+        let hit = grabbable(&app, "audio_track");
+        let r = hit.rect;
+        let fades = bl_edit::zones::ClipBox {
+            x: r.left(),
+            y: r.top(),
+            w: r.width(),
+            h: r.height(),
+        };
+        let spp = app.edit.timeline.samples_per_px;
+        let px = |s: i64| (s as f64 / spp) as f32;
+        let [_, out] = fades
+            .fade_handles((px(hit.clip.fade_in), px(hit.clip.fade_out)))
+            .unwrap();
+        let fade = egui::pos2(out.x + out.w / 2.0, out.y + out.h / 2.0);
+        for (at, name) in [
+            (r.right_top() + vec2(-3.0, 3.0), "Loop"),
+            (r.right_bottom() + vec2(-3.0, -3.0), "Trim"),
+            (r.left_top() + vec2(3.0, 3.0), "Trim"),
+            (fade, "Fade out"),
+        ] {
+            frame(
+                &mut app,
+                &mut song,
+                &ctx,
+                vec![egui::Event::PointerMoved(at)],
+            );
+            assert!(
+                drawn_at_pointer(&mut app, &mut song, &ctx, name),
+                "{name} at {at:?}"
+            );
+        }
+        // Dragging the fade handle in 40 px makes the fade 40 px longer.
+        drag(&mut app, &mut song, &ctx, fade, fade - vec2(40.0, 0.0));
+        let now = clip_now(&app, &hit.clip.id).unwrap();
+        assert_eq!((now.length, now.repeat_length), (hit.clip.length, 0));
+        let grew = (now.fade_out - hit.clip.fade_out) as f64 / spp;
+        assert!((grew - 40.0).abs() < 2.0, "{grew} px: {:?}", app.answer);
+    }
+
+    /// `text` is drawn with the pointer left where it is.
+    fn drawn_at_pointer(
+        app: &mut App,
+        song: &mut Session,
+        ctx: &egui::Context,
+        text: &str,
+    ) -> bool {
+        drawn_at(app, song, ctx, text).is_some()
+    }
+
+    #[test]
+    fn a_midi_clip_with_an_open_roll_loops_from_its_corner_and_moves_by_its_top() {
+        let (mut song, mut app, ctx) = edit_window(150.0);
+        for line in [
+            "track.add instrument Keys",
+            "clip.new Keys 1s 8s",
+            "note.add Keys#1 A4 1 1",
+        ] {
+            app.run(&mut song, line, 0);
+        }
+        // Bring it into view: the last track. The view settles its scroll
+        // with the pointer over it.
+        frame(&mut app, &mut song, &ctx, vec![]);
+        let over = vec![egui::Event::PointerMoved(app.edit.lanes.center())];
+        app.edit.scroll_y = 1e9;
+        frame(&mut app, &mut song, &ctx, over);
+        for _ in 0..2 {
+            frame(&mut app, &mut song, &ctx, vec![]);
+        }
+        let hit = grabbable(&app, "instrument_track");
+        assert!(hit.rolled);
+        let corner = hit.rect.right_top() + vec2(-3.0, 30.0);
+        drag(&mut app, &mut song, &ctx, corner, corner + vec2(90.0, 0.0));
+        let now = clip_now(&app, &hit.clip.id).unwrap();
+        assert!(now.repeat_length > 0, "{:?}", app.answer);
+        assert_eq!(now.notes, hit.clip.notes, "the notes are untouched");
+        let top = egui::pos2(hit.rect.center().x, hit.rect.top() + 6.0);
+        drag(&mut app, &mut song, &ctx, top, top + vec2(30.0, 0.0));
+        let moved = clip_now(&app, &hit.clip.id).unwrap();
+        assert!(moved.start > now.start, "{:?}", app.answer);
+        assert_eq!(moved.length, now.length);
     }
 
     #[test]

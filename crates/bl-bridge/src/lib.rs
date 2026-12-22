@@ -128,6 +128,10 @@ mod ffi {
         start: i64,
         length: i64,
         offset: i64,
+        /// The stretch of the file that goes round, in samples (a length of
+        /// 0: it doesn't); the offset then counts from its start.
+        loop_start: i64,
+        loop_length: i64,
         gain_db: f64,
         /// Fade lengths (samples) and shapes: linear, convex, concave or s-curve.
         fade_in: i64,
@@ -662,6 +666,7 @@ mod canvas;
 
 mod dsp;
 mod instrument;
+mod loops;
 mod matcher;
 mod meters;
 mod modulation;
@@ -733,6 +738,8 @@ fn bridge_clip(node: u32, c: &bl_model::Clip) -> ffi::BridgeClip {
         start: c.start,
         length: c.length,
         offset: c.offset,
+        loop_start: 0,
+        loop_length: 0,
         gain_db: c.gain_db,
         fade_in: c.fade_in.length,
         fade_in_shape: c.fade_in.shape.as_str().into(),
@@ -984,12 +991,22 @@ impl Project {
                     length: f.length,
                     ..Default::default()
                 };
-                clips.extend(xfade::engine_clips(me, &[c], snap.sample_rate));
+                clips.extend(xfade::engine_clips(
+                    me,
+                    &[c],
+                    snap.sample_rate,
+                    snap.tempo_bpm,
+                ));
             } else if on {
                 // Muted clips stay in the song; the engine skips them.
                 let playing: Vec<bl_model::Clip> =
                     n.clips.iter().filter(|c| !c.muted).cloned().collect();
-                clips.extend(xfade::engine_clips(me, &playing, snap.sample_rate));
+                clips.extend(xfade::engine_clips(
+                    me,
+                    &playing,
+                    snap.sample_rate,
+                    snap.tempo_bpm,
+                ));
             }
             for ch in &n.children {
                 go(snap, ch, depth + 1, me as i32, on, nodes, clips);

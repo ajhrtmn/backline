@@ -151,6 +151,9 @@ fn clip_command() -> impl Strategy<Value = String> {
         2 => (clip_ref(), clip_ref(), prop::sample::select(vec!["left", "right", "up"]), 0i64..4, mode())
             .prop_map(|(a, b, d, n, m)| format!("clip.nudge {a},{b} {d} {n}{m}")),
         1 => (clip_ref(), 0i64..4).prop_map(|(c, n)| format!("clip.duplicate {c} {n}")),
+        2 => (clip_ref(), pos(), mode()).prop_map(|(c, at, m)| format!("clip.loop {c} --to {}{m}", quote(&at))),
+        1 => (clip_ref(), prop::sample::select(vec!["2", "4", "1000", "1001", "0", "off", "x", ""]), mode())
+            .prop_map(|(c, n, m)| format!("clip.loop {c} {n}{m}")),
         1 => (clip_ref(), mode()).prop_map(|(c, m)| format!("clip.delete {c}{m}")),
         2 => (clip_ref(), prop::sample::select(vec!["in", "out", "up"]), pos(), prop::sample::select(vec!["", " --shape linear", " --shape convex", " --shape s-curve", " --shape wobbly"]))
             .prop_map(|(c, e, len, sh)| format!("clip.fade {c} {e} {}{sh}", quote(&len))),

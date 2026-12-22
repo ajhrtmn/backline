@@ -120,13 +120,13 @@ private:
 };
 
 /** A mono test tone, written as a WAV file. */
-void writeTone (const juce::File& f, double rate, double hz, double seconds)
+void writeTone (const juce::File& f, double rate, double hz, double seconds, double phase = 0.0)
 {
     juce::WavAudioFormat wav;
     std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), rate, 1, 24, {}, 0));
     juce::AudioBuffer<float> b (1, (int) (rate * seconds));
     for (int i = 0; i < b.getNumSamples(); ++i)
-        b.setSample (0, i, 0.25f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * i / rate));
+        b.setSample (0, i, 0.25f * (float) std::sin (2.0 * juce::MathConstants<double>::pi * hz * i / rate + phase));
     w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
 }
 
@@ -970,6 +970,97 @@ int main (int argc, char** argv)
             CHECK (out.getMagnitude (0, sec * 3 / 4, sec / 5) < 1.0e-3f); // between them: released
         }
         CHECK (b.meterForNode ((size_t) nodeIndex (*p, "Pad")).peak_hold_db < -100.0);
+    });
+
+    run ("M5: a looped clip plays as one unbroken sound, and a looped MIDI clip plays every note", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile shortTone (".wav"), longTone (".wav");
+        // A whole number of cycles in a quarter second: repeated to the
+        // sample, it is the long tone.
+        // It starts at a peak, so every join is at the loudest moment there
+        // is: the worst place for a click.
+        const auto peak = juce::MathConstants<double>::halfPi;
+        writeTone (shortTone.getFile(), 48000.0, 400.0, 0.25, peak);
+        writeTone (longTone.getFile(), 48000.0, 400.0, 2.0, peak);
+        auto resolve = [&] (const juce::String& id)
+        { return id == "short" ? shortTone.getFile() : longTone.getFile(); };
+        double ms = 0;
+        // At `rate`, or through the default (a different rate from the song's).
+        auto song = [&] (std::vector<const char*> lines, int& clips, double rate = 0)
+        {
+            auto p = bl::project_new();
+            for (auto line : lines)
+                p->run_command (line, 0);
+            auto e = bl::createBindableEdit (engine);
+            bl::EditBinder b (*e);
+            b.rebuild (*p, resolve);
+            clips = (int) b.getNumBoundClips();
+            if (rate <= 0)
+                return render (*e, ms);
+            juce::TemporaryFile out (".wav");
+            juce::String error;
+            juce::AudioBuffer<float> sound;
+            CHECK (b.renderFreeze (0, out.getFile(), rate, error));
+            juce::AudioFormatManager fm;
+            fm.registerBasicFormats();
+            if (std::unique_ptr<juce::AudioFormatReader> in (fm.createReaderFor (out.getFile())); in != nullptr)
+            {
+                sound.setSize ((int) in->numChannels, (int) in->lengthInSamples);
+                in->read (&sound, 0, (int) in->lengthInSamples, 0, true, true);
+            }
+            return sound;
+        };
+        auto differs = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, int upTo)
+        {
+            float m = 0;
+            for (int i = 0; i < upTo; ++i)
+                m = juce::jmax (m, std::abs (a.getSample (0, i) - b.getSample (0, i)));
+            return m;
+        };
+        int clips = 0;
+        const std::vector<const char*> eight { "track.add audio T", "clip.add T short 0 0.25s", "clip.loop T#1 8" };
+        const std::vector<const char*> one { "track.add audio T", "clip.add T long 0 2s" };
+        const std::vector<const char*> split { "track.add audio T", "clip.add T long 0 2s", "clip.split T#1 24030",
+                                               "clip.split T#2 36090", "clip.split T#3 60030" };
+        // At the song's rate, and converted to another one.
+        for (double rate : { 48000.0, 0.0 })
+        {
+            auto whole = song (one, clips, rate);
+            const int upTo = (int) ((rate > 0 ? rate : lastRenderRate) * 1.95);
+            CHECK (whole.getNumSamples() >= upTo && peakOf (whole) > 0.1f);
+            for (const auto& lines : { eight, split })
+            {
+                auto joined = song (lines, clips, rate);
+                CHECK (clips == 1 || clips == 4);
+                CHECK (joined.getNumSamples() >= upTo);
+                const auto off = differs (joined, whole, std::min ({ joined.getNumSamples(), whole.getNumSamples(), upTo }));
+                std::cout << "  " << clips << " clips against one long one: " << off << " apart at most ("
+                          << (rate > 0 ? "same rate" : "converted") << ")\n";
+                // Exact, but for splits converted to another rate: Tracktion
+                // rounds each clip's place in its file, so up to one sample
+                // of the tone's slope (never a gap).
+                CHECK (off < (clips > 1 && rate <= 0 ? 0.0135f : 1.0e-5f));
+            }
+        }
+
+        // Notes: looped against the same clip copied by hand.
+        auto ml = song ({ "track.add instrument Keys", "clip.new Keys 0 1s", "note.add Keys#1 A4 0 1/2",
+                          "note.add Keys#1 C5 1 1/2", "clip.loop Keys#1 3" }, clips);
+        CHECK (clips == 1);
+        auto mc = song ({ "track.add instrument Keys", "clip.new Keys 0 1s", "note.add Keys#1 A4 0 1/2",
+                          "note.add Keys#1 C5 1 1/2", "clip.duplicate Keys#1 2" }, clips);
+        CHECK (clips == 3);
+        const int m = std::min (ml.getNumSamples(), mc.getNumSamples());
+        const int sec = (int) lastRenderRate;
+        CHECK (m >= sec * 5 / 2);
+        // A sound at the start of each of the six notes.
+        for (int k = 0; k < 6 && m >= sec * 5 / 2 + sec / 10; ++k)
+        {
+            CHECK (ml.getMagnitude (0, k * sec / 2, sec / 10) > 0.01f);
+            CHECK (std::abs (ml.getMagnitude (0, k * sec / 2, sec / 10) - mc.getMagnitude (0, k * sec / 2, sec / 10)) < 0.02f);
+        }
     });
 
     run ("M4: a typed note reaches the selected track's instrument and sounds from the next block", []

@@ -493,7 +493,7 @@ fn clip_from_fields(v: &Fields, fallback_id: impl FnOnce() -> ClipId) -> Option<
         Some(s) if !s.is_empty() && s.len() <= 128 => ClipId(s.to_string()),
         _ => fallback_id(),
     };
-    let c = Clip {
+    let mut c = Clip {
         id,
         asset,
         start: whole(v, "start")?,
@@ -516,7 +516,15 @@ fn clip_from_fields(v: &Fields, fallback_id: impl FnOnce() -> ClipId) -> Option<
             speed: limits::clip_speed(num(v, "speed").unwrap_or(1.0)),
             transpose: limits::clip_transpose(num(v, "transpose").unwrap_or(0.0)),
         },
+        repeat: crate::Repeat {
+            from: whole(v, "repeat_from").unwrap_or(0),
+            length: whole(v, "repeat_length").unwrap_or(0),
+        },
     };
+    // A loop that makes no sense (a damaged song): the clip plays once.
+    if !c.loop_ok() {
+        c.repeat = crate::Repeat::default();
+    }
     (c.length > 0 && c.start >= 0 && c.offset >= 0 && c.start.checked_add(c.length).is_some())
         .then_some(c)
 }
@@ -548,6 +556,11 @@ fn check(c: &Clip) -> Result<()> {
         || c.start.checked_add(c.length).is_none()
     {
         return Err(ModelError::Invalid(format!("not a valid clip: {c:?}")));
+    }
+    if !c.loop_ok() {
+        return Err(ModelError::Invalid(
+            "that isn't a loop a clip can play".into(),
+        ));
     }
     if c.stretch != crate::Stretch::new(c.stretch.speed, c.stretch.transpose) {
         return Err(ModelError::Invalid(format!(
@@ -609,6 +622,13 @@ fn write_clip(m: &LoroMap, c: &Clip) -> Result<()> {
         m.insert("transpose", i64::from(c.stretch.transpose))?;
     } else if m.get("transpose").is_some() {
         m.delete("transpose")?;
+    }
+    if c.is_looped() {
+        m.insert("repeat_from", c.repeat.from)?;
+        m.insert("repeat_length", c.repeat.length)?;
+    } else if m.get("repeat_length").is_some() {
+        m.delete("repeat_from")?;
+        m.delete("repeat_length")?;
     }
     Ok(())
 }
@@ -820,35 +840,18 @@ impl Project {
     /// audio where it was in time: the source offset moves with it.
     pub fn trim_clip(&mut self, id: &ClipId, edge: Edge, at: i64) -> Result<()> {
         self.update_clip(id, |c| {
-            match edge {
-                Edge::Start => {
-                    if at >= c.end() {
-                        return Err(ModelError::Invalid(
-                            "that would leave nothing of the clip".into(),
-                        ));
-                    }
-                    let delta = at - c.start;
-                    if c.offset + delta < 0 {
-                        return Err(ModelError::Invalid(
-                            "the clip's audio starts later than that".into(),
-                        ));
-                    }
-                    c.offset += delta;
-                    c.length -= delta;
-                    c.start = at;
-                    shift_points(&mut c.gain_points, -delta, c.length);
-                }
-                Edge::End => {
-                    if at <= c.start {
-                        return Err(ModelError::Invalid(
-                            "that would leave nothing of the clip".into(),
-                        ));
-                    }
-                    c.length = at - c.start;
-                    shift_points(&mut c.gain_points, 0, c.length);
-                }
-            }
-            Ok(())
+            c.trim(edge, at)
+                .map_err(|why| ModelError::Invalid(why.into()))
+        })
+        .map(|_| ())
+    }
+
+    /// Repeat a clip up to `end` (a song position), or, dragged back to its
+    /// first pass, stop it repeating (§2m).
+    pub fn loop_clip(&mut self, id: &ClipId, end: i64) -> Result<()> {
+        self.update_clip(id, |c| {
+            c.loop_to(end)
+                .map_err(|why| ModelError::Invalid(why.into()))
         })
         .map(|_| ())
     }
@@ -872,8 +875,10 @@ impl Project {
         shift_points(&mut left.gain_points, 0, left.length);
         let mut right = c.clone();
         right.start = at;
-        right.offset = c.offset + cut;
+        right.offset = c.source_at(cut);
         right.length = c.length - cut;
+        left.settle();
+        right.settle();
         right.fade_in = Fade::default();
         shift_points(&mut right.gain_points, -cut, right.length);
         // Keep the line's level at the cut on both sides.
@@ -1023,7 +1028,7 @@ impl Project {
 }
 
 /// Move points by `delta` and drop those that fall outside 0..=length.
-fn shift_points(pts: &mut Vec<GainPoint>, delta: i64, length: i64) {
+pub(crate) fn shift_points(pts: &mut Vec<GainPoint>, delta: i64, length: i64) {
     for p in pts.iter_mut() {
         p.at += delta;
     }
