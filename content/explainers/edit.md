@@ -42,6 +42,20 @@ wave faint 76,25 92,25 2 9
 
 Try: Trim to just before the first note, then add a tiny fade so the edge doesn't click.
 
+## stretch: Stretch a clip
+
+Makes a recording longer or shorter without cutting it. Hold Alt (Option on a Mac) and pull an edge: all of it still plays, slower or faster, at the same pitch, and the number beside the edge says how many times as long it is. A rougher copy plays at once, and a better one takes over when it's ready.
+
+```figure
+caption Pulled to the right, the same waves take longer
+line faint 6,10 6,40 50,40 50,10 6,10
+wave faint 8,18 48,18 4 6
+line 6,10 6,40 94,40 94,10 6,10
+wave 8,31 92,31 4 6
+```
+
+Try: Stretch a drum fill so it ends right on the next bar. Small changes sound cleanest, so past about 1.5 times listen closely.
+
 ## loop: Loop a clip
 
 Repeats a clip for as long as you drag. Take the top of its right edge and pull; a notch marks each time round, and it lands on whole repeats when you're close. Drag back to the first notch to play it once. Fades and the gain line belong to the whole length, not to each repeat.

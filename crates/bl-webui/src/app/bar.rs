@@ -28,6 +28,7 @@ const GROUPS: &[(Group, u8)] = &[
     (Group::Setup, 0),
     (Group::Panes, 9),
     (Group::StreamSafe, 10),
+    (Group::Stretching, 8),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -47,6 +48,7 @@ enum Group {
     Setup,
     Panes,
     StreamSafe,
+    Stretching,
 }
 
 /// Room kept for the More button.
@@ -135,6 +137,9 @@ impl App {
         format!("{:.1}", v.tempo_bpm).len().hash(&mut h);
         self.transport.state().is_some().hash(&mut h);
         self.live.status().hash(&mut h);
+        // As wide as its digits, so a count going down doesn't measure again.
+        self.stretching.to_string().len().hash(&mut h);
+        (self.stretching > 0).hash(&mut h);
         self.low_latency_now().hash(&mut h);
         format!(
             "{:.1}{:.1}",
@@ -241,6 +246,20 @@ impl App {
                             .strong()
                             .color(Color32::BLACK)
                             .background_color(t.solo),
+                    );
+                }
+            }
+            Group::Stretching => {
+                if self.stretching > 0 {
+                    let n = self.stretching;
+                    ui.label(
+                        RichText::new(format!("STRETCHING {n}"))
+                            .monospace()
+                            .color(t.accent),
+                    )
+                    .on_hover_text(
+                        "Sounds still being stretched to the song's tempo. \
+                         A quick, rougher copy plays until each is done; freezing waits for them.",
                     );
                 }
             }

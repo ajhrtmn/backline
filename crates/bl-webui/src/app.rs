@@ -103,6 +103,8 @@ pub struct App {
     /// What the engine changed for it: latency before and after (ms) and
     /// the plugins it bypassed.
     pub low_latency_report: (f32, f32, Vec<String>),
+    /// Sounds still being stretched in the background (ADR-0012).
+    pub stretching: usize,
     /// Tracks the shell should freeze (node ids), oldest first.
     pub freeze_requests: Vec<String>,
     roll_state: crate::roll::RollState,
@@ -334,6 +336,7 @@ impl App {
             audio: AudioSetup::default(),
             audio_requests: Vec::new(),
             low_latency_report: (0.0, 0.0, Vec::new()),
+            stretching: 0,
             freeze_requests: Vec::new(),
             roll_state: Default::default(),
             roll_view: None,

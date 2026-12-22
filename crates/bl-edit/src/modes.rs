@@ -72,6 +72,12 @@ pub enum Step {
         edge: Edge,
         at: i64,
     },
+    /// Pull an edge there and stretch the sound to fit (ADR-0012).
+    Stretch {
+        clip: ClipId,
+        edge: Edge,
+        at: i64,
+    },
     /// Repeat a clip up to `end` (§2m).
     Loop {
         clip: ClipId,
@@ -188,6 +194,13 @@ impl Plan {
                         .ok_or_else(|| PlanError::NoSuchClip(clip.clone()))?;
                     c.trim_at(*edge, *at, &snap.tempo).or_else(refuse)?;
                 }
+                Step::Stretch { clip, edge, at } => {
+                    let (_, c) = clips
+                        .get_mut(clip)
+                        .ok_or_else(|| PlanError::NoSuchClip(clip.clone()))?;
+                    c.stretch_at(*edge, *at, &snap.tempo)
+                        .map_err(PlanError::Refused)?;
+                }
                 Step::Loop { clip, end } => {
                     let (_, c) = clips
                         .get_mut(clip)
@@ -225,6 +238,9 @@ impl Plan {
                 match step {
                     Step::Move { clip, start, to } => p.move_clip(clip, *start, *to)?,
                     Step::Trim { clip, edge, at } => p.trim_clip(clip, *edge, *at)?,
+                    Step::Stretch { clip, edge, at } => {
+                        p.stretch_clip(clip, *edge, *at)?;
+                    }
                     Step::Loop { clip, end } => p.loop_clip(clip, *end)?,
                     Step::Split { clip, at } => {
                         p.split_clip(clip, *at)?;
@@ -419,6 +435,40 @@ pub fn plan_trim(
     mode: EditMode,
     grid: &Grid,
 ) -> Result<Plan> {
+    pull(snap, id, edge, at, mode, grid, |clip, at| Step::Trim {
+        clip,
+        edge,
+        at,
+    })
+}
+
+/// Pull one edge to `at` and stretch the sound to fit. The grid and what
+/// comes after it go as for a trim.
+pub fn plan_stretch(
+    snap: &ProjectSnapshot,
+    id: &ClipId,
+    edge: Edge,
+    at: i64,
+    mode: EditMode,
+    grid: &Grid,
+) -> Result<Plan> {
+    pull(snap, id, edge, at, mode, grid, |clip, at| Step::Stretch {
+        clip,
+        edge,
+        at,
+    })
+}
+
+/// One edge of a clip goes to `at`, by the step `by` makes.
+fn pull(
+    snap: &ProjectSnapshot,
+    id: &ClipId,
+    edge: Edge,
+    at: i64,
+    mode: EditMode,
+    grid: &Grid,
+    by: impl Fn(ClipId, i64) -> Step,
+) -> Result<Plan> {
     let (track, c) = find(snap, id)?;
     let at = if mode == EditMode::Grid {
         grid.snap(at)
@@ -426,12 +476,8 @@ pub fn plan_trim(
         at.max(0)
     };
     let mut plan = Plan::default();
-    plan.push(Step::Trim {
-        clip: id.clone(),
-        edge,
-        at,
-    });
-    // A trim to where the edge already is changes nothing, and moves nothing.
+    plan.push(by(id.clone(), at));
+    // A pull to where the edge already is changes nothing, and moves nothing.
     let unchanged = match edge {
         Edge::Start => at == c.start,
         Edge::End => at == c.end(),

@@ -928,6 +928,128 @@ fn every_tool_on_a_clips_edge_can_be_grabbed_and_names_itself() {
     assert!((grew - 40.0).abs() < 2.0, "{grew} px: {:?}", app.answer);
 }
 
+/// A frame with Alt/Option held; whether `text` was drawn in it.
+fn with_alt(
+    app: &mut App,
+    song: &mut Session,
+    ctx: &egui::Context,
+    events: Vec<egui::Event>,
+    text: &str,
+) -> bool {
+    fn says(shape: &egui::Shape, text: &str) -> bool {
+        match shape {
+            egui::Shape::Text(t) => t.galley.text() == text,
+            egui::Shape::Vec(v) => v.iter().any(|s| says(s, text)),
+            _ => false,
+        }
+    }
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            vec2(1280.0, 800.0),
+        )),
+        events: [
+            vec![egui::Event::ModifiersChanged(egui::Modifiers::ALT)],
+            events,
+        ]
+        .concat(),
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |ui| app.ui(ui, 0, song));
+    out.textures_delta.clear();
+    out.shapes.iter().any(|c| says(&c.shape, text))
+}
+
+#[test]
+fn alt_on_a_clips_edge_stretches_it_and_shows_by_how_much() {
+    for start in [false, true] {
+        let (mut song, mut app, ctx) = edit_window(44.0);
+        app.edit.mode = bl_edit::EditMode::Slip;
+        let hit = grabbable(&app, "audio_track");
+        let r = hit.rect;
+        let (edge, way) = if start {
+            (r.left_bottom() + vec2(3.0, -3.0), 1.0)
+        } else {
+            (r.right_bottom() + vec2(-3.0, -3.0), -1.0)
+        };
+        // A quarter shorter.
+        let to = edge + vec2(way * r.width() / 4.0, 0.0);
+        let moved = |p| vec![egui::Event::PointerMoved(p)];
+        with_alt(&mut app, &mut song, &ctx, moved(edge), "");
+        assert!(with_alt(&mut app, &mut song, &ctx, vec![], "Stretch"));
+        with_alt(&mut app, &mut song, &ctx, vec![press(edge, true)], "");
+        with_alt(
+            &mut app,
+            &mut song,
+            &ctx,
+            moved(edge + (to - edge) / 2.0),
+            "",
+        );
+        with_alt(&mut app, &mut song, &ctx, moved(to), "");
+        assert!(
+            with_alt(&mut app, &mut song, &ctx, vec![], "0.75× as long"),
+            "the ratio is shown while it's pulled"
+        );
+        with_alt(&mut app, &mut song, &ctx, vec![press(to, false)], "");
+        let now = clip_now(&app, &hit.clip.id).unwrap();
+        let k = now.length as f64 / hit.clip.length as f64;
+        assert!((k - 0.75).abs() < 0.01, "{k}: {:?}", app.answer);
+        assert!((now.speed * k - hit.clip.speed).abs() < 0.01);
+        if start {
+            assert!((now.end() - hit.clip.end()).abs() <= 1);
+        } else {
+            assert_eq!(now.start, hit.clip.start);
+        }
+        // Past what a clip can do, it stops there and says nothing's wrong.
+        app.run(&mut song, &format!("clip.stretch {} off", now.id), 0);
+        frame(&mut app, &mut song, &ctx, vec![]);
+        let r = grabbable(&app, "audio_track").rect;
+        let edge = if start {
+            r.left_bottom() + vec2(3.0, -3.0)
+        } else {
+            r.right_bottom() + vec2(-3.0, -3.0)
+        };
+        let far = edge + vec2(way * (r.width() - 8.0), 0.0);
+        with_alt(&mut app, &mut song, &ctx, moved(edge), "");
+        with_alt(&mut app, &mut song, &ctx, vec![press(edge, true)], "");
+        with_alt(&mut app, &mut song, &ctx, moved(far), "");
+        with_alt(&mut app, &mut song, &ctx, vec![press(far, false)], "");
+        let now = clip_now(&app, &hit.clip.id).unwrap();
+        assert!(!app.answer.as_ref().unwrap().1, "{:?}", app.answer);
+        assert!(
+            now.speed > 3.9 && now.speed <= 4.0,
+            "{start}: {} {:?}",
+            now.speed,
+            app.answer
+        );
+        // One undo per drag.
+        app.run(&mut song, "undo", 0);
+        assert_eq!(clip_now(&app, &hit.clip.id).unwrap().speed, 1.0);
+    }
+}
+
+#[test]
+fn alt_on_a_midi_clips_edge_trims_it() {
+    let (mut song, mut app, ctx) = edit_window(44.0);
+    app.run(&mut song, "track.add instrument Keys", 0);
+    app.run(&mut song, "clip.new Keys 1s 8s", 0);
+    frame(&mut app, &mut song, &ctx, vec![]);
+    app.edit.scroll_y = 1e9;
+    let over = vec![egui::Event::PointerMoved(app.edit.lanes.center())];
+    frame(&mut app, &mut song, &ctx, over);
+    frame(&mut app, &mut song, &ctx, vec![]);
+    let hit = grabbable(&app, "instrument_track");
+    let at = hit.rect.right_bottom() + vec2(-3.0, -3.0);
+    with_alt(
+        &mut app,
+        &mut song,
+        &ctx,
+        vec![egui::Event::PointerMoved(at)],
+        "",
+    );
+    assert!(with_alt(&mut app, &mut song, &ctx, vec![], "Trim"));
+}
+
 /// `text` is drawn with the pointer left where it is.
 fn drawn_at_pointer(app: &mut App, song: &mut Session, ctx: &egui::Context, text: &str) -> bool {
     drawn_at(app, song, ctx, text).is_some()

@@ -360,6 +360,39 @@ impl Clip {
         }
     }
 
+    /// Where it ends if its end is pulled until it's `k` times as long
+    /// (a song sample).
+    pub fn end_stretched(&self, k: f64, map: &TempoMap) -> i64 {
+        let end = |c: &Clip| c.start + ((c.length as f64 * k).round() as i64).max(1);
+        match self.place {
+            Some(p) => map.grain_sample(end(&p.lane())),
+            None => end(self),
+        }
+    }
+
+    /// The nearest place to `at` its edge can be pulled to without playing
+    /// faster or slower than a clip may.
+    pub fn stretch_reach(&self, edge: Edge, at: i64, map: &TempoMap) -> i64 {
+        let lane = self.lane();
+        let (c, grain) = match &lane {
+            Some(l) => (l, map.grain_at(at)),
+            None => (self, at),
+        };
+        let long = |speed: f64| c.length as f64 * self.stretch.speed / speed;
+        let least = (long(limits::CLIP_SPEED_MAX).ceil() as i64).max(1);
+        let most = (long(limits::CLIP_SPEED_MIN).floor() as i64).max(least);
+        let to = match edge {
+            Edge::Start => c.end() - (c.end() - grain).clamp(least, most),
+            Edge::End => c.start + (grain - c.start).clamp(least, most),
+        };
+        match (to == grain, &lane) {
+            (true, _) => at,
+            (_, Some(_)) => map.grain_sample(to),
+            _ => to,
+        }
+        .max(0)
+    }
+
     /// How many times it plays, in full passes, if it ends at `end`.
     pub fn times_to(&self, end: i64, map: &TempoMap) -> f64 {
         let times = |c: &Clip, end: i64| {

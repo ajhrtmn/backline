@@ -60,6 +60,14 @@ struct Drag {
     hit: ClipHit,
     zone: Zone,
     press: Pos2,
+    /// Alt/Option was held on an edge: stretch, don't trim.
+    stretch: bool,
+}
+
+/// Whether pulling this edge now stretches the clip (Alt/Option held). Only
+/// a recording can be; a MIDI clip's edges always trim.
+fn stretches(ui: &egui::Ui, hit: &ClipHit, zone: Zone) -> bool {
+    matches!(zone, Zone::TrimStart | Zone::TrimEnd) && ui.input(|i| i.modifiers.alt) && !hit.midi
 }
 
 /// Heights a dragged track snaps to (as on a ruler), so tracks are easy to
@@ -978,7 +986,8 @@ pub fn lanes(
         .filter(|p| hover.is_some() || rolls_under(st, *p));
     if st.tool == Tool::Smart && st.drag.is_none() {
         if let Some((hit, zone)) = pointer.and_then(|p| hit_at(st, p)) {
-            draw_handles(&painter, t, &hit, &tl, zone);
+            let stretch = stretches(ui, &hit, zone);
+            draw_handles(&painter, t, &hit, &tl, zone, stretch);
         }
     }
 
@@ -989,7 +998,15 @@ pub fn lanes(
         .map(|d| d.zone)
         .or(hover_zone.as_ref().map(|h| h.1));
     if let Some(z) = zone_now {
+        let stretch = match (&st.drag, &hover_zone) {
+            (Some(d), _) => d.stretch,
+            (None, Some(_)) => pointer
+                .and_then(|p| hit_at(st, p))
+                .is_some_and(|(hit, z)| stretches(ui, &hit, z)),
+            _ => false,
+        };
         let topic = match z {
+            _ if stretch => "edit.stretch",
             Zone::FadeIn | Zone::FadeOut => "edit.fades",
             Zone::TrimStart | Zone::TrimEnd => "edit.trim",
             Zone::Gain => "edit.gain",
@@ -1037,7 +1054,12 @@ pub fn lanes(
             st.selecting = Some((at, view.nodes[i].id.clone()));
         } else if let Some(press) = press.filter(|p| below_ruler.contains(*p)) {
             st.range = None;
-            st.drag = hit_at(st, press).map(|(hit, zone)| Drag { hit, zone, press });
+            st.drag = hit_at(st, press).map(|(hit, zone)| Drag {
+                stretch: stretches(ui, &hit, zone),
+                hit,
+                zone,
+                press,
+            });
             if let Some(d) = &st.drag {
                 st.selected_clip = Some(d.hit.clip.id.clone());
                 st.selected_track = Some(d.hit.track.clone());
@@ -1138,12 +1160,16 @@ pub fn lanes(
             let audio = n.kind == "audio_track";
             let follows = c.own_time.is_none();
             let looped = c.repeat_length > 0;
-            (c.id.clone(), c.muted, c.colour, audio, looped, follows)
+            let at_speed = (c.speed - 1.0).abs() < 1e-9;
+            (
+                (c.id.clone(), c.muted, c.colour),
+                (audio, looped, follows, at_speed),
+            )
         });
     if st.tempo_row.asked() {
         let g = grid(view, st.division);
         resp.context_menu(|ui| st.tempo_row.menu(ui, &g, out));
-    } else if let Some((id, muted, colour, audio, looped, follows)) = menu_clip {
+    } else if let Some(((id, muted, colour), (audio, looped, follows, at_speed))) = menu_clip {
         resp.context_menu(|ui| {
             if audio
                 && ui
@@ -1153,6 +1179,17 @@ pub fn lanes(
                     .clicked()
             {
                 out.push(format!("clip.normalize {id}"));
+                ui.close();
+            }
+            if audio
+                && !at_speed
+                && ui
+                    .button("Play at its recorded speed")
+                    .on_hover_text("Undo any stretching; Alt/Option-drag an edge stretches")
+                    .explains("edit.stretch")
+                    .clicked()
+            {
+                out.push(format!("clip.stretch {id} off"));
                 ui.close();
             }
             if ui
@@ -1745,7 +1782,14 @@ fn draw_notches(
 /// by the top corners, loop over trim on the right edge, trim on the left.
 /// The one a press would take is lit and named, never by colour alone
 /// (BL-ENC-01).
-fn draw_handles(painter: &egui::Painter, t: &Theme, hit: &ClipHit, tl: &Timeline, zone: Zone) {
+fn draw_handles(
+    painter: &egui::Painter,
+    t: &Theme,
+    hit: &ClipHit,
+    tl: &Timeline,
+    zone: Zone,
+    stretch: bool,
+) {
     let r = hit.rect;
     let b = cbox(r);
     if r.height() < zones::THIN || r.width() < 24.0 {
@@ -1781,6 +1825,7 @@ fn draw_handles(painter: &egui::Painter, t: &Theme, hit: &ClipHit, tl: &Timeline
             Zone::Loop => "Loop",
             Zone::FadeIn => "Fade in",
             Zone::FadeOut => "Fade out",
+            _ if stretch => "Stretch",
             _ => "Trim",
         };
         // Beside the handle, on the clip's side of it.
@@ -1864,6 +1909,10 @@ enum Gesture {
         start: bool,
         at: i64,
     },
+    Stretch {
+        start: bool,
+        at: i64,
+    },
     Loop {
         end: i64,
     },
@@ -1907,6 +1956,16 @@ impl Gesture {
                 }
                 format!(
                     "clip.trim {} {} {at}{flags}",
+                    c.id,
+                    if *start { "start" } else { "end" }
+                )
+            }
+            Gesture::Stretch { start, at } => {
+                if (*start && *at == c.start) || (!start && *at == c.end()) {
+                    return None;
+                }
+                format!(
+                    "clip.stretch {} {} {at}{flags}",
                     c.id,
                     if *start { "start" } else { "end" }
                 )
@@ -1958,6 +2017,17 @@ fn gesture(
         }
     };
     Some(match d.zone {
+        Zone::TrimStart | Zone::TrimEnd if d.stretch => {
+            let start = d.zone == Zone::TrimStart;
+            let (from, edge) = if start {
+                (c.start, bl_model::Edge::Start)
+            } else {
+                (c.end(), bl_model::Edge::End)
+            };
+            // As far as it may go, on the grid or not.
+            let at = model(c).stretch_reach(edge, snap(from + ds), &view.tempo);
+            Gesture::Stretch { start, at }
+        }
         Zone::Move => {
             let row = rows.iter().find(|(_, r)| r.y_range().contains(p.y));
             let to = row.and_then(|&(i, r)| {
@@ -2054,6 +2124,32 @@ fn draw_preview(
                 (c.start, *at)
             };
             ghost(Rect::from_x_y_ranges(x_of(a)..=x_of(b), r.y_range()));
+        }
+        Gesture::Stretch { start, at } => {
+            let mut m = model(c);
+            // The view doesn't say which file, only that there is one.
+            m.asset = "sound".into();
+            let edge = if *start {
+                bl_model::Edge::Start
+            } else {
+                bl_model::Edge::End
+            };
+            if let Ok(k) = m.stretch_at(edge, *at, map) {
+                let to = Rect::from_x_y_ranges(x_of(m.start)..=x_of(m.end()), r.y_range());
+                ghost(to);
+                let (x, align) = if *start {
+                    (to.left() - 6.0, Align2::RIGHT_CENTER)
+                } else {
+                    (to.right() + 6.0, Align2::LEFT_CENTER)
+                };
+                painter.text(
+                    pos2(x, to.center().y),
+                    align,
+                    format!("{k:.2}× as long"),
+                    FontId::monospace(t.size(1)),
+                    t.accent_bright,
+                );
+            }
         }
         Gesture::Loop { end } => {
             let mut m = model(c);

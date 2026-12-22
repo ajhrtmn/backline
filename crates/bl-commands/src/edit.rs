@@ -250,6 +250,52 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "clip.stretch",
+        aliases: &["stretch"],
+        usage: "clip.stretch <clip> <start|end> <position> [--mode slip|grid|shuffle|spot] [--grid 1/4] | clip.stretch <clip> <times>x | clip.stretch <clip> off",
+        summary: "Make an audio clip longer or shorter without cutting it: all of it plays, slower or faster, at the same pitch. 1.5x makes it half as long again; off plays it at the speed it was recorded.",
+        positional: (2, 3),
+        flags: &[("mode", true), ("grid", true)],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let (_, c) = clip(&s, a.at(0))?;
+            let (mut mode, grid) = mode_and_grid(a, &s)?;
+            let (e, at) = if a.get(2).is_some() {
+                let e = edge(a, 1, &["start", "left", "in"], &["end", "right", "out"])?;
+                (e, position(a, 2, s.sample_rate, "the position")?)
+            } else {
+                let word = a.at(1);
+                let k = if word.eq_ignore_ascii_case("off") {
+                    c.stretch.speed
+                } else {
+                    word.strip_suffix(['x', 'X', '×'])
+                        .and_then(|n| n.parse::<f64>().ok())
+                        .filter(|k| (0.01..=100.0).contains(k))
+                        .ok_or_else(|| a.wrong(format!("say how many times as long, like 1.5x, or off, or an edge and a position, not \"{word}\"")))?
+                };
+                // That many times as long is that long, on the grid or not.
+                if mode == EditMode::Grid {
+                    mode = EditMode::Slip;
+                }
+                (Edge::End, c.end_stretched(k, &s.tempo))
+            };
+            let plan = modes::plan_stretch(&s, &c.id, e, at, mode, &grid).map_err(failed)?;
+            plan.apply(ws.project_mut()).map_err(failed)?;
+            let (_, now) = clip(&ws.project().snapshot(), &c.id.0)?;
+            if now.stretch.speed == c.stretch.speed {
+                return Ok(Outcome::said(format!("{} is that long already", c.id)));
+            }
+            Ok(Outcome::changed(format!(
+                "stretched {} to {:.2}× as long: now {} → {}{}",
+                c.id,
+                c.stretch.speed / now.stretch.speed,
+                format_position(now.start, s.sample_rate),
+                format_position(now.end(), s.sample_rate),
+                rippled(&plan)
+            )))
+        },
+    },
+    CommandSpec {
         name: "clip.loop",
         aliases: &["loop.clip"],
         usage: "clip.loop <clip> <times|off> | clip.loop <clip> --to <position> [--mode grid|shuffle] [--grid 1/4]",

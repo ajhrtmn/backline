@@ -146,6 +146,10 @@ fn clip_command() -> impl Strategy<Value = String> {
             .prop_map(|(c, e, at)| format!("clip.trim {c} {e} {}", quote(&at))),
         2 => (clip_ref(), prop::sample::select(vec!["start", "end"]), pos(), mode())
             .prop_map(|(c, e, at, m)| format!("clip.trim {c} {e} {}{m}", quote(&at))),
+        2 => (clip_ref(), prop::sample::select(vec!["start", "end"]), pos(), mode())
+            .prop_map(|(c, e, at, m)| format!("clip.stretch {c} {e} {}{m}", quote(&at))),
+        1 => (clip_ref(), prop::sample::select(vec!["2x", "0.5x", "0.99x", "4x", "off", "0x", "-1x", "nanx", "1e9x", "x"]), mode())
+            .prop_map(|(c, k, m)| format!("clip.stretch {c} {k}{m}")),
         2 => (clip_ref(), pos(), mode()).prop_map(|(c, at, m)| format!("clip.move {c} {}{m}", quote(&at))),
         2 => (clip_ref(), pos(), mode()).prop_map(|(c, at, m)| format!("clip.split {c} {}{m}", quote(&at))),
         2 => (clip_ref(), clip_ref(), prop::sample::select(vec!["left", "right", "up"]), 0i64..4, mode())
