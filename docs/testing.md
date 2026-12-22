@@ -17,7 +17,7 @@ before it's done. This page says how to run each layer and what it covers.
 | Some C++ tests, by name | `build/tests/cpp/BacklineTests --only modulators` | — |
 | Engine budgets (a fader and a clip move on 64 tracks) | `BL_BUDGET=1 build/tests/cpp/BacklineTests --only budget` (optimised build; `BL_PERF_SLACK=10` in Debug) | every push, four platforms |
 | Deep engine fuzz | `BL_FUZZ_CASES=400 build/tests/cpp/BacklineTests --only "any run of edits"`; `BL_FUZZ_SEED` picks the first run | nightly, Linux |
-| What an edit costs and what's heard of it | `BL_MEASURE=1 build/tests/cpp/BacklineTests --only measure` (optimised build, two minutes) | — |
+| What an edit costs and what's heard of it | `BL_MEASURE=1 build/tests/cpp/BacklineTests --only measure` (optimised build, two minutes; `--only "measure tempo"` for just the tempo map) | — |
 | App smoke test + screenshots | `Backline --smoke-test` with `BL_SCREENSHOT_DIR` set | every push, four platforms |
 | The classic window (until M6 closes) | `Backline --smoke-test --classic` | every push, Linux |
 
@@ -87,7 +87,16 @@ to CI.
   while edits go in; bypass and low latency mode checked by when a sound is
   first heard; missing files, another song, unknown recording tracks.
 - **Golden files** (`tests/golden/`): the demo song builds the same Tracktion
-  edit on every platform.
+  edit on every platform. `reference_song.txt` holds the tempo map's sample
+  positions, worked out in exact fractions by `reference_song.py`, which
+  shares no code with Backline. `m5/` holds two songs saved by M5's code and
+  what its engine was given for them.
+- **Tempo and meter map (M6 piece 3):** the map (`bl-model`), Tracktion's
+  own times, the click, clips and notes heard in a real render
+  (`tests/cpp/TempoMap.cpp`) all agree with the reference song to the sample.
+  Hostile maps, 10,000 changes, two people editing at once
+  (`bl-model/src/place/tests.rs`), M5's songs (`bl-bridge/src/m5_tests.rs`).
+  Tempo, meter and follow edits are in both edit fuzzers.
 
 ## When a fuzz test fails
 

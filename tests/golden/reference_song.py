@@ -8,10 +8,11 @@ The song, in quarter notes from its start:
   tempo  0: 120   16: 90   23: 140 ramping to 72.5 at 36   40.5: 200
   meter  bar 1: 4/4   bar 5: 7/8   bar 9: 3/4
 A ramp is sixteen steps of constant tempo to a quarter note, each at the
-ramp's tempo in the middle of the step. A place is the nearest sample,
+ramp's tempo in the middle of the step, to single precision. A place is the nearest sample,
 halves going up.
 """
 from fractions import Fraction as F
+from struct import pack, unpack
 from pathlib import Path
 
 TEMPOS = [(F(0), F(120), False), (F(16), F(90), False), (F(23), F(140), True),
@@ -19,6 +20,11 @@ TEMPOS = [(F(0), F(120), False), (F(16), F(90), False), (F(23), F(140), True),
 METERS = [(1, 4, 4), (5, 7, 8), (9, 3, 4)]
 RATES = (48_000, 44_100)
 LAST_BAR = 20
+
+
+def single(x):
+    return F(unpack("f", pack("f", float(x)))[0])
+
 
 steps = []  # (from quarter, bpm)
 for i, (at, bpm, ramp) in enumerate(TEMPOS):
@@ -28,7 +34,7 @@ for i, (at, bpm, ramp) in enumerate(TEMPOS):
     end, to, _ = TEMPOS[i + 1]
     n = int((end - at) * 16)
     for k in range(n):
-        steps.append((at + F(k, 16), bpm + (to - bpm) * F(2 * k + 1, 2 * n)))
+        steps.append((at + F(k, 16), single(bpm + (to - bpm) * F(2 * k + 1, 2 * n))))
 
 
 def seconds(q):

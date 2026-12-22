@@ -299,6 +299,8 @@ static void theToneGoesOn()
         // Which make plugins and tracks, away from the tone:
         "insert.add T1 delay", "insert.remove T1 3", "track.add audio New", "clip.add New quiet 0s 5s", "track.move New --top --at 0",
         "track.output T2 Verb", "track.delete New", "track.active T2 off", "track.active T2 on",
+        // The meter, and the tempo from somewhere the tone hasn't reached:
+        "song.meter 3/4", "song.meter 4/4", "meter.add 30 7/8", "tempo.add 60.1 90", "tempo.ramp 60.1 on", "tempo.remove 60.1",
     };
 
     run ("a steady tone plays on, sample for sample, while everything else is edited", []

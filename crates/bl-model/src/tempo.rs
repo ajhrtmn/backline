@@ -278,9 +278,11 @@ impl TempoMap {
             for k in 0..n {
                 // Whole numbers until the one division.
                 let at = (t.at * n + (next.at - t.at) * k) as f64;
+                let bpm = t.bpm + (next.bpm - t.bpm) * (2 * k + 1) as f64 / (2 * n) as f64;
                 steps.push(TempoStep {
                     at: at / (n * TICKS_PER_QUARTER) as f64,
-                    bpm: t.bpm + (next.bpm - t.bpm) * (2 * k + 1) as f64 / (2 * n) as f64,
+                    // To single precision, which the engine keeps exactly.
+                    bpm: f64::from(bpm as f32),
                 });
             }
         }

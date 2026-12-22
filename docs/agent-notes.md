@@ -60,6 +60,18 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   a folder's output is its first audio track's: `settleOutputs` after any
   track is added, moved or removed. A new order of tracks needs
   `restartPlayback`.
+- Tracktion and tempo, learnt in piece 3: between two different tempos it
+  rounds to single precision, unless the curve is under 0.5 and both are
+  equal. It looks for clicks and notes by block, so a beat exactly on a
+  block's edge can get the wrong click or be a sample early (`LATE_BY` in
+  `steps.rs`). A beat is the meter's unit, an eighth in 6/8. `setState` with
+  a new list isn't noticed by playback: `restartPlayback`.
+- Tracktion's resampler plays every file two samples late, and closes that
+  gap over the block a clip starts in, even at the file's own rate. Notes and
+  click have no such delay. Measured in `tests/cpp/TempoMap.cpp`; piece 4
+  owns how clips are read.
+- `TempoMap` takes no rate under 8,000 Hz. Tests with a tiny rate need 8,000.
+- Never take a BPM as a parameter: take the `TempoMap` and a place.
 - A C++ test that plays: Tracktion's first look for MIDI devices, seconds in,
   stops the transport. `Stage` in `KeepsPlaying.cpp` gets it over with. Check
   that something is still heard at the end: silence equals silence.

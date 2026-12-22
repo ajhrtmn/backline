@@ -300,6 +300,44 @@ mod tests {
         }
     }
 
+    #[test]
+    fn notes_under_a_tempo_change_are_drawn_where_they_sound() {
+        use bl_model::{Clip, NodeKind, Project};
+        let mut p = Project::new(Some(1)).unwrap();
+        let t = p.add_node(None, NodeKind::InstrumentTrack, "Keys").unwrap();
+        let note = bl_model::Note {
+            pitch: 60,
+            start: 0,
+            length: Q,
+            velocity: 100,
+            id: Default::default(),
+        };
+        let clip = Clip {
+            length: 192_000,
+            notes: vec![note].into(),
+            ..Default::default()
+        };
+        p.add_clip(t, &clip).unwrap();
+        p.add_tempo(2 * Q, 60.0, false).unwrap(); // half speed from beat 3
+        let s = p.snapshot();
+        let clock = s.roots[0].clips[0].note_clock(&s.tempo);
+        let mut a = axes();
+        a.bent = Some(Bent {
+            clock,
+            zero: 0.0,
+            samples_per_px: 1_000.0,
+        });
+        // 24,000 samples a quarter, then 48,000.
+        let xs: Vec<f32> = (0..5).map(|q| a.x(q * Q)).collect();
+        assert_eq!(xs, [0.0, 24.0, 48.0, 96.0, 144.0]);
+        for tick in [0, 1, Q, 2 * Q - 1, 2 * Q, 3 * Q + 7] {
+            let back = a.tick(a.x(tick));
+            assert!((back - tick).abs() <= 1, "{tick} came back as {back}");
+        }
+        assert_eq!(a.tick(-50.0), 0);
+        assert!(a.tick(f32::NAN) >= 0 && a.tick(f32::INFINITY) < MAX_TICK);
+    }
+
     fn note(id: &str, pitch: u8, start: i64, length: i64) -> RollNote {
         RollNote {
             id: id.into(),
