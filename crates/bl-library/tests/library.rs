@@ -351,6 +351,31 @@ fn files_that_are_not_really_sounds_are_left_out() {
 }
 
 #[test]
+fn a_folder_is_searched_however_its_path_is_typed() {
+    let (p, l) = stocked();
+    let sounds = p.sounds();
+    let inside = |folder: &Path| {
+        let q = SoundQuery {
+            folder: Some(folder.to_str().unwrap().into()),
+            ..SoundQuery::default()
+        };
+        find(&l, q).len()
+    };
+    assert_eq!(inside(&sounds), 4);
+    assert_eq!(inside(&sounds.join("Bass")), 2);
+    assert_eq!(inside(&sounds.join("Bass/../Drums")), 2);
+    // A folder around the library's own holds all of it.
+    assert_eq!(inside(sounds.parent().unwrap()), 4);
+    assert_eq!(inside(&sounds.join("Not here")), 0);
+    #[cfg(unix)]
+    {
+        let link = sounds.parent().unwrap().join("Link");
+        std::os::unix::fs::symlink(&sounds, &link).unwrap();
+        assert_eq!(inside(&link.join("Bass")), 2);
+    }
+}
+
+#[test]
 fn a_sound_is_found_however_its_path_is_typed() {
     let (p, mut l) = stocked();
     let sounds = p.sounds();

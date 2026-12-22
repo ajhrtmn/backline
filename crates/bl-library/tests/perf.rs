@@ -128,6 +128,12 @@ fn twenty_thousand_files_are_searched_as_you_type() {
         let ms = worst.as_secs_f64() * 1e3;
         println!("{what}: {total} found, {ms:.1} ms at worst (limit {limit:.0} ms)");
         assert!(ms < limit, "{what} took {ms:.1} ms");
+        // A search that finds nothing by mistake is quick too.
+        assert_eq!(
+            total == 0,
+            what == "nothing matches",
+            "{what}: {total} found"
+        );
     }
 
     // Nothing changed: the next start must be quick.

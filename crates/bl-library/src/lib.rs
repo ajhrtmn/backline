@@ -124,6 +124,28 @@ impl Library {
             .unwrap_or_else(|| path.to_owned())
     }
 
+    /// The same for a folder to search in: one of the library's, one inside
+    /// them, or one around them.
+    fn folder_known_as(&self, path: &str) -> String {
+        let roots = self.roots();
+        // What the browser sends, on every key press: no need to ask the disk.
+        if roots.iter().any(|r| r == path) {
+            return path.to_owned();
+        }
+        let real = std::fs::canonicalize(path).ok().and_then(|p| plain(&p));
+        // The drive may be away, so its spelling alone is tried too.
+        let spelled = cfg!(windows).then(|| path.replace('/', "\\"));
+        [real, spelled]
+            .into_iter()
+            .flatten()
+            .find(|f| {
+                roots
+                    .iter()
+                    .any(|r| Path::new(f).starts_with(r) || Path::new(r).starts_with(f))
+            })
+            .unwrap_or_else(|| path.to_owned())
+    }
+
     fn scan(&mut self) -> Result<(), String> {
         let job = Scan {
             number: self.shared.asked.fetch_add(1, Ordering::AcqRel) + 1,
@@ -270,7 +292,14 @@ impl SoundLibrary for Library {
     }
 
     fn search(&self, q: &SoundQuery) -> Result<SoundPage, String> {
-        self.index.search(q).map_err(|e| e.to_string())
+        let found = match &q.folder {
+            Some(f) => self.index.search(&SoundQuery {
+                folder: Some(self.folder_known_as(f)),
+                ..q.clone()
+            }),
+            None => self.index.search(q),
+        };
+        found.map_err(|e| e.to_string())
     }
 
     fn sound(&self, path: &str) -> Result<Option<bl_commands::library::Sound>, String> {
