@@ -278,7 +278,8 @@ pub struct ClipView {
     /// (samples from the clip's start, dB)
     pub gain_points: Vec<(i64, f64)>,
     /// A MIDI clip's notes, by start (empty for audio clips).
-    pub notes: Vec<NoteView>,
+    /// Shared: the canvas keeps a copy of each clip it draws, every frame.
+    pub notes: std::sync::Arc<Vec<NoteView>>,
     /// Muted: drawn hollow, not played (§2m).
     pub muted: bool,
     /// 0 follows the track, 1–6 a band colour.
@@ -335,17 +336,18 @@ impl ClipView {
             repeat_from: c.repeat.from,
             repeat_length: c.repeat.length,
             gain_points: c.gain_points.iter().map(|p| (p.at, p.db)).collect(),
-            notes: c
-                .notes
-                .iter()
-                .map(|n| NoteView {
-                    id: n.id.0.clone(),
-                    pitch: n.pitch,
-                    start: n.start,
-                    length: n.length,
-                    velocity: n.velocity,
-                })
-                .collect(),
+            notes: std::sync::Arc::new(
+                c.notes
+                    .iter()
+                    .map(|n| NoteView {
+                        id: n.id.0.clone(),
+                        pitch: n.pitch,
+                        start: n.start,
+                        length: n.length,
+                        velocity: n.velocity,
+                    })
+                    .collect(),
+            ),
         }
     }
 

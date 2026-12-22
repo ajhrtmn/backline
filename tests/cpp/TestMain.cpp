@@ -2057,11 +2057,49 @@ int main (int argc, char** argv)
         };
 
         CHECK (t.play().isEmpty());
-        sound (100);
+        // With no settings saved yet, as on a first launch, the engine finds
+        // its MIDI devices about now and stops for them.
+        for (int i = 0; i < 100; ++i)
+        {
+            sound (1);
+            CHECK (t.poll (rate).playing);
+        }
         auto s = t.poll (rate);
         std::cout << "  after 100 blocks from 96000: " << s.position << "\n";
         CHECK (s.playing && ! s.recording && s.position > 96000 && s.position <= 96000 + 101 * 256);
         CHECK (t.play().isEmpty()); // again: still playing
+
+        // The list of devices changes while playing (a keyboard plugged in):
+        // the engine stops for it, and the song carries on from there.
+        for (int turn = 0; turn < 3; ++turn)
+        {
+            const auto before = t.poll (rate).position;
+            auto ins = dm.getWaveInputDevices();
+            CHECK (ins.size() == 2);
+            ins.back()->setEnabled (turn % 2 == 1);
+            bool dropped = false;
+            for (int i = 0; i < 40; ++i)
+            {
+                sound (8);
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (10);
+                const auto now = t.poll (rate);
+                dropped = dropped || ! now.playing || now.position < before;
+            }
+            CHECK (! dropped);
+            CHECK (e->getTransport().isPlaying() && t.poll (rate).position > before + 40 * 256);
+        }
+        CHECK (lost.isEmpty());
+        // Stopped by something else, with no change of devices: it stays so.
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (400);
+        t.poll (rate);
+        e->getTransport().stop (false, false);
+        for (int i = 0; i < 20; ++i)
+        {
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            t.poll (rate);
+        }
+        CHECK (! t.poll (rate).playing && ! e->getTransport().isPlaying() && lost.isEmpty());
+        CHECK (t.play().isEmpty());
         t.stop();
         CHECK (! t.poll (rate).playing);
         t.stop();
@@ -2075,7 +2113,7 @@ int main (int argc, char** argv)
         std::atomic<bool> running { true };
         // Recording waits for the device's next block, so the device needs a
         // thread of its own here.
-        std::thread device ([&]
+        auto feed = [&]
         {
             juce::AudioBuffer<float> in (2, params.blockSize);
             while (running)
@@ -2086,7 +2124,8 @@ int main (int argc, char** argv)
                 io.processBlock (in, midi);
                 std::this_thread::sleep_for (std::chrono::milliseconds (2));
             }
-        });
+        };
+        std::thread device (feed);
         auto wait = [&] (int ms)
         {
             for (int i = 0; i < ms; i += 20)
@@ -2131,6 +2170,30 @@ int main (int argc, char** argv)
         // The rest of the takes' handover finds nothing left.
         juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
         CHECK (takes.size() == 1);
+
+        // The audio device restarts in the middle of a take: the take ends
+        // there and is kept, though the engine would have deleted it.
+        const int usualScan = dm.getMidiDeviceScanIntervalSeconds();
+        CHECK (usualScan > 0);
+        takes.clear();
+        t.moveTo (48000, rate);
+        CHECK (t.record (*p).isEmpty());
+        wait (400);
+        CHECK (t.poll (rate).recording);
+        CHECK (dm.getMidiDeviceScanIntervalSeconds() == 0); // no rescan now
+        running = false;
+        device.join();
+        io.prepareToPlay (rate, 128);
+        wait (100);
+        CHECK (! t.poll (rate).recording);
+        CHECK (dm.getMidiDeviceScanIntervalSeconds() == usualScan);
+        CHECK (takes.size() == 1 && takes[0].file.existsAsFile() && takes[0].file.getSize() > 10000);
+        CHECK (lost.size() == 1 && lost[0].contains ("restarted") && lost[0].contains ("kept"));
+        lost.clear();
+        io.prepareToPlay (rate, params.blockSize);
+        wait (100);
+        running = true;
+        device = std::thread (feed);
 
         // The device goes away while playing: stopped, and said once.
         CHECK (t.play().isEmpty());

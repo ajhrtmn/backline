@@ -10,11 +10,20 @@ namespace bl
 /** The song's transport. It refuses in words what the engine would do
     silently or not at all (play with no audio device, move the playhead
     while recording), and notices a device that goes away while playing.
+
+    When the list of devices changes (a keyboard plugged in, an interface set
+    up again), Tracktion rebuilds its connections: that stops the song without
+    a word, and deletes a take being recorded. So playing carries on from
+    where it was; and while recording, the look for new MIDI devices waits,
+    and an audio device that stops or restarts ends the take, kept, before
+    Tracktion gets to it.
+
     Positions are song samples. Message thread only. */
-class Transport
+class Transport : private juce::ChangeListener
 {
 public:
     Transport (tracktion::Edit&, Recorder&);
+    ~Transport() override;
 
     struct State
     {
@@ -49,7 +58,25 @@ private:
     /** When the playhead last moved while playing, and where it was. */
     double movedAt = 0, lastPoll = 0, lastSeconds = 0;
 
+    /** Playing was asked for and nobody has stopped it since. */
+    bool wanted = false;
+    /** When the engine stopped by itself, when its devices last changed, and
+        how often it has been set going again since it last ran properly. */
+    double stoppedAt = 0, devicesChangedAt = -1.0e9;
+    int resumes = 0;
+
+    /** Hears the audio device stop or restart, only while recording: an
+        extra callback costs the audio thread a little. */
+    struct DeviceWatch;
+    std::shared_ptr<DeviceWatch> watch;
+    int midiScanSeconds = 0;
+
     bool hasDevice() const;
+    bool carryOn (double now);
+    void guardTake();
+    void releaseTake();
+    void interrupted();
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
 };
 
 } // namespace bl

@@ -60,28 +60,54 @@ fn bl_webui_panes() -> bl_webui::app::Panes {
     }
 }
 
-#[test]
-#[ignore = "timing: run by the budget step"]
-fn a_frame_while_playing_with_1000_clips_in_view_is_under_4_ms() {
-    let mut song = big_song();
-    let mut c = canvas(&mut song);
-    assert!(
-        c.app().edit.hits.len() >= 1000,
-        "{} clips in view",
-        c.app().edit.hits.len()
-    );
-    // The typical frame, so one stall on a busy machine isn't a failure.
+/// 10 tracks of 50 MIDI clips with 8 notes each, all in view.
+fn big_midi_song() -> Session {
+    let mut s = Session::empty().unwrap();
+    for t in 0..10 {
+        s.run(&format!("track.add instrument M{t}"), 0).unwrap();
+        for c in 0..50 {
+            s.run(&format!("clip.new M{t} {c}s 0.9s"), 0).unwrap();
+            for n in 0..8 {
+                let (pitch, at) = (["C4", "E4", "G4", "B4"][n % 4], n as f64 * 0.2);
+                s.run(&format!("note.add M{t}#{} {pitch} {at} 0.2", c + 1), 0)
+                    .unwrap();
+            }
+        }
+    }
+    s
+}
+
+/// Lay out 200 frames as the song plays: the typical one, so one stall on a
+/// busy machine isn't a failure, and a slow one for the log.
+fn while_playing(song: &mut Session, clips: usize) -> (f64, f64) {
+    let mut c = canvas(song);
+    let seen = c.app().edit.hits.len();
+    assert!(seen >= clips, "{seen} clips in view");
     let mut ms: Vec<f64> = (0..200)
         .map(|k| {
             c.app_mut().set_transport(state(k * 800, true));
             let t = Instant::now();
-            c.run(&mut song, 1920, 1080, 1.0, 0);
+            c.run(song, 1920, 1080, 1.0, 0);
             t.elapsed().as_secs_f64() * 1000.0
         })
         .collect();
     ms.sort_by(f64::total_cmp);
-    let (typical, slow) = (ms[ms.len() / 2], ms[ms.len() * 9 / 10]);
+    (ms[ms.len() / 2], ms[ms.len() * 9 / 10])
+}
+
+#[test]
+#[ignore = "timing: run by the budget step"]
+fn a_frame_while_playing_with_1000_clips_in_view_is_under_4_ms() {
+    let (typical, slow) = while_playing(&mut big_song(), 1000);
     println!("frame while playing, 1,000 clips: {typical:.2} ms typical, {slow:.2} ms at the 90th percentile");
+    assert!(typical < 4.0 * slack(), "{typical:.2} ms");
+}
+
+#[test]
+#[ignore = "timing: run by the budget step"]
+fn a_frame_while_playing_with_4000_notes_in_view_is_under_4_ms() {
+    let (typical, slow) = while_playing(&mut big_midi_song(), 500);
+    println!("frame while playing, 500 MIDI clips of 8 notes: {typical:.2} ms typical, {slow:.2} ms at the 90th percentile");
     assert!(typical < 4.0 * slack(), "{typical:.2} ms");
 }
 

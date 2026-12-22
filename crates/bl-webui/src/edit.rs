@@ -1335,6 +1335,15 @@ fn draw_gain_line(
     if x1 <= x0 {
         return;
     }
+    if c.gain_points.is_empty() {
+        // Flat, as nearly all are: one line, not a point every 3 px.
+        painter.hline(
+            x0..=x1,
+            line_y_at(c, r, tl, left, x0),
+            Stroke::new(width, colour),
+        );
+        return;
+    }
     let pts: Vec<Pos2> = (0..)
         .map(|i| x0 + i as f32 * 3.0)
         .take_while(|x| *x < x1 + 3.0)
@@ -1501,18 +1510,26 @@ fn draw_clip(
     } else {
         // A body lighter than the lanes, tinted with the clip's colour, and
         // that colour full on the top edge (BL-MON-02 as amended Dec 21, 2026).
-        painter.rect_filled(r, CornerRadius::same(3), clip_body(t, colour));
-        painter.rect_filled(
-            Rect::from_min_size(r.min, vec2(r.width(), 3.0)),
-            CornerRadius::same(2),
-            colour,
-        );
+        // Body and outline are one shape and the edge a plain strip inside
+        // it: with a thousand clips in view, shapes are most of a frame.
         let edge = if selected {
             Stroke::new(1.5, t.accent)
         } else {
             Stroke::new(1.0, t.line)
         };
-        painter.rect_stroke(r, CornerRadius::same(3), edge, StrokeKind::Inside);
+        painter.rect(
+            r,
+            CornerRadius::same(3),
+            clip_body(t, colour),
+            edge,
+            StrokeKind::Inside,
+        );
+        let inside = r.shrink(edge.width);
+        painter.rect_filled(
+            Rect::from_min_size(inside.min, vec2(inside.width(), 2.0)),
+            CornerRadius::ZERO,
+            colour,
+        );
     }
     // Fades: the region darkened, and the curve.
     let (fi, fo) = c.fade_lengths();

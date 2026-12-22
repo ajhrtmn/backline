@@ -83,6 +83,9 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   for the device's next block, so feed it from its own thread
   (`SmokeTest::Device`). A new song counts in for a bar: `countin 0` first,
   or the playhead is before the start.
+- The C++ tests keep Tracktion's settings between runs
+  (`~/.config/BacklineTests`), CI starts with none. A failure that only
+  happens on CI, or only once here: run with an empty `XDG_CONFIG_HOME`.
 - AJ's Start menu launcher builds from this same folder: keep the tree
   compiling between edits, not only at commits.
 - A build started in the background inside WSL dies when WSL goes idle. Run

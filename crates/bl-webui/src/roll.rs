@@ -453,7 +453,7 @@ mod tests {
     #[test]
     fn a_dense_clip_and_hostile_axes_still_draw() {
         let mut c = clip();
-        c.notes = (0..20_000)
+        let notes: Vec<NoteView> = (0..20_000)
             .map(|i| NoteView {
                 id: format!("n{i}"),
                 pitch: (i % 128) as u8,
@@ -462,6 +462,7 @@ mod tests {
                 velocity: 1 + (i % 127) as u8,
             })
             .collect();
+        c.notes = notes.into();
         let ghosts: Vec<RollNote> = notes_of(&c);
         let ctx = egui::Context::default();
         let t = Theme::from_tokens();

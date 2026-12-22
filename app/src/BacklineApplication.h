@@ -1343,8 +1343,13 @@ private:
                 log_info ("that plugin isn't installed on this computer, so it has no window here");
         if (midiInputs == nullptr)
             return;
-        for (const auto& r : f.midi_requests)
-            midiInputs->apply ((int) r.device, r.on);
+        // Changing inputs makes the engine drop the take being recorded.
+        const bool recording = recorder != nullptr && recorder->isRecording();
+        if (recording && ! f.midi_requests.empty())
+            say ("Stop recording first, then change the MIDI inputs", true);
+        else
+            for (const auto& r : f.midi_requests)
+                midiInputs->apply ((int) r.device, r.on);
         const auto listen = toJuce (f.listen_node);
         if (listen != listeningNode || ! f.midi_requests.empty())
         {
