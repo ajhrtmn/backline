@@ -18,7 +18,9 @@ use crate::changes::SongTime;
 use crate::notes::{self, MAX_NOTES_PER_CLIP};
 use crate::place::grains_from;
 use crate::tempo::grain_quarters;
-use crate::{get_str, limits, Clip, ModelError, NodeId, NodeKind, Place, Project, Repeat, Result};
+use crate::{
+    get_str, limits, Clip, ModelError, NodeId, NodeKind, Project, Recorded, Repeat, Result,
+};
 use loro::{ContainerID, ContainerTrait, LoroList, LoroMap, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
 
@@ -454,15 +456,17 @@ fn fade_from(v: &Fields, which: &str) -> Fade {
     Fade { length, shape }
 }
 
-fn points_from(v: &Fields) -> Vec<GainPoint> {
+/// The gain line's points as stored: in samples, and for a clip that
+/// follows the song also in grains.
+fn points_from(v: &Fields) -> Vec<(GainPoint, Option<i64>)> {
     let Some(LoroValue::List(items)) = v.get("gain_points") else {
         return Vec::new();
     };
-    let mut pts: Vec<GainPoint> = items
+    let mut pts: Vec<(GainPoint, Option<i64>)> = items
         .iter()
         .take(MAX_GAIN_POINTS)
         .filter_map(|v| match v {
-            LoroValue::List(pair) if pair.len() == 2 => {
+            LoroValue::List(pair) if matches!(pair.len(), 2 | 3) => {
                 let at = match &pair[0] {
                     LoroValue::I64(x) => *x,
                     LoroValue::Double(x) if x.is_finite() => {
@@ -475,16 +479,20 @@ fn points_from(v: &Fields) -> Vec<GainPoint> {
                     LoroValue::I64(x) => *x as f64,
                     _ => return None,
                 };
-                (at >= 0 && db.is_finite()).then(|| GainPoint {
-                    at,
-                    db: limits::clip_gain_db(db),
+                let grain = match pair.get(2) {
+                    Some(LoroValue::Double(q)) => grains_from(*q).map(|g| g.max(0)),
+                    _ => None,
+                };
+                (at >= 0 && db.is_finite()).then(|| {
+                    let db = limits::clip_gain_db(db);
+                    (GainPoint { at, db }, grain)
                 })
             }
             _ => None,
         })
         .collect();
-    pts.sort_by_key(|p| p.at);
-    pts.dedup_by_key(|p| p.at);
+    pts.sort_by_key(|p| (p.1, p.0.at));
+    pts.dedup_by_key(|p| (p.1, p.0.at));
     pts
 }
 
@@ -534,9 +542,10 @@ fn musical_repeat(v: &Fields, samples: Repeat) -> Option<Repeat> {
     })
 }
 
-/// The musical place of a clip read from the song: what's stored, and for
-/// what isn't, its samples at the one tempo the song had before.
-fn place_of(v: &Fields, c: &Clip, time: &SongTime) -> Option<Place> {
+/// The lane of a clip read from the song: what's stored in musical time, and
+/// for what isn't, its samples at the one tempo the song had before. Learns
+/// the tempo of its recording too.
+fn lane_of(v: &Fields, c: &mut Clip, points: &[Option<i64>], time: &SongTime) -> Option<Clip> {
     let at = musical(v, "at", c.start);
     let before = match (&time.before, at) {
         (Some(b), _) => b,
@@ -545,22 +554,49 @@ fn place_of(v: &Fields, c: &Clip, time: &SongTime) -> Option<Place> {
         (None, Some(_)) => &time.map,
         (None, None) => return None,
     };
-    let mut p = c.place_from_samples(before);
-    let samples = p;
+    let recorded = v.get("recorded").filter(|_| !c.is_midi());
+    c.recorded = recorded.and_then(|r| Recorded::from_stored(r, before));
+    let samples = c.lane_from_samples(before);
+    let mut l = samples.clone();
     if let Some(at) = at {
-        p.at = at.max(0);
+        l.start = at.max(0);
     }
-    p.length = musical(v, "beats", c.length)
+    l.length = musical(v, "beats", c.length)
         .unwrap_or(samples.length)
         .max(1);
-    if c.is_midi() {
-        p.offset = musical(v, "offset_beats", c.offset)
-            .unwrap_or(samples.offset)
-            .max(0);
-        p.repeat = musical_repeat(v, c.repeat).unwrap_or(samples.repeat);
-        p.mend();
+    // From before clips could be stretched: it plays as recorded at the
+    // tempo the song has now, so that's what its samples count.
+    let unstretched = at.is_some() && !time.recorded && !c.is_midi() && c.recorded.is_none();
+    let inside = if unstretched {
+        let mut there = c.clone();
+        there.start = time.map.grain_sample(l.start).max(0);
+        there.length = (time.map.grain_sample(l.end()) - there.start).max(1);
+        there.lane_from_samples(&time.map)
+    } else {
+        samples
+    };
+    l.offset = musical(v, "offset_beats", c.offset)
+        .unwrap_or(inside.offset)
+        .max(0);
+    l.repeat = musical_repeat(v, c.repeat).unwrap_or(inside.repeat);
+    l.fade_in.length = musical(v, "fade_in_beats", c.fade_in.length)
+        .unwrap_or(inside.fade_in.length)
+        .max(0);
+    l.fade_out.length = musical(v, "fade_out_beats", c.fade_out.length)
+        .unwrap_or(inside.fade_out.length)
+        .max(0);
+    l.gain_points = inside.gain_points;
+    for (p, grain) in l.gain_points.iter_mut().zip(points) {
+        p.at = grain.unwrap_or(p.at);
     }
-    Some(p)
+    l.gain_points.sort_by_key(|p| p.at);
+    l.mend();
+    if unstretched {
+        c.know_tempo(&l, &time.map);
+    } else if !c.is_midi() && c.recorded.is_none() {
+        c.recorded = Some(Recorded::at(before.clone()));
+    }
+    Some(l)
 }
 
 /// The same clips on their bars in another tempo map.
@@ -595,6 +631,15 @@ pub(crate) fn write_first_place(m: &LoroMap, before: &crate::TempoMap) -> Result
     Ok(())
 }
 
+/// Write down what a recording from before clips could be stretched plays
+/// at: the song's tempo as it is.
+pub(crate) fn write_recorded(m: &LoroMap, time: &SongTime) -> Result<()> {
+    match read_clip(m, time) {
+        Some(c) if c.recorded.is_some() && c.place.is_some() => write_clip(m, &c),
+        _ => Ok(()),
+    }
+}
+
 fn write_musical(m: &LoroMap, key: &str, grains: i64, samples: i64) -> Result<()> {
     let v = vec![
         LoroValue::Double(grain_quarters(grains)),
@@ -617,6 +662,7 @@ fn clip_from_fields(
         Some(s) if !s.is_empty() && s.len() <= 128 => ClipId(s.to_string()),
         _ => fallback_id(),
     };
+    let (gain_points, points): (Vec<_>, Vec<_>) = points_from(v).into_iter().unzip();
     let mut c = Clip {
         id,
         asset,
@@ -626,7 +672,7 @@ fn clip_from_fields(
         gain_db: limits::clip_gain_db(num(v, "gain_db").unwrap_or(0.0)),
         fade_in: fade_from(v, "fade_in"),
         fade_out: fade_from(v, "fade_out"),
-        gain_points: points_from(v),
+        gain_points,
         notes: notes::read_notes(v.get("notes")).into(),
         muted: matches!(v.get("muted"), Some(LoroValue::Bool(true))),
         colour: match v.get("colour") {
@@ -645,6 +691,8 @@ fn clip_from_fields(
             length: whole(v, "repeat_length").unwrap_or(0),
         },
         place: None,
+        shape: None,
+        recorded: None,
         own_time: num(v, "own_time").map(limits::tempo),
     };
     // A loop that makes no sense (a damaged song): the clip plays once.
@@ -655,8 +703,12 @@ fn clip_from_fields(
         return None;
     }
     if c.own_time.is_none() {
-        c.place = place_of(v, &c, time);
-        c.sit(&time.map);
+        if let Some(lane) = lane_of(v, &mut c, &points, time) {
+            c.set_lane(&lane, &time.map);
+        }
+    } else if !c.is_midi() {
+        let stored = v.get("recorded");
+        c.recorded = stored.and_then(|r| Recorded::from_stored(r, &time.map));
     }
     Some(c)
 }
@@ -689,8 +741,8 @@ fn check(c: &Clip) -> Result<()> {
     {
         return Err(ModelError::Invalid(format!("not a valid clip: {c:?}")));
     }
-    // A MIDI clip on its bars is checked there: its samples only follow.
-    let musical = c.is_midi() && c.place.is_some();
+    // A clip on its bars is checked there: its samples only follow.
+    let musical = c.place.is_some();
     if !musical && !c.loop_ok() {
         return Err(ModelError::Invalid(
             "that isn't a loop a clip can play".into(),
@@ -742,18 +794,12 @@ fn write_geometry(m: &LoroMap, c: &Clip) -> Result<()> {
         m.insert("length", c.length)?;
         m.insert("offset", c.offset)?;
         for key in ["at", "beats", "offset_beats", "repeat_beats"] {
-            if m.get(key).is_some() {
-                m.delete(key)?;
-            }
+            take_out(m, key)?;
         }
         return write_repeat(m, c);
     };
     write_musical(m, "at", p.at, stored(m, "start", c.start)?)?;
     write_musical(m, "beats", p.length, stored(m, "length", c.length)?)?;
-    if !c.is_midi() {
-        m.insert("offset", c.offset)?;
-        return write_repeat(m, c);
-    }
     write_musical(m, "offset_beats", p.offset, stored(m, "offset", c.offset)?)?;
     let had = |key: &str| match m.get(key) {
         Some(ValueOrContainer::Value(LoroValue::I64(s))) => s,
@@ -788,9 +834,15 @@ fn write_clip(m: &LoroMap, c: &Clip) -> Result<()> {
     m.insert("asset", c.asset.as_str())?;
     write_geometry(m, c)?;
     m.insert("gain_db", limits::clip_gain_db(c.gain_db))?;
-    write_fade(m, "fade_in", c.fade_in)?;
-    write_fade(m, "fade_out", c.fade_out)?;
-    write_points(m, &c.gain_points)?;
+    let (fade_in, fade_out) = c.shape.as_ref().map_or((0, 0), |s| s.fades());
+    let grains = |g: i64| c.place.map(|_| g);
+    write_fade(m, "fade_in", c.fade_in, grains(fade_in))?;
+    write_fade(m, "fade_out", c.fade_out, grains(fade_out))?;
+    write_points(m, c)?;
+    match &c.recorded {
+        Some(r) => m.insert("recorded", r.stored())?,
+        None => take_out(m, "recorded")?,
+    }
     if c.muted {
         m.insert("muted", true)?;
     } else if m.get("muted").is_some() {
@@ -844,29 +896,53 @@ impl Project {
     }
 }
 
-fn write_fade(m: &LoroMap, which: &str, f: Fade) -> Result<()> {
-    m.insert(&format!("{which}_len"), f.length.max(0))?;
-    m.insert(&format!("{which}_shape"), f.shape.as_str())?;
+fn take_out(m: &LoroMap, key: &str) -> Result<()> {
+    if m.get(key).is_some() {
+        m.delete(key)?;
+    }
     Ok(())
 }
 
-fn write_points(m: &LoroMap, pts: &[GainPoint]) -> Result<()> {
-    if pts.is_empty() {
-        if m.get("gain_points").is_some() {
-            m.delete("gain_points")?;
+/// A fade; `grains` is its length in a clip that follows the song.
+fn write_fade(m: &LoroMap, which: &str, f: Fade, grains: Option<i64>) -> Result<()> {
+    let (length, beats) = (format!("{which}_len"), format!("{which}_beats"));
+    m.insert(&format!("{which}_shape"), f.shape.as_str())?;
+    match grains {
+        Some(g) => {
+            let was = stored(m, &length, f.length.max(0))?;
+            if g == 0 && was == 0 {
+                return take_out(m, &beats);
+            }
+            write_musical(m, &beats, g, was)
         }
-        return Ok(());
+        None => {
+            m.insert(&length, f.length.max(0))?;
+            take_out(m, &beats)
+        }
     }
-    let list: Vec<LoroValue> = pts
+}
+
+fn write_points(m: &LoroMap, c: &Clip) -> Result<()> {
+    if c.gain_points.is_empty() {
+        return take_out(m, "gain_points");
+    }
+    let grains = c.shape.as_ref().filter(|_| c.place.is_some());
+    let grains = grains.map_or(&[][..], |s| s.points());
+    let list: Vec<LoroValue> = c
+        .gain_points
         .iter()
-        .map(|p| {
-            LoroValue::List(
-                vec![
-                    LoroValue::I64(p.at),
-                    LoroValue::Double(limits::clip_gain_db(p.db)),
-                ]
-                .into(),
-            )
+        .enumerate()
+        .map(|(i, p)| {
+            let mut v = vec![
+                LoroValue::I64(p.at),
+                LoroValue::Double(limits::clip_gain_db(p.db)),
+            ];
+            v.extend(
+                grains
+                    .get(i)
+                    .map(|g| LoroValue::Double(grain_quarters(g.at))),
+            );
+            LoroValue::List(v.into())
         })
         .collect();
     m.insert("gain_points", LoroValue::List(list.into()))?;
@@ -978,6 +1054,7 @@ impl Project {
         let mut c = read_clip(&f.map, &time)
             .ok_or_else(|| ModelError::Invalid(format!("clip {id} is damaged")))?;
         change(&mut c, &time.map)?;
+        c.keep_shape(&time.map);
         check(&c)?;
         write_clip(&f.map, &c)?;
         self.doc.commit();
@@ -1051,6 +1128,17 @@ impl Project {
         .map(|_| ())
     }
 
+    /// Pull an audio clip's edge to `at` and stretch its sound to fit.
+    /// Gives how many times as long it is now.
+    pub fn stretch_clip(&mut self, id: &ClipId, edge: Edge, at: i64) -> Result<f64> {
+        let mut times = 1.0;
+        self.update_clip(id, |c, map| {
+            times = c.stretch_at(edge, at, map).map_err(ModelError::Invalid)?;
+            Ok(())
+        })?;
+        Ok(times)
+    }
+
     /// Split a clip at `at` (a song position strictly inside it). The left
     /// part keeps the id and the fade-in; the right part gets a new id and
     /// the fade-out. Returns the right part's id.
@@ -1063,34 +1151,7 @@ impl Project {
                 "split inside the clip, not at or past its edges".into(),
             ));
         }
-        let cut = at - c.start;
-        let map = self.tempo_map();
-        let places = c.split_places(at, &map);
-        let mut left = c.clone();
-        left.length = cut;
-        left.fade_out = Fade::default();
-        shift_points(&mut left.gain_points, 0, left.length);
-        let mut right = c.clone();
-        right.start = at;
-        right.offset = c.source_at(cut);
-        right.length = c.length - cut;
-        left.settle();
-        right.settle();
-        right.fade_in = Fade::default();
-        shift_points(&mut right.gain_points, -cut, right.length);
-        // Keep the line's level at the cut on both sides.
-        let level = c.line_db_at(cut);
-        if !c.gain_points.is_empty() {
-            left.gain_points.push(GainPoint { at: cut, db: level });
-            right.gain_points.insert(0, GainPoint { at: 0, db: level });
-            dedup(&mut left.gain_points);
-            dedup(&mut right.gain_points);
-        }
-        if let Some((l, r)) = places {
-            (left.place, right.place) = (Some(l), Some(r));
-            left.sit(&map);
-            right.sit(&map);
-        }
+        let (left, right) = c.split_at(at, &self.tempo_map());
         write_clip(&f.map, &left)?;
         let m = f.list.insert_container(f.index + 1, LoroMap::new())?;
         let new_id = container_clip_id(&m);
@@ -1276,6 +1337,35 @@ impl Project {
             Ok(())
         })
         .map(|_| ())
+    }
+}
+
+impl Clip {
+    /// Its two parts either side of `at`: the left keeps the fade-in, the
+    /// right the fade-out, and the gain line has its level at the cut in
+    /// both.
+    pub(crate) fn cut_in_two(&self, at: i64) -> (Clip, Clip) {
+        let cut = at - self.start;
+        let mut left = self.clone();
+        left.length = cut;
+        left.fade_out = Fade::default();
+        shift_points(&mut left.gain_points, 0, left.length);
+        let mut right = self.clone();
+        right.start = at;
+        right.offset = self.source_at(cut);
+        right.length = self.length - cut;
+        left.settle();
+        right.settle();
+        right.fade_in = Fade::default();
+        shift_points(&mut right.gain_points, -cut, right.length);
+        if !self.gain_points.is_empty() {
+            let db = self.line_db_at(cut);
+            left.gain_points.push(GainPoint { at: cut, db });
+            right.gain_points.insert(0, GainPoint { at: 0, db });
+            dedup(&mut left.gain_points);
+            dedup(&mut right.gain_points);
+        }
+        (left, right)
     }
 }
 

@@ -170,7 +170,7 @@ pub fn to_grain(quarters: f64) -> i64 {
 }
 
 /// The nearest whole sample, halves up.
-fn nearest(frames: f64) -> i64 {
+pub(crate) fn nearest(frames: f64) -> i64 {
     const FAR: f64 = (i64::MAX / 4) as f64;
     (frames + 0.5 + NEARLY).floor().clamp(-FAR, FAR) as i64
 }
@@ -393,6 +393,17 @@ impl TempoMap {
         } else {
             to_grain(q)
         }
+    }
+
+    /// Where its steps of constant tempo meet between two places, each
+    /// strictly inside them, in grains.
+    pub(crate) fn changes_between(&self, from: i64, to: i64) -> impl Iterator<Item = i64> + '_ {
+        let first = self.step_at(grain_quarters(from)) + 1;
+        let steps = self.from[first.min(self.from.len())..].iter();
+        steps
+            .map(|&q| to_grain(q))
+            .skip_while(move |g| *g <= from)
+            .take_while(move |g| *g < to)
     }
 
     /// The tempo playing at a place in quarter notes.

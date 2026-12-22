@@ -288,6 +288,11 @@ pub struct ClipView {
     /// Where it is in musical time, for drawing edits as they'll land.
     #[serde(skip)]
     pub place: Option<bl_model::Place>,
+    #[serde(skip)]
+    pub shape: Option<std::sync::Arc<bl_model::Shape>>,
+    /// The tempo its sound was recorded at, for drawing its waveform.
+    #[serde(skip)]
+    pub recorded: Option<bl_model::Recorded>,
     /// Set when it keeps its own time instead of following the song's: the
     /// tempo its notes play at.
     pub own_time: Option<f64>,
@@ -343,6 +348,8 @@ impl ClipView {
             gain_points: c.gain_points.iter().map(|p| (p.at, p.db)).collect(),
             notes: c.notes.clone(),
             place: c.place,
+            shape: c.shape.clone(),
+            recorded: c.recorded.clone(),
             own_time: c.own_time,
         }
     }

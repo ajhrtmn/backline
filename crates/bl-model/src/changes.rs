@@ -9,7 +9,10 @@
 //! - `tempo_bpm`, `meter_beats`, `meter_unit`: what the song starts in, as
 //!   ever; `tempo_ramp`: whether the start tempo ramps to the first change.
 //! - `clips_tempo`: the one tempo the song had until it was first changed.
-//!   Clips without a musical place of their own are read through it.
+//!   Clips without a musical place of their own are read through it, and
+//!   so is the tempo of recordings that don't say theirs.
+//! - `clips_recorded`: that's so. Songs whose tempo was changed before
+//!   clips could be stretched don't have it until it's changed again.
 
 use crate::tempo::{quarters, MAX_CHANGES, MAX_METER_BAR};
 use crate::{
@@ -30,6 +33,8 @@ pub(crate) struct SongTime {
     /// `None` while the song has only ever had one tempo: its clips are
     /// where their samples say, and no musical place is kept.
     pub before: Option<Arc<TempoMap>>,
+    /// Every recording's tempo is known: its own, or `before`'s.
+    pub recorded: bool,
 }
 
 fn number(v: &LoroValue) -> Option<f64> {
@@ -90,7 +95,11 @@ pub(crate) fn read_time(song: &LoroMap) -> SongTime {
     let before = get_f64(song, "clips_tempo")
         .or((!map.one_tempo()).then_some(start))
         .map(|bpm| Arc::new(TempoMap::steady(limits::tempo(bpm), Meter::default(), rate)));
-    SongTime { map, before }
+    SongTime {
+        map,
+        before,
+        recorded: get_bool(song, "clips_recorded").unwrap_or(false),
+    }
 }
 
 fn finite(bpm: f64) -> Result<f64> {
@@ -296,12 +305,20 @@ impl Project {
     /// bar each clip that follows is on. From then on clips are kept in
     /// musical time; the tempo they were all placed at is kept too, for a
     /// clip somebody else adds or moves without having heard of this.
+    ///
+    /// A song whose tempo was changed before clips could be stretched plays
+    /// its recordings as they are at the tempo it has now: that becomes the
+    /// tempo they were made at, once.
     fn remember_clips(&mut self) -> Result<()> {
         let song = self.song();
-        if song.get("clips_tempo").is_some() {
+        let time = self.song_time();
+        if time.recorded {
             return Ok(());
         }
-        let time = self.song_time();
+        song.insert("clips_recorded", true)?;
+        if song.get("clips_tempo").is_some() {
+            return self.each_clip(|m| crate::clips::write_recorded(m, &time));
+        }
         let before = match &time.before {
             Some(b) => b.clone(),
             None => time.map.clone(),

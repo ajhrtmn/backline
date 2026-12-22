@@ -3,7 +3,9 @@
 
 use super::*;
 use crate::tempo::tests::any_map;
-use crate::{ClipId, Meter, NodeId, NodeKind, Project, TempoEdit, TempoId, GRAINS_PER_QUARTER};
+use crate::{
+    ClipId, Meter, NodeId, NodeKind, Project, TempoEdit, TempoId, GRAINS_PER_QUARTER, MAX_PASSES,
+};
 use proptest::prelude::*;
 
 const Q: i64 = TICKS_PER_QUARTER;
@@ -158,14 +160,14 @@ fn a_copy_keeps_its_bars_wherever_it_lands() {
 }
 
 #[test]
-fn a_slow_song_never_gives_a_looped_clip_more_passes_than_a_clip_can_have() {
+fn a_looped_clip_has_as_many_passes_at_any_tempo() {
     let (mut p, a, _) = song();
     let id = p.add_clip(a, &audio(0, 1_000)).unwrap();
     p.loop_clip(&id, 1_000 * MAX_PASSES).unwrap();
     p.set_tempo(20.0).unwrap();
     let c = p.clip(&id).unwrap().1;
-    assert!(c.loop_ok());
-    assert_eq!(c.length, 1_000 * MAX_PASSES);
+    assert_eq!(c.length, 6 * 1_000 * MAX_PASSES);
+    assert_eq!(c.times(), MAX_PASSES as f64);
     p.set_tempo(120.0).unwrap();
     assert_eq!(p.clip(&id).unwrap().1.length, 1_000 * MAX_PASSES);
 }
@@ -181,6 +183,7 @@ enum Do {
     Trim(usize, bool, i64),
     Loop(usize, i64),
     Split(usize, i64),
+    Stretch(usize, bool, i64),
     Follow(usize, bool),
     Undo,
 }
@@ -195,7 +198,8 @@ fn any_do() -> impl Strategy<Value = Do> {
         (any::<usize>(), sample.clone()).prop_map(|(c, s)| Do::Move(c, s)),
         (any::<usize>(), any::<bool>(), sample.clone()).prop_map(|(c, e, s)| Do::Trim(c, e, s)),
         (any::<usize>(), sample.clone()).prop_map(|(c, s)| Do::Loop(c, s)),
-        (any::<usize>(), sample).prop_map(|(c, s)| Do::Split(c, s)),
+        (any::<usize>(), sample.clone()).prop_map(|(c, s)| Do::Split(c, s)),
+        (any::<usize>(), any::<bool>(), sample).prop_map(|(c, e, s)| Do::Stretch(c, e, s)),
         (any::<usize>(), any::<bool>()).prop_map(|(c, on)| Do::Follow(c, on)),
         Just(Do::Undo),
     ]
@@ -237,6 +241,10 @@ fn carry_out(p: &mut Project, d: &Do) {
         }
         Do::Loop(c, s) => p.loop_clip(&clip(c), *s),
         Do::Split(c, s) => p.split_clip(&clip(c), *s).map(|_| ()),
+        Do::Stretch(c, end, s) => {
+            let edge = if *end { Edge::End } else { Edge::Start };
+            p.stretch_clip(&clip(c), edge, *s).map(|_| ())
+        }
         Do::Follow(c, on) => p.set_clips_follow(&[clip(c)], *on),
         Do::Undo => p.undo().map(|_| ()),
     };
@@ -244,7 +252,10 @@ fn carry_out(p: &mut Project, d: &Do) {
 
 fn started() -> Project {
     let (mut p, a, m) = song();
-    p.add_clip(a, &audio(1_234, 77_777)).unwrap();
+    let mut shaped = audio(1_234, 77_777);
+    shaped.fade_in.length = 500;
+    shaped.gain_points = vec![crate::GainPoint { at: 7, db: 1.0 }];
+    p.add_clip(a, &shaped).unwrap();
     p.add_clip(a, &audio(96_000, 96_000)).unwrap();
     p.add_clip(m, &midi(48_000, 96_000, &[(0, Q), (Q / 2, 3 * Q)]))
         .unwrap();
@@ -259,7 +270,8 @@ fn sound(p: &Project) -> std::result::Result<(), TestCaseError> {
     for (_, n) in s.walk() {
         for c in n.clips.iter() {
             prop_assert!(c.start >= 0 && c.length > 0 && c.offset >= 0);
-            prop_assert!(c.is_midi() || c.loop_ok());
+            prop_assert!(c.place.is_some() || c.loop_ok());
+            prop_assert!(c.place.is_none() || c.is_midi() || c.recorded.is_some());
             let clock = c.note_clock(&s.tempo);
             for h in clock.heard(&c.notes, c.start, c.end(), 1_000) {
                 prop_assert!(h.start < h.end && clock.frame(h.start).is_finite());
@@ -309,6 +321,7 @@ proptest! {
     fn a_clip_put_somewhere_is_there_and_stays_through_any_number_of_saves(
         map in any_map(), start in 0i64..50_000_000, length in 1i64..5_000_000,
     ) {
+        let map = Arc::new(map);
         for mut c in [audio(start, length), midi(start, length, &[])] {
             c.settle_in(&map, true);
             prop_assert_eq!((c.start, c.length, c.offset), (start, length, 0));
@@ -380,7 +393,16 @@ fn places_a_damaged_song_holds_never_reach_the_engine() {
         V::List(vec![V::Double(9.0), V::Double(1e-9), V::I64(0), V::I64(0)].into()),
     ];
     for id in ids(&p) {
-        for key in ["at", "beats", "offset_beats", "repeat_beats", "own_time"] {
+        for key in [
+            "at",
+            "beats",
+            "offset_beats",
+            "repeat_beats",
+            "own_time",
+            "recorded",
+            "fade_in_beats",
+            "gain_points",
+        ] {
             for v in &bad {
                 let (_, m) = p.clip_map(&id).unwrap();
                 m.insert(key, v.clone()).unwrap();

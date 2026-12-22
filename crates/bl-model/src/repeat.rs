@@ -65,9 +65,7 @@ impl Clip {
     /// How many times its sound plays, in full passes: 2.5 is twice and a half.
     pub fn times(&self) -> f64 {
         match self.place {
-            Some(p) if self.is_midi() && p.repeat.length > 0 => {
-                p.length as f64 / p.repeat.length as f64
-            }
+            Some(p) if p.repeat.length > 0 => p.length as f64 / p.repeat.length as f64,
             _ => self.length as f64 / self.loop_length().max(1) as f64,
         }
     }

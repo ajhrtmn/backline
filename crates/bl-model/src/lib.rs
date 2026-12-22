@@ -31,8 +31,10 @@ mod modulators;
 mod plugin_state;
 pub use freeze::Frozen;
 pub use plugin_state::{Slot, STATE_ORIGIN};
+mod course;
 mod notes;
 mod place;
+mod recorded;
 mod repeat;
 mod routing;
 mod scale;
@@ -44,13 +46,15 @@ pub use clips::{
     crossfades, db_to_gain, layout, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, Layout,
     Piece, JOIN_CROSSFADE_MS, MAX_GAIN_POINTS,
 };
+pub use course::{courses, Along, Course, Sound};
 pub use inserts::{is_state_hash, Insert, Strip, MAX_INSERTS, MAX_PARAMS};
 pub use midifx::MAX_MIDI_FX;
 pub use modulators::{Modulator, MAX_MODULATORS, MAX_MOD_TARGETS};
 pub use notes::{
     parse_pitch, pitch_name, Note, NoteId, Notes, MAX_NOTES_PER_CLIP, MAX_TICK, TICKS_PER_QUARTER,
 };
-pub use place::{Heard, NoteClock, Place};
+pub use place::{Heard, NoteClock, Place, Shape};
+pub use recorded::Recorded;
 pub use repeat::{Pass, Repeat, MAX_PASSES};
 pub use routing::{is_bus, Input, Output, Send, MAX_SENDS};
 pub use scale::{Scale, ScaleLock};
@@ -211,6 +215,15 @@ pub struct Clip {
     /// that has only ever had one tempo, where samples say the same thing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<Place>,
+    /// Its fades and gain line there, if it has any: what `fade_in`,
+    /// `fade_out` and `gain_points` were worked out from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shape: Option<Arc<Shape>>,
+    /// The tempo an audio clip's recording was made at, in a song whose
+    /// tempo has been changed: its sound is stretched from that to the
+    /// song's, on top of `stretch`. `None` plays at `stretch` alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recorded: Option<Recorded>,
     /// It keeps its own time: it stays at its seconds when the tempo
     /// changes, and its notes go at this tempo. `None` follows the song.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -242,6 +255,9 @@ impl std::fmt::Debug for Clip {
         }
         if self.is_looped() {
             s.field("repeat", &self.repeat);
+        }
+        if let Some(r) = &self.recorded {
+            s.field("recorded", r);
         }
         if let Some(bpm) = self.own_time {
             s.field("own_time", &bpm);

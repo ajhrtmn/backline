@@ -66,10 +66,16 @@ struct Placed {
 }
 
 impl SongTime {
+    /// Reading a clip again would give the same place on another map.
+    fn reads_alike(&self, o: &SongTime) -> bool {
+        let known = |t: &SongTime| t.recorded || t.before.is_none();
+        self.before == o.before && known(self) && known(o)
+    }
+
     /// Clips placed with either are at the same samples. The maps are
     /// shared while they stay the same, so this is one comparison.
     fn places_alike(&self, o: &SongTime) -> bool {
-        Arc::ptr_eq(&self.map, &o.map) && self.before == o.before
+        Arc::ptr_eq(&self.map, &o.map) && self.before == o.before && self.recorded == o.recorded
     }
 }
 
@@ -200,8 +206,9 @@ impl NodeSource for SnapshotCache {
             Some(p) if p.by.places_alike(time) => return p.clips,
             // Only the map changed: the same clips, on their bars in it. (The
             // tempo they were first placed at decides which bars, so a change
-            // of that has to read them again.)
-            Some(p) if p.by.before == time.before => crate::clips::placed_again(&p.clips, time),
+            // of that has to read them again; so does any change while some
+            // recordings don't know their tempo yet.)
+            Some(p) if p.by.reads_alike(time) => crate::clips::placed_again(&p.clips, time),
             _ => crate::clips::read_clips(list, time).into(),
         };
         let placed = Placed {

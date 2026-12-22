@@ -241,6 +241,8 @@ pub fn model(c: &ClipView) -> Clip {
             length: c.repeat_length,
         },
         place: c.place,
+        shape: c.shape.clone(),
+        recorded: c.recorded.clone(),
         own_time: c.own_time,
     }
 }

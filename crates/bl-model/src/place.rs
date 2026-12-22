@@ -7,23 +7,36 @@
 //! into musical time once, here, and only for the edge that was moved, so
 //! nothing creeps however often a clip or the tempo is changed.
 //!
-//! A MIDI clip is musical all through: its offset and loop too. An audio
-//! clip's offset, loop, fades and gain line stay in samples: its sound plays
-//! at its recorded speed until M6 piece 4 stretches it.
+//! A following clip is musical all through: its offset, loop, fades and gain
+//! line too. So whatever is done to a clip in samples is done to a following
+//! one in grains, by the same code, on its *lane*: the clip counted in
+//! grains. An audio clip's sound is stretched to go with it (`course.rs`).
 
+use crate::clips::GainPoint;
+use crate::recorded::Recorded;
 use crate::tempo::{grain_quarters, to_grain};
-use crate::{Clip, Edge, Note, Repeat, TempoMap, GRAINS_PER_TICK, MAX_PASSES, TICKS_PER_QUARTER};
+use crate::{limits, Clip, Edge, Note, Repeat, TempoMap, GRAINS_PER_TICK, TICKS_PER_QUARTER};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 /// A following clip's place, in grains (see [`crate::GRAINS_PER_TICK`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Place {
     pub at: i64,
     pub length: i64,
-    /// MIDI only: from its content's start to its own.
+    /// From its content's start to its own.
     pub offset: i64,
-    /// MIDI only: the stretch of its content that repeats.
+    /// The stretch of its content that repeats.
     pub repeat: Repeat,
+}
+
+/// A following clip's fades and gain line, in grains from its start (the
+/// fade-out's from its end). Only kept for a clip that has any.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Shape {
+    fade_in: i64,
+    fade_out: i64,
+    points: Vec<GainPoint>,
 }
 
 impl Place {
@@ -32,32 +45,67 @@ impl Place {
     }
 }
 
+const NOTHING_LEFT: &str = "that trim would leave nothing of the clip";
+
 impl Clip {
     /// Holds notes rather than a file.
     pub fn is_midi(&self) -> bool {
         self.asset.is_empty()
     }
 
-    /// Its place in musical time, worked out from its samples.
-    pub(crate) fn place_from_samples(&self, map: &TempoMap) -> Place {
-        let at = map.grain_at(self.start);
-        let mut p = Place {
-            at,
-            length: (map.grain_at(self.end()) - at).max(1),
-            ..Place::default()
-        };
-        if self.is_midi() {
-            let origin = self.start.saturating_sub(self.offset);
-            let grain = |s: i64| map.grain_at(origin.saturating_add(s));
-            let from = grain(0);
-            p.offset = (at - from).max(0);
-            if self.is_looped() {
-                p.repeat.from = (grain(self.repeat.from) - from).max(0);
-                p.repeat.length = (grain(self.repeat.end()) - from - p.repeat.from).max(1);
-            }
-            p.mend();
+    /// The clip counted in grains, if it follows the song.
+    pub(crate) fn lane(&self) -> Option<Clip> {
+        let mut l = self.place?.lane();
+        (l.fade_in.shape, l.fade_out.shape) = (self.fade_in.shape, self.fade_out.shape);
+        if let Some(s) = &self.shape {
+            (l.fade_in.length, l.fade_out.length) = (s.fade_in, s.fade_out);
+            l.gain_points.clone_from(&s.points);
         }
-        p
+        Some(l)
+    }
+
+    /// Follow the song at this lane, and be at the samples that gives.
+    pub(crate) fn set_lane(&mut self, l: &Clip, map: &TempoMap) {
+        self.place = Some(Place::of_lane(l));
+        self.shape = Shape::of_lane(l);
+        (self.fade_in.shape, self.fade_out.shape) = (l.fade_in.shape, l.fade_out.shape);
+        self.sit(map);
+    }
+
+    /// The lane its samples say.
+    pub(crate) fn lane_from_samples(&self, map: &TempoMap) -> Clip {
+        let at = map.grain_at(self.start);
+        let end = map.grain_at(self.end());
+        let origin = self.start.saturating_sub(self.offset);
+        let grain = |s: i64| map.grain_at(origin.saturating_add(s));
+        let from = grain(0);
+        let mut l = Clip {
+            start: at,
+            length: (end - at).max(1),
+            offset: (at - from).max(0),
+            fade_in: self.fade_in,
+            fade_out: self.fade_out,
+            ..Clip::default()
+        };
+        if self.is_looped() {
+            l.repeat.from = (grain(self.repeat.from) - from).max(0);
+            l.repeat.length = (grain(self.repeat.end()) - from - l.repeat.from).max(1);
+        }
+        let after = |s: i64| (map.grain_at(self.start.saturating_add(s)) - at).max(0);
+        l.fade_in.length = after(self.fade_in.length);
+        l.fade_out.length = self.fade_out_grains(end, map);
+        let point = |p: &GainPoint| GainPoint {
+            at: after(p.at),
+            db: p.db,
+        };
+        l.gain_points = self.gain_points.iter().map(point).collect();
+        l.mend();
+        l
+    }
+
+    fn fade_out_grains(&self, end: i64, map: &TempoMap) -> i64 {
+        let from = self.end().saturating_sub(self.fade_out.length);
+        (end - map.grain_at(from)).max(0)
     }
 
     /// Work its samples out again from its musical place, if it has one.
@@ -65,52 +113,123 @@ impl Clip {
         let Some(p) = self.place else { return };
         self.start = map.grain_sample(p.at).max(0);
         self.length = (map.grain_sample(p.end()) - self.start).max(1);
-        if self.is_midi() {
-            let from = p.at - p.offset;
-            let origin = map.grain_sample(from);
-            self.offset = (self.start - origin).max(0);
-            self.repeat = Repeat::default();
-            if p.repeat.length > 0 {
-                let sample = |g: i64| map.grain_sample(from + g) - origin;
-                let r = &mut self.repeat;
-                r.from = sample(p.repeat.from).clamp(0, self.offset);
-                r.length = (sample(p.repeat.end()) - r.from).max(self.offset - r.from + 1);
-            }
-        } else if self.is_looped() {
-            // Slower, its bars hold more passes; never more than a clip has.
-            let into = self.offset - self.repeat.from;
-            let most = self.repeat.length.saturating_mul(MAX_PASSES) - into;
-            self.length = self.length.min(most.max(1));
+        let from = p.at - p.offset;
+        let origin = map.grain_sample(from);
+        self.offset = (self.start - origin).max(0);
+        self.repeat = Repeat::default();
+        if p.repeat.length > 0 {
+            let sample = |g: i64| map.grain_sample(from + g) - origin;
+            let r = &mut self.repeat;
+            r.from = sample(p.repeat.from).clamp(0, self.offset);
+            r.length = (sample(p.repeat.end()) - r.from).max(self.offset - r.from + 1);
         }
+        self.sit_shape(p, map);
+    }
+
+    fn sit_shape(&mut self, p: Place, map: &TempoMap) {
+        (self.fade_in.length, self.fade_out.length) = (0, 0);
+        self.gain_points.clear();
+        let Some(s) = &self.shape else { return };
+        let (start, end) = (self.start, self.end());
+        let after = |g: i64| (map.grain_sample(p.at.saturating_add(g)) - start).max(0);
+        let point = |q: &GainPoint| GainPoint {
+            at: after(q.at),
+            db: q.db,
+        };
+        self.fade_in.length = after(s.fade_in);
+        self.gain_points = s.points.iter().map(point).collect();
+        let out = map.grain_sample(p.end().saturating_sub(s.fade_out));
+        self.fade_out.length = (end - out).max(0);
+    }
+
+    /// Its fades or gain line were set in samples: what's new goes where
+    /// those samples are, and what wasn't touched stays exactly where it was.
+    pub(crate) fn keep_shape(&mut self, map: &TempoMap) {
+        let (Some(p), Some(mut l)) = (self.place, self.lane()) else {
+            return;
+        };
+        let mut was = self.clone();
+        was.sit_shape(p, map);
+        let fades = |c: &Clip| (c.fade_in.length, c.fade_out.length);
+        if fades(&was) == fades(self) && was.gain_points == self.gain_points {
+            return;
+        }
+        let after = |s: i64| (map.grain_at(self.start.saturating_add(s)) - p.at).max(0);
+        if was.fade_in.length != self.fade_in.length {
+            l.fade_in.length = after(self.fade_in.length);
+        }
+        if was.fade_out.length != self.fade_out.length {
+            l.fade_out.length = self.fade_out_grains(p.end(), map);
+        }
+        let point = |q: &GainPoint| {
+            let old = was.gain_points.binary_search_by_key(&q.at, |o| o.at);
+            GainPoint {
+                at: old.map_or_else(|_| after(q.at), |i| l.gain_points[i].at),
+                db: q.db,
+            }
+        };
+        l.gain_points = self.gain_points.iter().map(point).collect();
+        l.gain_points.sort_by_key(|q| q.at);
+        self.shape = Shape::of_lane(&l);
+        self.sit_shape(p, map);
     }
 
     /// A clip on its way into the song: give it a musical place (`follows`),
     /// or none. One copied from another place, with only its start changed
-    /// since, keeps its bars; otherwise its samples say where it is.
-    pub(crate) fn settle_in(&mut self, map: &TempoMap, follows: bool) {
+    /// since, keeps its bars; otherwise its samples say where it is. A
+    /// recording that doesn't know its tempo was made at the song's, here.
+    pub(crate) fn settle_in(&mut self, map: &Arc<TempoMap>, follows: bool) {
         if !follows || self.own_time.is_some() {
-            self.place = None;
+            (self.place, self.shape) = (None, None);
+            if self.own_time.is_none() {
+                self.recorded = None;
+            }
             return;
         }
-        let place = match self.place {
-            Some(p) => {
+        let mut lane = match (self.place, &self.recorded) {
+            (Some(_), _) => {
                 let mut there = self.clone();
                 there.sit(map);
                 let same = (there.length, there.offset, there.repeat)
                     == (self.length, self.offset, self.repeat);
-                match same {
-                    true if there.start == self.start => p,
-                    true => Place {
-                        at: map.grain_at(self.start),
-                        ..p
-                    },
-                    false => self.place_from_samples(map),
+                if same {
+                    let moved = there.start != self.start;
+                    there.fade_in = self.fade_in;
+                    there.fade_out = self.fade_out;
+                    there.gain_points.clone_from(&self.gain_points);
+                    there.keep_shape(map);
+                    let mut l = there.lane().unwrap_or_default();
+                    if moved {
+                        l.start = map.grain_at(self.start);
+                    }
+                    l
+                } else {
+                    self.lane_from_samples(map)
                 }
             }
-            None => self.place_from_samples(map),
+            (None, Some(r)) => Clip {
+                start: map.grain_at(self.start),
+                ..r.lane(self)
+            },
+            (None, None) => self.lane_from_samples(map),
         };
-        self.place = Some(place);
-        self.sit(map);
+        lane.mend();
+        self.know_tempo(&lane, map);
+        self.set_lane(&lane, map);
+    }
+
+    /// A recording that doesn't know its tempo was made where it lies.
+    pub(crate) fn know_tempo(&mut self, lane: &Clip, map: &Arc<TempoMap>) {
+        if self.is_midi() || self.recorded.is_some() {
+            return;
+        }
+        let from = lane.start - lane.offset;
+        let to = if lane.is_looped() {
+            from.saturating_add(lane.repeat.end())
+        } else {
+            lane.end()
+        };
+        self.recorded = Some(Recorded::along(map, from, to));
     }
 
     /// Move it to start at `start` (samples). A clip that follows the song
@@ -127,57 +246,106 @@ impl Clip {
     /// Trimming the start keeps the sound where it was in time; a looped
     /// clip can be pulled out either way, and goes on repeating.
     pub fn trim_at(&mut self, edge: Edge, at: i64, map: &TempoMap) -> Result<(), &'static str> {
-        let Some(p) = self.place else {
+        let Some(mut lane) = self.lane() else {
             return self.trim(edge, at);
         };
-        if self.is_midi() {
-            // Refused as before, on the sample: a grain is finer than one.
-            if (edge == Edge::Start && at >= self.end()) || (edge == Edge::End && at <= self.start)
-            {
-                return Err("that trim would leave nothing of the clip");
-            }
-            let mut lane = p.lane();
-            lane.trim(edge, map.grain_at(at))?;
-            self.place = Some(Place::of_lane(&lane));
-        } else {
-            self.trim(edge, at)?;
-            let grain = map.grain_at(at);
-            self.place = Some(match edge {
-                Edge::Start => Place {
-                    at: grain,
-                    length: (p.end() - grain).max(1),
-                    ..p
-                },
-                Edge::End => Place {
-                    length: (grain - p.at).max(1),
-                    ..p
-                },
-            });
+        // Refused as before, on the sample: a grain is finer than one.
+        if (edge == Edge::Start && at >= self.end()) || (edge == Edge::End && at <= self.start) {
+            return Err(NOTHING_LEFT);
         }
-        self.sit(map);
+        lane.trim(edge, self.grain_inside(&lane, edge, at, map))?;
+        self.set_lane(&lane, map);
         Ok(())
+    }
+
+    /// The grain of an edge's new place. The very sample its content starts
+    /// at is that start, not the part of a sample before it.
+    fn grain_inside(&self, lane: &Clip, edge: Edge, at: i64, map: &TempoMap) -> i64 {
+        let grain = map.grain_at(at);
+        let origin = lane.start - lane.offset;
+        let first = edge == Edge::Start && !lane.is_looped() && at >= self.start - self.offset;
+        if first {
+            grain.max(origin)
+        } else {
+            grain
+        }
     }
 
     /// Repeat it up to `end` (a song position). See `loop_to`.
     pub fn loop_at(&mut self, end: i64, map: &TempoMap) -> Result<(), &'static str> {
-        let Some(p) = self.place else {
+        let Some(mut lane) = self.lane() else {
             return self.loop_to(end);
         };
-        if self.is_midi() {
-            let mut lane = p.lane();
-            lane.loop_to(map.grain_at(end))?;
-            self.place = Some(Place::of_lane(&lane));
-        } else {
-            self.loop_to(end)?;
-            if self.end() != map.grain_sample(p.end()) {
-                self.place = Some(Place {
-                    length: (map.grain_at(self.end()) - p.at).max(1),
-                    ..p
-                });
-            }
-        }
-        self.sit(map);
+        lane.loop_to(map.grain_at(end))?;
+        self.set_lane(&lane, map);
         Ok(())
+    }
+
+    /// Pull one edge to `at` (a song position) and stretch its sound to fit:
+    /// all of it plays, faster or slower, at the same pitch. The other edge
+    /// stays. Gives how many times as long it is now.
+    pub fn stretch_at(&mut self, edge: Edge, at: i64, map: &TempoMap) -> Result<f64, String> {
+        if (edge == Edge::Start && at >= self.end()) || (edge == Edge::End && at <= self.start) {
+            return Err("that would leave nothing of the clip".into());
+        }
+        if self.is_midi() {
+            return Err("only audio stretches this way for now; a MIDI clip's notes can be made longer or shorter in the piano roll".into());
+        }
+        let lane = self.lane();
+        let (mut c, at) = match lane {
+            Some(l) => (l, map.grain_at(at)),
+            None => (self.clone(), at),
+        };
+        let long = match edge {
+            Edge::Start => c.end() - at,
+            Edge::End => at - c.start,
+        }
+        .max(1);
+        let k = long as f64 / c.length as f64;
+        let speed = self.stretch.speed / k;
+        // A hair past the limit is the limit, so a drag can get there.
+        if !(limits::CLIP_SPEED_MIN * 0.999..=limits::CLIP_SPEED_MAX * 1.001).contains(&speed) {
+            return Err(format!(
+                "a clip plays {} to {} times as fast as it was recorded, not {speed:.2}",
+                limits::CLIP_SPEED_MIN,
+                limits::CLIP_SPEED_MAX
+            ));
+        }
+        if edge == Edge::Start {
+            c.start = at;
+        }
+        c.longer(k, long);
+        self.stretch.speed = limits::clip_speed(speed);
+        if self.place.is_some() {
+            self.recorded = self.recorded.as_ref().map(|r| r.longer(k));
+            self.set_lane(&c, map);
+        } else {
+            let recorded = self.recorded.as_ref().map(|r| r.longer(k));
+            *self = Clip {
+                stretch: self.stretch,
+                recorded,
+                ..c
+            };
+        }
+        Ok(k)
+    }
+
+    /// Everything inside it `k` times as far along; `length` is what it
+    /// comes to.
+    fn longer(&mut self, k: f64, length: i64) {
+        let by = |x: &mut i64| *x = (*x as f64 * k).round() as i64;
+        self.length = length;
+        by(&mut self.offset);
+        by(&mut self.fade_in.length);
+        by(&mut self.fade_out.length);
+        self.gain_points.iter_mut().for_each(|p| by(&mut p.at));
+        if self.is_looped() {
+            by(&mut self.repeat.from);
+            by(&mut self.repeat.length);
+            self.repeat.from = self.repeat.from.min(self.offset);
+            let least = self.offset - self.repeat.from + 1;
+            self.repeat.length = self.repeat.length.max(least);
+        }
     }
 
     /// Where it ends if it plays `times` times in all (a song sample).
@@ -187,8 +355,8 @@ impl Clip {
             c.start.checked_add(more.checked_add(c.first_pass())?)
         };
         match self.place {
-            Some(p) if self.is_midi() => end(&p.lane()).map(|g| map.grain_sample(g)),
-            _ => end(self),
+            Some(p) => end(&p.lane()).map(|g| map.grain_sample(g)),
+            None => end(self),
         }
     }
 
@@ -199,8 +367,8 @@ impl Clip {
             1.0 + past as f64 / c.loop_length().max(1) as f64
         };
         match self.place {
-            Some(p) if self.is_midi() => times(&p.lane(), map.grain_at(end)),
-            _ => times(self, end),
+            Some(p) => times(&p.lane(), map.grain_at(end)),
+            None => times(self, end),
         }
     }
 
@@ -212,76 +380,90 @@ impl Clip {
         }
     }
 
-    /// The musical places of its two parts when it's split at `at`.
-    pub(crate) fn split_places(&self, at: i64, map: &TempoMap) -> Option<(Place, Place)> {
-        let p = self.place?;
-        let cut = map
-            .grain_at(at)
-            .clamp(p.at + 1, (p.end() - 1).max(p.at + 1));
-        let mut left = p.lane();
-        left.length = cut - p.at;
-        let mut right = p.lane();
-        right.start = cut;
-        right.length = (p.end() - cut).max(1);
-        right.offset = left.source_at(cut - p.at);
-        if !self.is_midi() {
-            right.offset = 0;
-        }
-        left.settle();
-        right.settle();
-        Some((Place::of_lane(&left), Place::of_lane(&right)))
+    /// Its two parts when it's split at `at` (a song position inside it).
+    pub(crate) fn split_at(&self, at: i64, map: &TempoMap) -> (Clip, Clip) {
+        let Some(lane) = self.lane() else {
+            return self.cut_in_two(at);
+        };
+        let last = (lane.end() - 1).max(lane.start + 1);
+        let cut = map.grain_at(at).clamp(lane.start + 1, last);
+        let (l, r) = lane.cut_in_two(cut);
+        let on = |lane: &Clip| {
+            let mut c = self.clone();
+            c.set_lane(lane, map);
+            c
+        };
+        (on(&l), on(&r))
     }
 
-    /// Stop following the song: it stays at the seconds it's at now, and
-    /// notes keep the tempo they have at its start.
+    /// The tempo its own time goes at: its recording's, or for notes the
+    /// one they had when it stopped following.
+    fn own_tempo(&self, bpm: f64, map: &TempoMap) -> Recorded {
+        match &self.recorded {
+            Some(r) if !self.is_midi() => r.clone(),
+            _ => Recorded::steady(bpm, map.rate()),
+        }
+    }
+
+    /// Take over the inside of `c`, counted in samples.
+    fn hold(&mut self, c: &Clip) {
+        self.length = c.length;
+        self.offset = c.offset;
+        self.repeat = c.repeat;
+        self.fade_in = c.fade_in;
+        self.fade_out = c.fade_out;
+        self.gain_points.clone_from(&c.gain_points);
+    }
+
+    /// Stop following the song: it stays at the seconds it's at now. Notes
+    /// keep the tempo they have at its start; a recording plays as it was
+    /// recorded.
     pub(crate) fn keep_own_time(&mut self, map: &TempoMap) {
         if self.own_time.is_some() {
             return;
         }
         let bpm = map.bpm_at(map.quarter(self.start as f64));
-        if let (true, Some(p)) = (self.is_midi(), self.place) {
-            let own = TempoMap::steady(bpm, map.start_meter(), map.rate());
-            let long = |g: i64| own.grain_sample(g);
-            self.length = long(p.length).max(1);
-            self.offset = long(p.offset).max(0);
-            self.repeat = Repeat {
-                from: long(p.repeat.from).clamp(0, self.offset),
-                length: long(p.repeat.length),
-            };
-            if p.repeat.length > 0 {
-                let r = &mut self.repeat;
-                r.length = r.length.max(self.offset - r.from + 1);
-            }
-            if !self.loop_ok() {
-                self.repeat = Repeat::default();
-            }
+        if let Some(lane) = self.lane() {
+            let own = self.own_tempo(bpm, map);
+            self.hold(&own.laid_out(&lane));
         }
-        self.place = None;
+        (self.place, self.shape) = (None, None);
         self.own_time = Some(bpm);
     }
 
-    /// Follow the song again, from where it is now. A MIDI clip keeps its
-    /// length in beats.
+    /// Follow the song again, from where it is now, as long in beats as it
+    /// is at its own tempo.
     pub(crate) fn follow_song(&mut self, map: &TempoMap, musical: bool) {
         let Some(bpm) = self.own_time.take() else {
             return;
         };
-        let mut place = self.place_from_samples(map);
-        if self.is_midi() {
-            let own = TempoMap::steady(bpm, map.start_meter(), map.rate());
-            let long = |s: i64| own.grain_at(s);
-            place.length = long(self.length).max(1);
-            place.offset = long(self.offset).max(0);
-            place.repeat = Repeat {
-                from: long(self.repeat.from),
-                length: long(self.repeat.length),
-            };
-            place.mend();
+        if !musical && !self.is_midi() {
+            self.recorded = None;
+            return; // the song has one tempo, and so has the clip
         }
-        self.place = Some(place);
-        self.sit(map);
+        let own = self.own_tempo(bpm, map);
+        let lane = Clip {
+            start: map.grain_at(self.start),
+            ..own.lane(self)
+        };
+        if !self.is_midi() {
+            self.recorded = Some(own);
+        }
+        self.set_lane(&lane, map);
         if !musical {
-            self.place = None;
+            (self.place, self.shape) = (None, None);
+        }
+    }
+
+    /// A loop that makes no sense (rounding at the very edge, or a damaged
+    /// song): the clip plays once.
+    pub(crate) fn mend(&mut self) {
+        if self.repeat.length > 0 {
+            // The clip starts inside the stretch that repeats.
+            self.repeat.from = self.repeat.from.min(self.offset);
+        }
+        if !self.loop_ok() {
+            self.repeat = Repeat::default();
         }
     }
 
@@ -332,17 +514,27 @@ impl Place {
             repeat: c.repeat,
         }
     }
+}
 
-    /// A loop that makes no sense (rounding at the very edge, or a damaged
-    /// song): the clip plays once.
-    pub(crate) fn mend(&mut self) {
-        if self.repeat.length > 0 {
-            // The clip starts inside the stretch that repeats.
-            self.repeat.from = self.repeat.from.min(self.offset);
-        }
-        if !self.lane().loop_ok() {
-            self.repeat = Repeat::default();
-        }
+impl Shape {
+    /// `None` for a clip with no fades and no gain line.
+    fn of_lane(c: &Clip) -> Option<Arc<Shape>> {
+        let plain = c.fade_in.length == 0 && c.fade_out.length == 0 && c.gain_points.is_empty();
+        (!plain).then(|| {
+            Arc::new(Shape {
+                fade_in: c.fade_in.length,
+                fade_out: c.fade_out.length,
+                points: c.gain_points.clone(),
+            })
+        })
+    }
+
+    pub(crate) fn fades(&self) -> (i64, i64) {
+        (self.fade_in, self.fade_out)
+    }
+
+    pub(crate) fn points(&self) -> &[GainPoint] {
+        &self.points
     }
 }
 
