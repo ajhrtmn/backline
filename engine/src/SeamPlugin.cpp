@@ -23,11 +23,15 @@ void SeamPlugin::applyToBuffer (const tracktion::PluginRenderContext& fc)
     {
         next = -1.0;
         watch = 0;
+        midway = false;
         heard.fill ({});
         return;
     }
     if (expecting.exchange (false, std::memory_order_acquire))
+    {
         watch = (int) (rate * 0.5);
+        midway = comesIn.exchange (false, std::memory_order_relaxed) || midway;
+    }
     const double at = fc.editTime.getStart().inSeconds() * rate;
     const bool moved = next >= 0.0 && std::abs (at - next) > 1.5;
     next = fc.editTime.getEnd().inSeconds() * rate;
@@ -35,11 +39,13 @@ void SeamPlugin::applyToBuffer (const tracktion::PluginRenderContext& fc)
     for (int c = 0; c < channels; ++c)
         smooth (heard[(size_t) c], fc.destBuffer->getWritePointer (c, fc.bufferStartSample), fc.bufferNumSamples, moved || watch > 0);
     watch = juce::jmax (0, watch - fc.bufferNumSamples);
+    midway = midway && watch > 0;
 }
 
 /** Jumps are in a block's first samples, and there can be two: Tracktion's
     reader plays two samples of nothing, or of the old place, before the new.
-    A sound that starts out of silence isn't one: that's a drum. */
+    A sound that starts out of silence isn't one, unless a clip came in
+    midway: that's a drum. */
 void SeamPlugin::smooth (Channel& h, float* x, int n, bool mayJump) const noexcept
 {
     const auto letGo = [&h, this]
@@ -48,7 +54,7 @@ void SeamPlugin::smooth (Channel& h, float* x, int n, bool mayJump) const noexce
         return h.off * (0.5f - 0.5f * std::cos (juce::MathConstants<float>::pi * part));
     };
     const float most = 0.004f + 2.0f * h.step;
-    mayJump = mayJump && (std::abs (h.last) >= 0.001f || h.step >= 0.001f);
+    mayJump = mayJump && (midway || std::abs (h.last) >= 0.001f || h.step >= 0.001f);
     float was = h.last, largest = 0.0f, off = h.left > 0 ? h.off : 0.0f;
     // What was added to the sample before, to go on from what was heard.
     if (h.left > 0)

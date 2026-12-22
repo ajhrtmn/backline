@@ -905,7 +905,14 @@ void EditBinder::changeClips (size_t row, const rust::Vec<BridgeClipChange>& cha
     r.clips.resize (changes.size());
     // Tracktion goes straight from the old sound to the new, which clicks.
     if (auto* seam = dynamic_cast<SeamPlugin*> (r.seam.get()))
-        seam->expectJump();
+    {
+        const auto at = song->playhead();
+        bool midway = false;
+        const auto now = song->clips (row);
+        for (size_t k = 0; k < changes.size() && k < now.size(); ++k)
+            midway |= ! changes[k].same && now[k].start < at && at < now[k].start + now[k].length;
+        seam->expectJump (midway);
+    }
     for (size_t k = 0; k < changes.size(); ++k)
         if (const auto o = changes[k].from; o >= 0 && (size_t) o < had.size())
             r.clips[k] = std::exchange (had[(size_t) o], {});

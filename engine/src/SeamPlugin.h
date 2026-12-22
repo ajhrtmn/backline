@@ -25,8 +25,15 @@ public:
     ~SeamPlugin() override { notifyListenersOfDeletion(); }
 
     /** The track's clips are being changed: smooth the next
-        jump, if one comes. Any thread. */
-    void expectJump() noexcept   { expecting.store (true, std::memory_order_release); }
+        jump, if one comes. `midway`: a clip comes in at a place past its
+        start, so a sound that starts out of silence is a jump too. Any
+        thread. */
+    void expectJump (bool midway) noexcept
+    {
+        if (midway)
+            comesIn.store (true, std::memory_order_relaxed);
+        expecting.store (true, std::memory_order_release);
+    }
 
     juce::String getName() const override           { return getPluginName(); }
     juce::String getPluginType() override            { return xmlTypeName; }
@@ -46,11 +53,12 @@ private:
         float off = 0;            // the jump being let go of
         int left = 0;             // for so many samples more
     };
-    std::atomic<bool> expecting { false };
+    std::atomic<bool> expecting { false }, comesIn { false };
     // The audio thread's.
     std::array<Channel, most> heard {};
     double rate = 48000.0, next = -1.0;
     int length = 240, watch = 0;
+    bool midway = false;
 
     void smooth (Channel&, float* x, int n, bool mayJump) const noexcept;
 };
