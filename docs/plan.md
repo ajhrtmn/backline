@@ -744,6 +744,30 @@ Working name **House Band** (an original name; AJ to confirm).
   default, any installed instrument instead; the band's parts are clips,
   so they comp, quantize and edit like anything else, and "regenerate"
   only replaces clips the band wrote and nobody has touched.
+- **The drummer comes first and goes deepest (AJ, Dec 22, 2026).** AJ loves
+  Logic's Drummer and the big drum instruments (EZdrummer, Superior
+  Drummer) and wants our own version. To design in M7, nothing here is
+  decided yet:
+  - *Plays along with other tracks.* Pick one or more tracks to follow. Their
+    hits (transients in audio, notes in MIDI) give timing, accents and
+    density: the kick can lock to the bass or a guitar riff, fills can land
+    in the gaps, and push and lay-back come from how the part was played.
+  - *A groove track.* One track sets the feel, and the players, and any other
+    track you choose, take their timing from it by an amount you set. It
+    never edits the original notes or audio.
+  - *Follows the chords too:* the bass, keys and guitar players use the chord
+    track, or chords found in a track once we can find them.
+  - *A kit worth playing:* choosing and tuning each drum, and a mix of close,
+    overhead and room mics. The stock kit is synthesized today, so this needs
+    recorded drums we have the rights to, or good support for kits people
+    already own. Ties in with The Riser.
+  - *Listening is analysis only:* transient, tempo and chord detection by
+    plain signal processing. What gets played still comes from hand-written
+    patterns and seeded rules, and the same tracks, settings and seed give
+    the same MIDI. It's worked out ahead when a followed track changes, not
+    while playing, and never replaces a part somebody has edited.
+  - *Shares its groundwork* with tempo detection (after M6) and the audio
+    timing view: one transient analysis per recording, kept with the file.
 - **M7**, replacing the drummer and bass players row item; the score view
   (§2t) shows each part for players to read.
 
