@@ -40,6 +40,33 @@ fn timed<T>(what: &str, budget_ms: u64, f: impl FnOnce() -> T) -> T {
     out
 }
 
+/// The middle one of nine edits, each timed from after the edit to its new
+/// snapshot. One stall of a shared machine moves the slowest, not the middle;
+/// slower code moves them all.
+fn timed_after_each_edit(
+    what: &str,
+    budget_ms: f64,
+    p: &mut Project,
+    edit: impl Fn(&mut Project, i64),
+) {
+    let budget_ms = budget_ms * slack();
+    let mut took: Vec<f64> = (0..9)
+        .map(|i| {
+            edit(p, i);
+            let t = Instant::now();
+            std::hint::black_box(p.snapshot());
+            t.elapsed().as_secs_f64() * 1e3
+        })
+        .collect();
+    took.sort_by(f64::total_cmp);
+    let (middle, slowest) = (took[4], took[8]);
+    println!("{what}: {middle:.1} ms, slowest {slowest:.1} (budget {budget_ms:.0} ms)");
+    assert!(
+        middle <= budget_ms,
+        "{what} took {middle:.1} ms, over its {budget_ms:.0} ms budget"
+    );
+}
+
 /// A big session: 32 stacks × 32 tracks, 10 clips each = 1,024 tracks, 10,240 clips.
 fn big_project() -> Project {
     let mut p = Project::new(Some(1)).unwrap();
@@ -93,14 +120,16 @@ fn a_thousand_track_session_builds_reads_saves_and_loads_in_budget() {
     // a 60 Hz frame.
     let track = s.roots[7].children[9].id;
     let clip = s.roots[7].children[9].clips[3].id.clone();
-    p.move_clip(&clip, 5_000_000, None).unwrap();
-    let after = timed("snapshot after one clip edit", 8, || p.snapshot());
-    assert!(after.roots[7].children[9]
-        .clips
-        .iter()
-        .any(|c| c.start == 5_000_000));
-    p.set_fader_db(track, -6.0).unwrap();
-    timed("snapshot after one fader move", 8, || p.snapshot());
+    timed_after_each_edit("snapshot after one clip edit", 8.0, &mut p, |p, i| {
+        p.move_clip(&clip, 5_000_000 + i, None).unwrap();
+    });
+    timed_after_each_edit("snapshot after one fader move", 8.0, &mut p, |p, i| {
+        p.set_fader_db(track, -6.0 - i as f64).unwrap();
+    });
+    // The last of each is in it: nothing timed was a stale copy.
+    let after = &p.snapshot().roots[7].children[9];
+    assert!(after.clips.iter().any(|c| c.start == 5_000_008));
+    assert_eq!(after.fader_db, -14.0);
 }
 
 #[test]
