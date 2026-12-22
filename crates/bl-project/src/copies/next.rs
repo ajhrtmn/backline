@@ -9,8 +9,9 @@ use super::{Entry, Good, State, Use};
 const AHEAD: i64 = 20;
 /// The first is this long, so that all that's under the playhead has one
 /// soon...
-const FIRST: i64 = 3;
-/// ...and the ones after it.
+const FIRST: i64 = 2;
+/// ...and the ones after it as long as what's there already, so they're made
+/// before it runs out, up to this.
 const LATER: i64 = 10;
 /// It starts this much before the playhead, in hundredths of a second.
 const BEFORE: i64 = 10;
@@ -97,10 +98,10 @@ impl Entry {
                 let early = from - BEFORE * rate / 100;
                 let there = self.pieces.range(..from).next_back();
                 let start = early.max(u.offset).max(there.map_or(0, |(_, p)| p.to));
-                let long = if lead < rate { FIRST } else { LATER };
+                let long = lead.clamp(FIRST * rate, LATER * rate);
                 let next = self.pieces.range(from..).next();
                 let most = next.map_or(end, |(&k, _)| k.min(end));
-                let mut to = start.saturating_add(long * rate);
+                let mut to = start.saturating_add(long);
                 if to.saturating_add(rate) >= most {
                     to = most; // no crumbs
                 }

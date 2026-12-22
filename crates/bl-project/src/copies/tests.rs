@@ -474,14 +474,17 @@ fn what_is_heard_soonest_comes_first() {
         ("far", 90, 9),
     ]);
     let at = 10 * SEC;
-    // Three seconds under the playhead, a touch early.
-    assert_eq!(st.next(at, true), quick("now", 4.9, 7.9));
-    piece(&mut st, "now", 49 * SEC / 10, 79 * SEC / 10);
+    // Two seconds under the playhead, a touch early.
+    assert_eq!(st.next(at, true), quick("now", 4.9, 6.9));
+    piece(&mut st, "now", 49 * SEC / 10, 8 * SEC);
     // Then what comes in two seconds, before this one runs out in three.
-    assert_eq!(st.next(at, true), quick("soon", 0.0, 9.0));
+    assert_eq!(st.next(at, true), quick("soon", 0.0, 2.0));
     piece(&mut st, "soon", 0, 9 * SEC);
-    assert_eq!(st.next(at, true), quick("now", 7.9, 17.9));
-    piece(&mut st, "now", 79 * SEC / 10, 30 * SEC);
+    // The further ahead, the longer, up to ten seconds.
+    assert_eq!(st.next(at, true), quick("now", 8.0, 11.0));
+    piece(&mut st, "now", 8 * SEC, 20 * SEC);
+    assert_eq!(st.next(at, true), quick("now", 20.0, 30.0));
+    piece(&mut st, "now", 20 * SEC, 30 * SEC);
     // Enough ahead: now good copies, nearest first, what's past last.
     assert_eq!(st.next(at, true), None);
     let mut order = Vec::new();
