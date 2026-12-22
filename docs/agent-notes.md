@@ -11,9 +11,12 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nobody. M5 is finished (report: `docs/milestones/M5.md`). Waiting for AJ:
-  ADR-0009, the Logic loops licence, fonts for Chinese and Arabic names, and
-  the go-ahead for M6. M6 starts with a planning chat that builds nothing.
+- Nobody. M6 is planned, nothing built (Dec 21, 2026): pieces, tests and
+  budgets in `docs/milestones/M6.md`, the UX pass in `M6-ux.md`, ADRs 0010 to
+  0015 proposed. Waiting for AJ: the ten decisions in M6.md, then piece 1.
+  One piece per chat, in order; read M6.md's piece and its ADR first.
+  Also still waiting: the Logic loops licence, and fonts for Chinese and
+  Arabic names.
 
 ## Finishing M1–M4 (Dec 21, 2026, chat: m4-lead; AJ: "finish all unfinished M4 and previous unfinished work")
 
@@ -50,6 +53,11 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
 - `cmake --build` alone can leave C++ compiled against an old bridge header
   after a change to `bl-bridge/src/lib.rs` (crash: "stack smashing").
   `wsl-check.sh app` builds `cargo-build_bl_bridge` first; do the same by hand.
+- The page keeps its song per address. To try things without touching AJ's
+  song at localhost:8080, serve `dist/web` on another port.
+- Tracktion's punch uses the loop range, so cycle and punch can't both be on
+  there (ADR-0013). `EditBinder::renderFreeze` ignores mutes and solos on
+  purpose; don't copy it for bounce.
 - The web page borrows missing symbols from the browser; the desktop app has
   only our fonts. New symbol: `scripts/gen_symbols.py` (a test says when).
 - CI status for HEAD: `gh run list --commit "$(git rev-parse HEAD)"` inside
