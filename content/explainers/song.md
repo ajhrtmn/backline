@@ -4,6 +4,30 @@ The song's own settings: how fast it goes, how its beats are counted, and how Ba
 
 Try: Set the tempo before you record. Everything timed in beats follows it.
 
+## playhead: Playhead
+
+Where the song is playing. BAR counts bars and beats, TIME minutes and seconds.
+
+Click the ruler to move it, or type transport.goto 5.1. Space plays and stops; Enter goes back to the start. It's the thick light line with a round head; the thin one with a triangle is the edit cursor.
+
+Try: Click a lane while the song is stopped, and Space plays from there.
+
+## record: Record
+
+Record on every armed track from the playhead. Press it again to stop and keep the take.
+
+Arm a track with its R button first. If it can't record, it says why.
+
+Try: Set Count-in to one bar to get your hands in place.
+
+## follow: Follow the playhead
+
+Turn the page when the playhead reaches the edge of the window.
+
+Scroll away while it plays and the view stays where you put it, until the playhead is back in sight.
+
+Try: Turn it off to edit one place while the song plays on.
+
 ## tempo: Tempo
 
 How fast the song goes, in beats a minute.

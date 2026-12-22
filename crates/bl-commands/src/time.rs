@@ -2,7 +2,7 @@
 //! or a whole number of samples ("96000").
 
 /// Furthest position accepted: 24 hours.
-const MAX_SECONDS: f64 = 24.0 * 3600.0;
+pub(crate) const MAX_SECONDS: f64 = 24.0 * 3600.0;
 
 /// A position in samples at `rate`, or `None` if it isn't one.
 pub(crate) fn parse_position(s: &str, rate: u32) -> Option<i64> {
@@ -29,8 +29,16 @@ pub(crate) fn parse_position(s: &str, rate: u32) -> Option<i64> {
     Some((seconds * rate as f64).round() as i64)
 }
 
+/// A place in the song: a position as above, or a bar and beat ("5.1").
+pub fn song_place(s: &str, grid: &bl_edit::Grid) -> Option<i64> {
+    parse_position(s, grid.rate).or_else(|| {
+        grid.at_bar_beat(s)
+            .filter(|at| *at as f64 <= MAX_SECONDS * f64::from(grid.rate))
+    })
+}
+
 /// "m:ss.mmm" for messages.
-pub(crate) fn format_position(samples: i64, rate: u32) -> String {
+pub fn format_position(samples: i64, rate: u32) -> String {
     let ms = (samples.max(0) as i128 * 1000 / rate.max(1) as i128) as i64;
     format!("{}:{:02}.{:03}", ms / 60_000, (ms / 1000) % 60, ms % 1000)
 }

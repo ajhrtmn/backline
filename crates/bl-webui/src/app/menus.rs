@@ -1,0 +1,349 @@
+//! File, Edit, Track, Transport, View and Help, for windows that have no
+//! menu bar of their own (the desktop app uses the system's). An item runs
+//! the same command or key as the button for it, so nothing here can do
+//! something the rest of the window can't.
+
+use super::{App, View};
+use bl_commands::quote;
+use bl_edit::Action;
+
+/// What choosing an item does.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Do {
+    /// Run a command line.
+    Line(&'static str),
+    /// A command that needs words: put it in the command bar to finish.
+    Type(&'static str),
+    /// What a key does.
+    Key(Action),
+    /// Add a track of this kind.
+    Track(&'static str),
+    DeleteTrack,
+    Show(&'static str),
+    FitRows,
+    Close,
+}
+
+type Item = Option<(&'static str, Do)>;
+
+/// `None` is a dividing line.
+#[rustfmt::skip]
+pub(super) const MENUS: &[(&str, &[Item])] = &[
+    ("File", &[
+        Some(("New Song…", Do::Line("song.new"))),
+        Some(("Open Song…", Do::Line("song.open"))),
+        Some(("Start Page", Do::Line("start"))),
+        None,
+        Some(("Save a Version…", Do::Type("version.save "))),
+        None,
+        Some(("Settings…", Do::Key(Action::Settings))),
+        Some(("Close", Do::Close)),
+    ]),
+    ("Edit", &[
+        Some(("Undo", Do::Key(Action::Undo))),
+        Some(("Redo", Do::Key(Action::Redo))),
+        None,
+        Some(("Split at the Cursor", Do::Key(Action::Split))),
+        Some(("Duplicate", Do::Key(Action::Duplicate))),
+        Some(("Delete", Do::Key(Action::Delete))),
+        Some(("Mute Clip", Do::Key(Action::MuteClip))),
+        Some(("Default Fades", Do::Key(Action::DefaultFades))),
+        None,
+        Some(("Nudge Left", Do::Key(Action::NudgeLeft))),
+        Some(("Nudge Right", Do::Key(Action::NudgeRight))),
+    ]),
+    ("Track", &[
+        Some(("New Audio Track", Do::Track("audio"))),
+        Some(("New Instrument Track", Do::Track("instrument"))),
+        Some(("New Aux", Do::Track("aux"))),
+        Some(("New Stack", Do::Track("stack"))),
+        None,
+        Some(("Solo", Do::Key(Action::Solo))),
+        Some(("Mute", Do::Key(Action::Mute))),
+        Some(("Delete Track", Do::DeleteTrack)),
+    ]),
+    ("Transport", &[
+        Some(("Play / Stop", Do::Key(Action::PlayStop))),
+        Some(("Record", Do::Key(Action::Record))),
+        Some(("Return to Start", Do::Key(Action::ReturnToStart))),
+        None,
+        Some(("Follow the Playhead", Do::Line("transport.follow"))),
+        Some(("Low Latency Mode", Do::Key(Action::LowLatency))),
+    ]),
+    ("View", &[
+        Some(("Tracks", Do::Show("tracks"))),
+        Some(("Mixer", Do::Show("mixer"))),
+        None,
+        Some(("Left Pane", Do::Show("left"))),
+        Some(("Right Pane", Do::Show("right"))),
+        Some(("Command Bar", Do::Show("command"))),
+        Some(("Piano Roll", Do::Line("roll"))),
+        None,
+        Some(("Zoom In", Do::Key(Action::ZoomIn))),
+        Some(("Zoom Out", Do::Key(Action::ZoomOut))),
+        Some(("Zoom to Selection", Do::Key(Action::ZoomToSelection))),
+        Some(("Zoom to Fit the Song", Do::Key(Action::ZoomToFit))),
+        Some(("Fit Tracks to the Window", Do::FitRows)),
+    ]),
+    ("Help", &[
+        Some(("Keys", Do::Key(Action::CheatSheet))),
+        Some(("Everything Explained", Do::Line("explain"))),
+    ]),
+];
+
+impl App {
+    /// Draw the menus in the shell's own bar, before [`App::ui`]. Returns
+    /// true when Close was chosen.
+    pub fn menus(&mut self, ui: &mut egui::Ui) -> bool {
+        let mut chosen = None;
+        let mac = ui.ctx().os().is_mac();
+        for (menu, items) in MENUS {
+            ui.menu_button(*menu, |ui| {
+                ui.set_min_width(220.0);
+                for item in *items {
+                    let Some((name, what)) = item else {
+                        ui.separator();
+                        continue;
+                    };
+                    let key = match what {
+                        Do::Key(a) => self.edit.keymap.label_for(*a, mac),
+                        _ => None,
+                    };
+                    let b = egui::Button::selectable(self.menu_lit(*what), *name)
+                        .shortcut_text(key.unwrap_or_default());
+                    let why_not = self.menu_why_not(*what);
+                    let r = ui.add_enabled(why_not.is_none(), b);
+                    if r.clicked() {
+                        chosen = Some(*what);
+                        ui.close();
+                    }
+                    if let Some(why) = why_not {
+                        r.on_disabled_hover_text(why);
+                    }
+                }
+            });
+        }
+        match chosen {
+            Some(Do::Close) => true,
+            Some(what) => {
+                self.choose(what);
+                false
+            }
+            None => false,
+        }
+    }
+
+    /// Lit when what it shows is showing.
+    fn menu_lit(&self, what: Do) -> bool {
+        match what {
+            Do::Show("tracks") => !self.saved.open && self.tab == View::Tracks,
+            Do::Show("mixer") => !self.saved.open && self.tab == View::Mixer,
+            Do::Show("left") => self.panes_seen().0,
+            Do::Show("right") => self.panes_seen().1,
+            Do::Show("command") => self.panes.command,
+            Do::Line("transport.follow") => self.transport.follow,
+            Do::Line("start") => self.saved.open,
+            Do::Line("roll") => self.roll_open,
+            Do::Key(Action::LowLatency) => self.low_latency_now(),
+            _ => false,
+        }
+    }
+
+    /// Why an item can't be chosen now, if it can't.
+    fn menu_why_not(&self, what: Do) -> Option<&'static str> {
+        let song = matches!(what, Do::Line("song.new" | "song.open"));
+        if song && !self.saved.desktop {
+            return Some("Songs open in the desktop app");
+        }
+        let engine = matches!(
+            what,
+            Do::Key(Action::PlayStop | Action::Record | Action::ReturnToStart)
+        );
+        if engine && self.transport.state().is_none() {
+            return Some("Playback and recording run in the desktop app");
+        }
+        let covered = matches!(what, Do::Key(a) if a != Action::Settings && a != Action::CheatSheet)
+            || matches!(what, Do::Track(_) | Do::DeleteTrack | Do::FitRows);
+        if covered && self.saved.open {
+            return Some("Close the start page first");
+        }
+        if what == Do::DeleteTrack && self.selected_path().is_none() {
+            return Some("Select a track first");
+        }
+        None
+    }
+
+    fn selected_path(&self) -> Option<&str> {
+        let id = self.edit.selected_track.as_deref()?;
+        let n = self.view.nodes.iter().find(|n| n.id == id)?;
+        Some(&n.path)
+    }
+
+    /// Do it, or queue its command for the next frame.
+    pub(super) fn choose(&mut self, what: Do) {
+        match what {
+            Do::Line(l) => self.menu_lines.push(l.into()),
+            Do::Type(l) => {
+                self.type_command(l);
+            }
+            Do::Key(a) => {
+                let mut out = Vec::new();
+                if let Some(note) = self.edit.act(a, &self.view, &mut out) {
+                    self.note = Some(note.clone());
+                    // The mixer has no place for a note; the answer line does.
+                    self.answer = Some((note, true));
+                }
+                self.menu_lines.append(&mut out);
+            }
+            Do::Track(kind) => {
+                let word = match kind {
+                    "audio" => "Audio",
+                    "instrument" => "Instrument",
+                    "aux" => "Aux",
+                    _ => "Stack",
+                };
+                let taken = |name: &str| self.view.nodes.iter().any(|n| n.name == name);
+                let name = (1..)
+                    .map(|i| format!("{word} {i}"))
+                    .find(|n| !taken(n))
+                    .unwrap_or_else(|| word.into());
+                self.menu_lines
+                    .push(format!("track.add {kind} {}", quote(&name)));
+            }
+            Do::DeleteTrack => {
+                if let Some(p) = self.selected_path() {
+                    let line = format!("track.delete {}", quote(p));
+                    self.menu_lines.push(line);
+                }
+            }
+            Do::Show(what) => match what {
+                "left" => self.toggle_pane(false),
+                "right" => self.toggle_pane(true),
+                "command" => self.panes.command = !self.panes.command,
+                tab => {
+                    self.saved.open = false;
+                    self.tab = if tab == "mixer" {
+                        View::Mixer
+                    } else {
+                        View::Tracks
+                    };
+                }
+            },
+            Do::FitRows => self.fit_now = true,
+            Do::Close => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::frame;
+    use super::*;
+    use bl_web::Session;
+
+    fn all() -> impl Iterator<Item = (&'static str, Do)> {
+        MENUS.iter().flat_map(|(_, i)| i.iter().copied().flatten())
+    }
+
+    #[test]
+    fn every_menu_command_exists_and_no_name_is_used_twice() {
+        let mut seen = std::collections::HashSet::new();
+        for (name, what) in all() {
+            assert!(seen.insert(name), "{name} is there twice");
+            if let Do::Line(l) | Do::Type(l) = what {
+                let word = l.split(' ').next().unwrap();
+                assert!(bl_commands::find_command(word).is_some(), "{l}");
+            }
+        }
+    }
+
+    #[test]
+    fn every_item_can_be_chosen_in_any_order_without_a_fall() {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        frame(&mut app, &mut song, &ctx, vec![]);
+        for round in 0..3 {
+            for (name, what) in all() {
+                if app.menu_why_not(what).is_none() {
+                    app.choose(what);
+                }
+                frame(&mut app, &mut song, &ctx, vec![]);
+                assert!(app.menu_lines.is_empty(), "{name} (round {round})");
+            }
+        }
+    }
+
+    #[test]
+    fn new_tracks_get_names_of_their_own_and_undo_takes_them_back() {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        let before = app.view.nodes.len();
+        for _ in 0..2 {
+            app.choose(Do::Track("audio"));
+            frame(&mut app, &mut song, &ctx, vec![]);
+        }
+        assert_eq!(app.view.nodes.len(), before + 2);
+        assert!(app.view.nodes.iter().any(|n| n.name == "Audio 2"));
+        app.choose(Do::Key(Action::Undo));
+        frame(&mut app, &mut song, &ctx, vec![]);
+        assert_eq!(app.view.nodes.len(), before + 1);
+    }
+
+    #[test]
+    fn a_menu_opens_with_a_click_and_runs_what_is_chosen() {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        let draw = |app: &mut App, song: &mut Session, events| {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1280.0, 800.0),
+                )),
+                events,
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| {
+                egui::Panel::top("menus").show(ui, |ui| {
+                    ui.horizontal(|ui| app.menus(ui));
+                });
+                app.ui(ui, 0, song);
+            });
+            out.textures_delta.clear();
+            // Where each piece of text landed.
+            let mut at = std::collections::HashMap::new();
+            for s in &out.shapes {
+                if let egui::Shape::Text(t) = &s.shape {
+                    at.insert(t.galley.text().to_owned(), t.pos + t.galley.size() / 2.0);
+                }
+            }
+            at
+        };
+        let click = |pos| {
+            [true, false].map(|pressed| egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            })
+        };
+        draw(&mut app, &mut song, vec![]);
+        let at = draw(&mut app, &mut song, vec![]);
+        for m in ["File", "Edit", "Track", "Transport", "View", "Help"] {
+            assert!(at.contains_key(m), "{m} is on the bar");
+        }
+        let view = at["View"];
+        let mut events = vec![egui::Event::PointerMoved(view)];
+        events.extend(click(view));
+        draw(&mut app, &mut song, events);
+        draw(&mut app, &mut song, vec![]);
+        let at = draw(&mut app, &mut song, vec![]);
+        let item = at["Command Bar"];
+        assert!(app.panes.command);
+        draw(&mut app, &mut song, vec![egui::Event::PointerMoved(item)]);
+        draw(&mut app, &mut song, click(item).to_vec());
+        assert!(!app.panes.command, "the item did its work");
+    }
+}

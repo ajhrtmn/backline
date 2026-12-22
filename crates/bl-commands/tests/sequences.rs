@@ -170,6 +170,21 @@ fn clip_command() -> impl Strategy<Value = String> {
     ]
 }
 
+/// The time selection's commands, over tracks, runs of tracks and stacks.
+fn range_command() -> impl Strategy<Value = String> {
+    (
+        prop::sample::select(vec!["split", "delete", "duplicate"]),
+        prop_oneof![4 => pos(), 1 => prop::sample::select(vec!["1.1", "2.3", "0.0", "9.9"]).prop_map(String::from)],
+        pos(),
+        prop::sample::select(vec![
+            "", "", " --tracks all", " --tracks Kick..Bass", " --tracks Bass..Drums",
+            " --tracks Drums", " --tracks Kick,Keys", " --tracks ..", " --tracks nope..Kick",
+            " --tracks ,", " --tracks Kick..Bass..Vox",
+        ]),
+    )
+        .prop_map(|(verb, a, b, t)| format!("range.{verb} --from {} --to {}{t}", quote(&a), quote(&b)))
+}
+
 fn command() -> impl Strategy<Value = String> {
     let kind = prop::sample::select(vec![
         "audio",
@@ -239,6 +254,8 @@ fn command() -> impl Strategy<Value = String> {
         1 => prop::sample::select(vec!["0", "1", "2", "3", "5", "-1", "1.5", "x"]).prop_map(|n| format!("countin {n}")),
         2 => (name(), prop::sample::select(vec!["", " on", " off"])).prop_map(|(n, s)| format!("arm {}{s}", quote(&n))),
         8 => clip_command(),
+        3 => range_command(),
+        1 => prop::sample::select(vec!["transport.play", "transport.record", "transport.goto 5.1", "transport.goto x", "select.range 0 1s", "select.clear"]).prop_map(String::from),
         2 => Just("undo".to_string()),
         1 => Just("redo".to_string()),
         1 => prop::sample::select(vec!["tracks", "info", "help", "version.list", "help fader", "save", "assets.check"]).prop_map(String::from),

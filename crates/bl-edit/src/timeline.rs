@@ -103,6 +103,28 @@ impl Timeline {
         self.set_origin(start - (end - start) * 0.025);
     }
 
+    /// The playhead went from `before` to `now` with `width` pixels of song
+    /// in view: turn the page if it was in view and now isn't. Someone who
+    /// scrolled away from it is left where they are. True if the view moved.
+    pub fn follow(&mut self, before: i64, now: i64, width: f64) -> bool {
+        self.shows(before, width) && self.reveal(now, width)
+    }
+
+    /// Bring `at` into view, a little in from the left; nothing moves if
+    /// it's in view already. True if the view moved.
+    pub fn reveal(&mut self, at: i64, width: f64) -> bool {
+        if !(width.is_finite() && width > 0.0) || self.shows(at, width) {
+            return false;
+        }
+        self.set_origin(at.max(0) as f64 - width * 0.05 * self.samples_per_px);
+        true
+    }
+
+    /// Whether `at` is within the `width` pixels in view.
+    pub fn shows(&self, at: i64, width: f64) -> bool {
+        (0.0..width).contains(&self.x_of(at.max(0) as f64))
+    }
+
     /// True when single samples are far enough apart to draw as points.
     pub fn shows_samples(&self) -> bool {
         self.samples_per_px <= 0.25
@@ -150,5 +172,42 @@ mod tests {
         let mut t = Timeline::default();
         t.fit(48_000, 480_000, 1000.0);
         assert!(t.x_of(48_000.0) > 0.0 && t.x_of(480_000.0) < 1000.0);
+    }
+
+    #[test]
+    fn the_view_turns_the_page_when_the_playhead_leaves_it() {
+        // 1,000 px at 100 samples each: 0 to 100,000 is in view.
+        let mut t = Timeline::new(0.0, 100.0);
+        assert!(!t.follow(10_000, 20_000, 1000.0), "still in view");
+        assert_eq!(t.origin, 0.0);
+        assert!(t.follow(99_000, 101_000, 1000.0), "it crossed the edge");
+        let x = t.x_of(101_000.0);
+        assert!((0.0..200.0).contains(&x), "near the left with room: {x}");
+        // Scrolled away by hand: it wasn't in view, so the view stays.
+        let mut t = Timeline::new(500_000.0, 100.0);
+        assert!(!t.follow(10_000, 11_000, 1000.0));
+        assert_eq!(t.origin, 500_000.0);
+        // Back to the start while playing: it was in view, so go with it.
+        let mut t = Timeline::new(500_000.0, 100.0);
+        assert!(t.follow(550_000, 0, 1000.0));
+        assert_eq!(t.origin, 0.0);
+    }
+
+    #[test]
+    fn revealing_moves_the_view_only_when_it_has_to() {
+        let mut t = Timeline::new(0.0, 100.0);
+        assert!(!t.reveal(50_000, 1000.0));
+        assert!(t.reveal(5_000_000, 1000.0));
+        assert!((0.0..1000.0).contains(&t.x_of(5_000_000.0)));
+        for (at, width) in [
+            (i64::MIN, 1000.0),
+            (i64::MAX, 0.0),
+            (5, f64::NAN),
+            (5, -1.0),
+        ] {
+            t.reveal(at, width);
+            t.follow(at, at, width);
+            assert!(t.origin.is_finite() && t.origin >= 0.0);
+        }
     }
 }

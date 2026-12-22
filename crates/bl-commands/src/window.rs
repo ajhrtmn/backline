@@ -78,8 +78,35 @@ pub enum WindowChange {
     Explain(Option<String>),
     /// The Settings window open, closed or flipped.
     Settings(Option<bool>),
+    /// Play, stop, record, or move the playhead.
+    Transport(TransportAsk),
+    /// Select a stretch of time; places and tracks as typed.
+    SelectTime {
+        from: String,
+        to: String,
+        tracks: Option<String>,
+    },
+    /// Let go of the time selection.
+    SelectNone,
     /// Change the audio device setup; every part left out stays.
     Audio(AudioChange),
+}
+
+/// What the transport is asked to do. Playing changes nothing in the song,
+/// so these are never logged or undone; a window without an engine (the
+/// web page) says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TransportAsk {
+    Play,
+    Stop,
+    Toggle,
+    Record,
+    /// Back to the start of the song.
+    Start,
+    /// Move the playhead to a place, as typed (see [`crate::song_place`]).
+    Goto(String),
+    /// Keep the playhead in sight; `None` flips it.
+    Follow(Option<bool>),
 }
 
 /// What `audio` asks of the audio device (plan §2s).
@@ -268,6 +295,21 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 track: a.at(0).to_owned(),
                 slot: None,
             }),
+            "transport.play" => Ok(WindowChange::Transport(TransportAsk::Play)),
+            "transport.stop" => Ok(WindowChange::Transport(TransportAsk::Stop)),
+            "transport.toggle" => Ok(WindowChange::Transport(TransportAsk::Toggle)),
+            "transport.record" => Ok(WindowChange::Transport(TransportAsk::Record)),
+            "transport.start" => Ok(WindowChange::Transport(TransportAsk::Start)),
+            "transport.goto" => Ok(WindowChange::Transport(TransportAsk::Goto(place(&a, 0)?))),
+            "transport.follow" => Ok(WindowChange::Transport(TransportAsk::Follow(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            ))),
+            "select.range" => Ok(WindowChange::SelectTime {
+                from: place(&a, 0)?,
+                to: place(&a, 1)?,
+                tracks: a.flag("tracks").map(str::to_owned),
+            }),
+            "select.clear" => Ok(WindowChange::SelectNone),
             "roll" => Ok(WindowChange::PianoRoll(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
@@ -293,6 +335,35 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
             ))),
         }
     }))
+}
+
+/// A place in the song as typed, if it could be one. Where it is depends
+/// on the song's tempo, meter and rate, so the window works that out.
+fn place(a: &Args, i: usize) -> Result<String> {
+    let any = bl_edit::Grid::new(
+        bl_edit::Division::Quarter,
+        120.0,
+        bl_model::Meter { beats: 32, unit: 4 },
+        48_000,
+    );
+    let text = a.at(i).trim();
+    crate::song_place(text, &any)
+        .map(|_| text.to_owned())
+        .ok_or_else(|| {
+            a.wrong(format!(
+                "a place in the song looks like 5.1 (bar and beat), 2.5s, 1:02.5 or a sample count, not \"{text}\""
+            ))
+        })
+}
+
+fn no_engine() -> CommandError {
+    CommandError::Failed("playback and recording run in the Backline app".into())
+}
+
+fn no_selection() -> CommandError {
+    CommandError::Failed(
+        "a time selection is made in a Backline window; give range commands --from and --to".into(),
+    )
 }
 
 fn no_window() -> CommandError {
@@ -386,6 +457,87 @@ CommandSpec {
     positional: (1, 1),
     flags: &[],
     run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "transport.play",
+    aliases: &["play"],
+    usage: "transport.play",
+    summary: "Play from the playhead.",
+    positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| Err(no_engine()),
+},
+CommandSpec {
+    name: "transport.stop",
+    aliases: &["stop"],
+    usage: "transport.stop",
+    summary: "Stop playing or recording, and keep the takes.",
+    positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| Err(no_engine()),
+},
+CommandSpec {
+    name: "transport.toggle",
+    aliases: &[],
+    usage: "transport.toggle",
+    summary: "Play or stop (Space).",
+    positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| Err(no_engine()),
+},
+CommandSpec {
+    name: "transport.record",
+    aliases: &["record"],
+    usage: "transport.record",
+    summary: "Record on the armed tracks from the playhead, or stop and keep the take (R).",
+    positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| Err(no_engine()),
+},
+CommandSpec {
+    name: "transport.start",
+    aliases: &["rewind"],
+    usage: "transport.start",
+    summary: "Take the playhead back to the start of the song (Enter or Home).",
+    positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| Err(no_engine()),
+},
+CommandSpec {
+    name: "transport.goto",
+    aliases: &["goto"],
+    usage: "transport.goto <position>",
+    summary: "Move the playhead: 5.1 (bar and beat), 2.5s, 1:02.5 or a sample count.",
+    positional: (1, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_engine()),
+},
+CommandSpec {
+    name: "transport.follow",
+    aliases: &[],
+    usage: "transport.follow [on|off]",
+    summary: "Whether the view turns the page to keep the playhead in sight while playing.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_engine()),
+},
+CommandSpec {
+    name: "select.range",
+    aliases: &[],
+    usage: "select.range <from> <to> [--tracks <track>..<track>|<track>|all]",
+    summary: "Select a stretch of time across tracks (or drag with the select tool). range.split, range.delete and range.duplicate then act on it.",
+    positional: (2, 2),
+    flags: &[("tracks", true)],
+    run: |_, _, _| Err(no_selection()),
+},
+CommandSpec {
+    name: "select.clear",
+    aliases: &[],
+    usage: "select.clear",
+    summary: "Let go of the time selection (Escape).",
+    positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| Err(no_selection()),
 },
 CommandSpec {
     name: "loop.play",

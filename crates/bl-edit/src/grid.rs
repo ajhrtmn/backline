@@ -175,6 +175,27 @@ impl Grid {
         let per_bar = self.meter.beats.max(1) as i64;
         format!("{}.{}", beats / per_bar + 1, beats % per_bar + 1)
     }
+
+    /// Where a "bar.beat" starts, counting from 1: `bar_beat` backwards.
+    /// `None` if it isn't one, the meter has no such beat, or it's past
+    /// what a song can hold.
+    pub fn at_bar_beat(&self, text: &str) -> Option<i64> {
+        let (bar, beat) = text.trim().split_once('.')?;
+        let (bar, beat): (i64, i64) = (bar.parse().ok()?, beat.parse().ok()?);
+        let per_bar = self.meter.beats.max(1) as i64;
+        if !(1..=10_000_000).contains(&bar) || !(1..=per_bar).contains(&beat) {
+            return None;
+        }
+        let beats = (bar - 1) * per_bar + beat - 1;
+        let beat_len = self.quarter() * 4.0 / self.meter.unit.max(1) as f64;
+        // The first whole sample that counts as this beat.
+        let at = (beats as f64 * beat_len).round() as i64;
+        Some(if (at as f64 / beat_len).floor() < beats as f64 {
+            at + 1
+        } else {
+            at
+        })
+    }
 }
 
 #[cfg(test)]
@@ -223,5 +244,35 @@ mod tests {
         }
         let hostile = Grid::new(Division::Bar, f64::NAN, Meter { beats: 0, unit: 0 }, 0);
         assert!(hostile.step().is_finite() && hostile.step() >= 0.0);
+    }
+
+    #[test]
+    fn a_bar_and_beat_reads_back_as_the_same_place() {
+        let g = Grid::new(Division::Quarter, 97.3, Meter { beats: 7, unit: 8 }, 44_100);
+        for bar in [1i64, 2, 9, 1000] {
+            for beat in 1..=7 {
+                let at = g.at_bar_beat(&format!("{bar}.{beat}")).unwrap();
+                assert_eq!(g.bar_beat(at), format!("{bar}.{beat}"));
+            }
+        }
+        assert_eq!(g.at_bar_beat("1.1"), Some(0));
+        for bad in [
+            "",
+            "5",
+            ".",
+            "0.1",
+            "1.0",
+            "1.8",
+            "-1.1",
+            "1.-1",
+            "1.1.1",
+            "x.1",
+            "nan.1",
+            "99999999999999999999.1",
+            "9223372036854775807.1",
+            " 1 . 1",
+        ] {
+            assert_eq!(g.at_bar_beat(bad), None, "{bad}");
+        }
     }
 }

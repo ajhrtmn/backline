@@ -15,6 +15,8 @@ use crate::zones::Tool;
 pub enum Action {
     PlayStop,
     Record,
+    /// The playhead back to the start of the song.
+    ReturnToStart,
     Undo,
     Redo,
     Split,
@@ -56,6 +58,7 @@ impl Action {
         match self {
             Action::PlayStop => "Play / stop".into(),
             Action::Record => "Record".into(),
+            Action::ReturnToStart => "Return to the start".into(),
             Action::Undo => "Undo".into(),
             Action::Redo => "Redo".into(),
             Action::Split => "Split at the playhead".into(),
@@ -99,7 +102,8 @@ fn capital(s: &str) -> String {
 
 /// A key with its modifiers. `key` is a name: a letter ("A"), a digit, "F1",
 /// "Space", "Left", "Right", "Up", "Down", "Delete", "Backspace", "Minus",
-/// "Plus", "Comma", "Period", "Semicolon", "Slash", "Question", "Escape", "Tab".
+/// "Plus", "Comma", "Period", "Semicolon", "Slash", "Question", "Escape", "Tab",
+/// "Enter", "Home".
 /// `cmd` is Ctrl on Windows and Linux, Cmd on a Mac.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Chord {
@@ -166,6 +170,8 @@ impl Chord {
                     | "Backspace"
                     | "Escape"
                     | "Tab"
+                    | "Enter"
+                    | "Home"
             )
             && !(self.key.starts_with('F')
                 && self.key.len() > 1
@@ -228,6 +234,8 @@ impl Preset {
 /// Keys every preset shares.
 const COMMON: &[(Chord, Action)] = &[
     (Chord::key("Space"), Action::PlayStop),
+    (Chord::key("Enter"), Action::ReturnToStart),
+    (Chord::key("Home"), Action::ReturnToStart),
     (Chord::cmd("Z"), Action::Undo),
     (Chord::cmd("M"), Action::MuteClip),
     (Chord::alt("L"), Action::LowLatency),
@@ -348,6 +356,13 @@ impl Keymap {
         Some(found.1)
     }
 
+    /// The first key that does `action`, as a menu shows it.
+    pub fn label_for(&self, action: Action, mac: bool) -> Option<String> {
+        self.table()
+            .find(|(c, a)| *a == action && (self.single_key || !c.is_single_key()))
+            .map(|(c, _)| c.label(mac))
+    }
+
     /// The cheat sheet (`?`): every key in this keymap, the preset's own first.
     pub fn cheat_sheet(&self, mac: bool) -> Vec<(String, String)> {
         self.table()
@@ -452,5 +467,23 @@ mod tests {
             .is_empty());
         }
         assert_eq!(Chord::cmd_shift("Z").label(true), "Cmd+Shift+Z");
+    }
+
+    #[test]
+    fn every_preset_plays_stops_and_goes_back_to_the_start() {
+        for preset in Preset::ALL {
+            for single_key in [true, false] {
+                let k = Keymap { preset, single_key };
+                assert_eq!(k.action(Chord::key("Space")), Some(Action::PlayStop));
+                for key in ["Enter", "Home"] {
+                    assert_eq!(
+                        k.action(Chord::key(key)),
+                        Some(Action::ReturnToStart),
+                        "{key} in {} (single keys {single_key})",
+                        preset.as_str()
+                    );
+                }
+            }
+        }
     }
 }

@@ -31,6 +31,7 @@ mod midifx;
 mod mixer;
 mod modulators;
 mod notes;
+mod range;
 mod recording;
 mod registry;
 mod routing;
@@ -53,7 +54,8 @@ pub use notes::note_ids;
 pub use registry::{all_commands, find_command, help_text, CommandSpec};
 pub use strips::stock_strips;
 pub use syntax::{quote, tokenize};
-pub use window::{window_command, AudioChange, WindowChange};
+pub use time::{format_position, song_place};
+pub use window::{window_command, AudioChange, TransportAsk, WindowChange};
 
 /// A new song as Backline starts one: the master preset on the master
 /// (its limiter off until you want it). Not an undo step.

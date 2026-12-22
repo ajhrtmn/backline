@@ -66,6 +66,22 @@ Marks a stretch of time, to cut, copy, delete or loop it.
 
 Try: Mark one bar and press the key for split or delete.
 
+## range: Time selection
+
+A stretch of time across tracks, dragged with the Select tool or over an empty lane.
+
+Delete clears it, D copies it to right after, X cuts at both ends and Z zooms to it, on every track it covers. A stack brings its tracks. In grid mode its ends land on the grid; Shift frees them. Escape lets go of it.
+
+Try: Select four bars across the drums and press D twice.
+
+## cursor: Edit cursor
+
+Where split, trim to cursor and capture act: the thin line with a triangle.
+
+Click a lane to put it there. The song needn't be playing, and it isn't the playhead.
+
+Try: Click where a breath starts and press X.
+
 ## gain: Gain tool
 
 Turns the clip itself up or down, before any plugins. The waveform grows or shrinks to match.

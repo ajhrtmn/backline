@@ -116,6 +116,17 @@ pub fn visible_rows(
     out
 }
 
+/// A stretch of time across tracks: from the first to the last shown, with
+/// everything between (a stack brings its tracks).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TimeRange {
+    pub from: i64,
+    pub to: i64,
+    /// Node ids, in the order shown.
+    pub first: String,
+    pub last: String,
+}
+
 /// The edit window's own state (not part of the song).
 pub struct EditState {
     pub timeline: Timeline,
@@ -136,6 +147,13 @@ pub struct EditState {
     /// The selected clip's id, and the selected track's id.
     pub selected_clip: Option<String>,
     pub selected_track: Option<String>,
+    /// The time selection; a clip and a stretch of time are never both
+    /// selected.
+    pub range: Option<TimeRange>,
+    /// Where a drag selecting time was pressed: a place, and a track's id.
+    selecting: Option<(i64, String)>,
+    /// The engine's playhead, if there is an engine.
+    playhead: Option<crate::transport::State>,
     /// The edit cursor (song samples): where split and trim-to-cursor act.
     pub cursor: i64,
     pub cheat_sheet: bool,
@@ -168,6 +186,9 @@ impl Default for EditState {
             scroll_y: 0.0,
             selected_clip: None,
             selected_track: None,
+            range: None,
+            selecting: None,
+            playhead: None,
             cursor: 0,
             cheat_sheet: false,
             note: None,
@@ -236,7 +257,7 @@ fn y_to_db(y: f32, r: Rect) -> f64 {
     LINE_TOP_DB - t * (LINE_TOP_DB - LINE_BOTTOM_DB)
 }
 
-fn grid(view: &SongView, division: Division) -> Grid {
+pub(crate) fn grid(view: &SongView, division: Division) -> Grid {
     let meter = view
         .meter
         .split_once('/')
@@ -268,6 +289,59 @@ pub fn key_name(k: egui::Key) -> &'static str {
 }
 
 impl EditState {
+    /// Before drawing: forget a time selection whose tracks are gone (the
+    /// song was edited, or it's another song), and note the playhead.
+    pub(crate) fn settle(&mut self, view: &SongView, playhead: Option<crate::transport::State>) {
+        let there = |id: &str| view.nodes.iter().any(|n| n.id == id);
+        if self
+            .range
+            .as_ref()
+            .is_some_and(|r| !there(&r.first) || !there(&r.last))
+        {
+            self.range = None;
+        }
+        if self.selecting.as_ref().is_some_and(|s| !there(&s.1)) {
+            self.selecting = None;
+        }
+        self.playhead = playhead;
+    }
+
+    /// A drag is under way.
+    pub(crate) fn busy(&self) -> bool {
+        self.drag.is_some() || self.selecting.is_some()
+    }
+
+    /// Select from where the drag was pressed to `p`.
+    fn select_to(&mut self, view: &SongView, rows: &[(usize, Rect)], p: Pos2, free: bool) {
+        let Some((start, pressed)) = self.selecting.clone() else {
+            return;
+        };
+        let snap = |at: i64| {
+            if self.mode == EditMode::Grid && !free {
+                grid(view, self.division).snap(at)
+            } else {
+                at
+            }
+        };
+        let x = p.x.min(self.lanes.right()).max(self.lanes.left());
+        let here = snap(sample_at(&self.timeline, self.lanes.left(), x));
+        let start = snap(start);
+        // The row under the pointer, or the nearest past either end.
+        let near = |r: &Rect| (p.y - p.y.clamp(r.top(), r.bottom())).abs();
+        let over = rows.iter().min_by(|a, b| near(&a.1).total_cmp(&near(&b.1)));
+        let place = |id: &str| view.nodes.iter().position(|n| n.id == id);
+        let (Some(&(over, _)), Some(pressed)) = (over, place(&pressed)) else {
+            return;
+        };
+        self.range = (start != here).then(|| TimeRange {
+            from: start.min(here),
+            to: start.max(here),
+            first: view.nodes[over.min(pressed)].id.clone(),
+            last: view.nodes[over.max(pressed)].id.clone(),
+        });
+        self.selected_clip = None;
+    }
+
     /// A track's height: its own, or the shared one.
     pub fn height_of(&self, id: &str) -> f32 {
         self.heights.get(id).copied().unwrap_or(self.row_height)
@@ -347,12 +421,13 @@ impl EditState {
         let rate = view.sample_rate.max(1) as i64;
         let width = self.lanes.width().max(100.0) as f64;
         match action {
-            Action::PlayStop | Action::Record => {
-                return Some(
-                    "playback and recording run in the desktop app; this page edits the song"
-                        .into(),
-                )
-            }
+            Action::PlayStop => out.push("transport.toggle".into()),
+            Action::Record => out.push("transport.record".into()),
+            Action::ReturnToStart => out.push("transport.start".into()),
+            // The time selection first, while there is one.
+            Action::Split if self.range.is_some() => out.push("range.split".into()),
+            Action::Delete if self.range.is_some() => out.push("range.delete".into()),
+            Action::Duplicate if self.range.is_some() => out.push("range.duplicate".into()),
             Action::Undo => out.push("undo".into()),
             Action::Redo => out.push("redo".into()),
             Action::CycleTool => self.tool = self.tool.next(),
@@ -365,6 +440,11 @@ impl EditState {
             Action::ZoomOut => self.timeline.zoom_at(width / 2.0, 1.0 / 1.5),
             Action::ZoomToFit => self.fit(view, width as f32),
             Action::ZoomToSelection => match &sel {
+                _ if self.range.is_some() => {
+                    if let Some(r) = &self.range {
+                        self.timeline.fit(r.from, r.to, width);
+                    }
+                }
                 Some((_, c)) => self.timeline.fit(c.start, c.end(), width),
                 None => return Some(need.into()),
             },
@@ -438,47 +518,42 @@ impl EditState {
         None
     }
 
-    /// The toolbar above the edit window: tool, mode, grid, keymap.
-    pub fn toolbar(&mut self, ui: &mut egui::Ui, t: &Theme, view: &SongView) {
-        ui.horizontal_wrapped(|ui| {
+    /// The toolbar above the edit window: tool, mode, grid, keys. On one
+    /// line at any width (UX fix 14): tools, then modes, become menus when
+    /// there isn't room to lay them out.
+    pub fn toolbar(&mut self, ui: &mut egui::Ui, t: &Theme) {
+        // About as wide as they're drawn; the grid and the keys always fit.
+        let words = |n: usize, letters: usize| n as f32 * 11.0 + letters as f32 * t.size(1) * 0.56;
+        let tools = words(
+            Tool::ALL.len(),
+            Tool::ALL.iter().map(|x| x.as_str().len()).sum(),
+        );
+        let modes = words(
+            EditMode::ALL.len(),
+            EditMode::ALL.iter().map(|x| x.as_str().len()).sum(),
+        );
+        let rest = ui.available_width() - 210.0;
+        let wide = crate::fold::fitting(&[tools, modes], &[2, 1], t.gap(2), 84.0, rest);
+        ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
-            for tool in Tool::ALL {
-                let name = tool.as_str();
-                let r = ui
-                    .selectable_label(self.tool == tool, capital(name))
-                    .on_hover_text("T cycles tools")
-                    .explains(match tool {
-                        Tool::Smart => "edit.smart",
-                        Tool::Trim => "edit.trim",
-                        Tool::Select => "edit.select",
-                        Tool::Gain => "edit.gain",
-                        Tool::Pencil => "edit.pencil",
-                    });
-                if r.clicked() {
-                    self.tool = tool;
-                }
+            if wide[0] {
+                self.tools(ui);
+            } else {
+                let now = format!("{} ▾", capital(self.tool.as_str()));
+                ui.menu_button(now, |ui| self.tools(ui));
             }
             ui.add_space(t.gap(2));
-            for mode in EditMode::ALL {
-                if ui
-                    .selectable_label(self.mode == mode, capital(mode.as_str()))
-                    .on_hover_text("E cycles edit modes")
-                    .explains(match mode {
-                        EditMode::Slip => "edit.slip",
-                        EditMode::Grid => "edit.grid",
-                        EditMode::Shuffle => "edit.shuffle",
-                        EditMode::Spot => "edit.spot",
-                    })
-                    .clicked()
-                {
-                    self.mode = mode;
-                }
+            if wide[1] {
+                self.modes(ui);
+            } else {
+                let now = format!("{} ▾", capital(self.mode.as_str()));
+                ui.menu_button(now, |ui| self.modes(ui));
             }
             ui.add_space(t.gap(2));
             ui.label(egui::RichText::new("GRID").size(t.size(0)).color(t.muted));
             egui::ComboBox::from_id_salt("grid")
                 .selected_text(self.division.as_str())
-                .width(64.0)
+                .width(56.0)
                 .show_ui(ui, |ui| {
                     for d in Division::ALL {
                         ui.selectable_value(&mut self.division, d, d.as_str());
@@ -486,45 +561,60 @@ impl EditState {
                 })
                 .response
                 .explains("edit.division");
-            ui.add_space(t.gap(2));
-            egui::ComboBox::from_id_salt("keymap")
-                .selected_text(match self.keymap.preset {
-                    bl_edit::Preset::Backline => "Keys: Backline",
-                    bl_edit::Preset::EditorFirst => "Keys: Editor-first",
-                    bl_edit::Preset::ArrangerFirst => "Keys: Arranger-first",
-                })
-                .show_ui(ui, |ui| {
-                    for (p, name) in [
-                        (bl_edit::Preset::Backline, "Backline"),
-                        (bl_edit::Preset::EditorFirst, "Editor-first"),
-                        (bl_edit::Preset::ArrangerFirst, "Arranger-first"),
-                    ] {
-                        ui.selectable_value(&mut self.keymap.preset, p, name);
-                    }
-                });
-            if ui
-                .selectable_label(self.keymap.single_key, "1-key")
-                .on_hover_text("Single-key mode: letters run commands (Alt+K)")
-                .explains("edit.singlekey")
-                .clicked()
-            {
-                self.keymap.single_key = !self.keymap.single_key;
-            }
-            if ui
-                .selectable_label(self.cheat_sheet, "?")
-                .on_hover_text("Keys (?). Over a control, ? explains it")
-                .clicked()
-            {
-                self.cheat_sheet = !self.cheat_sheet;
-            }
-            ui.add_space(t.gap(2));
-            let g = grid(view, self.division);
-            ui.label(
-                egui::RichText::new(format!("cursor {}", g.bar_beat(self.cursor)))
-                    .monospace()
-                    .color(t.accent),
-            );
+            ui.add_space(t.gap(1));
+            ui.menu_button("Keys ▾", |ui| self.keys_menu(ui))
+                .response
+                .on_hover_text("Which keys do what (? shows them)");
         });
+    }
+
+    fn tools(&mut self, ui: &mut egui::Ui) {
+        for tool in Tool::ALL {
+            let r = ui
+                .selectable_label(self.tool == tool, capital(tool.as_str()))
+                .on_hover_text("T cycles tools")
+                .explains(match tool {
+                    Tool::Smart => "edit.smart",
+                    Tool::Trim => "edit.trim",
+                    Tool::Select => "edit.select",
+                    Tool::Gain => "edit.gain",
+                    Tool::Pencil => "edit.pencil",
+                });
+            if r.clicked() {
+                self.tool = tool;
+            }
+        }
+    }
+
+    fn modes(&mut self, ui: &mut egui::Ui) {
+        for mode in EditMode::ALL {
+            let r = ui
+                .selectable_label(self.mode == mode, capital(mode.as_str()))
+                .on_hover_text("E cycles edit modes")
+                .explains(match mode {
+                    EditMode::Slip => "edit.slip",
+                    EditMode::Grid => "edit.grid",
+                    EditMode::Shuffle => "edit.shuffle",
+                    EditMode::Spot => "edit.spot",
+                });
+            if r.clicked() {
+                self.mode = mode;
+            }
+        }
+    }
+
+    fn keys_menu(&mut self, ui: &mut egui::Ui) {
+        for (p, name) in [
+            (bl_edit::Preset::Backline, "Backline's keys"),
+            (bl_edit::Preset::EditorFirst, "Editor-first keys"),
+            (bl_edit::Preset::ArrangerFirst, "Arranger-first keys"),
+        ] {
+            ui.selectable_value(&mut self.keymap.preset, p, name);
+        }
+        ui.separator();
+        ui.checkbox(&mut self.keymap.single_key, "Letters run commands (Alt+K)")
+            .explains("edit.singlekey");
+        ui.checkbox(&mut self.cheat_sheet, "Show the keys (?)");
     }
 
     /// The cheat sheet window (?).
@@ -838,6 +928,7 @@ pub fn lanes(
         };
         let r = roll.show(ui, t, rect, &mut st.roll, out);
         if r.clicked() || r.drag_started() || r.secondary_clicked() {
+            st.range = None;
             st.selected_clip = Some(c.id.clone());
             st.selected_track = Some(track.clone());
         }
@@ -895,7 +986,22 @@ pub fn lanes(
         let press = ui
             .input(|i| i.pointer.press_origin())
             .or(resp.interact_pointer_pos());
-        if let Some(press) = press {
+        let hit = press.and_then(|p| hit_at(st, p));
+        let bare = matches!(hit, None | Some((_, Zone::Select)))
+            && matches!(st.tool, Tool::Smart | Tool::Select);
+        let time = press.filter(|p| bare && below_ruler.contains(*p));
+        if let (Some(p), Some(&(i, _))) = (
+            time,
+            time.and_then(|p| {
+                rows.iter()
+                    .find(|(_, r)| r.y_range().contains(p.y))
+                    .or(rows.last())
+            }),
+        ) {
+            let at = sample_at(&tl, area.left(), p.x);
+            st.selecting = Some((at, view.nodes[i].id.clone()));
+        } else if let Some(press) = press.filter(|p| below_ruler.contains(*p)) {
+            st.range = None;
             st.drag = hit_at(st, press).map(|(hit, zone)| Drag { hit, zone, press });
             if let Some(d) = &st.drag {
                 st.selected_clip = Some(d.hit.clip.id.clone());
@@ -903,7 +1009,14 @@ pub fn lanes(
             }
         }
     }
-    if let (Some(d), Some(p)) = (st.drag.clone(), resp.interact_pointer_pos().or(hover)) {
+    if st.selecting.is_some() {
+        if let Some(p) = resp.interact_pointer_pos().or(hover) {
+            st.select_to(view, rows, p, fine);
+        }
+        if resp.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
+            st.selecting = None;
+        }
+    } else if let (Some(d), Some(p)) = (st.drag.clone(), resp.interact_pointer_pos().or(hover)) {
         let preview = gesture(st, view, rows, &d, p, fine);
         if let Some(g) = &preview {
             draw_preview(&painter, t, g, &d, &tl, area.left());
@@ -934,7 +1047,20 @@ pub fn lanes(
     if resp.clicked() {
         if let Some(p) = resp.interact_pointer_pos() {
             st.cursor = tl.sample_index_at((p.x - area.left()) as f64);
+            let on_ruler = !below_ruler.contains(p);
+            // The ruler always moves the playhead; a lane only when it
+            // isn't playing, so editing doesn't jump the song about.
+            if st
+                .playhead
+                .is_some_and(|s| on_ruler || !(s.playing || s.recording))
+            {
+                out.push(format!("transport.goto {}", st.cursor));
+            }
+            if !on_ruler {
+                st.range = None;
+            }
             match hit_at(st, p) {
+                _ if on_ruler => {}
                 Some((hit, zone)) => {
                     st.selected_clip = Some(hit.clip.id.clone());
                     st.selected_track = Some(hit.track.clone());
@@ -1032,6 +1158,8 @@ pub fn lanes(
         });
     }
 
+    draw_range(&painter, t, view, st, rows, below_ruler, &x_of);
+
     // The edit cursor.
     let cx = x_of(st.cursor);
     if area.x_range().contains(cx) {
@@ -1048,6 +1176,95 @@ pub fn lanes(
             t.accent_bright,
             Stroke::NONE,
         ));
+    }
+    if let Some(p) = st.playhead {
+        let x = area.left() + tl.x_of(p.position as f64) as f32;
+        if area.x_range().contains(x) {
+            draw_playhead(&ui.painter_at(area), t, p, x, area);
+        }
+    }
+}
+
+/// The time selection: a band over its tracks with a bracket at each end
+/// (not colour alone, BL-ENC-01) and its length in bars and beats.
+fn draw_range(
+    painter: &egui::Painter,
+    t: &Theme,
+    view: &SongView,
+    st: &EditState,
+    rows: &[(usize, Rect)],
+    area: Rect,
+    x_of: &dyn Fn(i64) -> f32,
+) {
+    let Some(r) = &st.range else { return };
+    let place = |id: &str| view.nodes.iter().position(|n| n.id == id);
+    let (Some(a), Some(b)) = (place(&r.first), place(&r.last)) else {
+        return;
+    };
+    let mut within = rows
+        .iter()
+        .filter(|(i, _)| (a..=b).contains(i))
+        .map(|x| x.1);
+    let Some(top) = within.next() else { return };
+    let bottom = within.next_back().unwrap_or(top).bottom();
+    // Kept near the window: a painter's numbers lose their edges far outside.
+    let x = |s| x_of(s).min(area.right() + 20.0).max(area.left() - 20.0);
+    let band = Rect::from_min_max(pos2(x(r.from), top.top()), pos2(x(r.to), bottom));
+    painter.rect_filled(band, CornerRadius::ZERO, t.accent.gamma_multiply(0.18));
+    let line = Stroke::new(2.0, t.accent_bright);
+    for (x, inward) in [(band.left(), 5.0), (band.right(), -5.0)] {
+        painter.line_segment([pos2(x, band.top()), pos2(x, band.bottom())], line);
+        for y in [band.top() + 1.0, band.bottom() - 1.0] {
+            painter.line_segment([pos2(x, y), pos2(x + inward, y)], line);
+        }
+    }
+    let g = grid(view, st.division);
+    let beats = (r.to - r.from) as f64 / (g.quarter() * 4.0 / f64::from(g.meter.unit.max(1)));
+    let per_bar = f64::from(g.meter.beats.max(1));
+    let said = if (beats / per_bar).fract() < 1e-3 {
+        let bars = (beats / per_bar).round();
+        format!("{bars} bar{}", if bars == 1.0 { "" } else { "s" })
+    } else {
+        format!("{} beats", (beats * 100.0).round() / 100.0)
+    };
+    let text = painter.layout_no_wrap(said, FontId::monospace(t.size(0)), t.text);
+    if text.size().x + 12.0 < band.width() {
+        let at = pos2(
+            band.left().max(area.left()) + 6.0,
+            band.top().max(area.top()) + 4.0,
+        );
+        let back = Rect::from_min_size(at, text.size()).expand(2.0);
+        painter.rect_filled(back, CornerRadius::same(2), t.bg);
+        painter.galley(at, text, t.text);
+    }
+}
+
+/// Where the song is playing: a thick light line under a round head, so it
+/// reads apart from the thin edit cursor and its triangle. While recording
+/// it's red with a square head.
+fn draw_playhead(
+    painter: &egui::Painter,
+    t: &Theme,
+    s: crate::transport::State,
+    x: f32,
+    area: Rect,
+) {
+    let colour = if s.recording { t.clip } else { t.text };
+    painter.line_segment(
+        [pos2(x, area.top()), pos2(x, area.bottom())],
+        Stroke::new(2.0, colour),
+    );
+    let head = pos2(x, area.top() + 6.0);
+    if s.recording {
+        painter.rect_filled(
+            Rect::from_center_size(head, vec2(11.0, 11.0)),
+            CornerRadius::ZERO,
+            colour,
+        );
+    } else if s.playing {
+        painter.circle_filled(head, 5.5, colour);
+    } else {
+        painter.circle(head, 4.5, t.bg, Stroke::new(2.0, colour));
     }
 }
 
