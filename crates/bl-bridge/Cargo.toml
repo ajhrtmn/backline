@@ -16,6 +16,7 @@ bl-model.workspace = true
 bl-assets.workspace = true
 bl-metrics.workspace = true
 bl-project.workspace = true
+bl-stretch.workspace = true
 bl-commands.workspace = true
 bl-library.workspace = true
 bl-templates.workspace = true

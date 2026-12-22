@@ -6,17 +6,19 @@
 //! and never drifts. A MIDI clip has its notes written out for every pass.
 
 use super::ffi::{BridgeClip, BridgeNote};
-use bl_model::{Clip, TempoMap, TICKS_PER_QUARTER};
+use bl_model::{Clip, Course, TempoMap, TICKS_PER_QUARTER};
 
 /// Most notes one looped MIDI clip is written out to.
 pub(super) const MAX_LOOPED_NOTES: usize = 200_000;
 
-/// `b` plays part of looped clip `c`: send its reader round the loop. From
-/// here its offset counts from the loop's start, as the engine's does.
-pub(super) fn go_round(c: &Clip, b: &mut BridgeClip) {
-    b.loop_start = c.repeat.from;
-    b.loop_length = c.repeat.length;
-    b.offset = c.source_at(b.start - c.start) - c.repeat.from;
+/// `b` plays `into` samples into a clip whose sound goes round: send its
+/// reader round the loop. From here its offset counts from the loop's
+/// start, as the engine's does.
+pub(super) fn go_round(c: &Course, into: i64, b: &mut BridgeClip) {
+    let r = c.repeat;
+    b.loop_start = r.from;
+    b.loop_length = r.length;
+    b.offset = (c.offset - r.from + into).rem_euclid(r.length.max(1));
 }
 
 /// A MIDI clip's notes as they're heard, counted from the clip's own start:
@@ -93,6 +95,7 @@ mod tests {
             clips,
             &TempoMap::steady(120.0, Default::default(), 48_000),
         )
+        .0
     }
 
     #[test]
@@ -170,7 +173,7 @@ mod tests {
 
     /// Where the engine puts a clip's notes, in song samples.
     fn sounding(c: &Clip, map: &TempoMap) -> Vec<(i64, i64)> {
-        let b = &engine_clips(0, std::slice::from_ref(c), map)[0];
+        let b = &engine_clips(0, std::slice::from_ref(c), map).0[0];
         let origin = map.meter_beats(map.quarter((b.start - b.offset) as f64));
         // The other way from beats to quarters: walk the meters.
         let frame = |beat: f64| {

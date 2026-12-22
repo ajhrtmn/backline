@@ -3,6 +3,7 @@
 //! Functions named `rt_*` are the only ones the audio thread may call.
 
 use std::path::Path;
+use std::sync::Arc;
 
 #[cxx::bridge(namespace = "bl")]
 mod ffi {
@@ -136,7 +137,8 @@ mod ffi {
     #[derive(Debug, Clone)]
     struct BridgeClip {
         node: u32,
-        /// What to ask `playable_path` for: the asset, and how it's stretched.
+        /// What to ask `playable_path` for: an asset, or a stretched copy of
+        /// one (bl-project copies.rs).
         asset: String,
         start: i64,
         length: i64,
@@ -210,6 +212,8 @@ mod ffi {
         placed: bool,
         /// Its gain line changed.
         line: bool,
+        /// It plays another file from now on: the same clip goes on in it.
+        file: bool,
         /// Its notes: at `notes_at`, `notes_out` old ones go and `notes_in`
         /// of the new clip's come.
         notes_at: u32,
@@ -489,6 +493,23 @@ mod ffi {
             wanted: &EngineSong,
             recording: &[String],
         ) -> Box<EngineSong>;
+        /// Whether a stretched clip at the playhead has nothing to play
+        /// yet, but will in a moment.
+        fn waits(self: &EngineSong) -> bool;
+        /// Whether row `row` plays quick copies, or nothing, where good ones
+        /// are being made. Nothing rendered may.
+        fn rough(self: &EngineSong, row: usize) -> bool;
+        /// Row `row` is waited for: make its good copies first. Gives how
+        /// many are missing; an error says why one can't be made.
+        fn hurry(self: &EngineSong, row: usize) -> Result<u32>;
+        /// The engine plays `song` now, and nothing from before it.
+        fn engine_has(self: &Project, song: &EngineSong);
+        /// Moves on when there are other copies to play than before.
+        fn copies_version(self: &Project) -> u64;
+        /// The song sample being played, or where playing would start.
+        fn copies_playhead(self: &Project, sample: i64);
+        /// What went wrong making copies since this was last asked.
+        fn copies_problems(self: &Project) -> Vec<String>;
         /// Count a full rebuild, and why, for Diagnostics.
         fn note_full_rebuild(why: &str);
         fn set_fader_db(self: &mut Project, node_id: &str, db: f64) -> Result<()>;
@@ -853,6 +874,7 @@ mod ffi {
 mod canvas;
 mod clock;
 
+mod dress;
 mod dsp;
 mod instrument;
 mod loops;
@@ -866,6 +888,7 @@ mod steps;
 mod stuck_notes;
 mod xfade;
 
+use bl_project::copies::Want;
 use canvas::{canvas_new, Canvas, CanvasPainter};
 use clock::{song_clock_new, SongClock};
 use dsp::{dsp_new, Dsp};
@@ -893,6 +916,8 @@ pub struct Project {
     /// The app's sound library, once the shell has handed it over.
     /// The library's folder, once the shell has handed it over.
     kept: Option<sounds::Kept>,
+    /// The stretched copies last asked for.
+    wanted: std::cell::RefCell<Vec<Arc<[Want]>>>,
 }
 
 enum Session {
@@ -929,7 +954,7 @@ fn bridge_clip(node: u32, c: &bl_model::Clip) -> ffi::BridgeClip {
         gain_line_step: step,
         gain_line_origin: c.start,
         node,
-        asset: bl_project::media::playable_id(&c.asset, c.stretch),
+        asset: c.asset.clone(),
         start: c.start,
         length: c.length,
         offset: c.offset,
@@ -1012,6 +1037,15 @@ fn bridge_insert(i: &bl_model::Insert) -> BridgeInsert {
     }
 }
 
+/// A folder's song: its stretched copies are Rubber Band's (ADR-0012).
+fn on_disk(mut b: bl_project::ProjectBundle) -> Session {
+    b.stretch_with(bl_project::copies::Settings {
+        stretcher: Arc::new(bl_stretch::RubberBand),
+        ..Default::default()
+    });
+    Session::Disk(b)
+}
+
 impl Project {
     fn memory(p: bl_model::Project) -> Box<Project> {
         Box::new(Project {
@@ -1019,6 +1053,7 @@ impl Project {
             report: Default::default(),
             log: Default::default(),
             kept: None,
+            wanted: Default::default(),
         })
     }
 
@@ -1064,10 +1099,11 @@ fn project_create_at(path: &str, title: &str) -> BridgeResult<Box<Project>> {
     b.save()?;
     tracing::info!("created project at {path}");
     Ok(Box::new(Project {
-        session: Session::Disk(b),
+        session: on_disk(b),
         report: Default::default(),
         log: Default::default(),
         kept: None,
+        wanted: Default::default(),
     }))
 }
 
@@ -1079,10 +1115,11 @@ fn project_open_at(path: &str) -> BridgeResult<Box<Project>> {
         report.newer_autosave.is_some()
     );
     Ok(Box::new(Project {
-        session: Session::Disk(b),
+        session: on_disk(b),
         report,
         log: Default::default(),
         kept: None,
+        wanted: Default::default(),
     }))
 }
 
@@ -1112,9 +1149,13 @@ fn kind_str(k: bl_model::NodeKind) -> &'static str {
 }
 
 /// One track's clips as the engine plays them.
-fn source_clips(row: u32, s: &ClipSource, map: &bl_model::TempoMap) -> Vec<BridgeClip> {
+fn source_clips(
+    row: u32,
+    s: &ClipSource,
+    map: &bl_model::TempoMap,
+) -> (Vec<BridgeClip>, Vec<Want>) {
     if !s.on {
-        return Vec::new();
+        return Default::default();
     }
     if let Some((asset, length)) = &s.frozen {
         let c = bl_model::Clip {
@@ -1139,6 +1180,15 @@ impl EngineSong {
     }
     fn sample_rate(&self) -> u32 {
         self.rate()
+    }
+    fn waits(&self) -> bool {
+        self.waits_for_copies()
+    }
+    fn rough(&self, row: usize) -> bool {
+        self.is_rough(row)
+    }
+    fn hurry(&self, row: usize) -> Result<u32, String> {
+        self.hurry_copies(row).map(|n| n as u32)
     }
     fn clips(&self, row: usize) -> &[BridgeClip] {
         self.clips_of(row)
@@ -1297,18 +1347,64 @@ impl Project {
         let sources = self.flatten().1;
         (0..)
             .zip(&sources)
-            .flat_map(|(row, s)| source_clips(row, s, &tempo))
+            .flat_map(|(row, s)| source_clips(row, s, &tempo).0)
             .collect()
     }
     fn engine_song(&self, last: &EngineSong) -> Box<EngineSong> {
         let (nodes, sources) = self.flatten();
-        Box::new(EngineSong::new(
+        let mut song = EngineSong::new(
             self.settings(),
             self.model().tempo_map(),
             nodes,
             sources,
             last,
-        ))
+        );
+        if let Session::Disk(b) = &self.session {
+            // What the engine still plays goes on being made until it has
+            // the new song (`engine_has`).
+            self.want_copies(b, [last, &song]);
+            song.dress(b.copies(), last);
+        }
+        Box::new(song)
+    }
+    fn engine_has(&self, song: &EngineSong) {
+        if let Session::Disk(b) = &self.session {
+            self.want_copies(b, [song, song]);
+            b.copies().tidy();
+        }
+    }
+    /// Ask for the stretched copies of these songs, unless that's what was
+    /// asked for last.
+    fn want_copies(&self, b: &bl_project::ProjectBundle, songs: [&EngineSong; 2]) {
+        let mut wants = songs[0].wants();
+        for w in songs[1].wants() {
+            if !wants.iter().any(|x| Arc::ptr_eq(x, &w)) {
+                wants.push(w);
+            }
+        }
+        let mut last = self.wanted.borrow_mut();
+        let same =
+            last.len() == wants.len() && last.iter().zip(&wants).all(|(a, b)| Arc::ptr_eq(a, b));
+        if !same {
+            b.want_copies(wants.iter().flat_map(|w| w.iter().cloned()).collect());
+            *last = wants;
+        }
+    }
+    #[cfg(test)]
+    fn wait_for_copies(&self) {
+        let most = std::time::Duration::from_secs(60);
+        self.bundle().unwrap().copies().wait(most).unwrap();
+    }
+    fn copies_version(&self) -> u64 {
+        self.bundle().map_or(0, |b| b.copies().version())
+    }
+    fn copies_playhead(&self, sample: i64) {
+        if let Session::Disk(b) = &self.session {
+            b.copies().playhead(sample);
+        }
+    }
+    fn copies_problems(&self) -> Vec<String> {
+        self.bundle().map_or(Vec::new(), |b| b.copies().problems())
     }
     fn settings(&self) -> BridgeSettings {
         let s = self.model().snapshot();
@@ -1576,7 +1672,8 @@ impl Project {
         let bytes = model.save()?;
         match bl_project::ProjectBundle::create_with(path, model) {
             Ok(b) => {
-                self.session = Session::Disk(b);
+                self.session = on_disk(b);
+                self.wanted.take();
                 tracing::info!("saved project to {path}");
                 Ok(())
             }
@@ -1743,6 +1840,8 @@ fn rt_plugin_latency_changed(track: u32, samples: u32) {
     bl_metrics::rt_event(bl_metrics::RtEvent::PluginLatencyChanged { track, samples })
 }
 
+#[cfg(test)]
+mod follow_tests;
 #[cfg(test)]
 mod m5_tests;
 #[cfg(test)]

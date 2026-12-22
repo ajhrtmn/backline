@@ -33,7 +33,7 @@ pub struct Pass {
 const TOO_MANY: &str = "a clip repeats at most 1,000 times";
 
 impl Repeat {
-    pub(crate) fn end(&self) -> i64 {
+    pub fn end(&self) -> i64 {
         self.from.saturating_add(self.length)
     }
 }

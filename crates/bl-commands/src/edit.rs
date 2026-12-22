@@ -557,16 +557,13 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let Some(bundle) = ws.bundle() else {
                 return Err(a.wrong("normalize reads the song's audio: open the song from its folder"));
             };
+            let map = ws.project().tempo_map();
             let mut peaks = Vec::new();
             for c in &clips {
-                // A looped clip: the stretch that goes round.
-                let (from, length) = if c.is_looped() {
-                    (c.repeat.from, c.repeat.length)
-                } else {
-                    (c.offset, c.length)
-                };
+                let (from, to) = c.recording_window(&map);
+                let from = from.max(0);
                 let p = bundle
-                    .peak_of(&c.asset, c.stretch, from.max(0) as u64, length.max(0) as u64)
+                    .peak_of(&c.asset, from as u64, (to - from).max(0) as u64)
                     .map_err(|e| a.wrong(format!("couldn't read {}'s audio: {e}", c.id)))?;
                 peaks.push(p);
             }

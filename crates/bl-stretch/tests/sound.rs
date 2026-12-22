@@ -58,7 +58,13 @@ fn a_click_recorded_at_60_lands_on_the_grid_at_130() {
     let map = TimeMap::even(n as u64, (n as f64 * 60.0 / 130.0).round() as u64).unwrap();
     let y = &stretch_all(&RubberBand, &[x], RATE, &map, 0).unwrap()[0];
     assert_eq!(y.len() as u64, map.frames_out());
-    for k in 1..32 {
+    let level = |at: usize| y[at..at + 480].iter().fold(0f32, |a, v| a.max(v.abs()));
+    assert!(
+        level(0) > 0.75,
+        "the hit on the first frame is {}",
+        level(0)
+    );
+    for k in 0..32 {
         let want = k as f64 * f64::from(RATE) * 60.0 / 130.0;
         let ms = (onset(y, want) - want) / 48.0;
         assert!(ms.abs() < 1.0, "click {k}: {ms:.2} ms off");
@@ -87,7 +93,7 @@ fn it_lands_on_the_grid_all_along_a_ramp() {
     let x = clicks((0..32).map(|k| k * RATE as usize), n);
     let y = &stretch_all(&RubberBand, &[x], RATE, &map, 0).unwrap()[0];
     assert_eq!(y.len() as u64, map.frames_out());
-    for (k, want) in beats.iter().enumerate().take(32).skip(1) {
+    for (k, want) in beats.iter().enumerate().take(32) {
         let ms = (onset(y, *want) - want) / 48.0;
         assert!(ms.abs() < 1.0, "click {k}: {ms:.2} ms off");
     }

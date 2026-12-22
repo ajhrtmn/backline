@@ -15,13 +15,16 @@
 //! snapshot, so recovering imports it into the saved document: nothing in
 //! either is lost, and the result is the union of both.
 
+use crate::copies::{Copies, Settings};
 use bl_assets::{write_atomic, ProjectFolder, PROJECT_DIR};
 use bl_model::Project;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub mod copies;
 pub mod media;
 mod rf64;
+mod wav;
 
 pub const SONG_FILE: &str = "song.loro";
 pub const AUTOSAVE_DIR: &str = "Autosave";
@@ -110,9 +113,27 @@ impl SessionLock {
 }
 
 pub struct ProjectBundle {
+    copies: OpenCopies,
     folder: ProjectFolder,
     project: Project,
     lock: SessionLock,
+}
+
+/// The song's stretched copies while its folder is open: the work on them
+/// ends before the folder is let go.
+struct OpenCopies(Copies);
+
+impl OpenCopies {
+    fn of(folder: &ProjectFolder) -> OpenCopies {
+        let cache = folder.root().join(PROJECT_DIR).join(media::CACHE_DIR);
+        OpenCopies(Copies::new(cache, Settings::default()))
+    }
+}
+
+impl Drop for OpenCopies {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
 }
 
 impl ProjectBundle {
@@ -127,6 +148,7 @@ impl ProjectBundle {
         let mut project = Project::new(peer)?;
         project.set_title(title)?;
         let b = ProjectBundle {
+            copies: OpenCopies::of(&folder),
             folder,
             project,
             lock,
@@ -145,6 +167,7 @@ impl ProjectBundle {
         let folder = ProjectFolder::create(root)?;
         let (lock, _) = SessionLock::acquire(&root.join(PROJECT_DIR))?;
         let b = ProjectBundle {
+            copies: OpenCopies::of(&folder),
             folder,
             project,
             lock,
@@ -190,6 +213,7 @@ impl ProjectBundle {
         };
 
         let b = ProjectBundle {
+            copies: OpenCopies::of(&folder),
             folder,
             project,
             lock,
@@ -265,7 +289,13 @@ impl ProjectBundle {
     /// Release the lock and hand back the document, without saving. Call
     /// after a successful [`Self::save`].
     pub fn release(self) -> Project {
-        let ProjectBundle { project, lock, .. } = self;
+        let ProjectBundle {
+            project,
+            lock,
+            copies,
+            ..
+        } = self;
+        drop(copies);
         lock.release();
         project
     }
@@ -274,7 +304,13 @@ impl ProjectBundle {
     /// the lock file stays, so the next open reports an unclean session. For
     /// crash tests, and nothing is saved.
     pub fn abandon(self) -> Project {
-        let ProjectBundle { project, lock, .. } = self;
+        let ProjectBundle {
+            project,
+            lock,
+            copies,
+            ..
+        } = self;
+        drop(copies);
         drop(lock);
         project
     }
@@ -284,7 +320,13 @@ impl ProjectBundle {
     /// which the next `open` reports as an unclean session.
     pub fn close(self) -> Result<Project> {
         self.save()?;
-        let ProjectBundle { project, lock, .. } = self;
+        let ProjectBundle {
+            project,
+            lock,
+            copies,
+            ..
+        } = self;
+        drop(copies);
         lock.release();
         Ok(project)
     }

@@ -2,15 +2,16 @@
 //!
 //! A project runs at one sample rate. Imported files are copied into
 //! `Audio Files/` untouched, whatever their rate and format. When a file isn't
-//! a WAV at the project's rate, or a clip plays it at another speed or pitch
-//! (ADR-0009), the engine plays a converted copy kept in
-//! `Project/Cache/<hash>-<rate>[-<speed>x][-<semitones>st].wav`; the cache can
-//! be deleted at any time and is rebuilt on demand. Clip positions and lengths
-//! are in project samples, counted in the sound as it plays.
+//! a WAV at the project's rate, the engine plays a converted copy kept in
+//! `Project/Cache/<hash>-<rate>.wav`; the cache can be deleted at any time
+//! and is rebuilt on demand. A clip at another speed or pitch plays a
+//! stretched copy (`copies.rs`). Clip positions and lengths are in project
+//! samples, counted in the sound as it plays.
 
+use crate::copies::{Copies, Settings, Source, Want};
 use crate::{ProjectBundle, ProjectError, Result};
 use bl_assets::{AssetKind, PROJECT_DIR};
-use bl_model::{Clip, NodeId, Stretch};
+use bl_model::{Clip, NodeId, Recorded, Stretch};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler, WindowFunction};
 use std::path::{Path, PathBuf};
@@ -177,8 +178,8 @@ pub fn read_audio(src: &Path) -> Result<(AudioInfo, Vec<f32>)> {
     ))
 }
 
-/// Read `src` as the song plays it: at `rate`, `stretch`ed. The preview and
-/// the clip both come from here, so what you heard is what you get.
+/// Read `src` at `rate`, `stretch`ed by the light stretcher: a preview, which
+/// can't wait for the good one.
 pub fn conform(src: &Path, rate: u32, stretch: Stretch) -> Result<(AudioInfo, Vec<f32>)> {
     let (info, input) = read_audio(src)?;
     shape(info, input, src, rate, stretch, &|| true)
@@ -272,17 +273,12 @@ fn shape(
     ))
 }
 
-/// Convert `src` to `rate`, writing 32-bit float WAV to `dst` (atomically).
+/// Convert `src` to `rate` into a 32-bit float WAV at `dst`, written beside
+/// it and then renamed, so a crash never leaves half a file under its name
+/// and two threads making the same one don't trip over each other.
 pub fn resample_file(src: &Path, dst: &Path, rate: u32) -> Result<AudioInfo> {
-    conform_file(src, dst, rate, Stretch::NONE)
-}
-
-/// [`conform`] into a 32-bit float WAV at `dst`, written beside it and then
-/// renamed, so a crash never leaves half a file under its name and two
-/// threads making the same one don't trip over each other.
-pub fn conform_file(src: &Path, dst: &Path, rate: u32, stretch: Stretch) -> Result<AudioInfo> {
     static PART: AtomicU64 = AtomicU64::new(0);
-    let (info, output) = conform(src, rate, stretch)?;
+    let (info, output) = conform(src, rate, Stretch::NONE)?;
     if let Some(dir) = dst.parent() {
         std::fs::create_dir_all(dir)?;
     }
@@ -434,7 +430,12 @@ impl ProjectBundle {
         let reused = self.folder().manifest().assets.len() == before;
         self.folder().save()?;
 
+        // Fitted to the song where it lands, it's as if it was recorded there:
+        // along a ramp it follows from that tempo on.
+        let map = self.project().tempo_map();
+        let bpm = map.bpm_at(map.quarter(start as f64));
         let clip = Clip {
+            recorded: (stretch.speed != 1.0).then(|| Recorded::steady(bpm, rate)),
             asset: asset.id.clone(),
             start,
             length: stretch.frames(info.frames_at(rate)) as i64,
@@ -502,123 +503,124 @@ impl ProjectBundle {
     }
 
     /// The loudest sample (linear, any channel) in `frames` frames of an
-    /// asset from `offset`, as it plays (at the song's rate, stretched): what
-    /// clip normalize aims at. Reads only that part, a block at a time;
-    /// non-finite samples count as silence; past the file's end is silence.
-    pub fn peak_of(
-        &self,
-        asset_id: &str,
-        stretch: Stretch,
-        offset: u64,
-        frames: u64,
-    ) -> Result<f32> {
-        let path = self.playable(asset_id, stretch)?;
+    /// asset from `offset`, counted at the song's rate: what clip normalize
+    /// aims at. Of the recording itself: a stretched copy is as loud but for
+    /// the odd peak, and needn't be there yet. Reads only that part, a block
+    /// at a time; non-finite samples count as silence; past the file's end
+    /// is silence.
+    pub fn peak_of(&self, asset_id: &str, offset: u64, frames: u64) -> Result<f32> {
+        let path = self.playable(asset_id)?;
         let info = probe(&path)?;
         let start = offset.min(info.frames);
         let end = offset.saturating_add(frames).min(info.frames);
-        if end <= start {
-            return Ok(0.0);
-        }
         let mut peak = 0f32;
-        let keep = |peak: &mut f32, v: f32| {
+        let h = crate::rf64::head(&path).map_err(ProjectError::Media)?;
+        crate::rf64::for_samples(&path, &h, start, end.saturating_sub(start), |v| {
             if v.is_finite() {
-                *peak = peak.max(v.abs());
+                peak = peak.max(v.abs());
             }
-        };
-        if crate::rf64::is_rf64(&path) {
-            let h = crate::rf64::head(&path).map_err(ProjectError::Media)?;
-            crate::rf64::for_samples(&path, &h, start, end - start, |s| keep(&mut peak, s))
-                .map_err(ProjectError::Media)?;
-            return Ok(peak);
-        }
-        let mut r = hound::WavReader::open(&path).map_err(|e| wav_err(&path, e))?;
-        let start32 = u32::try_from(start)
-            .map_err(|_| ProjectError::Media(format!("{}: too long to seek", path.display())))?;
-        r.seek(start32)
-            .map_err(|e| ProjectError::Media(format!("{}: {e}", path.display())))?;
-        let want = (end - start) * info.channels as u64;
-        if info.float {
-            for s in r.samples::<f32>().take(want as usize) {
-                keep(&mut peak, s.map_err(|e| wav_err(&path, e))?);
-            }
-        } else {
-            let scale = 1.0 / (1u64 << (info.bits - 1)) as f32;
-            for s in r.samples::<i32>().take(want as usize) {
-                keep(&mut peak, s.map_err(|e| wav_err(&path, e))? as f32 * scale);
-            }
-        }
+        })
+        .map_err(ProjectError::Media)?;
         Ok(peak)
     }
 
-    /// [`Self::playable`] for a [`playable_id`].
+    /// The file behind a name the engine knows: an asset's
+    /// ([`Self::playable`]), or a stretched copy's (`copies.rs`), which is an
+    /// error until it's made.
     pub fn playable_path(&self, id: &str) -> Result<PathBuf> {
-        let (asset, stretch) =
-            parse_playable_id(id).ok_or_else(|| ProjectError::Media(format!("no asset {id}")))?;
-        self.playable(asset, stretch)
+        if id.contains('@') {
+            return self.copies().path(id).map_err(ProjectError::Media);
+        }
+        self.playable(id)
     }
 
-    /// The file the engine should play for an asset: the original when it is
-    /// a WAV at the project's rate and isn't stretched, otherwise a cached
+    /// The file the engine should play for an asset as it was recorded: the
+    /// original when it is a WAV at the project's rate, otherwise a cached
     /// conversion (built now if missing: call this off the audio thread).
-    pub fn playable(&self, asset_id: &str, stretch: Stretch) -> Result<PathBuf> {
-        let asset = self
-            .folder()
-            .get(asset_id)
-            .ok_or_else(|| ProjectError::Media(format!("no asset {asset_id}")))?;
-        let original = self.folder().resolve(asset)?;
+    pub fn playable(&self, asset_id: &str) -> Result<PathBuf> {
+        let s = self.source(asset_id).map_err(ProjectError::Media)?;
         let rate = self.project().snapshot().sample_rate;
-        let stretch = Stretch::new(stretch.speed, stretch.transpose);
-        if stretch.is_none() && is_wav(&original)? {
-            match probe(&original) {
-                Ok(info) if info.sample_rate == rate => return Ok(original),
-                Ok(_) => {}
-                // Not one of the engine's own WAV kinds: the decoder may know it.
-                Err(e) => tracing::debug!("{e}"),
+        at_rate(&s.file, &s.hash, &self.cache_dir(), rate)
+    }
+
+    fn source(&self, asset_id: &str) -> std::result::Result<Source, String> {
+        let asset = self.folder().get(asset_id);
+        let asset = asset.ok_or_else(|| format!("no asset {asset_id}"))?;
+        let file = self.folder().resolve(asset).map_err(|e| e.to_string())?;
+        Ok(Source {
+            file,
+            hash: asset.hash.clone(),
+        })
+    }
+
+    /// The song's stretched copies.
+    pub fn copies(&self) -> &Copies {
+        &self.copies.0
+    }
+
+    /// Make them this way from now on. What was made another way has another
+    /// name in the cache, so it is never mistaken for these.
+    pub fn stretch_with(&mut self, settings: Settings) {
+        self.copies.0.stop();
+        self.copies.0 = Copies::new(self.cache_dir(), settings);
+    }
+
+    /// The song plays these stretched sounds now, and no others.
+    pub fn want_copies(&self, wants: Vec<Want>) {
+        let rate = self.project().snapshot().sample_rate;
+        let dir = self.cache_dir();
+        let assets = &self.folder().manifest().assets;
+        let keep = assets.values().map(|a| dir.join(rate_name(&a.hash, rate)));
+        self.copies()
+            .want(wants, rate, &|id| self.source(id), keep.collect());
+    }
+
+    /// Delete every cached conversion and stretched copy. Safe at any time:
+    /// what the song needs is made again.
+    pub fn clear_cache(&self) -> Result<()> {
+        // File by file: one may be being written just now.
+        let mut dirs = vec![self.cache_dir()];
+        while let Some(dir) = dirs.pop() {
+            let files = match std::fs::read_dir(&dir) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+                files => files?,
+            };
+            for f in files.flatten() {
+                if f.file_type().is_ok_and(|t| t.is_dir()) {
+                    dirs.push(f.path());
+                    continue;
+                }
+                match std::fs::remove_file(f.path()) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+                    _ => {}
+                }
             }
         }
-        let mut name = format!("{}-{rate}", &asset.hash[..16.min(asset.hash.len())]);
-        if stretch.speed != 1.0 {
-            name += &format!("-{}x", stretch.speed);
-        }
-        if stretch.transpose != 0 {
-            name += &format!("-{}st", stretch.transpose);
-        }
-        let cached = self.cache_dir().join(name + ".wav");
-        if !cached.exists() {
-            tracing::info!("converting {} to {rate} Hz, {stretch}", asset.path);
-            conform_file(&original, &cached, rate, stretch)?;
-        }
-        Ok(cached)
-    }
-
-    /// Delete every cached conversion. Safe at any time when nothing is playing.
-    pub fn clear_cache(&self) -> Result<()> {
-        match std::fs::remove_dir_all(self.cache_dir()) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
-        }
+        Ok(())
     }
 }
 
-/// One name for "this asset, played like this": the asset's id, then its
-/// speed and pitch when it isn't played as recorded. The engine keys its
-/// files by it, so two clips of one file at two speeds are two files.
-pub fn playable_id(asset: &str, stretch: Stretch) -> String {
-    if asset.is_empty() || stretch.is_none() {
-        return asset.to_string();
-    }
-    format!("{asset}@{},{}", stretch.speed, stretch.transpose)
+fn rate_name(hash: &str, rate: u32) -> String {
+    format!("{}-{rate}.wav", &hash[..16.min(hash.len())])
 }
 
-fn parse_playable_id(id: &str) -> Option<(&str, Stretch)> {
-    let Some((asset, how)) = id.split_once('@') else {
-        return Some((id, Stretch::NONE));
-    };
-    let (speed, transpose) = how.split_once(',')?;
-    Some((
-        asset,
-        Stretch::new(speed.parse().ok()?, transpose.parse().ok()?),
-    ))
+/// `original` as a WAV at `rate`: itself, or a conversion kept in `cache`
+/// under its hash, made now if it isn't there.
+pub(crate) fn at_rate(original: &Path, hash: &str, cache: &Path, rate: u32) -> Result<PathBuf> {
+    if is_wav(original)? {
+        match probe(original) {
+            Ok(info) if info.sample_rate == rate => return Ok(original.into()),
+            Ok(_) => {}
+            // Not one of the engine's own WAV kinds: the decoder may know it.
+            Err(e) => tracing::debug!("{e}"),
+        }
+    }
+    let cached = cache.join(rate_name(hash, rate));
+    if !cached.exists() {
+        tracing::info!("converting {} to {rate} Hz", original.display());
+        resample_file(original, &cached, rate)?;
+    }
+    Ok(cached)
 }
 
 /// What an audio file of any kind holds. Compressed formats are read to the
@@ -736,6 +738,7 @@ impl ProjectBundle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::copies::copy_id;
     use bl_model::NodeKind;
 
     fn write_sine(path: &Path, rate: u32, channels: u16, frames: u32, hz: f32) {
@@ -839,11 +842,8 @@ mod tests {
         crate::rf64::tests::write_rf64(&src, 48_000, 2, &[0, 0, 8_192, -16_384, 4_096, 0], 0);
         let a = b.import_audio(&src, t, 0).unwrap();
         assert_eq!(a.clip.length, 3);
-        assert_eq!(b.peak_of(&a.clip.asset, Stretch::NONE, 0, 3).unwrap(), 0.5);
-        assert_eq!(
-            b.peak_of(&a.clip.asset, Stretch::NONE, 2, 1).unwrap(),
-            0.125
-        );
+        assert_eq!(b.peak_of(&a.clip.asset, 0, 3).unwrap(), 0.5);
+        assert_eq!(b.peak_of(&a.clip.asset, 2, 1).unwrap(), 0.125);
         assert_eq!(
             b.playable_path(&a.clip.asset).unwrap(),
             b.root().join("Audio Files").join("Long take.wav")
@@ -858,7 +858,7 @@ mod tests {
         assert_eq!(a.clip.length, 4_800);
         let cached = b.playable_path(&a.clip.asset).unwrap();
         assert_eq!(probe(&cached).unwrap().frames, 4_800);
-        assert!((b.peak_of(&a.clip.asset, Stretch::NONE, 0, 4_800).unwrap() - 0.488).abs() < 0.02);
+        assert!((b.peak_of(&a.clip.asset, 0, 4_800).unwrap() - 0.488).abs() < 0.02);
     }
 
     #[test]
@@ -985,44 +985,35 @@ mod tests {
             "1.6 s at 48 kHz"
         );
         assert_eq!(a.clip.stretch, how);
-        // The original is untouched; the engine's name for the clip leads to
-        // a stretched copy of exactly the clip's length.
+        // The original is untouched, and its level is read from it.
         assert_eq!(
             std::fs::read(b.root().join("Audio Files/Loop.wav")).unwrap(),
             std::fs::read(&src).unwrap()
         );
-        let id = playable_id(&a.asset_id, how);
+        assert!((b.peak_of(&a.asset_id, 10_000, 50_000).unwrap() - 0.5).abs() < 0.05);
+        // The engine's name for how the clip is heard leads to a stretched
+        // copy of exactly the clip's length.
+        let (track, map) = (b.project().snapshot(), b.project().tempo_map());
+        let clips = track.find(t).unwrap().clips.clone();
+        let sound = bl_model::courses(&clips, &map).remove(0).sound;
+        let id = copy_id(&a.asset_id, &sound, 3, 48_000);
+        assert!(b.playable_path(&id).is_err(), "nobody asked for it yet");
+        b.want_copies(vec![Want {
+            id: id.clone(),
+            asset: a.asset_id.clone(),
+            sound,
+            transpose: 3,
+            uses: Vec::new(),
+        }]);
+        b.copies().wait(std::time::Duration::from_secs(60)).unwrap();
         let p = b.playable_path(&id).unwrap();
         assert!(p.starts_with(b.cache_dir()));
         let i = probe(&p).unwrap();
         assert_eq!((i.sample_rate, i.channels, i.frames), (48_000, 2, 76_800));
-        assert!((b.peak_of(&a.asset_id, how, 10_000, 50_000).unwrap() - 0.5).abs() < 0.05);
         // The same file as recorded is a different file to the engine.
         let plain = b.import_audio(&src, t, 0).unwrap();
         assert!(plain.reused);
-        assert_eq!(playable_id(&plain.asset_id, Stretch::NONE), plain.asset_id);
         assert_ne!(b.playable_path(&plain.asset_id).unwrap(), p);
-        // The preview's samples and the clip's file are the same ones.
-        let (_, heard) = conform(&src, 48_000, how).unwrap();
-        assert_eq!(read_f32(&p).unwrap().1, heard);
-    }
-
-    #[test]
-    fn playable_names_round_trip_and_damaged_ones_are_refused() {
-        for how in [
-            Stretch::NONE,
-            Stretch::new(1.043_478_260_869_565_2, -5),
-            Stretch::new(0.5, 0),
-        ] {
-            let id = playable_id("a-0123", how);
-            assert_eq!(parse_playable_id(&id), Some(("a-0123", how)));
-        }
-        for bad in ["a@", "a@1", "a@x,1", "a@1,999", "a@1,1.5"] {
-            assert_eq!(parse_playable_id(bad), None, "{bad}");
-        }
-        // Speeds no clip can have are pulled back in range.
-        let (_, s) = parse_playable_id("a@1e9,0").unwrap();
-        assert!(s.speed <= 4.0);
     }
 
     #[test]

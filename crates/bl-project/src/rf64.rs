@@ -1,7 +1,8 @@
 //! RF64 and BW64: WAV past 4 GiB (M1 gap). JUCE writes RF64 by itself
 //! once a recording grows past 4 GiB; hound can't read it, so these files
 //! are read here: the header (with its `ds64` sizes) and the samples, a
-//! block at a time. Plain RIFF files stay with hound.
+//! block at a time. Whole plain RIFF files stay with hound; `wav.rs` reads
+//! parts of them here too.
 
 use crate::media::AudioInfo;
 use std::fs::File;
@@ -44,15 +45,15 @@ fn u64le(b: &[u8]) -> u64 {
     u64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]])
 }
 
-/// Read an RF64/BW64 header.
+/// Read a WAV, RF64 or BW64 header.
 pub fn head(path: &Path) -> Result<Head, String> {
     let mut f = File::open(path).map_err(|e| bad(path, &e.to_string()))?;
     let len = f.metadata().map_err(|e| bad(path, &e.to_string()))?.len();
     let mut top = [0u8; 12];
     f.read_exact(&mut top)
         .map_err(|_| bad(path, "too short to be audio"))?;
-    if !(&top[0..4] == b"RF64" || &top[0..4] == b"BW64") || &top[8..12] != b"WAVE" {
-        return Err(bad(path, "not an RF64 file"));
+    if !matches!(&top[0..4], b"RIFF" | b"RF64" | b"BW64") || &top[8..12] != b"WAVE" {
+        return Err(bad(path, "not a WAV file"));
     }
     let mut data_size: Option<u64> = None;
     let mut fmt: Option<(u16, u16, u32, u16, u16)> = None; // tag, channels, rate, align, bits

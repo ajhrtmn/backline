@@ -565,17 +565,19 @@ mod tests {
             .contains("+3 st · 125 %"));
         let clip = project.clips().into_iter().next_back().unwrap();
         assert!(clip.asset.contains('@'), "{}", clip.asset);
+        // The clip plays a better copy of the same length.
+        let song = project.engine_song(&crate::engine_song_blank());
+        project.engine_has(&song);
+        project.wait_for_copies();
         let made = project.playable_path(&clip.asset).unwrap();
         let mut r = hound::WavReader::open(made).unwrap();
         let ch = usize::from(r.spec().channels);
         let song_rate = f64::from(r.spec().sample_rate);
         let dropped: Vec<f32> = r.samples::<f32>().step_by(ch).map(Result::unwrap).collect();
         assert!((dropped.len() as f64 / song_rate - 1.92).abs() < 0.001);
-        if song_rate == 48_000.0 {
-            for i in 0..n.min(dropped.len()) {
-                assert_eq!(heard[i], dropped[i], "frame {i}");
-            }
-        }
+        let rms = |x: &[f32]| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+        let (was, is) = (rms(&heard[..n]), rms(&dropped));
+        assert!((was - is).abs() < 0.2 * was, "{was} heard, {is} dropped");
         // One undo takes the track and its clip away together.
         let tracks = project.nodes().len();
         project.run_command("undo", 0).unwrap();

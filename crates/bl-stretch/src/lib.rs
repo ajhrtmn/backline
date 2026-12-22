@@ -4,6 +4,7 @@
 
 use bl_dsp::hits::Hits;
 use bl_dsp::stretcher::{Failed, Job, Light, Read, Stretcher, Write};
+use bl_dsp::time_map::TimeMap;
 use std::ffi::c_void;
 
 /// Frames it is fed and gives at a time.
@@ -150,7 +151,7 @@ pub struct RubberBand;
 impl Stretcher for RubberBand {
     fn name(&self) -> &'static str {
         // Engine 3 of 4.0.0. A change that alters its sound changes this.
-        "rb400r3"
+        "rb400r3b"
     }
 
     fn stretch(
@@ -163,72 +164,135 @@ impl Stretcher for RubberBand {
         if job.channels == 0 {
             return Ok(());
         }
-        let mut hits = Hits::new(job.rate);
-        feed(job, read, go, |x| {
-            let mono: Vec<f32> = (0..x[0].len())
-                .map(|i| x.iter().map(|c| c[i]).sum::<f32>() / x.len() as f32)
-                .collect();
-            hits.hear(&mono);
-            Ok(())
-        })?;
-        let keys = key_frames(job, hits);
-        if !within_reach(job, &keys) {
-            return Light.stretch(job, read, write, go);
-        }
-        let s = Running::new(job, &keys)?;
-        // This engine only counts the frames it studies, so silence will do.
-        // SAFETY (this and below): `job.channels` pointers to `frames`
-        // samples each, used only during the call.
-        let silence = vec![0f32; BLOCK];
-        let p = vec![silence.as_ptr(); job.channels];
-        let n = job.map.frames_in();
-        let mut at = 0;
-        while at < n {
-            let frames = (n - at).min(BLOCK as u64) as usize;
-            at += frames as u64;
-            if !unsafe { bl_rb_study(s.0, p.as_ptr(), frames, at == n) } {
-                return Err(gave_up());
-            }
-        }
-
-        let mut left = job.map.frames_out();
-        let mut y = vec![vec![0f32; BLOCK]; job.channels];
-        let mut drain = |left: &mut u64, write: &mut Write| -> Result<(), Failed> {
-            loop {
-                let p: Vec<*mut f32> = y.iter_mut().map(|c| c.as_mut_ptr()).collect();
-                let got = unsafe { bl_rb_take(s.0, p.as_ptr(), BLOCK) };
-                if got == 0 {
+        let Some(map) = led_in(job) else {
+            return run(job, read, write, go);
+        };
+        // The same with silence before it, which isn't passed on.
+        let lead = lead_of(job);
+        let mut skip = lead;
+        run(
+            &Job { map: &map, ..*job },
+            &mut |at, into| {
+                let quiet = lead.saturating_sub(at).min(BLOCK as u64) as usize;
+                let quiet = quiet.min(into.first().map_or(0, Vec::len));
+                if quiet == 0 {
+                    return read(at - lead, into);
+                }
+                let n = into[0].len();
+                let mut rest = vec![vec![0.0; n - quiet]; into.len()];
+                if quiet < n {
+                    read(0, &mut rest)?;
+                }
+                for (y, x) in into.iter_mut().zip(rest) {
+                    y[..quiet].fill(0.0);
+                    y[quiet..].copy_from_slice(&x);
+                }
+                Ok(())
+            },
+            &mut |y| {
+                let cut = skip.min(y[0].len() as u64) as usize;
+                skip -= cut as u64;
+                if cut == 0 {
+                    return write(y);
+                }
+                let y: Vec<&[f32]> = y.iter().map(|c| &c[cut..]).collect();
+                if y[0].is_empty() {
                     return Ok(());
                 }
-                // Never more than was asked for, whatever it has.
-                let keep = (got as u64).min(*left) as usize;
-                *left -= keep as u64;
-                if keep > 0 {
-                    for v in y.iter_mut().flat_map(|c| &mut c[..keep]) {
-                        if !v.is_finite() {
-                            *v = 0.0;
-                        }
-                    }
-                    let out: Vec<&[f32]> = y.iter().map(|c| &c[..keep]).collect();
-                    write(&out)?;
-                }
-            }
-        };
-        let mut fed = 0;
-        feed(job, read, go, |x| {
-            let p: Vec<*const f32> = x.iter().map(|c| c.as_ptr()).collect();
-            fed += x[0].len() as u64;
-            if !unsafe { bl_rb_process(s.0, p.as_ptr(), x[0].len(), fed == n) } {
-                return Err(gave_up());
-            }
-            drain(&mut left, write)
-        })?;
-        // And never less.
-        while left > 0 {
-            let n = left.min(BLOCK as u64) as usize;
-            write(&vec![&silence[..n]; job.channels])?;
-            left -= n as u64;
-        }
-        Ok(())
+                write(&y)
+            },
+            go,
+        )
     }
+}
+
+/// Silence it is given before the recording, in hundredths of a second. Its
+/// first window would soften a hit on the very first frame, where a loop
+/// nearly always has one.
+const LEAD: u64 = 10;
+
+fn lead_of(job: &Job) -> u64 {
+    u64::from(job.rate) * LEAD / 100
+}
+
+/// The job's map after that silence; none if it wouldn't change the sound,
+/// or can't be any longer.
+fn led_in(job: &Job) -> Option<TimeMap> {
+    if job.map.is_plain() && job.semitones == 0 {
+        return None;
+    }
+    let lead = lead_of(job);
+    let points = job.map.points().iter().map(|p| (p.0 + lead, p.1 + lead));
+    TimeMap::new(std::iter::once((0, 0)).chain(points).collect())
+}
+
+/// [`Stretcher::stretch`], for one channel or more.
+fn run(job: &Job, read: &mut Read, write: &mut Write, go: &dyn Fn() -> bool) -> Result<(), Failed> {
+    let mut hits = Hits::new(job.rate);
+    feed(job, read, go, |x| {
+        let mono: Vec<f32> = (0..x[0].len())
+            .map(|i| x.iter().map(|c| c[i]).sum::<f32>() / x.len() as f32)
+            .collect();
+        hits.hear(&mono);
+        Ok(())
+    })?;
+    let keys = key_frames(job, hits);
+    if !within_reach(job, &keys) {
+        return Light.stretch(job, read, write, go);
+    }
+    let s = Running::new(job, &keys)?;
+    // This engine only counts the frames it studies, so silence will do.
+    // SAFETY (this and below): `job.channels` pointers to `frames`
+    // samples each, used only during the call.
+    let silence = vec![0f32; BLOCK];
+    let p = vec![silence.as_ptr(); job.channels];
+    let n = job.map.frames_in();
+    let mut at = 0;
+    while at < n {
+        let frames = (n - at).min(BLOCK as u64) as usize;
+        at += frames as u64;
+        if !unsafe { bl_rb_study(s.0, p.as_ptr(), frames, at == n) } {
+            return Err(gave_up());
+        }
+    }
+
+    let mut left = job.map.frames_out();
+    let mut y = vec![vec![0f32; BLOCK]; job.channels];
+    let mut drain = |left: &mut u64, write: &mut Write| -> Result<(), Failed> {
+        loop {
+            let p: Vec<*mut f32> = y.iter_mut().map(|c| c.as_mut_ptr()).collect();
+            let got = unsafe { bl_rb_take(s.0, p.as_ptr(), BLOCK) };
+            if got == 0 {
+                return Ok(());
+            }
+            // Never more than was asked for, whatever it has.
+            let keep = (got as u64).min(*left) as usize;
+            *left -= keep as u64;
+            if keep > 0 {
+                for v in y.iter_mut().flat_map(|c| &mut c[..keep]) {
+                    if !v.is_finite() {
+                        *v = 0.0;
+                    }
+                }
+                let out: Vec<&[f32]> = y.iter().map(|c| &c[..keep]).collect();
+                write(&out)?;
+            }
+        }
+    };
+    let mut fed = 0;
+    feed(job, read, go, |x| {
+        let p: Vec<*const f32> = x.iter().map(|c| c.as_ptr()).collect();
+        fed += x[0].len() as u64;
+        if !unsafe { bl_rb_process(s.0, p.as_ptr(), x[0].len(), fed == n) } {
+            return Err(gave_up());
+        }
+        drain(&mut left, write)
+    })?;
+    // And never less.
+    while left > 0 {
+        let n = left.min(BLOCK as u64) as usize;
+        write(&vec![&silence[..n]; job.channels])?;
+        left -= n as u64;
+    }
+    Ok(())
 }

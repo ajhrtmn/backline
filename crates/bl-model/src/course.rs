@@ -2,9 +2,10 @@
 //! frames is heard at each of the song's samples, and so which file the
 //! engine reads and where in it.
 //!
-//! Where the tempo is even under a clip its sound is the whole recording at
-//! one speed, shared by every clip at that speed; at the speed it was
-//! recorded, that's the recording itself. Where it isn't, a stretch of the
+//! Where the tempo is even under a clip its sound is the recording at one
+//! speed (of a long one, only the minutes around the clip), shared by every
+//! clip at that speed; at the speed and pitch it was recorded, that's the
+//! recording itself. Where the tempo isn't even, a stretch of the
 //! recording is laid along the song's map. Clips cut from one take and still
 //! where they were read one such file, so a cut in it is never heard; its
 //! ends are at whole bars, so trimming a clip rarely needs a new one.
@@ -18,6 +19,9 @@ use std::sync::Arc;
 const MAX_POINTS: usize = 60_000;
 /// A file laid along the map starts and ends at a multiple of this.
 const PIECE: i64 = 4 * GRAINS_PER_QUARTER;
+/// A recording at another speed is made in as many of these, in seconds of
+/// it, as its clips need: all of a song's take, not all of a day's.
+const BLOCK: i64 = 300;
 /// A loop the engine takes round itself may end up this far off the beat,
 /// in seconds; one that would drift further is written out whole.
 const DRIFT: f64 = 0.0005;
@@ -36,8 +40,10 @@ pub struct Course {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Sound {
-    /// The whole recording, this many times as fast.
-    Even(f64),
+    /// The recording itself.
+    Recording,
+    /// Its frames `from..to` (or to its end), `speed` times as fast.
+    Even { speed: f64, from: u64, to: u64 },
     /// A stretch of it along the song's map.
     Along(Arc<Along>),
 }
@@ -80,6 +86,48 @@ struct Reading<'a> {
     base: i64,
     repeat: Repeat,
     window: (i64, i64),
+    transpose: i8,
+}
+
+/// Clip `c` playing its recording evenly from frame `at` (between frames,
+/// as recorded), its loop's ends `repeat`, where the clips sharing its file
+/// need the frames `window`.
+fn evenly(
+    (speed, transpose): (f64, i8),
+    at: f64,
+    repeat: Option<(f64, f64)>,
+    window: (f64, f64),
+    rate: u32,
+) -> Course {
+    let as_it_is = speed == 1.0 && transpose == 0;
+    let block = BLOCK as f64 * f64::from(rate);
+    let from = if as_it_is {
+        0.0
+    } else {
+        (window.0.max(0.0) / block).floor() * block
+    };
+    let sound = if as_it_is {
+        Sound::Recording
+    } else {
+        Sound::Even {
+            speed,
+            from: from as u64,
+            to: ((window.1 / block).ceil().max(1.0) * block).max(from + block) as u64,
+        }
+    };
+    let place = |x: f64| nearest((x - from) / speed);
+    let mut course = Course {
+        sound,
+        offset: place(at).max(0),
+        repeat: Repeat::default(),
+    };
+    if let Some((from, end)) = repeat {
+        let r = &mut course.repeat;
+        r.from = place(from).max(0);
+        r.length = nearest((end - from) / speed).max(1);
+        course.offset = course.offset.clamp(r.from, r.from + r.length - 1);
+    }
+    course
 }
 
 impl<'a> Reading<'a> {
@@ -97,6 +145,7 @@ impl<'a> Reading<'a> {
             base: p.at - first,
             repeat: p.repeat,
             window: (first, first.saturating_add(p.length)),
+            transpose: c.stretch.transpose,
         })
     }
 
@@ -200,26 +249,20 @@ impl<'a> Reading<'a> {
         same.then_some(self.speed)
     }
 
-    /// The whole recording at one speed, for clip `c`.
-    fn evenly(&self, c: &Clip, speed: f64) -> Course {
+    /// Clip `c` at one speed, sharing its file with what else plays between
+    /// two places.
+    fn evenly(&self, c: &Clip, speed: f64, (from, to): (i64, i64)) -> Course {
         let (_, content) = self.content(self.window.0);
         // From the clip's own sample, which is a whole one.
         let late = c.start as f64 - self.sample(self.window.0);
-        let at = self.frame(content as f64) / speed + late;
-        let mut course = Course {
-            sound: Sound::Even(speed),
-            offset: nearest(at).max(0),
-            repeat: Repeat::default(),
-        };
-        if self.looped() {
-            let from = self.frame(self.repeat.from as f64) / speed;
-            let end = self.frame(self.repeat.end() as f64) / speed;
-            let r = &mut course.repeat;
-            r.from = nearest(from);
-            r.length = nearest(end - from).max(1);
-            course.offset = course.offset.clamp(r.from, r.from + r.length - 1);
-        }
-        course
+        let at = self.frame(content as f64) + late * speed;
+        let f = |g: i64| self.frame(g as f64);
+        let round = self
+            .looped()
+            .then(|| (f(self.repeat.from), f(self.repeat.end())));
+        let window = round.unwrap_or((f(from), f(to)));
+        let how = (speed, self.transpose);
+        evenly(how, at, round, window, self.map.rate())
     }
 
     /// What's between two places, laid along the song's map.
@@ -305,10 +348,14 @@ impl Clip {
 
 /// What the engine reads for each of a track's clips, in their order.
 pub fn courses(clips: &[Clip], map: &TempoMap) -> Vec<Course> {
-    let plain = |c: &Clip| Course {
-        sound: Sound::Even(c.stretch.speed),
-        offset: c.offset,
-        repeat: c.repeat,
+    // Those that don't follow, as they were placed: in samples at their speed.
+    let plain = |c: &Clip| {
+        let speed = c.stretch.speed;
+        let frames = |from: i64, to: i64| (from as f64 * speed, to as f64 * speed);
+        let (at, end) = frames(c.offset, c.offset.saturating_add(c.length));
+        let round = c.is_looped().then(|| frames(c.repeat.from, c.repeat.end()));
+        let how = (speed, c.stretch.transpose);
+        evenly(how, at, round, round.unwrap_or((at, end)), map.rate())
     };
     let mut out: Vec<Course> = clips.iter().map(plain).collect();
     // Clips that play the same recording at the same place in the song.
@@ -321,7 +368,7 @@ pub fn courses(clips: &[Clip], map: &TempoMap) -> Vec<Course> {
         let (from, to) = r.window;
         if r.looped() {
             out[i] = match r.even(from, to) {
-                Some(speed) => r.evenly(c, speed),
+                Some(speed) => r.evenly(c, speed, (from, to)),
                 None => on(c, &Arc::new(r.along(from, to))),
             };
             continue;
@@ -352,7 +399,7 @@ pub fn courses(clips: &[Clip], map: &TempoMap) -> Vec<Course> {
             match r.even(from, to) {
                 Some(speed) => {
                     for (i, r) in &parts[k..end] {
-                        out[*i] = r.evenly(&clips[*i], speed);
+                        out[*i] = r.evenly(&clips[*i], speed, (from, to));
                     }
                 }
                 None => {

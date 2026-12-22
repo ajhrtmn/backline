@@ -7,11 +7,13 @@
 //! Every comparison takes its struct apart field by field: a new field in the
 //! bridge doesn't compile until someone has decided what it changes.
 
+use super::dress::dress;
 use super::ffi::{
     BridgeClip, BridgeClipChange, BridgeInsert, BridgeMeter, BridgeModulator, BridgeNode,
     BridgeNote, BridgePlan, BridgeSend, BridgeSettings, BridgeStep, BridgeTempo, StepKind,
 };
 use bl_model::TempoMap;
+use bl_project::copies::{asset_of, is_quick, Copies, Want};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -32,6 +34,12 @@ pub(super) struct ClipSource {
 }
 
 impl ClipSource {
+    /// Whether what it plays depends on the song's tempo.
+    fn follows(&self) -> bool {
+        let follows = |c: &bl_model::Clip| c.place.is_some() || !c.notes.is_empty();
+        self.on && self.frozen.is_none() && self.clips.iter().any(follows)
+    }
+
     fn same(&self, o: &ClipSource) -> bool {
         self.on == o.on
             && self.frozen == o.frozen
@@ -42,7 +50,24 @@ impl ClipSource {
 #[derive(Clone, Debug)]
 struct RowClips {
     source: Option<ClipSource>,
+    /// Its clips as they should be, each reading its good copy.
+    whole: Arc<[BridgeClip]>,
+    /// The stretched copies that takes.
+    wants: Arc<[Want]>,
+    /// Its clips with the copies there are (dress.rs).
     clips: Arc<[BridgeClip]>,
+}
+
+impl RowClips {
+    fn new(source: Option<ClipSource>, (whole, wants): (Vec<BridgeClip>, Vec<Want>)) -> RowClips {
+        let whole: Arc<[BridgeClip]> = whole.into();
+        RowClips {
+            source,
+            clips: whole.clone(),
+            whole,
+            wants: wants.into(),
+        }
+    }
 }
 
 /// The song as the engine plays it. Rows are `Project::nodes()`'.
@@ -64,6 +89,9 @@ pub struct EngineSong {
     returns: Vec<i32>,
     busses: Vec<Vec<i32>>,
     by_id: HashMap<String, usize>,
+    /// Where stretched copies come from, and which version of them `clips`
+    /// was made with.
+    copies: Option<(Copies, u64)>,
 }
 
 pub(super) fn engine_song_blank() -> Box<EngineSong> {
@@ -114,19 +142,19 @@ impl EngineSong {
             .map(|(n, source)| {
                 let old = last.by_id.get(&n.id).map(|&k| &last.clips[k]);
                 match old {
-                    // Only notes depend on the tempo by themselves; a clip that
-                    // moved with it isn't the same one.
+                    // Only notes and clips that follow the song depend on
+                    // the tempo by themselves.
                     Some(o)
                         if last.rate == rate
-                            && (same_time || o.clips.iter().all(|c| c.notes.is_empty()))
+                            && (same_time || !source.follows())
                             && o.source.as_ref().is_some_and(|s| s.same(&source)) =>
                     {
                         o.clone()
                     }
-                    _ => RowClips {
-                        clips: super::source_clips(0, &source, &tempo).into(),
-                        source: Some(source),
-                    },
+                    _ => {
+                        let made = super::source_clips(0, &source, &tempo);
+                        RowClips::new(Some(source), made)
+                    }
                 }
             })
             .collect();
@@ -160,7 +188,57 @@ impl EngineSong {
             returns,
             busses,
             by_id,
+            copies: None,
         }
+    }
+
+    /// The stretched copies it takes, a list for each row that needs any.
+    pub(super) fn wants(&self) -> Vec<Arc<[Want]>> {
+        let lists = self.clips.iter().map(|c| &c.wants);
+        lists.filter(|w| !w.is_empty()).cloned().collect()
+    }
+
+    /// Give the stretched clips what `copies` has of their sounds. Rows
+    /// that are as they were in `last` are shared with it.
+    pub(super) fn dress(&mut self, copies: &Copies, last: &EngineSong) {
+        let version = copies.version();
+        let as_then = last.copies.as_ref().is_some_and(|c| c.1 == version);
+        for (n, row) in self.nodes.iter().zip(&mut self.clips) {
+            if row.wants.is_empty() {
+                continue;
+            }
+            let old = last.by_id.get(&n.id).map(|&k| &last.clips[k]);
+            if let Some(o) = old.filter(|o| as_then && Arc::ptr_eq(&o.whole, &row.whole)) {
+                row.clips = o.clips.clone();
+                continue;
+            }
+            let mut clips = Vec::with_capacity(row.whole.len());
+            for c in row.whole.iter() {
+                dress(c, &copies.have(&c.asset), self.rate, &mut clips);
+            }
+            row.clips = clips.into();
+        }
+        self.copies = Some((copies.clone(), version));
+    }
+
+    /// Whether a stretched clip at the playhead has nothing to play yet.
+    pub(super) fn waits_for_copies(&self) -> bool {
+        self.copies.as_ref().is_some_and(|c| c.0.waits())
+    }
+
+    /// Whether a row plays anything but good copies of its sounds.
+    pub(super) fn is_rough(&self, row: usize) -> bool {
+        self.clips.get(row).is_some_and(|r| {
+            r.clips.len() != r.whole.len() || r.clips.iter().any(|c| is_quick(&c.asset))
+        })
+    }
+
+    pub(super) fn hurry_copies(&self, row: usize) -> Result<usize, String> {
+        let (Some(r), Some((copies, _))) = (self.clips.get(row), &self.copies) else {
+            return Ok(0);
+        };
+        let ids: Vec<&str> = r.wants.iter().map(|w| w.id.as_str()).collect();
+        copies.hurry(&ids)
     }
 
     pub(super) fn rows(&self) -> &Vec<BridgeNode> {
@@ -527,7 +605,11 @@ fn same_clip(a: &BridgeClip, b: &BridgeClip) -> bool {
 /// Each new clip: the old one it goes on as, and what of it changed. A clip
 /// that didn't change is always recognised, wherever it is in the list, so
 /// what's playing on an edited track plays on.
-fn change_clips(old: &[BridgeClip], new: &[BridgeClip]) -> Vec<BridgeClipChange> {
+///
+/// A clip heard at the playhead whose sound was made anew (at
+/// another tempo, or well where a quick copy stood in) goes on in the new
+/// file, which Tracktion blends into; a new clip would start with a click.
+fn change_clips(old: &[BridgeClip], new: &[BridgeClip], playhead: i64) -> Vec<BridgeClipChange> {
     let mut out: Vec<BridgeClipChange> = new
         .iter()
         .map(|n| BridgeClipChange {
@@ -535,6 +617,7 @@ fn change_clips(old: &[BridgeClip], new: &[BridgeClip]) -> Vec<BridgeClipChange>
             same: false,
             placed: true,
             line: true,
+            file: true,
             notes_at: 0,
             notes_out: 0,
             notes_in: n.notes.len() as u32,
@@ -557,6 +640,7 @@ fn change_clips(old: &[BridgeClip], new: &[BridgeClip]) -> Vec<BridgeClipChange>
             same,
             placed: !same && clip_changes(&old[o], n).0,
             line: !same && clip_changes(&old[o], n).1,
+            file: old[o].asset != n.asset,
             notes_at: head as u32,
             notes_out: (a.len() - head - tail) as u32,
             notes_in: (b.len() - head - tail) as u32,
@@ -588,7 +672,27 @@ fn change_clips(old: &[BridgeClip], new: &[BridgeClip]) -> Vec<BridgeClipChange>
             .get_mut(&(n.asset.as_str(), n.notes.is_empty()))
             .and_then(Vec::pop)
         {
+            free[o] = false;
             take(c, o, n, false);
+        }
+    }
+    // Then the recording, in another copy: the one heard now first.
+    let here = |c: &BridgeClip| c.start <= playhead && playhead < c.start.saturating_add(c.length);
+    for now in [true, false] {
+        let mut left: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (k, c) in old.iter().enumerate().rev() {
+            if free[k] && c.notes.is_empty() && !c.asset.is_empty() && (!now || here(c)) {
+                left.entry(asset_of(&c.asset)).or_default().push(k);
+            }
+        }
+        for (c, n) in out.iter_mut().zip(new).filter(|(c, _)| c.from < 0) {
+            if n.asset.is_empty() || !n.notes.is_empty() || (now && !here(n)) {
+                continue;
+            }
+            if let Some(o) = left.get_mut(asset_of(&n.asset)).and_then(Vec::pop) {
+                free[o] = false;
+                take(c, o, n, false);
+            }
         }
     }
     out
@@ -811,6 +915,7 @@ fn strip_steps(
     steps: &mut Vec<BridgeStep>,
 ) -> bool {
     let row = i as i32;
+    let at = new.copies.as_ref().map_or(0, |c| c.0.playhead_at());
     let n = &new.nodes[i];
     let Some(o) = was else {
         // Add made the track with its name, fader and switches.
@@ -821,7 +926,7 @@ fn strip_steps(
         });
         if !new.clips_of(i).is_empty() {
             steps.push(BridgeStep {
-                clips: change_clips(&[], new.clips_of(i)),
+                clips: change_clips(&[], new.clips_of(i), at),
                 ..step(StepKind::Clips, row)
             });
         }
@@ -942,7 +1047,7 @@ fn strip_steps(
                 .all(|(a, b)| same_clip(a, b)));
     if !same {
         steps.push(BridgeStep {
-            clips: change_clips(old.clips_of(o), new.clips_of(i)),
+            clips: change_clips(old.clips_of(o), new.clips_of(i), at),
             ..step(StepKind::Clips, row)
         });
     }
@@ -1103,7 +1208,11 @@ pub(super) fn during_take(
         &mut settings.master_inserts,
         &wanted.settings.master_inserts,
     );
-    EngineSong::build(settings, old.rate, old.tempo.clone(), nodes, clips)
+    let mut now = EngineSong::build(settings, old.rate, old.tempo.clone(), nodes, clips);
+    if let Some((copies, _)) = &wanted.copies {
+        now.dress(copies, old);
+    }
+    now
 }
 
 /// Take the values of the same plugins in the same order; anything else

@@ -41,7 +41,8 @@ fn heard(c: &Course, at: i64) -> f64 {
         s = c.repeat.from + (s - c.repeat.from) % c.repeat.length;
     }
     match &c.sound {
-        Sound::Even(speed) => s as f64 * speed,
+        Sound::Recording => s as f64,
+        Sound::Even { speed, from, .. } => *from as f64 + s as f64 * speed,
         Sound::Along(a) => {
             let i = a.points.partition_point(|p| p.1 as i64 <= s).max(1) - 1;
             let i = i.min(a.points.len() - 2);
@@ -61,13 +62,22 @@ fn on_beat(p: &Project, id: &ClipId, k: i64) -> f64 {
     heard(&course(p, id), at - c.start)
 }
 
+/// The first minutes of a recording at one speed.
+fn even(speed: f64) -> Sound {
+    Sound::Even {
+        speed,
+        from: 0,
+        to: 300 * 48_000,
+    }
+}
+
 #[test]
 fn a_click_recorded_at_60_is_on_the_grid_at_130_and_along_a_ramp() {
     let (mut p, a) = song(60.0);
     let id = p.add_clip(a, &audio(48_000, 16 * 48_000)).unwrap();
-    assert_eq!(course(&p, &id).sound, Sound::Even(1.0));
+    assert_eq!(course(&p, &id).sound, Sound::Recording);
     p.set_tempo(130.0).unwrap();
-    assert_eq!(course(&p, &id).sound, Sound::Even(130.0 / 60.0));
+    assert_eq!(course(&p, &id).sound, even(130.0 / 60.0));
     for k in 0..16 {
         let off = on_beat(&p, &id, k) - (k * 48_000) as f64;
         assert!(off.abs() < 3.0, "beat {k} is {off} frames off");
@@ -88,12 +98,12 @@ fn a_take_recorded_across_a_ramp_plays_untouched_until_the_tempo_changes() {
     p.add_tempo(10 * Q, 140.0, false).unwrap();
     let id = p.add_clip(a, &audio(31_234, 400_000)).unwrap();
     let c = course(&p, &id);
-    assert_eq!((c.sound, c.offset), (Sound::Even(1.0), 0));
+    assert_eq!((c.sound, c.offset), (Sound::Recording, 0));
     // Moved, it goes along the ramp another way; and back as it was.
     p.move_clip(&id, 100_000, None).unwrap();
     assert!(matches!(course(&p, &id).sound, Sound::Along(_)));
     p.undo().unwrap();
-    assert_eq!(course(&p, &id).sound, Sound::Even(1.0));
+    assert_eq!(course(&p, &id).sound, Sound::Recording);
     // Its beats stay on the song's when the ramp is taken away.
     let last = p.tempo_map().tempos()[2].id.clone();
     p.remove_tempo(&last).unwrap();
@@ -147,12 +157,12 @@ fn a_loop_keeps_its_bars_through_a_ramp_in_one_file() {
     // Even: the engine goes round.
     p.set_tempo(100.0).unwrap();
     let c = course(&p, &id);
-    assert_eq!(c.sound, Sound::Even(100.0 / 120.0));
+    assert_eq!(c.sound, even(100.0 / 120.0));
     assert_eq!((c.repeat.from, c.repeat.length), (0, 115_200));
     // 130 has no whole number of samples to a bar: too long a loop would
     // drift, so it's written out.
     p.set_tempo(130.0).unwrap();
-    assert!(matches!(course(&p, &id).sound, Sound::Even(_)));
+    assert!(matches!(course(&p, &id).sound, Sound::Even { .. }));
     p.loop_clip(&id, 400 * 88_615).unwrap();
     assert!(matches!(course(&p, &id).sound, Sound::Along(_)));
     p.undo().unwrap();
@@ -190,7 +200,7 @@ fn there_and_back_the_song_is_the_same_to_the_last_sample() {
     }
     assert_eq!(clip(&p, &id), was);
     assert_eq!(course(&p, &id), played);
-    assert_eq!(played.sound, Sound::Even(1.0));
+    assert_eq!(played.sound, Sound::Recording);
 }
 
 #[test]
@@ -219,19 +229,19 @@ fn keeping_its_own_time_it_plays_as_recorded_and_follows_again_after() {
     let (mut p, a) = song(60.0);
     let id = p.add_clip(a, &audio(96_000, 480_000)).unwrap();
     p.set_tempo(120.0).unwrap();
-    assert_eq!(course(&p, &id).sound, Sound::Even(2.0));
+    assert_eq!(course(&p, &id).sound, even(2.0));
     let ids = std::slice::from_ref(&id);
     p.set_clips_follow(ids, false).unwrap();
     let own = clip(&p, &id);
     assert_eq!((own.start, own.length), (48_000, 480_000));
-    assert_eq!(course(&p, &id).sound, Sound::Even(1.0));
+    assert_eq!(course(&p, &id).sound, Sound::Recording);
     p.set_tempo(77.0).unwrap();
     assert_eq!(clip(&p, &id).length, 480_000);
     p.set_tempo(120.0).unwrap();
     p.set_clips_follow(ids, true).unwrap();
     let back = clip(&p, &id);
     assert_eq!((back.start, back.length), (48_000, 240_000));
-    assert_eq!(course(&p, &id).sound, Sound::Even(2.0));
+    assert_eq!(course(&p, &id).sound, even(2.0));
 }
 
 #[test]
@@ -261,7 +271,7 @@ fn stretching_by_an_edge_plays_all_of_it_in_the_new_length() {
             (96_000, 192_000, 48_000)
         );
         assert_eq!((now.fade_in.length, now.gain_points[0].at), (2_000, 96_000));
-        assert_eq!(course(&p, &id).sound, Sound::Even(0.5));
+        assert_eq!(course(&p, &id).sound, even(0.5));
         p.stretch_clip(&id, Edge::Start, 192_000).unwrap();
         let now = clip(&p, &id);
         assert_eq!(
@@ -322,14 +332,14 @@ fn a_song_from_before_clips_stretched_plays_as_it_did_until_its_tempo_changes() 
     let mut old = from_before(&p);
     let was = clip(&old, &id);
     assert_eq!((was.start, was.length), (64_000, 128_000));
-    assert_eq!(course(&old, &id).sound, Sound::Even(1.0));
+    assert_eq!(course(&old, &id).sound, Sound::Recording);
     old.set_tempo(180.0).unwrap();
     let now = clip(&old, &id);
     assert_eq!((now.start, now.length), (32_000, 64_000));
-    assert_eq!(course(&old, &id).sound, Sound::Even(2.0));
+    assert_eq!(course(&old, &id).sound, even(2.0));
     // The next change doesn't look again.
     old.set_tempo(90.0).unwrap();
-    assert_eq!(course(&old, &id).sound, Sound::Even(1.0));
+    assert_eq!(course(&old, &id).sound, Sound::Recording);
     let fresh = Project::load(&old.save().unwrap(), Some(9)).unwrap();
     assert_eq!(fresh.snapshot(), old.snapshot());
     for _ in 0..2 {
@@ -347,7 +357,7 @@ fn a_clip_added_by_somebody_who_hadnt_heard_of_the_tempo_change_follows_too() {
     let id = b.add_clip(t, &audio(96_000, 96_000)).unwrap();
     a.import(&b.export_updates().unwrap()).unwrap();
     assert_eq!(clip(&a, &id).length, 192_000);
-    assert_eq!(course(&a, &id).sound, Sound::Even(0.5));
+    assert_eq!(course(&a, &id).sound, even(0.5));
 }
 
 #[test]
@@ -390,7 +400,10 @@ fn damaged_tempos_of_recordings_never_reach_the_engine() {
         let c = course(&p, &id);
         assert!(c.offset >= 0);
         match c.sound {
-            Sound::Even(s) => assert!(s.is_finite() && s > 0.0),
+            Sound::Recording => {}
+            Sound::Even { speed, from, to } => {
+                assert!(speed.is_finite() && speed > 0.0 && from < to)
+            }
             Sound::Along(a) => assert!(grows(&a.points)),
         }
     }
@@ -495,4 +508,27 @@ fn a_long_take_is_laid_along_the_map_in_no_more_points_than_it_has_steps() {
         panic!("it can't be even")
     };
     assert!(grows(&a.points) && a.points.len() <= map.steps().len() + 2);
+}
+
+#[test]
+fn of_a_long_recording_only_the_minutes_around_its_clips_are_made() {
+    let (mut p, a) = song(60.0);
+    let minute = 60 * 48_000;
+    let mut c = audio(0, minute);
+    c.offset = 13 * minute;
+    let id = p.add_clip(a, &c).unwrap();
+    p.set_tempo(120.0).unwrap();
+    let c = course(&p, &id);
+    let part = Sound::Even {
+        speed: 2.0,
+        from: 10 * minute as u64,
+        to: 15 * minute as u64,
+    };
+    assert_eq!((c.sound, c.offset), (part, 3 * minute / 2));
+    // Across a border it takes both.
+    p.trim_clip(&id, Edge::End, 2 * minute).unwrap();
+    let Sound::Even { from, to, .. } = course(&p, &id).sound else {
+        panic!("not even");
+    };
+    assert_eq!((from, to), (10 * minute as u64, 20 * minute as u64));
 }

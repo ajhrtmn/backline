@@ -266,6 +266,7 @@ impl Engine {
                             assert_eq!(c.same, same_clip(&was[o].1, want));
                             let (placed, line, _) = clip_changes(&was[o].1, want);
                             assert_eq!((c.placed, c.line), (placed, line));
+                            assert_eq!(c.file, was[o].1.asset != want.asset);
                             if !c.same {
                                 let notes = std::mem::take(&mut have.notes);
                                 have = BridgeClip {
@@ -606,7 +607,8 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
         length_beats: 1.0,
     });
     let clip = (
-        0..3u8,
+        // Recordings, and copies of one: good, and a quick piece.
+        prop::sample::select(vec!["a0", "a1", "a0@x", "a0@y", "a0@y~9"]),
         0..4i64,
         1..3i64,
         0..2u8,
@@ -614,7 +616,7 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
     )
         .prop_map(|(asset, start, length, gain, notes)| BridgeClip {
             node: 0,
-            asset: format!("a{asset}"),
+            asset: asset.into(),
             start,
             length,
             offset: 0,
@@ -683,13 +685,7 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
                     instrument,
                     midi_fx,
                 };
-                (
-                    node,
-                    RowClips {
-                        source: None,
-                        clips: clips.into(),
-                    },
-                )
+                (node, RowClips::new(None, (clips, Vec::new())))
             },
         );
     (
