@@ -11,10 +11,10 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nobody. M6 pieces 1 and 2 are built (Dec 22, 2026; reports in
-  `docs/milestones/M6.md`). Next is piece 3, the tempo and meter map
-  (ADR-0011). One piece per chat, in order; read M6.md's piece and its
-  ADR first.
+- Nobody. M6 pieces 1 to 4 are built (Dec 22, 2026; reports in
+  `docs/milestones/M6.md`). Next is piece 5, cycle, punch and recording
+  takes (ADR-0013). One piece per chat, in order; read M6.md's piece and
+  its ADR first.
   Still waiting for AJ: the Logic loops licence, and fonts for Chinese and
   Arabic names.
 
@@ -43,6 +43,11 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   and threads where they help; the audio thread never waits for another.
 - Update only what changed (the rule is in `CLAUDE.md`, Design): change events,
   shared data, no checking again every frame. Put it in every handoff prompt.
+- Before building anything, look for what exists: this repo first, then what
+  we already depend on (Tracktion, JUCE, crates), then other open source
+  tools that would get there better or faster. Say in the report what was
+  looked at and why it was used or not. The licence must fit `deny.toml` or
+  GPLv3, and go in `THIRD_PARTY.md`. (AJ, Dec 22, 2026.)
 - Measure before and after, and write down misses too. No claim of being as
   good as another DAW without a measurement.
 
@@ -69,7 +74,18 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
 - Tracktion's resampler plays every file two samples late, and closes that
   gap over the block a clip starts in, even at the file's own rate. Notes and
   click have no such delay. Measured in `tests/cpp/TempoMap.cpp`; piece 4
-  owns how clips are read.
+  left it as it is.
+- Tracktion doesn't smooth anything when a playing clip gets another file or
+  the playhead moves (`WaveNode`; its own fades only cover a failed read), and
+  it opens a new file late, silent until then. `EditBinder::openIfSoon` and
+  `SeamPlugin` see to both; the place to look when a cycle's seam clicks
+  (piece 5).
+- In a test, the transport's position only moves with the message loop. For
+  what's really heard: `edit.getCurrentPlaybackContext()->getPosition()`.
+- Copies of stretched clips are made on threads: a test that applies once and
+  looks sees whatever was ready. Wait as `Followed::finish` does.
+- A take over 4 GiB (RF64) can't be stamped, so it can't be added to a song:
+  `bl_assets::bwf::write_bext` refuses it. Piece 5's to fix.
 - Tracktion mutes one whole block, and the song waits that long, when the
   last block took over 98% of its time (`setCpuLimitBeforeMuting`). It made
   the steady-tone test fail on busy machines, with or without edits; `Stage`

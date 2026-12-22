@@ -184,7 +184,13 @@
 - Hosted plugins on the master gain-match and delta-listen like anywhere else.
 - Meters no longer read the whole song 30 times a second.
 - **Tempo and meter can change during a song** (ADR-0011): steps, ramps and new meters, in `tempo.add`, `.move`, `.remove`, `.ramp`, `.list`, `meter.add` and `.remove`. A row above the bar numbers appears with the first change: drag a change, double-click to add one, right-click for the rest. Right-clicking the ruler works too.
-- **Clips stay on their bars** when the tempo changes; `clip.follow off` (or the clip's menu) keeps one at its own time, and the clip says so. Audio still plays at its recorded speed until stretching arrives.
+- **Clips stay on their bars** when the tempo changes; `clip.follow off` (or the clip's menu) keeps one at its own time, and the clip says so.
 - Grid, click, notes, delays, modulators, arp and previews all follow the tempo where they are.
 - A new tempo or meter while playing no longer builds the whole song again.
 - Fixed: in 6/8, 7/8 and other eighth meters, notes in clips played at twice their speed.
+- **Recordings follow the tempo** (ADR-0012), at the same pitch, through steps and along ramps. After a tempo change a quick copy plays within a second, clips under the playhead first; the better one (Rubber Band) takes over when it's ready, without a gap or a click. The top bar counts the clips still being stretched.
+- **Stretch a clip:** hold Alt (Option on a Mac) and pull its edge; the number beside it says how many times as long it gets. Also `clip.stretch <clip> start|end <place>`, `clip.stretch <clip> 1.5x` and `clip.stretch <clip> off`. It snaps, shuffles and undoes like a trim.
+- A freeze waits for the better copies, so a quick one never ends up in a file.
+- Stretched copies are kept in the song's cache, up to 10 GB; the longest unused go first. Deleting the cache is safe.
+- Stretched clips from earlier versions keep their places and sound better: they are made again with the new stretcher.
+- Fixed: a clip that started or changed under the playhead could be silent for a moment, and a recording clicked when the tempo changed where you were playing.

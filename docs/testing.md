@@ -97,6 +97,15 @@ to CI.
   Hostile maps, 10,000 changes, two people editing at once
   (`bl-model/src/place/tests.rs`), M5's songs (`bl-bridge/src/m5_tests.rs`).
   Tempo, meter and follow edits are in both edit fuzzers.
+- **Stretching (M6 piece 4):** `bl-stretch/tests` (clicks on the grid at 130
+  and along a ramp, pitch in cents, exact lengths for random maps and sounds,
+  stopped anywhere), `bl-project/src/copies/tests.rs` (order, cancelling, a
+  full disk, a cleared cache, the limit, a broken stretcher; random runs of
+  all of it), `bl-bridge/src/dress.rs` (quick pieces add up to the clip) and
+  `tests/cpp/Following.cpp`: the same clicks heard from the engine, a new
+  tempo while playing (no silence, no step larger than the tone's own), a
+  freeze that refuses quick copies. That last file plays in real time and
+  makes real copies, so it takes about a minute.
 
 ## When a fuzz test fails
 
