@@ -1,0 +1,38 @@
+name: Stretch spike
+on:
+  push:
+    branches: ["spike/m6-4-stretch"]
+jobs:
+  time:
+    name: ${{ matrix.os }} ${{ matrix.fft }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2022, macos-15, macos-15-intel]
+        fft: [own, kiss]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+        working-directory: spikes/stretch
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The sung voice from JUCE's examples
+        working-directory: .
+        run: |
+          git config --global url."https://github.com/".insteadOf "git@github.com:"
+          git submodule update --init --depth 1 third_party/tracktion_engine
+          git -C third_party/tracktion_engine submodule update --init --depth 1 modules/juce
+      - run: ./fetch.sh
+      - run: cargo build --release
+        env: { SPIKE_FFT: "${{ matrix.fft }}" }
+      - run: cargo run --release -q -- out
+        env: { SPIKE_FFT: "${{ matrix.fft }}", SPIKE_SECONDS: "8" }
+      - if: matrix.fft == 'own'
+        uses: actions/upload-artifact@v4
+        with:
+          name: stretch-${{ matrix.os }}
+          path: spikes/stretch/out
+          retention-days: 7

@@ -29,6 +29,7 @@ mod gainmatch;
 mod multiband;
 pub mod preview;
 pub mod stretch;
+pub mod time_map;
 pub use multiband::Multiband;
 mod airwindows;
 pub mod bench;

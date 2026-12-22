@@ -1,0 +1,16 @@
+[package]
+name = "stretch-spike"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "GPL-3.0-or-later"
+
+[workspace]
+
+[dependencies]
+bl-dsp = { path = "../../crates/bl-dsp" }
+bl-project = { path = "../../crates/bl-project" }
+hound = "3.5"
+
+[build-dependencies]
+cc = "1"
