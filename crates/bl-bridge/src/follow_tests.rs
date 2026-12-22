@@ -172,7 +172,9 @@ fn quick_copies_play_until_the_good_one_and_only_changed_rows_are_told() {
     let mut s = Song::new();
     s.run("song.tempo 60");
     s.put("Click", &clicks(120), 0);
+    // Keeps its own time, so no copy of it is ever made.
     s.put("Other", &clicks(1), 0);
+    s.run("clip.follow Other#1 off");
     let row = s.p.nodes().len() - 2;
     let old = s.done();
     s.p.copies_playhead(10 * 48_000, false);
