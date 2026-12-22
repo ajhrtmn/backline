@@ -761,6 +761,8 @@ Working name **House Band** (an original name; AJ to confirm).
     overhead and room mics. The stock kit is synthesized today, so this needs
     recorded drums we have the rights to, or good support for kits people
     already own. Ties in with The Riser.
+    **Sounds come later (AJ, Dec 22, 2026):** the drummer is built and tested
+    on the stock Drums as a temporary kit, and doesn't wait for recordings.
   - *Smart by mixing and matching, not AI (AJ, Dec 22, 2026).* Patterns are
     written by hand in parts (kick, snare, hats or ride, percussion, fills),
     each tagged with style, energy, density, feel and what it goes with. The
