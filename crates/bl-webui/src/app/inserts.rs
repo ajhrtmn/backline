@@ -83,7 +83,7 @@ impl App {
             inserts: self.view.master_inserts.clone(),
             instrument: None,
             midi_fx: Vec::new(),
-            clips: Vec::new(),
+            clips: Default::default(),
             crossfades: Vec::new(),
         }
     }

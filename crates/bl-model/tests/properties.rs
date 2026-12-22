@@ -198,7 +198,7 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
         prop_assert!((FADER_MIN_DB..=FADER_MAX_DB).contains(&n.fader_db));
         prop_assert!((-1.0..=1.0).contains(&n.pan));
         prop_assert!(n.name.chars().count() <= NAME_MAX_CHARS);
-        for c in &n.clips {
+        for c in n.clips.iter() {
             prop_assert!(c.length > 0 && c.start >= 0 && c.offset >= 0);
             prop_assert!(c.gain_db.abs() <= CLIP_GAIN_MAX_DB);
         }

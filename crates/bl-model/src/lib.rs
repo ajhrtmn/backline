@@ -17,6 +17,7 @@ use loro::{
     UndoManager, ValueOrContainer,
 };
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 mod cache;
 mod clips;
@@ -319,7 +320,9 @@ pub struct NodeSnapshot {
     /// An instrument track's MIDI FX, in order, before its instrument.
     #[serde(default)]
     pub midi_fx: Vec<Insert>,
-    pub clips: Vec<Clip>,
+    /// Shared, not copied: a track's clips are the same list in every
+    /// snapshot until one of them changes.
+    pub clips: Arc<[Clip]>,
     pub children: Vec<NodeSnapshot>,
     /// Its freeze, if it has one (fresh or out of date; see [`freeze`]).
     #[serde(default)]
@@ -374,7 +377,7 @@ impl ProjectSnapshot {
 pub struct Project {
     doc: LoroDoc,
     undo: UndoManager,
-    cache: cache::ClipCache,
+    cache: cache::SnapshotCache,
 }
 
 impl Project {
@@ -396,7 +399,7 @@ impl Project {
 
     fn wrap(doc: LoroDoc) -> Self {
         let undo = Self::undo_for(&doc);
-        let cache = cache::ClipCache::new(&doc);
+        let cache = cache::SnapshotCache::new(&doc);
         Project { doc, undo, cache }
     }
 
@@ -717,7 +720,9 @@ impl Project {
         // Commit first: Loro reports changes on commit, and the cache relies on that.
         self.doc.commit();
         self.cache.refresh();
-        snapshot_with(&self.doc, &|l| self.cache.clips(l))
+        let snapshot = snapshot_with(&self.doc, &self.cache);
+        self.cache.forget_unused();
+        snapshot
     }
 
     pub(crate) fn doc(&self) -> &LoroDoc {
@@ -726,20 +731,38 @@ impl Project {
 }
 
 fn snapshot_of(doc: &LoroDoc) -> ProjectSnapshot {
-    snapshot_with(doc, &clips::read_clips)
+    snapshot_with(doc, &Fresh)
 }
 
-/// How a snapshot gets a track's clips: read fresh, or from the cache.
-type ReadClips<'a> = dyn Fn(&LoroList) -> Vec<Clip> + 'a;
+/// Where a snapshot gets a node's parts: read fresh, or from the cache.
+trait NodeSource {
+    /// Everything about a node but its clips and children, which are left
+    /// empty. `None` if it's damaged beyond reading.
+    fn strip(&self, id: TreeID, meta: &LoroMap) -> Option<NodeSnapshot>;
+    fn clips(&self, list: &LoroList) -> Arc<[Clip]>;
+}
 
-fn snapshot_with(doc: &LoroDoc, read: &ReadClips) -> ProjectSnapshot {
+/// Reads everything from the document.
+struct Fresh;
+
+impl NodeSource for Fresh {
+    fn strip(&self, id: TreeID, meta: &LoroMap) -> Option<NodeSnapshot> {
+        read_strip(id, meta)
+    }
+
+    fn clips(&self, list: &LoroList) -> Arc<[Clip]> {
+        clips::read_clips(list).into()
+    }
+}
+
+fn snapshot_with(doc: &LoroDoc, from: &impl NodeSource) -> ProjectSnapshot {
     let song = doc.get_map("song");
     let tree = doc.get_tree("scopes");
     let roots = tree
         .children(TreeParentId::Root)
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|id| node_snapshot(&tree, id, 0, read))
+        .filter_map(|id| node_snapshot(&tree, id, 0, from))
         .collect();
     ProjectSnapshot {
         title: limits::name(&get_str(&song, "title").unwrap_or_default()),
@@ -757,54 +780,61 @@ fn node_snapshot(
     tree: &LoroTree,
     id: TreeID,
     depth: usize,
-    read: &ReadClips,
+    from: &impl NodeSource,
 ) -> Option<NodeSnapshot> {
     if depth >= limits::MAX_DEPTH {
         return None;
     }
     let m = tree.get_meta(id).ok()?;
-    let kind = get_str(&m, "kind").and_then(|s| NodeKind::parse(&s))?;
-    let mut clips = match m.get("clips") {
-        Some(ValueOrContainer::Container(loro::Container::List(l))) => read(&l),
-        _ => Vec::new(),
-    };
-    // An audio clip without a file can't play; a damaged song may hold one.
-    if kind == NodeKind::AudioTrack {
-        clips.retain(|c| !c.asset.is_empty());
+    let mut node = from.strip(id, &m)?;
+    if let Some(ValueOrContainer::Container(loro::Container::List(l))) = m.get("clips") {
+        node.clips = from.clips(&l);
     }
-    let children = tree
+    // An audio clip without a file can't play; a damaged song may hold one.
+    if node.kind == NodeKind::AudioTrack && node.clips.iter().any(|c| c.asset.is_empty()) {
+        let playable = |c: &&Clip| !c.asset.is_empty();
+        node.clips = node.clips.iter().filter(playable).cloned().collect();
+    }
+    node.children = tree
         .children(TreeParentId::Node(id))
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|c| node_snapshot(tree, c, depth + 1, read))
+        .filter_map(|c| node_snapshot(tree, c, depth + 1, from))
         .collect();
+    Some(node)
+}
+
+/// A node's own fields. Read only `m` and what's inside it: the cache keeps
+/// the result until something in there changes.
+fn read_strip(id: TreeID, m: &LoroMap) -> Option<NodeSnapshot> {
+    let kind = get_str(m, "kind").and_then(|s| NodeKind::parse(&s))?;
     Some(NodeSnapshot {
         id: id.into(),
         kind,
-        name: limits::name(&get_str(&m, "name").unwrap_or_default()),
-        fader_db: limits::fader_db(get_f64(&m, "fader_db").unwrap_or(0.0)),
-        pan: limits::pan(get_f64(&m, "pan").unwrap_or(0.0)),
-        mute: get_bool(&m, "mute").unwrap_or(false),
-        solo: get_bool(&m, "solo").unwrap_or(false),
-        mono: get_bool(&m, "mono").unwrap_or(false),
-        active: !get_bool(&m, "off").unwrap_or(false),
-        meter_pre: get_bool(&m, "meter_pre").unwrap_or(false),
-        armed: kind.holds_clips() && get_bool(&m, "armed").unwrap_or(false),
-        input: routing::read_input(&m, kind),
-        output: routing::read_output(&m),
-        sends: routing::read_sends(&m),
-        inserts: inserts::read_inserts(&m),
+        name: limits::name(&get_str(m, "name").unwrap_or_default()),
+        fader_db: limits::fader_db(get_f64(m, "fader_db").unwrap_or(0.0)),
+        pan: limits::pan(get_f64(m, "pan").unwrap_or(0.0)),
+        mute: get_bool(m, "mute").unwrap_or(false),
+        solo: get_bool(m, "solo").unwrap_or(false),
+        mono: get_bool(m, "mono").unwrap_or(false),
+        active: !get_bool(m, "off").unwrap_or(false),
+        meter_pre: get_bool(m, "meter_pre").unwrap_or(false),
+        armed: kind.holds_clips() && get_bool(m, "armed").unwrap_or(false),
+        input: routing::read_input(m, kind),
+        output: routing::read_output(m),
+        sends: routing::read_sends(m),
+        inserts: inserts::read_inserts(m),
         instrument: (kind == NodeKind::InstrumentTrack)
-            .then(|| instrument::read_instrument(&m))
+            .then(|| instrument::read_instrument(m))
             .flatten(),
         midi_fx: if kind == NodeKind::InstrumentTrack {
-            midifx::read_midi_fx(&m)
+            midifx::read_midi_fx(m)
         } else {
             Vec::new()
         },
-        clips,
-        children,
-        frozen: freeze::read_frozen(&m),
+        clips: Arc::default(),
+        children: Vec::new(),
+        frozen: freeze::read_frozen(m),
     })
 }
 
@@ -897,6 +927,9 @@ pub fn demo_project(peer: Option<u64>) -> Result<Project> {
 pub(crate) fn frontiers_decode(b: &[u8]) -> Result<Frontiers> {
     Ok(Frontiers::decode(b)?)
 }
+
+#[cfg(test)]
+mod tests;
 
 #[cfg(test)]
 mod clip_text {

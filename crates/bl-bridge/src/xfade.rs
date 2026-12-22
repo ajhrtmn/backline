@@ -101,7 +101,7 @@ mod tests {
             };
             p.add_clip(t, &c).unwrap();
         }
-        p.snapshot().roots[0].clips.clone()
+        p.snapshot().roots[0].clips.to_vec()
     }
 
     // At 1 kHz a join's crossfade is 10 samples.

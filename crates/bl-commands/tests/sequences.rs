@@ -320,7 +320,7 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
             "a stack holds clips"
         );
         let mut ids = std::collections::HashSet::new();
-        for c in &n.clips {
+        for c in n.clips.iter() {
             prop_assert!(
                 c.length > 0 && c.start >= 0 && c.offset >= 0,
                 "clip out of range: {:?}",

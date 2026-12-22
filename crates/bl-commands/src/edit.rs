@@ -69,7 +69,7 @@ pub(crate) fn clip(snap: &ProjectSnapshot, what: &str) -> Result<(NodeId, Clip)>
     if let Some((track, n)) = what.rsplit_once('#') {
         if let Ok(n) = n.trim().parse::<usize>() {
             let t = node(snap, track)?;
-            let mut clips = t.clips.clone();
+            let mut clips = t.clips.to_vec();
             clips.sort_by_key(|c| (c.start, c.id.clone()));
             return match n.checked_sub(1).and_then(|i| clips.get(i)) {
                 Some(c) => Ok((t.id, c.clone())),
@@ -165,7 +165,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 if only.is_some_and(|o| o != n.id) || n.clips.is_empty() {
                     continue;
                 }
-                let mut clips = n.clips.clone();
+                let mut clips = n.clips.to_vec();
                 clips.sort_by_key(|c| (c.start, c.id.clone()));
                 for (i, c) in clips.iter().enumerate() {
                     let mut extra = String::new();
@@ -429,7 +429,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             plan.apply(ws.project_mut()).map_err(failed)?;
             let moved = plan.steps.first().map(|st| match st {
                 modes::Step::Move { clip: id, start, .. } => {
-                    let was = s.walk().into_iter().flat_map(|(_, n)| n.clips.clone()).find(|c| c.id == *id).map_or(*start, |c| c.start);
+                    let was = s.walk().into_iter().flat_map(|(_, n)| n.clips.to_vec()).find(|c| c.id == *id).map_or(*start, |c| c.start);
                     start - was
                 }
                 _ => 0,

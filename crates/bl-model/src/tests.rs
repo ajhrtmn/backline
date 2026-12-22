@@ -251,6 +251,87 @@ fn bad_values_are_refused_or_clamped() {
     );
 }
 
+/// The same for everything on a strip: each setting is changed while the
+/// cache holds the track, then undone and redone.
+#[test]
+fn cached_strips_match_a_fresh_read_after_every_setting() {
+    type Edit = fn(&mut Project, NodeId, NodeId, NodeId) -> Result<()>;
+    let edits: &[(&str, Edit)] = &[
+        ("name", |p, t, _, _| p.rename(t, "New")),
+        ("fader", |p, t, _, _| p.set_fader_db(t, -7.0)),
+        ("pan", |p, t, _, _| p.set_pan(t, 0.5)),
+        ("mute", |p, t, _, _| p.set_mute(t, true)),
+        ("solo", |p, t, _, _| p.set_solo(t, true)),
+        ("mono", |p, t, _, _| p.set_mono(t, true)),
+        ("off", |p, t, _, _| p.set_active(t, false)),
+        ("meter", |p, t, _, _| p.set_meter_pre(t, true)),
+        ("armed", |p, t, _, _| p.set_armed(t, true)),
+        ("input", |p, t, _, _| p.set_input(t, Input::Mono(3))),
+        ("output", |p, t, bus, _| p.set_output(t, Output::Bus(bus))),
+        ("a new send", |p, t, bus, _| p.set_send(t, bus, -3.0, false)),
+        ("a send's level", |p, t, bus, _| {
+            p.set_send(t, bus, -9.0, true)
+        }),
+        ("no send", |p, t, bus, _| p.remove_send(t, bus)),
+        ("inserts", |p, t, _, _| {
+            let one = Insert::new("gain", vec![("gain_db".into(), 1.0)]);
+            p.set_inserts(t, &[one.clone(), one])
+        }),
+        ("an insert's setting", |p, t, _, _| {
+            p.set_insert_param(t, 1, "gain_db", 4.0)
+        }),
+        ("bypass", |p, t, _, _| p.set_insert_bypass(t, 0, true)),
+        ("insert order", |p, t, _, _| p.move_insert(t, 0, 1)),
+        ("no insert", |p, t, _, _| p.remove_insert(t, 0).map(|_| ())),
+        ("freeze", |p, t, _, _| p.set_frozen(t, Some(("f", 10)))),
+        ("no freeze", |p, t, _, _| p.set_frozen(t, None)),
+        ("instrument", |p, _, _, keys| {
+            p.set_instrument(
+                keys,
+                Some(&Insert::new("synth", vec![("cutoff".into(), 1.0)])),
+            )
+        }),
+        ("an instrument's setting", |p, _, _, keys| {
+            p.set_instrument_param(keys, "cutoff", 0.5)
+        }),
+        ("MIDI FX", |p, _, _, keys| {
+            p.set_midi_fx(keys, &[Insert::new("arp", vec![("rate".into(), 1.0)])])
+        }),
+        ("a MIDI FX's setting", |p, _, _, keys| {
+            p.set_midi_fx_param(keys, 0, "rate", 2.0)
+        }),
+        ("a move into a stack", |p, t, bus, _| {
+            p.move_node(t, Some(bus), None)
+        }),
+        ("a delete", |p, t, _, _| p.delete_node(t)),
+    ];
+    let mut p = Project::new(Some(1)).unwrap();
+    let bus = p.add_node(None, NodeKind::SummingStack, "Bus").unwrap();
+    let inner = p.add_node(Some(bus), NodeKind::FolderStack, "In").unwrap();
+    let t = p.add_node(Some(inner), NodeKind::AudioTrack, "T").unwrap();
+    let keys = p.add_node(None, NodeKind::InstrumentTrack, "K").unwrap();
+    let mut before = p.snapshot();
+    for (what, edit) in edits {
+        edit(&mut p, t, bus, keys).unwrap_or_else(|e| panic!("{what}: {e}"));
+        let after = p.snapshot();
+        assert_ne!(after, before, "{what} changed nothing");
+        assert_eq!(after, snapshot_of(&p.doc), "after {what}");
+        if p.undo().unwrap() {
+            assert_eq!(p.snapshot(), snapshot_of(&p.doc), "after undoing {what}");
+            p.redo().unwrap();
+            assert_eq!(p.snapshot(), snapshot_of(&p.doc), "after redoing {what}");
+        }
+        before = p.snapshot();
+    }
+    // The deleted track isn't kept: only the bus, the stack in it and the
+    // keys, and the keys' clip list.
+    assert_eq!(p.cache.sizes(), (3, 1));
+    // Back through all of it, deleted track included.
+    while p.undo().unwrap() {
+        assert_eq!(p.snapshot(), snapshot_of(&p.doc), "on the way back");
+    }
+}
+
 /// The snapshot keeps clip lists between calls (`cache.rs`); after every kind
 /// of change it must equal a fresh read of the document.
 #[test]

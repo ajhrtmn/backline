@@ -135,7 +135,7 @@ impl Recents {
         let end = s
             .walk()
             .iter()
-            .flat_map(|(_, n)| &n.clips)
+            .flat_map(|(_, n)| n.clips.iter())
             .map(|c| c.start.saturating_add(c.length))
             .max()
             .unwrap_or(0)

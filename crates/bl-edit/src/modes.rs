@@ -136,7 +136,7 @@ fn track_clips(snap: &ProjectSnapshot, track: NodeId) -> Vec<Clip> {
         .walk()
         .into_iter()
         .find(|(_, n)| n.id == track)
-        .map(|(_, n)| n.clips.clone())
+        .map(|(_, n)| n.clips.to_vec())
         .unwrap_or_default();
     v.sort_by_key(|c| (c.start, c.id.clone()));
     v

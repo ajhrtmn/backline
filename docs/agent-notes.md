@@ -11,7 +11,10 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nobody. M5 is done (`docs/milestones/M5.md`); M6 waits for AJ.
+- Nobody. M5's code is done; what's left is its CI. Pushed Dec 21, 2026: read
+  that run's jobs one by one (the C++ tests weren't run locally on the snapshot
+  cache commit), fix anything red, then run the nightly workflow by hand with a
+  small `cases` (issues 1 and 2), then the M5 report. M6 waits for AJ.
 
 ## Finishing M1–M4 (Dec 21, 2026, chat: m4-lead; AJ: "finish all unfinished M4 and previous unfinished work")
 

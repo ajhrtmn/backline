@@ -555,7 +555,7 @@ impl App {
                     if j == *i || n.kind != "instrument_track" {
                         continue;
                     }
-                    for oc in &n.clips {
+                    for oc in n.clips.iter() {
                         let off = ((oc.start - oc.offset - origin) as f64 * tps).round() as i64;
                         let left = crate::roll::MAX_GHOSTS.saturating_sub(g.len());
                         g.extend(bl_edit::roll::ghosts(

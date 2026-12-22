@@ -1175,7 +1175,7 @@ fn folded_lane(
         let row = k * rows / tracks.len();
         let y0 = inner.top() + row as f32 * h;
         let track_colour = t.track_colour(ti);
-        for c in &child.clips {
+        for c in child.clips.iter() {
             let (x0, x1) = (x_of(c.start), x_of(c.end()).max(x_of(c.start) + 1.0));
             if x1 < area.left() || x0 > area.right() {
                 continue;
@@ -1206,7 +1206,7 @@ fn folded_lane(
             }
             let group = tracks
                 .iter()
-                .flat_map(|(_, n)| &n.clips)
+                .flat_map(|(_, n)| n.clips.iter())
                 .filter(|o| o.id != c.id && o.start < c.end() && o.end() > c.start)
                 .map(|o| o.id.clone())
                 .collect();

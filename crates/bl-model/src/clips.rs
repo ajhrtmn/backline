@@ -1099,7 +1099,7 @@ mod tests {
             .snapshot()
             .roots
             .iter()
-            .flat_map(|n| n.clips.clone())
+            .flat_map(|n| n.clips.to_vec())
             .collect();
         assert_eq!(all.len(), 1);
         all[0].clone()
