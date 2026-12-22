@@ -919,7 +919,7 @@ mod tests {
         let inserts = |n: &NodeView| n.inserts.first().cloned();
         app.run(&mut song, &format!("insert.add {path} compressor"), 0);
         let any = app.view.nodes.iter().find_map(inserts).unwrap();
-        app.view
+        std::sync::Arc::make_mut(&mut app.view)
             .nodes
             .iter_mut()
             .find(|n| n.id == track.id)

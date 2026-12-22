@@ -5,7 +5,7 @@ use bl_web::Session;
 
 pub(super) fn frame(
     app: &mut App,
-    song: &mut Session,
+    song: &mut dyn bl_web::Song,
     ctx: &egui::Context,
     events: Vec<egui::Event>,
 ) {
@@ -637,6 +637,57 @@ fn the_master_strip_sets_the_master_fader() {
         "dragged down: {}",
         app.view.master_fader_db
     );
+}
+
+/// M6 UX 11: power, S, M and R in one row were wider than a strip.
+#[test]
+fn every_strips_switches_fit_inside_it() {
+    let mut song = Session::demo().unwrap();
+    let mut app = App::new(&song);
+    app.tab = View::Mixer;
+    let ctx = egui::Context::default();
+    let mut at: Vec<(String, Rect)> = Vec::new();
+    for _ in 0..3 {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 900.0),
+            )),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| app.ui(ui, 0, &mut song));
+        out.textures_delta.clear();
+        at.clear();
+        for s in &out.shapes {
+            if let egui::Shape::Text(t) = &s.shape {
+                let r = Rect::from_min_size(t.pos, t.galley.size());
+                at.push((t.galley.text().to_owned(), r));
+            }
+        }
+    }
+    let of = |letter: &str| -> Vec<Rect> {
+        let found = at.iter().filter(|(s, _)| s == letter);
+        found.map(|(_, r)| *r).collect()
+    };
+    let (solo, arm) = (of("S"), of("R"));
+    assert!(
+        solo.len() > 3 && arm.len() > 3,
+        "{} {}",
+        solo.len(),
+        arm.len()
+    );
+    // The strips' own width, inside the frame.
+    let inside = 86.0;
+    for r in arm {
+        let s = solo
+            .iter()
+            .filter(|s| (s.center().y - r.center().y).abs() < 1.0)
+            .filter(|s| s.center().x < r.center().x)
+            .map(|s| s.center().x)
+            .fold(f32::MIN, f32::max);
+        // Each switch is 22 across.
+        assert!(r.center().x - s + 22.0 <= inside, "S at {s}, R at {r:?}");
+    }
 }
 
 #[test]

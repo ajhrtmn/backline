@@ -21,6 +21,23 @@ fn slack() -> f64 {
         .unwrap_or(1.0)
 }
 
+/// The time all but the two slowest took, and the slowest.
+fn steady(ms: &mut [f64]) -> (f64, f64) {
+    ms.sort_by(f64::total_cmp);
+    (ms[ms.len() - 3], ms[ms.len() - 1])
+}
+
+#[test]
+fn a_lone_stall_passes_and_a_slow_search_does_not() {
+    let mut stall = [10.0; 20];
+    stall[7] = 230.7;
+    assert_eq!(steady(&mut stall), (10.0, 230.7));
+    assert_eq!(steady(&mut [120.0; 20]).0, 120.0);
+    let mut often = [10.0; 20];
+    often[..3].fill(150.0);
+    assert_eq!(steady(&mut often).0, 150.0);
+}
+
 #[test]
 #[ignore = "run in release mode"]
 fn twenty_thousand_files_are_searched_as_you_type() {
@@ -118,16 +135,21 @@ fn twenty_thousand_files_are_searched_as_you_type() {
     ];
     let limit = (SEARCH_MS * slack()).min(200.0);
     for (what, q) in searches {
-        // The worst of several: a search that is only usually quick isn't.
-        let (mut worst, mut total) = (Duration::ZERO, 0);
-        for _ in 0..20 {
-            let t = Instant::now();
-            total = l.search(&q).unwrap().total;
-            worst = worst.max(t.elapsed());
-        }
-        let ms = worst.as_secs_f64() * 1e3;
-        println!("{what}: {total} found, {ms:.1} ms at worst (limit {limit:.0} ms)");
-        assert!(ms < limit, "{what} took {ms:.1} ms");
+        // Twenty of the same. A machine doing something else stalls one now
+        // and then (123.8 ms on a CI Mac, 13.2 ms on its next run), so the
+        // two slowest are let go; a search that's slow each time, or even
+        // one time in six, still fails.
+        let mut total = 0;
+        let mut ms: Vec<f64> = (0..20)
+            .map(|_| {
+                let t = Instant::now();
+                total = l.search(&q).unwrap().total;
+                t.elapsed().as_secs_f64() * 1e3
+            })
+            .collect();
+        let (steady, worst) = steady(&mut ms);
+        println!("{what}: {total} found, {steady:.1} ms but for two, {worst:.1} ms at worst (limit {limit:.0} ms)");
+        assert!(steady < limit, "{what} took {steady:.1} ms");
         // A search that finds nothing by mistake is quick too.
         assert_eq!(
             total == 0,
@@ -136,15 +158,22 @@ fn twenty_thousand_files_are_searched_as_you_type() {
         );
     }
 
-    // Nothing changed: the next start must be quick.
-    let t = Instant::now();
-    l.rescan().unwrap();
-    // Searching doesn't wait for a scan.
-    let s = Instant::now();
-    assert_eq!(l.search(&text("bass")).unwrap().total, FILES / 8);
-    let during = s.elapsed().as_secs_f64() * 1e3;
-    println!("a search during a scan: {during:.1} ms");
-    assert!(during < 200.0);
-    assert!(l.settle(Duration::from_secs(60)));
-    println!("looking again with nothing new: {:.1?}", t.elapsed());
+    // Nothing changed: the next start must be quick. Searching doesn't wait
+    // for a scan: three scans, one search as each begins, so one that waited
+    // would be slow all three times and a lone stall is let go.
+    let mut during = f64::INFINITY;
+    for _ in 0..3 {
+        let t = Instant::now();
+        l.rescan().unwrap();
+        let s = Instant::now();
+        assert_eq!(l.search(&text("bass")).unwrap().total, FILES / 8);
+        let ms = s.elapsed().as_secs_f64() * 1e3;
+        during = during.min(ms);
+        assert!(l.settle(Duration::from_secs(60)));
+        println!(
+            "looking again with nothing new: {:.1?}; a search meanwhile: {ms:.1} ms",
+            t.elapsed()
+        );
+    }
+    assert!(during < 200.0, "{during:.1} ms");
 }

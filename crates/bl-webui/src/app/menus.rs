@@ -91,7 +91,57 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
     ]),
 ];
 
+/// One item as a system menu bar needs it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MenuItem {
+    pub menu: &'static str,
+    /// Empty for a dividing line.
+    pub name: &'static str,
+    /// Its key, as written on this computer.
+    pub key: String,
+    /// Showing or switched on now.
+    pub lit: bool,
+    /// Why it can't be chosen now ("" when it can).
+    pub why_not: &'static str,
+}
+
 impl App {
+    /// The same menus, for a shell whose menu bar is the system's.
+    pub fn menu_items(&self, mac: bool) -> Vec<MenuItem> {
+        let mut all = Vec::new();
+        for (menu, items) in MENUS {
+            all.extend(items.iter().map(|item| {
+                let (name, what) = item.map_or(("", None), |(n, w)| (n, Some(w)));
+                let key = match what {
+                    Some(Do::Key(a)) => self.edit.keymap.label_for(a, mac),
+                    _ => None,
+                };
+                MenuItem {
+                    menu,
+                    name,
+                    key: key.unwrap_or_default(),
+                    lit: what.is_some_and(|w| self.menu_lit(w)),
+                    why_not: what.and_then(|w| self.menu_why_not(w)).unwrap_or(""),
+                }
+            }));
+        }
+        all
+    }
+
+    /// Choose the item at this place in [`App::menu_items`]. Returns true
+    /// when it was Close; a place with no item, or one that can't be chosen
+    /// now, does nothing.
+    pub fn choose_item(&mut self, index: usize) -> bool {
+        let mut items = MENUS.iter().flat_map(|(_, i)| i.iter());
+        let Some(Some((_, what))) = items.nth(index) else {
+            return false;
+        };
+        if self.menu_why_not(*what).is_none() {
+            self.choose(*what);
+        }
+        *what == Do::Close
+    }
+
     /// Draw the menus in the shell's own bar, before [`App::ui`]. Returns
     /// true when Close was chosen.
     pub fn menus(&mut self, ui: &mut egui::Ui) -> bool {
@@ -272,6 +322,28 @@ mod tests {
                 assert!(app.menu_lines.is_empty(), "{name} (round {round})");
             }
         }
+    }
+
+    #[test]
+    fn a_system_menu_bar_gets_the_same_items() {
+        let mut song = Session::demo().unwrap();
+        let mut app = App::new(&song);
+        let ctx = egui::Context::default();
+        let items = app.menu_items(false);
+        let undo = items.iter().position(|i| i.name == "Undo").unwrap();
+        assert_eq!(items[undo].key, "Ctrl+Z");
+        let play = items.iter().position(|i| i.name == "Play / Stop").unwrap();
+        assert!(!items[play].why_not.is_empty(), "no engine here");
+        let add = items.iter().position(|i| i.name == "New Aux").unwrap();
+        let before = app.view.nodes.len();
+        assert!(!app.choose_item(add));
+        frame(&mut app, &mut song, &ctx, vec![]);
+        assert_eq!(app.view.nodes.len(), before + 1);
+        let close = items.iter().position(|i| i.name == "Close").unwrap();
+        assert!(app.choose_item(close));
+        assert!(!app.choose_item(usize::MAX));
+        let line = items.iter().position(|i| i.name.is_empty()).unwrap();
+        assert!(!app.choose_item(line));
     }
 
     #[test]

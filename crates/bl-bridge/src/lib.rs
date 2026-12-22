@@ -178,6 +178,33 @@ mod ffi {
         mods: u8,
     }
 
+    /// What the canvas asks of the transport.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum TransportAsk {
+        Play,
+        Stop,
+        Record,
+        /// Move the playhead to `position` (song samples).
+        Goto,
+    }
+
+    #[derive(Debug, Clone)]
+    struct BridgeTransportRequest {
+        what: TransportAsk,
+        position: i64,
+    }
+
+    /// One menu item of the canvas's, for the system's menu bar. An empty
+    /// `name` is a dividing line; `why_not` says why it can't be chosen now.
+    #[derive(Debug, Clone)]
+    struct BridgeMenuItem {
+        menu: String,
+        name: String,
+        key: String,
+        lit: bool,
+        why_not: String,
+    }
+
     /// What a canvas frame asks of the shell.
     #[derive(Debug, Clone)]
     /// A note played from the keyboard, for a track's instrument now.
@@ -225,6 +252,8 @@ mod ffi {
         choose_folder: bool,
         /// Songs to begin or open, oldest first.
         song_requests: Vec<BridgeSongRequest>,
+        /// Play, stop, record and playhead moves, oldest first.
+        transport: Vec<BridgeTransportRequest>,
     }
 
     /// What the start page asks for. `what` is new (`value`: the template,
@@ -507,6 +536,22 @@ mod ffi {
         /// The start page open or closed.
         fn show_start(self: &mut Canvas, on: bool);
         fn clear_meters(self: &mut Canvas);
+        /// The playhead and what the engine is doing, before each frame.
+        fn set_transport(self: &mut Canvas, position: i64, playing: bool, recording: bool);
+        /// The canvas's menus, in order, and choosing one by its place in
+        /// that list (true when it was Close).
+        fn menu_items(self: &Canvas, mac: bool) -> Vec<BridgeMenuItem>;
+        fn choose_item(self: &mut Canvas, index: usize) -> bool;
+        /// Audio files let go over the canvas, at a point of it.
+        fn drop_files(self: &mut Canvas, files: &[String], x: f32, y: f32);
+        /// Say something in the window; `refused` shows it as a problem.
+        fn say(self: &mut Canvas, text: &str, refused: bool);
+        /// What the last command or `say` said ("" when nothing yet).
+        fn last_said(self: &Canvas) -> String;
+        /// The window's preferences and its place in the song, as text to
+        /// keep; `apply_prefs` takes them back (damage is skipped).
+        fn prefs(self: &Canvas) -> String;
+        fn apply_prefs(self: &mut Canvas, text: &str);
         /// This computer's MIDI inputs (names) and which are on.
         fn set_midi_inputs(self: &mut Canvas, names: &[String], on: &[bool]);
         /// Plugins the scan found on this computer.

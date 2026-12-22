@@ -21,6 +21,7 @@ juce::String SessionState::toJson() const
     o->setProperty ("stream_safe", streamSafe);
     o->setProperty ("action_overlay", actionOverlay);
     o->setProperty ("window", windowState);
+    o->setProperty ("canvas", canvasState);
     return juce::JSON::toString (juce::var (o));
 }
 
@@ -39,6 +40,7 @@ bool SessionState::fromJson (const juce::String& text, SessionState& out)
     str ("project", out.projectPath);
     str ("written_by", out.writtenByVersion);
     str ("window", out.windowState);
+    str ("canvas", out.canvasState);
     num ("playhead_s", out.playheadSeconds);
     num ("px_per_s", out.pixelsPerSecond);
     integer ("scroll_x", out.scroll.x);
@@ -80,7 +82,8 @@ bool SessionState::operator== (const SessionState& o) const
         && pixelsPerSecond == o.pixelsPerSecond && scroll == o.scroll
         && collapsedNodes == o.collapsedNodes && diagnosticsVisible == o.diagnosticsVisible
         && streamSafe == o.streamSafe && actionOverlay == o.actionOverlay
-        && windowState == o.windowState && writtenByVersion == o.writtenByVersion;
+        && windowState == o.windowState && canvasState == o.canvasState
+        && writtenByVersion == o.writtenByVersion;
 }
 
 } // namespace bl

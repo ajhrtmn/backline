@@ -12,3 +12,6 @@ bl-webui = { path = "../bl-webui" }
 egui = { version = "0.38", default-features = false }
 egui_glow = { version = "0.38", default-features = false }
 glow = "0.17"
+
+[[test]]
+name = "perf"

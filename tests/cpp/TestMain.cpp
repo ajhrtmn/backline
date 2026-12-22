@@ -12,13 +12,17 @@
 #include "MatchPlugin.h"
 #include "RealtimeGuard.h"
 #include "SessionState.h"
+#include "Transport.h"
 #include "DevNotes.h"
 #include "ClipGainPlugin.h"
 #include "DspPlugin.h"
 #include "PreviewPlugin.h"
 
+#include <atomic>
 #include <functional>
 #include <iostream>
+#include <limits>
+#include <thread>
 
 namespace te = tracktion;
 
@@ -1991,6 +1995,161 @@ int main (int argc, char** argv)
         }
     });
 
+    run ("M6: the transport plays, stops and moves; refuses in words; and keeps what was recorded", []
+    {
+        te::Engine engine { "BacklineTests", nullptr, std::make_unique<HeadlessBehaviour>() };
+        bl::registerBuiltInPlugins (engine);
+        juce::TemporaryFile tmp (".backline");
+        auto p = bl::project_create_at (bl::toRust (tmp.getFile().getFullPathName()), "Transport");
+        p->run_command ("track.add audio Vox", 0);
+        auto e = bl::createBindableEdit (engine);
+        bl::EditBinder b (*e);
+        b.rebuild (*p, [] (const juce::String&) { return juce::File(); });
+        bl::Recorder rec (*e, b);
+        bl::Transport t (*e, rec);
+        juce::StringArray lost;
+        t.onLost = [&] (const juce::String& why) { lost.add (why); };
+        const double rate = 48000.0;
+        auto& dm = engine.getDeviceManager();
+
+        // No device: said, not silently ignored.
+        dm.deviceManager.closeAudioDevice();
+        CHECK (t.play().contains ("audio device"));
+        CHECK (! t.poll (rate).playing);
+        // Nothing armed comes before the missing device.
+        CHECK (t.record (*p).contains ("Arm a track"));
+
+        // Any place at all is somewhere in the song.
+        const auto longest = (int64_t) (te::Edit::getMaximumEditEnd().inSeconds() * rate);
+        for (auto at : { std::numeric_limits<int64_t>::min(), (int64_t) -1, (int64_t) 0, (int64_t) 96000,
+                         std::numeric_limits<int64_t>::max() })
+        {
+            CHECK (t.moveTo (at, rate).isEmpty());
+            CHECK (t.poll (rate).position == juce::jlimit ((int64_t) 0, longest, at));
+        }
+        CHECK (t.moveTo (5, 0.0).isEmpty()); // no rate: nothing to do, no fall
+        t.moveTo (96000, rate);
+
+        // A device run by hand.
+        te::HostedAudioDeviceInterface::Parameters params;
+        params.sampleRate = rate;
+        params.blockSize = 256;
+        auto& io = dm.getHostedAudioDeviceInterface();
+        io.initialise (params);
+        io.prepareToPlay (rate, params.blockSize);
+        dm.dispatchPendingUpdates();
+        for (auto in : dm.getWaveInputDevices())
+            in->setEnabled (true);
+        dm.dispatchPendingUpdates();
+        juce::AudioBuffer<float> buf (2, params.blockSize);
+        auto sound = [&] (int blocks)
+        {
+            for (int i = 0; i < blocks; ++i)
+            {
+                for (int c = 0; c < 2; ++c)
+                    for (int n = 0; n < params.blockSize; ++n)
+                        buf.setSample (c, n, 0.25f);
+                juce::MidiBuffer midi;
+                io.processBlock (buf, midi);
+                if (i % 16 == 0)
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (5);
+            }
+        };
+
+        CHECK (t.play().isEmpty());
+        sound (100);
+        auto s = t.poll (rate);
+        std::cout << "  after 100 blocks from 96000: " << s.position << "\n";
+        CHECK (s.playing && ! s.recording && s.position > 96000 && s.position <= 96000 + 101 * 256);
+        CHECK (t.play().isEmpty()); // again: still playing
+        t.stop();
+        CHECK (! t.poll (rate).playing);
+        t.stop();
+
+        // A take, handed over at once when the song is about to close.
+        p->run_command ("arm Vox", 0);
+        b.rebuild (*p, [] (const juce::String&) { return juce::File(); });
+        std::vector<bl::Recorder::Take> takes;
+        rec.onTakes = [&] (std::vector<bl::Recorder::Take> got) { for (auto& x : got) takes.push_back (x); };
+        t.moveTo (48000, rate);
+        std::atomic<bool> running { true };
+        // Recording waits for the device's next block, so the device needs a
+        // thread of its own here.
+        std::thread device ([&]
+        {
+            juce::AudioBuffer<float> in (2, params.blockSize);
+            while (running)
+            {
+                for (int c = 0; c < 2; ++c)
+                    juce::FloatVectorOperations::fill (in.getWritePointer (c), 0.25f, params.blockSize);
+                juce::MidiBuffer midi;
+                io.processBlock (in, midi);
+                std::this_thread::sleep_for (std::chrono::milliseconds (2));
+            }
+        });
+        auto wait = [&] (int ms)
+        {
+            for (int i = 0; i < ms; i += 20)
+            {
+                juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+                t.poll (rate);
+            }
+        };
+        // A new song counts in for a bar. Stopped before it's over, nothing
+        // was played: no take, and the playhead is back where it was.
+        CHECK (t.record (*p).isEmpty());
+        wait (200);
+        CHECK (t.poll (rate).recording && t.poll (rate).position < 48000);
+        t.stop();
+        rec.flush();
+        CHECK (takes.empty() && ! t.poll (rate).recording);
+        wait (100);
+        CHECK (std::abs (t.poll (rate).position - 48000) < 480);
+
+        p->run_command ("countin 0", 0);
+        b.rebuild (*p, [] (const juce::String&) { return juce::File(); });
+        t.moveTo (48000, rate);
+        CHECK (t.record (*p).isEmpty());
+        wait (400);
+        CHECK (t.poll (rate).recording);
+        CHECK (t.moveTo (0, rate).contains ("Stop recording"));
+        CHECK (t.poll (rate).recording);
+        t.stop();
+        CHECK (takes.empty()); // not in the middle of the engine's own stop
+        rec.flush();
+        CHECK (takes.size() == 1);
+        rec.flush();
+        CHECK (takes.size() == 1);
+        if (takes.size() == 1)
+        {
+            std::cout << "  take at " << takes[0].startSample << "\n";
+            CHECK (takes[0].file.existsAsFile());
+            CHECK (std::abs (takes[0].startSample - 48000) < 4800);
+            CHECK (p->add_recorded_take (bl::toRust (takes[0].nodeId), bl::toRust (takes[0].file.getFullPathName()),
+                                         takes[0].startSample, "2026-12-22", "10:00:00").length > 0);
+        }
+        // The rest of the takes' handover finds nothing left.
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+        CHECK (takes.size() == 1);
+
+        // The device goes away while playing: stopped, and said once.
+        CHECK (t.play().isEmpty());
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+        CHECK (t.poll (rate).playing);
+        running = false;
+        device.join();
+        dm.deviceManager.closeAudioDevice();
+        CHECK (! t.poll (rate).playing);
+        t.poll (rate);
+        CHECK (lost.size() == 1 && lost[0].contains ("went away"));
+        CHECK (! e->getTransport().isPlaying());
+        CHECK (t.play().contains ("audio device"));
+
+        p->close_session();
+        dm.removeHostedAudioDeviceInterface();
+        tmp.getFile().deleteRecursively();
+    });
+
     run ("session state survives a restart, tolerates bad files", []
     {
         bl::SessionState s;
@@ -2003,6 +2162,7 @@ int main (int argc, char** argv)
         s.streamSafe = true;
         s.actionOverlay = true;
         s.windowState = "10 20 1280 800";
+        s.canvasState = "tab=mixer\nzoom=12.5\n";
         s.writtenByVersion = "0.1.0";
 
         juce::TemporaryFile tmp (".json");

@@ -26,6 +26,7 @@ pub use bl_webui::browser::{
     LEVEL_MIN as PREVIEW_LEVEL_MIN,
 };
 pub use bl_webui::meter::Reading as MeterReading;
+pub use bl_webui::transport::{Request as TransportRequest, State as TransportState};
 use bl_webui::App;
 use egui::{CursorIcon, Pos2, Rect, Vec2, ViewportId};
 use painter::{Handoff, Job};
@@ -80,6 +81,8 @@ pub struct Frame {
     pub choose_folder: bool,
     /// Songs to begin, open or forget, oldest first.
     pub song_requests: Vec<SongRequest>,
+    /// Play, stop, record and playhead moves, oldest first.
+    pub transport: Vec<TransportRequest>,
 }
 
 pub struct Canvas {
@@ -239,6 +242,7 @@ impl Canvas {
             previews: self.app.browser.take_asks(),
             choose_folder: self.app.browser.take_choose_folder(),
             song_requests: self.app.saved.take_requests(),
+            transport: self.app.take_transport_requests(),
         }
     }
 }

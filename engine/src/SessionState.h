@@ -26,6 +26,7 @@ struct SessionState
     bool streamSafe = false;           // plan §2i: hide paths, names, emails
     bool actionOverlay = false;        // show each action on screen
     juce::String windowState;          // from DocumentWindow::getWindowStateAsString
+    juce::String canvasState;          // the canvas's own preferences and place (Canvas::prefs)
     juce::String writtenByVersion;
 
     static constexpr int formatVersion = 1;

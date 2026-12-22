@@ -33,6 +33,8 @@ add_library(backline_engine STATIC
     src/BuiltInPlugins.cpp
     src/Recorder.h
     src/Recorder.cpp
+    src/Transport.h
+    src/Transport.cpp
     src/RealtimeGuard.h
     src/RealtimeGuard.cpp
     src/CrashReporter.h

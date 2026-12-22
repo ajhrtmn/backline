@@ -35,7 +35,10 @@ pub struct CanvasPainter(bl_canvas::Painter);
 /// changes the same document the engine binder mirrors.
 impl bl_web::Song for Project {
     fn run(&mut self, line: &str, now_ms: i64) -> Result<String, String> {
-        self.run_command(line, now_ms).map_err(|e| e.to_string())
+        // Said on screen: paths and names are hidden in stream-safe mode.
+        self.run_command(line, now_ms)
+            .map(|said| bl_privacy::redact(&said))
+            .map_err(|e| bl_privacy::redact(&e.to_string()))
     }
 
     fn view(&self) -> bl_web::SongView {
@@ -243,6 +246,54 @@ impl Canvas {
         self.0.app_mut().midi.set_devices(devices);
     }
 
+    pub fn set_transport(&mut self, position: i64, playing: bool, recording: bool) {
+        self.0
+            .app_mut()
+            .set_transport(Some(bl_canvas::TransportState {
+                position,
+                playing,
+                recording,
+            }));
+    }
+
+    pub fn menu_items(&self, mac: bool) -> Vec<crate::ffi::BridgeMenuItem> {
+        let items = self.0.app().menu_items(mac).into_iter();
+        items
+            .map(|i| crate::ffi::BridgeMenuItem {
+                menu: i.menu.into(),
+                name: i.name.into(),
+                key: i.key,
+                lit: i.lit,
+                why_not: i.why_not.into(),
+            })
+            .collect()
+    }
+
+    pub fn choose_item(&mut self, index: usize) -> bool {
+        self.0.app_mut().choose_item(index)
+    }
+
+    pub fn drop_files(&mut self, files: &[String], x: f32, y: f32) {
+        self.0.app_mut().drop_files(files.to_vec(), x, y);
+    }
+
+    pub fn say(&mut self, text: &str, refused: bool) {
+        self.0.app_mut().say(text, refused);
+    }
+
+    pub fn last_said(&self) -> String {
+        self.0.app().answer().map_or(String::new(), |a| a.0.clone())
+    }
+
+    pub fn prefs(&self) -> String {
+        let app = self.0.app();
+        app.prefs() + &app.place()
+    }
+
+    pub fn apply_prefs(&mut self, text: &str) {
+        self.0.app_mut().apply_prefs(text);
+    }
+
     pub fn clear_meters(&mut self) {
         self.0.app_mut().clear_meters();
     }
@@ -305,6 +356,21 @@ impl Canvas {
                     .collect(),
                 low_latency: f.low_latency,
                 freeze_requests: f.freeze_requests,
+                transport: f
+                    .transport
+                    .into_iter()
+                    .map(|r| {
+                        use crate::ffi::TransportAsk as Ask;
+                        use bl_canvas::TransportRequest::*;
+                        let (what, position) = match r {
+                            Play => (Ask::Play, 0),
+                            Stop => (Ask::Stop, 0),
+                            Record => (Ask::Record, 0),
+                            Goto(at) => (Ask::Goto, at),
+                        };
+                        crate::ffi::BridgeTransportRequest { what, position }
+                    })
+                    .collect(),
                 audio_requests: f
                     .audio_requests
                     .into_iter()
@@ -328,6 +394,7 @@ impl Canvas {
                     listen_node: String::new(),
                     midi_requests: Vec::new(),
                     plugin_windows: Vec::new(),
+                    transport: Vec::new(),
                     low_latency: false,
                     freeze_requests: Vec::new(),
                     audio_requests: Vec::new(),

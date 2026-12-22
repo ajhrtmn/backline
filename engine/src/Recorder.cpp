@@ -92,7 +92,13 @@ juce::String Recorder::start (const Project& project)
 
 void Recorder::stop()
 {
-    edit.getTransport().stop (false, false);
+    // Stopped during the count-in: nothing was played yet, so there's no
+    // take (Tracktion would keep a scrap of the count-in at the start).
+    auto& t = edit.getTransport();
+    auto* ctx = edit.getCurrentPlaybackContext();
+    const bool countingIn = t.isRecording() && ctx != nullptr && ctx->isPlaybackGraphAllocated()
+                         && ctx->getPosition() < t.getTimeWhenStarted();
+    t.stop (countingIn, false);
 }
 
 bool Recorder::isRecording() const
@@ -114,7 +120,6 @@ void Recorder::recordingFinished (te::InputDeviceInstance&, te::EditItemID targe
     if (node == nodeForTrack.end())
         return;
 
-    std::vector<Take> takes;
     for (auto* c : clips)
         if (auto* wave = dynamic_cast<te::WaveAudioClip*> (c))
         {
@@ -124,18 +129,25 @@ void Recorder::recordingFinished (te::InputDeviceInstance&, te::EditItemID targe
             t.startSample = (int64_t) std::llround (juce::jmax (0.0, wave->getPosition().getStart().inSeconds()) * (double) projectRate);
             t.date = startDate;
             t.time = startTime;
-            takes.push_back (std::move (t));
+            finished.push_back (std::move (t));
         }
-    if (takes.empty() || ! onTakes)
+    if (finished.empty())
         return;
 
     // Hand over after Tracktion has finished with its clips: the application
     // rebinds, which replaces them with the project's own.
-    juce::MessageManager::callAsync ([weak = std::weak_ptr<bool> (alive), this, takes = std::move (takes)]
+    juce::MessageManager::callAsync ([weak = std::weak_ptr<bool> (alive), this]
     {
-        if (auto a = weak.lock(); a && *a && onTakes)
-            onTakes (takes);
+        if (auto a = weak.lock(); a && *a)
+            flush();
     });
+}
+
+void Recorder::flush()
+{
+    // Taken first: onTakes may come back here.
+    if (auto takes = std::exchange (finished, {}); ! takes.empty() && onTakes)
+        onTakes (std::move (takes));
 }
 
 } // namespace bl

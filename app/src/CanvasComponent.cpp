@@ -303,8 +303,19 @@ juce::String CanvasComponent::eguiKeyName (const juce::KeyPress& k)
     return {};
 }
 
+void CanvasComponent::filesDropped (const juce::StringArray& files, int x, int y)
+{
+    std::vector<rust::String> paths;
+    for (const auto& f : files)
+        paths.emplace_back (f.toStdString());
+    canvas->drop_files (rust::Slice<const rust::String> (paths.data(), paths.size()), (float) x, (float) y);
+    requestFrame();
+}
+
 bool CanvasComponent::keyPressed (const juce::KeyPress& k)
 {
+    if (onShellKey && onShellKey (k))
+        return true;
     const auto m = k.getModifiers();
     const auto name = eguiKeyName (k);
 

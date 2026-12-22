@@ -306,6 +306,11 @@ impl EditState {
         self.playhead = playhead;
     }
 
+    /// The view was put somewhere on purpose: don't fit the song to it.
+    pub(crate) fn keep_view(&mut self) {
+        self.fitted = true;
+    }
+
     /// A drag is under way.
     pub(crate) fn busy(&self) -> bool {
         self.drag.is_some() || self.selecting.is_some()

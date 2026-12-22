@@ -15,6 +15,7 @@ namespace bl
 {
 
 class CanvasComponent : public juce::Component,
+                        public juce::FileDragAndDropTarget,
                         private juce::OpenGLRenderer,
                         private juce::Timer,
                         private juce::AsyncUpdater
@@ -32,6 +33,14 @@ public:
 
     /** The start page (templates, recent songs) open or closed. */
     void showStart (bool on) { canvas->show_start (on); requestFrame(); }
+
+    /** The canvas GUI itself, for what the shell tells and asks it. Call
+        requestFrame after anything that changes what it shows. */
+    Canvas& gui() { return *canvas; }
+
+    /** Keys the shell's own menus use, asked before the canvas gets a key.
+        True: handled. */
+    std::function<bool (const juce::KeyPress&)> onShellKey;
 
     /** A command from the canvas changed the project: rebind the engine. */
     std::function<void()> onSongChanged;
@@ -75,6 +84,8 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool isInterestedInFileDrag (const juce::StringArray&) override { return true; } // refused in words
+    void filesDropped (const juce::StringArray&, int x, int y) override;
     void focusGained (FocusChangeType) override;
     void focusLost (FocusChangeType) override;
 

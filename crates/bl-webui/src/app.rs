@@ -14,10 +14,13 @@ use crate::toggle::{toggle, Kind};
 use crate::transport::{self, Transport};
 use bl_web::{NodeView, Song, SongView};
 use egui::Rect;
+use std::sync::Arc;
 
 mod bar;
+mod files;
 mod inserts;
 mod menus;
+pub use menus::MenuItem;
 mod modulators;
 mod plugins;
 mod saved;
@@ -33,13 +36,16 @@ pub enum View {
 }
 
 pub struct App {
-    pub view: SongView,
+    /// Shared, not copied, by whatever draws it.
+    pub view: Arc<SongView>,
     pub tab: View,
     theme: Theme,
     line: String,
     history: Vec<String>,
     /// Commands chosen from the menus, run on the next frame.
     menu_lines: Vec<String>,
+    /// Audio files let go over the window, for the next frame.
+    dropped: Vec<files::Drop>,
     /// Put the keyboard in the command bar on the next frame.
     focus_line: bool,
     /// The last command's answer, and whether it was refused.
@@ -294,7 +300,7 @@ impl App {
 
     /// A GUI for `song`; each frame gets the song again (see [`App::ui`]).
     pub fn new(song: &dyn Song) -> Self {
-        let view = song.view();
+        let view = Arc::new(song.view());
         App {
             view,
             tab: View::Tracks,
@@ -302,6 +308,7 @@ impl App {
             line: String::new(),
             history: Vec::new(),
             menu_lines: Vec::new(),
+            dropped: Vec::new(),
             focus_line: false,
             answer: None,
             dragging: Default::default(),
@@ -561,7 +568,7 @@ impl App {
             }
             Ok(msg) => {
                 self.answer = Some((msg, false));
-                self.view = song.view();
+                self.view = Arc::new(song.view());
                 self.dirty = true;
                 if filled.is_some_and(|l| l.starts_with("range.duplicate")) {
                     // On to the copy, so doing it again copies again.
@@ -869,6 +876,50 @@ impl App {
             }
     }
 
+    /// Where the window is in this song: the view, zoom, scroll and cursor.
+    /// Kept with the song's session, not with the preferences.
+    pub fn place(&self) -> String {
+        let e = &self.edit;
+        format!(
+            "tab={}\norigin={}\nzoom={}\nscroll={}\ncursor={}\n",
+            if self.tab == View::Mixer {
+                "mixer"
+            } else {
+                "tracks"
+            },
+            e.timeline.origin,
+            e.timeline.samples_per_px,
+            e.scroll_y,
+            e.cursor
+        )
+    }
+
+    /// One line of [`App::place`].
+    fn apply_place(&mut self, key: &str, value: &str) {
+        let number = value.parse::<f64>().ok().filter(|n| n.is_finite());
+        let e = &mut self.edit;
+        match (key, number) {
+            ("tab", _) => {
+                self.tab = if value == "mixer" {
+                    View::Mixer
+                } else {
+                    View::Tracks
+                }
+            }
+            ("origin", Some(n)) => {
+                e.timeline = bl_edit::Timeline::new(n, e.timeline.samples_per_px);
+                e.keep_view();
+            }
+            ("zoom", Some(n)) => {
+                e.timeline = bl_edit::Timeline::new(e.timeline.origin, n);
+                e.keep_view();
+            }
+            ("scroll", Some(n)) => e.scroll_y = n.clamp(0.0, 1e7) as f32,
+            ("cursor", Some(n)) => e.cursor = n.clamp(0.0, 1e15) as i64,
+            _ => {}
+        }
+    }
+
     /// Apply saved preferences; anything unknown or damaged is skipped.
     pub fn apply_prefs(&mut self, text: &str) {
         for line in text.lines().take(64 + edit::MAX_HEIGHTS) {
@@ -943,6 +994,9 @@ impl App {
                         self.edit.division = d;
                     }
                 }
+                (k @ ("tab" | "origin" | "zoom" | "scroll" | "cursor"), _) => {
+                    self.apply_place(k, v.trim());
+                }
                 _ => {}
             }
         }
@@ -962,7 +1016,7 @@ impl App {
 
     /// The song changed outside the GUI (recording, the CLI, undo in the app).
     pub fn refresh(&mut self, song: &dyn Song) {
-        self.view = song.view();
+        self.view = Arc::new(song.view());
     }
 
     /// Draw one frame of `song`. `now_ms` stamps any command the frame runs.
@@ -1089,6 +1143,7 @@ impl App {
         for c in commands {
             self.run(song, &c, now_ms);
         }
+        self.bring_in(song, now_ms);
     }
 
     /// What the last command said, and whether it was an error.
@@ -1991,8 +2046,8 @@ impl App {
             } else {
                 0.0
             };
-        // Output (with I/O), pan with its readout, mono, R/M/S.
-        let controls = if sec.io { 2.0 * row } else { 0.0 } + 40.0 + 16.0 + 2.0 * row + 10.0;
+        // Output (with I/O), pan with its readout, mono, two rows of switches.
+        let controls = if sec.io { 2.0 * row } else { 0.0 } + 40.0 + 16.0 + 3.0 * row + 12.0;
         // Level, readout, chip, name, BUS, frame margins.
         let below = 4.0 * row + 3.0 + 30.0;
         let height = (ui.available_height() - top - controls - below - 12.0).clamp(120.0, 900.0);
@@ -2229,7 +2284,7 @@ impl App {
                 }
                 self.pan_knob(ui, n, 40.0, out);
                 self.mono_switch(ui, n, out);
-                ui.horizontal(|ui| self.rms(ui, n, out));
+                self.strip_switches(ui, n, out);
             },
         );
         let set = format!("fader.set {}", quote(&n.path));
@@ -2466,20 +2521,38 @@ impl App {
     }
 
     /// R (tracks only), M and S buttons for one row or strip.
+    /// A mixer strip's switches in two rows: solo, mute and arm, which are
+    /// reached for all the time, then power, with room beside it for the
+    /// automation mode (M6 piece 8). In one row the last was cut in half
+    /// (M6 UX 11).
+    fn strip_switches(&self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
+        for kinds in [&[Kind::Solo, Kind::Mute, Kind::Arm][..], &[Kind::Power]] {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                self.switches(ui, n, kinds, out);
+            });
+        }
+    }
+
     pub(crate) fn rms(&self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
-        let t = &self.theme;
+        let all = [Kind::Power, Kind::Solo, Kind::Mute, Kind::Arm];
+        self.switches(ui, n, &all, out);
+    }
+
+    fn switches(&self, ui: &mut egui::Ui, n: &NodeView, kinds: &[Kind], out: &mut Vec<String>) {
         let p = quote(&n.path);
-        if toggle(ui, t, Kind::Power, n.active, &n.name) {
-            out.push(format!("track.active {p} {}", on_off(!n.active)));
-        }
-        if toggle(ui, t, Kind::Solo, n.solo, &n.name) {
-            out.push(format!("solo {p} {}", on_off(!n.solo)));
-        }
-        if toggle(ui, t, Kind::Mute, n.mute, &n.name) {
-            out.push(format!("mute {p} {}", on_off(!n.mute)));
-        }
-        if !is_stack(n) && toggle(ui, t, Kind::Arm, n.armed, &n.name) {
-            out.push(format!("arm {p} {}", on_off(!n.armed)));
+        for &kind in kinds {
+            let (on, command) = match kind {
+                Kind::Power => (n.active, "track.active"),
+                Kind::Solo => (n.solo, "solo"),
+                Kind::Mute => (n.mute, "mute"),
+                // A stack has no input of its own to record.
+                Kind::Arm if is_stack(n) => continue,
+                Kind::Arm => (n.armed, "arm"),
+            };
+            if toggle(ui, &self.theme, kind, on, &n.name) {
+                out.push(format!("{command} {p} {}", on_off(!on)));
+            }
         }
     }
 

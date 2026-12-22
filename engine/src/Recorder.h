@@ -37,13 +37,18 @@ public:
         why it couldn't, in words a musician can act on. Message thread only. */
     juce::String start (const Project&);
 
-    /** Stop recording and keep the takes (they arrive through onTakes). */
+    /** Stop recording and keep the takes (they arrive through onTakes).
+        During the count-in there is nothing to keep yet. */
     void stop();
 
     bool isRecording() const;
 
     /** Called on the message thread once the takes of a recording are written. */
     std::function<void (std::vector<Take>)> onTakes;
+
+    /** Hand over finished takes now instead of in a moment: call after
+        `stop` when the song is about to close, so they go into it. */
+    void flush();
 
     /** Why recording can't start right now (empty if it can). Changes nothing. */
     juce::String whyNot (const Project&) const;
@@ -54,6 +59,7 @@ private:
     std::map<tracktion::EditItemID, juce::String> nodeForTrack;
     int64_t projectRate = 48000;
     juce::String startDate, startTime;
+    std::vector<Take> finished; // not yet handed over
     std::shared_ptr<bool> alive = std::make_shared<bool> (true);
 
     tracktion::InputDeviceInstance* firstAudioInput() const;
