@@ -57,6 +57,9 @@ struct SmokeTest::Device : juce::Thread
         io.initialise (p);
         io.prepareToPlay (p.sampleRate, p.blockSize);
         dm.dispatchPendingUpdates();
+        for (auto in : dm.getWaveInputDevices())
+            in->setEnabled (true);
+        dm.dispatchPendingUpdates();
         startThread();
     }
 
@@ -192,7 +195,7 @@ void SmokeTest::step (const juce::String& what, std::function<void()> act, std::
     steps.push_back ({ what, std::move (act), std::move (done), keepDrawing });
 }
 
-void SmokeTest::type (const juce::String& line)
+void SmokeTest::type (const juce::String& line, bool escape)
 {
     auto* view = app.canvasWindow->view;
     using KP = juce::KeyPress;
@@ -201,7 +204,8 @@ void SmokeTest::type (const juce::String& line)
     step ("the command bar opens", [view] { view->keyPressed (KP ('k', juce::ModifierKeys::commandModifier, 'k')); }, {});
     step ("typing \"" + line + "\"", [view, line] { for (auto ch : line) view->keyPressed (KP ((int) ch, {}, ch)); }, {});
     step ("Enter", [view] { view->keyPressed (KP (KP::returnKey, {}, 0)); }, {});
-    step ("Escape", [view] { view->keyPressed (KP (KP::escapeKey, {}, 0)); }, {});
+    if (escape)
+        step ("Escape", [view] { view->keyPressed (KP (KP::escapeKey, {}, 0)); }, {});
 }
 
 void SmokeTest::picture (const juce::String& name)
@@ -341,6 +345,42 @@ void SmokeTest::addCanvasSteps()
     picture ("3-refused");
     step ("Return goes back", key (KP (KP::returnKey, {}, 0)), [position] { return position() == 0; });
 
+    // A real take. An edit made meanwhile shows at once and reaches the
+    // engine when recording stops; the take lands where the playhead was.
+    type ("countin 0");
+    type ("arm Kick");
+    type ("transport.goto 2.1");
+    step ("R records", key (KP ('r', {}, 'r')), [this, position] { return app.recorder->isRecording() && position() > 2 * 48000 + 24000; });
+    type ("track.add audio Meanwhile");
+    step ("an edit while recording doesn't stop it", {}, [this, view]
+    {
+        return app.recorder->isRecording() && view->getStats().songNodes == 5 && app.binder->getNumBoundTracks() == 4;
+    });
+    picture ("4-recording");
+    step ("R stops, and the take is a clip", key (KP ('r', {}, 'r')), [this]
+    {
+        bool there = false;
+        for (const auto& c : app.project->clips())
+            there = there || (std::abs (c.start - 2 * 48000) < 4800 && c.length > 12000);
+        return ! app.recorder->isRecording() && there && app.binder->getNumBoundClips() == 2 && app.binder->getNumBoundTracks() == 5;
+    });
+
+    // Opening another song in the middle of a take keeps it in its own.
+    type ("transport.goto 9.1");
+    step ("recording again", key (KP ('r', {}, 'r')), [this, position] { return app.recorder->isRecording() && position() > 16 * 48000 + 12000; });
+    step ("another song opens meanwhile", [this]
+    {
+        app.adopt (project_demo());
+        expect (! app.recorder->isRecording(), "recording went on into another song");
+        app.openProjectAt (songFolder);
+        expect (app.project->clips().size() == 3, "the take was lost when another song opened");
+    }, [this, playing] { return ! playing() && app.binder->getNumBoundClips() == 3; });
+    type ("arm Kick off");
+
+    type ("select.range 2.1 4.1 --tracks all", false); // Escape would drop it again
+    picture ("5-time-selection");
+    step ("nothing is selected again", key (KP (KP::escapeKey, {}, 0)), {});
+
     // Stopped and idle: not one frame asked for in half a second.
     step ("a stopped, idle window draws nothing", {}, [this, view]
     {
@@ -378,7 +418,7 @@ void SmokeTest::addCanvasSteps()
         app.showVersions();
         app.saveVersion ("smoke start");
         expect (app.versionsPanel != nullptr && app.versionsPanel->getNumVersions() == 1, "Versions didn't list the new Version");
-        screenshot ("4-versions-window", *app.versionsWindow);
+        screenshot ("6-versions-window", *app.versionsWindow);
         app.versionsPanel = nullptr;
         app.versionsWindow = nullptr;
         auto note = app.saveDevNote ("smoke test note");
@@ -401,13 +441,13 @@ void SmokeTest::addCanvasSteps()
     {
         step ("a window " + juce::String (size.x) + " by " + juce::String (size.y),
               [this, size] { app.canvasWindow->setSize (size.x, size.y); }, {});
-        picture ("5-window-" + juce::String (size.x) + "x" + juce::String (size.y));
+        picture ("7-window-" + juce::String (size.x) + "x" + juce::String (size.y));
     }
     step ("back to size", [this] { app.canvasWindow->setSize (1280, 800); }, {});
     step ("the mixer", [view] { view->gui().apply_prefs ("tab=mixer\n"); }, {});
-    picture ("6-mixer");
+    picture ("8-mixer");
     step ("the start page", [view] { view->showStart (true); }, {});
-    picture ("7-start-page");
+    picture ("9-start-page");
 }
 
 //==============================================================================

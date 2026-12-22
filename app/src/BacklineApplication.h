@@ -567,13 +567,13 @@ private:
             return;
         auto title = toJuce (project->title());
         if (project->is_on_disk())
-            title << "  —  " << juce::File (toJuce (project->root_path())).getFileName();
+            title << juce::String::fromUTF8 ("  —  ") << juce::File (toJuce (project->root_path())).getFileName();
         else
             title << "  (not saved)";
         // The classic window has a badge for it; here the title says so.
         if (canvasWindow != nullptr && stream_safe())
-            title << "  ·  STREAM SAFE";
-        window->setName ("Backline  ·  " + title);
+            title << juce::String::fromUTF8 ("  ·  STREAM SAFE");
+        window->setName (juce::String::fromUTF8 ("Backline  ·  ") + title);
     }
 
     /** Save and unlock the current project folder, if there is one. */

@@ -50,7 +50,7 @@ private:
     /** Do `act`, then wait until it has been drawn and `done` is true. */
     void step (const juce::String& what, std::function<void()> act, std::function<bool()> done, bool keepDrawing = true);
     /** Type a command line into the command bar. */
-    void type (const juce::String& line);
+    void type (const juce::String& line, bool escape = true);
     void picture (const juce::String& name);
     void finish();
 };
