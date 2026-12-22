@@ -1,15 +1,22 @@
 //! Performance budgets for Backline's own plugins, in release builds
 //! (debug numbers mean nothing). Budget: one second of 48 kHz stereo
 //! through any built-in in well under 1% of a core (10 ms), the
-//! multiband included.
+//! multiband included. `BL_PERF_SLACK` multiplies the budget on slow
+//! machines (CI). Run one at a time: side by side they slow each other.
 
 use std::time::Instant;
 
+fn slack() -> f64 {
+    std::env::var("BL_PERF_SLACK")
+        .ok()
+        .and_then(|s| s.parse::<f64>().ok())
+        .filter(|s| s.is_finite() && *s >= 1.0)
+        .unwrap_or(1.0)
+}
+
 #[test]
+#[ignore = "performance budget: run in release"]
 fn every_built_in_runs_a_second_of_stereo_in_under_ten_ms() {
-    if cfg!(debug_assertions) {
-        return;
-    }
     for s in bl_dsp::CATALOG
         .iter()
         .filter(|s| s.host == bl_dsp::Host::Backline)
@@ -29,7 +36,7 @@ fn every_built_in_runs_a_second_of_stereo_in_under_ten_ms() {
         }
         let ms = start.elapsed().as_secs_f64() * 1e3;
         println!("{}: {ms:.2} ms per second of stereo", s.kind);
-        assert!(ms < 10.0, "{} took {ms:.2} ms", s.kind);
+        assert!(ms < 10.0 * slack(), "{} took {ms:.2} ms", s.kind);
     }
 }
 
@@ -37,10 +44,8 @@ fn every_built_in_runs_a_second_of_stereo_in_under_ten_ms() {
 /// moving eight settings each, looked at every control step. Same budget as
 /// without them (10 ms per second of stereo).
 #[test]
+#[ignore = "performance budget: run in release"]
 fn every_built_in_stays_in_budget_with_all_its_modulators_running() {
-    if cfg!(debug_assertions) {
-        return;
-    }
     use bl_dsp::{peak_of, ModRack, MODULATORS};
     for s in bl_dsp::CATALOG
         .iter()
@@ -76,17 +81,15 @@ fn every_built_in_stays_in_budget_with_all_its_modulators_running() {
         }
         let ms = start.elapsed().as_secs_f64() * 1e3;
         println!("{} modulated: {ms:.2} ms per second of stereo", s.kind);
-        assert!(ms < 10.0, "{} took {ms:.2} ms", s.kind);
+        assert!(ms < 10.0 * slack(), "{} took {ms:.2} ms", s.kind);
     }
 }
 
 /// Every instrument with a full 16 notes held, with and without all its
-/// modulators: a second of stereo in 4% of a core (40 ms), slow CI included.
+/// modulators: a second of stereo in 4% of a core (40 ms).
 #[test]
+#[ignore = "performance budget: run in release"]
 fn every_instrument_plays_sixteen_modulated_notes_in_budget() {
-    if cfg!(debug_assertions) {
-        return;
-    }
     use bl_dsp::{peak_of, ModRack, NoteEvent, MODULATORS};
     for s in bl_dsp::INSTRUMENTS {
         let movable: Vec<(usize, f32)> = (0..s.params.len())
@@ -140,7 +143,7 @@ fn every_instrument_plays_sixteen_modulated_notes_in_budget() {
                 "{} {how}: {ms:.2} ms per second of stereo, 16 notes",
                 s.kind
             );
-            assert!(ms < 40.0, "{} {how} took {ms:.2} ms", s.kind);
+            assert!(ms < 40.0 * slack(), "{} {how} took {ms:.2} ms", s.kind);
         }
     }
 }

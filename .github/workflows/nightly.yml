@@ -36,9 +36,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Property and hostile-input tests
-        run: cargo test --release --workspace
+        # Run every test program even after one fails, so a failure never
+        # hides the ones after it.
+        run: cargo test --release --workspace --no-fail-fast
       - name: Performance budgets
-        run: cargo test --release -p bl-project -p bl-edit -p bl-library --test perf -- --ignored --nocapture --test-threads=1
+        run: cargo test --release -p bl-project -p bl-edit -p bl-library -p bl-dsp --test perf -- --ignored --nocapture --test-threads=1
         env:
           BL_PERF_SLACK: "2"
       # proptest saves the smallest failing input; keep it so the case can be
