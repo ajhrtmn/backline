@@ -109,7 +109,7 @@ pub fn is_bus(kind: NodeKind) -> bool {
     matches!(kind, NodeKind::SummingStack | NodeKind::AuxTrack)
 }
 
-fn send_db(v: f64) -> f64 {
+pub(crate) fn send_db(v: f64) -> f64 {
     if v.is_finite() {
         v.clamp(SEND_MIN_DB, SEND_MAX_DB)
     } else {

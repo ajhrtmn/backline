@@ -187,6 +187,12 @@ impl Project {
     /// Fresh note ids: this peer's next operation counters, which no
     /// earlier note (or other change) of this peer used.
     fn fresh_note_ids(&self, n: usize) -> Vec<NoteId> {
+        self.fresh_ids("n", n).map(NoteId).collect()
+    }
+
+    /// As many new ids: this peer's next operation counters. Good for things
+    /// that take at least one operation each to write.
+    pub(crate) fn fresh_ids(&self, prefix: &'static str, n: usize) -> impl Iterator<Item = String> {
         let peer = self.doc().peer_id();
         let next = self
             .doc()
@@ -194,9 +200,7 @@ impl Project {
             .get(&peer)
             .copied()
             .unwrap_or_default();
-        (0..n)
-            .map(|i| NoteId(format!("n{}@{peer}", i64::from(next) + i as i64)))
-            .collect()
+        (0..n).map(move |i| format!("{prefix}{}@{peer}", i64::from(next) + i as i64))
     }
 
     /// Add notes to a MIDI clip (one undo step). Returns their ids, in order.

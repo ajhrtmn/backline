@@ -169,3 +169,66 @@ fn every_instrument_plays_sixteen_modulated_notes_in_budget() {
         }
     }
 }
+
+/// Automation alone (ADR-0014): 64 tracks with 8 lanes of 1,000 points, all
+/// moving, are read for a block of 256 frames in under 5% of it (0.27 ms),
+/// on one core: a fader, a pan and a mute on the gain stage, and five
+/// settings.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn sixty_four_tracks_of_automation_take_under_a_twentieth_of_a_block() {
+    use bl_dsp::automation::{Curve, Knot, Shape, Travel};
+    use bl_dsp::{GainStage, StripGains, MOD_STEP};
+    use std::sync::Arc;
+    let shapes = [Shape::Linear, Shape::Fast, Shape::SCurve, Shape::Stairs(6)];
+    let lane = |travel: Travel, k: usize| {
+        let knot = |i: usize| Knot {
+            frame: (i * 960 + k) as f64,
+            pos: ((i * 7 + k) % 10) as f64 / 10.0,
+            shape: shapes[(i + k) % 4],
+            bend: 0.2,
+        };
+        Arc::new(Curve::new(travel, (0..1000).map(knot)).unwrap())
+    };
+    let specs = bl_dsp::CATALOG.iter().flat_map(|s| s.params);
+    let specs: Vec<_> = specs.filter(|p| p.can_modulate()).collect();
+    let tracks: Vec<(StripGains, Vec<Arc<Curve>>)> = (0..64)
+        .map(|t| {
+            let g = StripGains {
+                level: Some(lane(Travel::Level { top: 12.0 }, t)),
+                pan_lane: Some(lane(Travel::Pan, t + 1)),
+                mute: Some(lane(Travel::Switch, t + 2)),
+                rate: 48_000.0,
+                ..Default::default()
+            };
+            let of = |i: usize| lane(Travel::Setting(specs[(t * 5 + i) % specs.len()]), t + i);
+            (g, (0..5).map(of).collect())
+        })
+        .collect();
+    let blocks = 1_000;
+    let ms = best_of_three(|| {
+        let mut stages: Vec<GainStage> = (0..64).map(|_| GainStage::new(48_000.0)).collect();
+        let mut hints = vec![[0usize; 5]; 64];
+        let mut sum = 0.0;
+        let (mut l, mut r) = (vec![0.5f32; 256], vec![0.5f32; 256]);
+        let start = Instant::now();
+        for b in 0..blocks {
+            let at = b * 256;
+            for (((g, lanes), s), h) in tracks.iter().zip(&mut stages).zip(&mut hints) {
+                l.fill(0.5);
+                r.fill(0.5);
+                s.process(g, at as i64, true, false, &mut [&mut l, &mut r]);
+                for (c, h) in lanes.iter().zip(h) {
+                    for step in 0..256 / MOD_STEP {
+                        sum += c.value((at + step * MOD_STEP) as f64, h);
+                    }
+                }
+            }
+        }
+        assert!(sum.is_finite() && l[0].is_finite());
+        start.elapsed().as_secs_f64() * 1e3 / blocks as f64
+    });
+    let block = 256.0 / 48.0;
+    println!("{ms:.3} ms a block, {:.1}% of it", 100.0 * ms / block);
+    assert!(ms < 0.05 * block * slack(), "{ms:.3} ms");
+}

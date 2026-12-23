@@ -1,0 +1,214 @@
+use super::*;
+
+fn knot(frame: f64, pos: f64, shape: Shape) -> Knot {
+    Knot {
+        frame,
+        pos,
+        shape,
+        bend: 0.0,
+    }
+}
+
+fn curve(travel: Travel, k: &[Knot]) -> Curve {
+    Curve::new(travel, k.iter().copied()).unwrap()
+}
+
+const SHAPES: [Shape; 8] = [
+    Shape::Linear,
+    Shape::Fast,
+    Shape::Slow,
+    Shape::SCurve,
+    Shape::Hold,
+    Shape::Stairs(0),
+    Shape::Stairs(4),
+    Shape::Stairs(255),
+];
+
+#[test]
+fn every_shape_goes_from_one_point_to_the_next_without_turning_back() {
+    for s in SHAPES {
+        for bend in [-1.0, -0.3, 0.0, 0.5, 1.0, f64::NAN, 1e300] {
+            assert_eq!(s.at(0.0, bend), 0.0, "{s:?}");
+            assert_eq!(s.at(1.0, bend), 1.0, "{s:?}");
+            let mut last = 0.0;
+            for i in 0..=1000 {
+                let v = s.at(f64::from(i) / 1000.0, bend);
+                assert!(
+                    (last - 1e-12..=1.0).contains(&v),
+                    "{s:?} {bend} at {i}: {v}"
+                );
+                last = v;
+            }
+        }
+        assert!(matches!(s, Shape::Hold | Shape::Stairs(0)) || s.at(0.6, 1.0) > s.at(0.6, -1.0));
+    }
+    assert!(Shape::Fast.at(0.3, 0.0) > 0.3 && Shape::Slow.at(0.3, 0.0) < 0.3);
+    // Four stairs: a quarter of the way each, a quarter of the time each.
+    let got: Vec<f64> = [0.1, 0.24, 0.26, 0.6, 0.9]
+        .map(|a| Shape::Stairs(4).at(a, 0.0))
+        .into();
+    assert_eq!(got, [0.0, 0.0, 0.25, 0.5, 0.75]);
+}
+
+#[test]
+fn a_line_is_straight_along_the_faders_travel() {
+    let t = Travel::Level { top: 12.0 };
+    let c = curve(
+        t,
+        &[
+            knot(0.0, t.to_pos(0.0), Shape::Linear),
+            knot(1000.0, t.to_pos(-60.0), Shape::Linear),
+        ],
+    );
+    let mut h = 0;
+    assert_eq!(c.value(0.0, &mut h), 0.0);
+    let mid = c.value(500.0, &mut h);
+    assert!((mid - pos_to_db((0.75 + 0.03) / 2.0)).abs() < 1e-9, "{mid}");
+    assert!((c.value(5000.0, &mut h) + 60.0).abs() < 1e-9);
+    assert_eq!(c.value(-5.0, &mut h), 0.0, "before the first: as the first");
+}
+
+#[test]
+fn two_points_on_one_place_are_a_jump() {
+    let c = curve(
+        Travel::Share,
+        &[
+            knot(0.0, 0.0, Shape::Linear),
+            knot(100.0, 0.5, Shape::Linear),
+            knot(100.0, 1.0, Shape::Linear),
+            knot(200.0, 0.0, Shape::Linear),
+        ],
+    );
+    let mut h = 0;
+    assert!((c.pos(99.0, &mut h) - 0.495).abs() < 1e-9);
+    assert_eq!(c.pos(100.0, &mut h), 1.0);
+    assert_eq!(c.pos(150.0, &mut h), 0.5);
+}
+
+#[test]
+fn values_and_travel_agree_for_every_setting_there_is() {
+    let mut all = vec![
+        Travel::Level { top: 12.0 },
+        Travel::Level { top: 6.0 },
+        Travel::Pan,
+        Travel::Switch,
+        Travel::Share,
+    ];
+    let specs = crate::CATALOG.iter().chain(crate::INSTRUMENTS);
+    let specs = specs.chain(crate::MIDI_FX);
+    all.extend(specs.flat_map(|s| s.params).map(Travel::Setting));
+    for t in all {
+        for i in 0..=200 {
+            let p = f64::from(i) / 200.0;
+            let v = t.from_pos(p);
+            if t.is_stepped() {
+                assert_eq!(t.from_pos(t.to_pos(v)), v, "{t:?} {p}");
+            } else {
+                assert!((t.to_pos(v) - p).abs() < 5e-3, "{t:?} {p} {v}");
+            }
+        }
+        for v in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300] {
+            assert!((0.0..=1.0).contains(&t.to_pos(v)));
+            assert!(!t.from_pos(v).is_nan());
+        }
+    }
+    assert_eq!(pos_to_pan(0.5), 0.0);
+    assert_eq!((pos_to_pan(0.0), pos_to_pan(1.0)), (-1.0, 1.0));
+    assert!((pos_to_pan(pan_to_pos(0.3)) - 0.3).abs() < 1e-12);
+    assert!(pos_to_pan(0.55) < 0.04, "more room near the centre");
+}
+
+/// A plain list of numbers that come out the same every time.
+struct Dice(u64);
+impl Dice {
+    fn roll(&mut self) -> f64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.0 >> 11) as f64 / (1u64 << 53) as f64
+    }
+    fn knots(&mut self, n: usize, odd: bool) -> Vec<Knot> {
+        let mut at = 0.0;
+        let strange = [f64::NAN, f64::INFINITY, -1e300, 1e300, 0.0];
+        (0..n)
+            .map(|_| {
+                if self.roll() > 0.1 {
+                    at += self.roll() * 3000.0;
+                }
+                let mut k = knot(at, self.roll(), SHAPES[(self.roll() * 8.0) as usize]);
+                k.bend = self.roll() * 2.0 - 1.0;
+                if odd && self.roll() < 0.2 {
+                    let x = strange[(self.roll() * 5.0) as usize];
+                    match (self.roll() * 3.0) as u8 {
+                        0 => k.frame = x,
+                        1 => k.pos = x,
+                        _ => k.bend = x,
+                    }
+                }
+                k
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn a_look_finds_the_same_wherever_the_last_one_was() {
+    let mut d = Dice(7);
+    for round in 0..300 {
+        let n = 1 + (d.roll() * 40.0) as usize;
+        let Some(c) = Curve::new(Travel::Share, d.knots(n, round % 2 == 0)) else {
+            continue;
+        };
+        let mut hint = (d.roll() * 99.0) as usize;
+        for _ in 0..200 {
+            let f = d.roll() * 70_000.0 - 1000.0;
+            let v = c.pos(f, &mut hint);
+            assert!((0.0..=1.0).contains(&v), "{v} at {f} in {c:?}");
+            assert_eq!(v, c.pos(f, &mut 0));
+            assert_eq!(v, c.pos(f, &mut usize::MAX.clone()));
+        }
+    }
+    assert!(Curve::new(Travel::Share, []).is_none());
+}
+
+#[test]
+fn lines_for_other_hosts_stay_close_to_the_curve() {
+    let mut d = Dice(3);
+    let freq = crate::CATALOG
+        .iter()
+        .flat_map(|s| s.params)
+        .find(|p| p.law == Law::Log)
+        .unwrap();
+    for t in [
+        Travel::Share,
+        Travel::Setting(freq),
+        Travel::Pan,
+        Travel::Switch,
+    ] {
+        for _ in 0..60 {
+            let c = Curve::new(t, d.knots(12, false)).unwrap();
+            let lines = c.lines(0.002);
+            assert!(lines.len() < 12 * 600, "{}", lines.len());
+            assert!(lines.windows(2).all(|w| w[0].0 <= w[1].0));
+            let mut h = 0;
+            for w in lines
+                .windows(2)
+                .filter(|w| w[1].0 - w[0].0 > 3000.0 / 512.0)
+            {
+                for x in [0.1, 0.5, 0.9] {
+                    let f = w[0].0 + (w[1].0 - w[0].0) * x;
+                    let v = w[0].1 + (w[1].1 - w[0].1) * x;
+                    let far = (t.to_pos(v) - c.pos(f, &mut h)).abs();
+                    assert!(far < 0.02, "{t:?} at {f}: {far}");
+                }
+            }
+        }
+    }
+    // Straight along a straight law is just the points.
+    let c = curve(
+        Travel::Share,
+        &[knot(0.0, 0.0, Shape::Linear), knot(9.0, 1.0, Shape::Linear)],
+    );
+    assert_eq!(c.lines(0.001), [(0.0, 0.0), (9.0, 1.0)]);
+}

@@ -21,6 +21,7 @@ use loro::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+mod automation;
 mod cache;
 mod changes;
 mod clips;
@@ -46,6 +47,10 @@ mod steps;
 mod takes;
 mod tempo;
 mod versions;
+pub use automation::{
+    find_lane, Lane, LanePoint, LaneTarget, LineShape, PointId, MAX_LANES, MAX_LANE_PLACE,
+    MAX_LANE_POINTS, MAX_STAIRS,
+};
 pub use changes::TempoEdit;
 pub use clips::{
     crossfades, db_to_gain, layout, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, Layout,
@@ -98,7 +103,7 @@ pub mod limits;
 pub type Result<T> = std::result::Result<T, ModelError>;
 
 /// Stable id of a track or stack: the CRDT tree node id.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct NodeId {
     pub peer: u64,
     pub counter: i32,
@@ -384,6 +389,10 @@ pub struct NodeSnapshot {
     /// playlist (`clips`, what plays). Shared the same way.
     #[serde(default)]
     pub takes: Arc<[Take]>,
+    /// Its automation lanes, one for each setting that has one. Shared the
+    /// same way.
+    #[serde(default)]
+    pub lanes: Arc<[Lane]>,
     pub children: Vec<NodeSnapshot>,
     /// Its freeze, if it has one (fresh or out of date; see [`freeze`]).
     #[serde(default)]
@@ -417,6 +426,9 @@ pub struct ProjectSnapshot {
     /// samples. Shared: the same map until a tempo or meter changes.
     pub tempo: Arc<TempoMap>,
     pub settings: SongSettings,
+    /// The master's automation lanes.
+    #[serde(default)]
+    pub master_lanes: Arc<[Lane]>,
     pub roots: Vec<NodeSnapshot>,
 }
 
@@ -831,6 +843,8 @@ trait NodeSource {
     fn strip(&self, id: TreeID, meta: &LoroMap) -> Option<NodeSnapshot>;
     fn clips(&self, list: &LoroList, time: &changes::SongTime) -> Arc<[Clip]>;
     fn takes(&self, meta: &LoroMap, time: &changes::SongTime) -> Arc<[Take]>;
+    /// The automation lanes in a node's map, or the song's.
+    fn lanes(&self, strip: &LoroMap) -> Arc<[Lane]>;
     fn time(&self, doc: &LoroDoc) -> changes::SongTime;
 }
 
@@ -850,6 +864,11 @@ impl NodeSource for Fresh {
         let maps = takes::take_maps(meta).into_iter();
         let read = maps.filter_map(|(id, m)| takes::read_take(id, &m, time));
         takes::in_order(read.collect()).into()
+    }
+
+    fn lanes(&self, strip: &LoroMap) -> Arc<[Lane]> {
+        let maps = automation::lane_maps(strip);
+        automation::settle(maps.iter().filter_map(automation::read_lane).collect()).into()
     }
 
     fn time(&self, doc: &LoroDoc) -> changes::SongTime {
@@ -872,6 +891,7 @@ fn snapshot_with(doc: &LoroDoc, from: &impl NodeSource) -> ProjectSnapshot {
         sample_rate: time.map.rate(),
         tempo: time.map,
         settings: song::read(&song),
+        master_lanes: from.lanes(&song),
         roots,
     }
 }
@@ -891,6 +911,7 @@ fn node_snapshot(
     }
     let m = tree.get_meta(id).ok()?;
     let mut node = from.strip(id, &m)?;
+    node.lanes = from.lanes(&m);
     if let Some(ValueOrContainer::Container(loro::Container::List(l))) = m.get("clips") {
         node.clips = from.clips(&l, time);
         node.takes = from.takes(&m, time);
@@ -940,6 +961,7 @@ fn read_strip(id: TreeID, m: &LoroMap) -> Option<NodeSnapshot> {
         },
         clips: Arc::default(),
         takes: Arc::default(),
+        lanes: Arc::default(),
         children: Vec::new(),
         frozen: freeze::read_frozen(m),
     })

@@ -45,6 +45,10 @@ pub use midifx::{
     CHORD_SHAPES, MAX_MIDI_FX, MIDI_FX,
 };
 
+pub mod automation;
+mod gain_stage;
+pub mod taper;
+pub use gain_stage::{GainStage, StripGains};
 mod modulate;
 pub use modulate::{
     modulator_spec, peak_of, Beats, ModRack, MODULATORS, MOD_LENGTHS, MOD_STEP, MOD_TRIGGERS,

@@ -22,7 +22,7 @@ pub mod pads;
 mod ranges;
 pub mod roll;
 pub mod take_lanes;
-pub mod taper;
+pub use bl_dsp::taper;
 mod tempo_row;
 pub mod theme;
 mod toggle;

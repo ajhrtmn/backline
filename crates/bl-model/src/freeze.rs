@@ -4,7 +4,7 @@
 //! rendered: once the track is edited it plays live again ("out of date")
 //! until it's frozen again, so a freeze is never silently wrong.
 
-use crate::{get_str, NodeId, NodeSnapshot, Project, ProjectSnapshot, Result};
+use crate::{get_str, LaneTarget, NodeId, NodeSnapshot, Project, ProjectSnapshot, Result};
 use loro::{LoroMap, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
 
@@ -52,6 +52,9 @@ pub fn fingerprint(snap: &ProjectSnapshot, n: &NodeSnapshot) -> String {
     }
     // Tempo and meter changes, where the song has any.
     what.push_str(&snap.tempo.changes_text());
+    if let Some(lanes) = heard_lanes(n) {
+        what.push_str(&format!("|{lanes:x}"));
+    }
     // FNV-1a, 64-bit: enough to notice a change, the same everywhere.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in what.bytes() {
@@ -59,6 +62,36 @@ pub fn fingerprint(snap: &ProjectSnapshot, n: &NodeSnapshot) -> String {
         h = h.wrapping_mul(0x0000_0100_0000_01b3);
     }
     format!("{h:016x}")
+}
+
+/// The lanes that move its plugins' settings, as one number: they shape the
+/// sound before the fader. `None` without any, so older freezes still match.
+/// (Points by the thousand would be slow to write out as text.)
+fn heard_lanes(n: &NodeSnapshot) -> Option<u64> {
+    let mut h = 0xcbf2_9ce4_8422_2325_u64;
+    let mut mix = |x: u64| {
+        h = (h ^ x).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        h ^= h >> 32;
+    };
+    let mut any = false;
+    for l in n.lanes.iter().filter(|l| l.plays()) {
+        let LaneTarget::Plugin { uid, .. } = &l.target else {
+            continue;
+        };
+        let mut here = n.inserts.iter().chain(&n.instrument).chain(&n.midi_fx);
+        if !here.any(|i| i.uid == *uid) {
+            continue;
+        }
+        any = true;
+        l.target.to_string().bytes().for_each(|b| mix(b.into()));
+        for p in l.points.iter() {
+            mix(p.at as u64);
+            mix(p.value.to_bits());
+            mix(p.bend.to_bits());
+            mix(((p.shape as u64) << 8) | u64::from(p.steps));
+        }
+    }
+    any.then_some(h)
 }
 
 /// Whether `n` has a freeze that still matches it.
@@ -140,6 +173,38 @@ mod tests {
         p.set_meter(meter(3)).unwrap();
         assert_eq!(of(&p), modulated);
         p.remove_modulator(t, slot, 0).unwrap();
+        assert_eq!(of(&p), plain);
+    }
+
+    #[test]
+    fn a_freeze_follows_the_lanes_heard_in_it_and_no_others() {
+        use crate::{LanePoint, LaneTarget};
+        let mut p = Project::new(Some(1)).unwrap();
+        let t = p.add_node(None, NodeKind::AudioTrack, "Gtr").unwrap();
+        p.add_insert(t, None, "utility", &[]).unwrap();
+        let of = |p: &Project| {
+            let s = p.snapshot();
+            fingerprint(&s, s.find(t).unwrap())
+        };
+        let plain = of(&p);
+        let point = |v| [LanePoint::new(0, v)];
+        // After the plugins, or waiting for one: not in the freeze.
+        for other in [LaneTarget::Fader, LaneTarget::plugin("gone", "gain")] {
+            p.add_lane_points(t, &other, &point(-6.0)).unwrap();
+            assert_eq!(of(&p), plain);
+        }
+        let uid = p.snapshot().find(t).unwrap().inserts[0].uid.clone();
+        let gain = LaneTarget::plugin(&uid, "gain");
+        p.add_lane(t, &gain).unwrap();
+        assert_eq!(of(&p), plain, "nothing in it yet");
+        p.add_lane_points(t, &gain, &point(-6.0)).unwrap();
+        let one = of(&p);
+        assert_ne!(one, plain);
+        p.add_lane_points(t, &gain, &point(-7.0)).unwrap();
+        assert_ne!(of(&p), one);
+        p.undo().unwrap();
+        assert_eq!(of(&p), one);
+        p.set_lane_off(t, &gain, true).unwrap();
         assert_eq!(of(&p), plain);
     }
 

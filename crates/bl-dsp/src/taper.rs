@@ -1,6 +1,6 @@
 //! Fader taper: where a level sits along the fader's travel. Most of the
 //! travel goes to the range people mix in (-24 to +6 dB); the bottom is
-//! silence. Shared by the web mixer and, later, the desktop one.
+//! silence. Every fader, send and automation lane of a level uses it.
 
 /// (dB, position) pairs, bottom (0) to top (1).
 const POINTS: [(f64, f64); 10] = [

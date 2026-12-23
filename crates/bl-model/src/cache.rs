@@ -12,9 +12,11 @@
 //! cached snapshot with a fresh load, so a stale entry would fail it.
 
 use crate::changes::{read_time, SongTime};
-use crate::{Clip, NodeSnapshot, NodeSource, Take};
+use crate::{Clip, Lane, NodeSnapshot, NodeSource, Take};
+use loro::event::Diff;
 use loro::{
-    ContainerID, ContainerTrait, EventTriggerKind, LoroDoc, LoroList, LoroMap, Subscription, TreeID,
+    ContainerID, ContainerTrait, EventTriggerKind, Index, LoroDoc, LoroList, LoroMap, Subscription,
+    TreeID,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -24,9 +26,49 @@ struct Stale {
     everything: bool,
     /// The song's settings, its tempo map among them, may have changed.
     time: bool,
+    /// Read again: node maps for their own fields, clip lists, takes and
+    /// lanes.
     containers: HashSet<ContainerID>,
-    /// Node maps where only something other than a take changed.
-    besides_takes: HashSet<ContainerID>,
+    /// Maps whose takes, or automation lanes, aren't all the ones kept.
+    takes: HashSet<ContainerID>,
+    lanes: HashSet<ContainerID>,
+}
+
+impl Stale {
+    /// Mark what one change touches, and nothing beside it: a fader is no
+    /// reason to look at a track's takes or lanes again, nor a point in a
+    /// lane to look at anything but that lane.
+    fn mark(&mut self, d: &loro::event::ContainerDiff) {
+        let lane = |(_, i): &(ContainerID, Index)| matches!(i, Index::Key(k) if crate::automation::is_lane(k));
+        if let Some(i) = d.path.iter().position(lane) {
+            self.containers.insert(d.path[i].0.clone());
+            self.lanes
+                .extend(d.path[..i].iter().map(|(c, _)| c.clone()));
+            return;
+        }
+        let above = d.path.iter().map(|(c, _)| c).filter(|c| *c != d.target);
+        for c in above {
+            self.containers.insert(c.clone());
+            self.takes.insert(c.clone());
+        }
+        let Diff::Map(m) = &d.diff else {
+            self.containers.insert(d.target.clone());
+            self.takes.insert(d.target.clone());
+            return;
+        };
+        for k in m.updated.keys() {
+            let of = if crate::takes::is_take(k) {
+                &mut self.takes
+            } else if crate::automation::is_lane(k) {
+                &mut self.lanes
+            } else {
+                &mut self.containers
+            };
+            if !of.contains(d.target) {
+                of.insert(d.target.clone());
+            }
+        }
+    }
 }
 
 /// Something kept, and the last snapshot that used it.
@@ -59,6 +101,9 @@ struct Shelves {
     /// Each track's takes, by its map; and each take, by its own.
     takes: Shelf<(Arc<[Take]>, SongTime)>,
     take: Shelf<(Take, SongTime)>,
+    /// Each strip's lanes, by its map; and each lane, by its own.
+    lanes: Shelf<Arc<[Lane]>>,
+    lane: Shelf<Lane>,
     /// The song's tempo map, as last read.
     time: Option<SongTime>,
 }
@@ -114,17 +159,7 @@ impl SnapshotCache {
                     s.time = true;
                 }
                 s.time |= d.target == &song;
-                let within = d.path.iter().map(|(c, _)| c);
-                s.containers
-                    .extend(within.filter(|c| *c != d.target).cloned());
-                // A fader isn't a reason to look at a track's takes again.
-                let takes = !matches!(&d.diff, loro::event::Diff::Map(m)
-                    if !m.updated.keys().any(|k| crate::takes::is_take(k)));
-                if takes {
-                    s.containers.insert(d.target.clone());
-                } else {
-                    s.besides_takes.insert(d.target.clone());
-                }
+                s.mark(d);
             }
         }));
         SnapshotCache {
@@ -135,6 +170,8 @@ impl SnapshotCache {
                 lists: Shelf(HashMap::new()),
                 takes: Shelf(HashMap::new()),
                 take: Shelf(HashMap::new()),
+                lanes: Shelf(HashMap::new()),
+                lane: Shelf(HashMap::new()),
                 time: None,
             }),
             _subscription: sub,
@@ -152,14 +189,20 @@ impl SnapshotCache {
             kept.lists.0.clear();
             kept.takes.0.clear();
             kept.take.0.clear();
+            kept.lanes.0.clear();
+            kept.lane.0.clear();
         } else {
-            for c in s.containers.iter().chain(&s.besides_takes) {
+            for c in &s.containers {
                 kept.strips.0.remove(c);
                 kept.lists.0.remove(c);
                 kept.take.0.remove(c);
+                kept.lane.0.remove(c);
             }
-            for c in &s.containers {
+            for c in &s.takes {
                 kept.takes.0.remove(c);
+            }
+            for c in &s.lanes {
+                kept.lanes.0.remove(c);
             }
         }
         *s = Stale {
@@ -197,8 +240,14 @@ impl SnapshotCache {
         kept.strips.0.retain(|_, k| k.used == now);
         kept.lists.0.retain(|_, k| k.used == now);
         kept.takes.0.retain(|_, k| k.used == now);
-        // A take's own entry is only looked at when its track changes.
+        kept.lanes.0.retain(|_, k| k.used == now);
+        // A take's own entry is only looked at when its track changes, and
+        // a lane's too.
         let kept = &mut *kept;
+        let (lanes, one) = (&kept.lanes.0, &mut kept.lane.0);
+        if one.len() > lanes.values().map(|l| l.value.len()).sum() {
+            one.retain(|_, k| k.used == now);
+        }
         let (takes, one) = (&kept.takes.0, &mut kept.take.0);
         if one.len() > takes.values().map(|t| t.value.0.len()).sum() {
             one.retain(|_, k| k.used == now);
@@ -277,6 +326,28 @@ impl NodeSource for SnapshotCache {
         let takes: Arc<[Take]> = crate::takes::in_order(takes).into();
         kept.takes.keep(key, (takes.clone(), time.clone()), now);
         takes
+    }
+
+    fn lanes(&self, strip: &LoroMap) -> Arc<[Lane]> {
+        let key = strip.id();
+        let mut kept = lock(&self.kept);
+        let now = kept.now;
+        if let Some(lanes) = kept.lanes.take(&key, now) {
+            return lanes;
+        }
+        let read = |m: LoroMap| {
+            let key = m.id();
+            if let Some(l) = kept.lane.take(&key, now) {
+                return Some(l);
+            }
+            let lane = crate::automation::read_lane(&m)?;
+            kept.lane.keep(key, lane.clone(), now);
+            Some(lane)
+        };
+        let maps = crate::automation::lane_maps(strip).into_iter();
+        let lanes: Arc<[Lane]> = crate::automation::settle(maps.filter_map(read).collect()).into();
+        kept.lanes.keep(key, lanes.clone(), now);
+        lanes
     }
 
     fn time(&self, doc: &LoroDoc) -> SongTime {

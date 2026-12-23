@@ -1,7 +1,9 @@
 //! Undo goes back through a song's whole history, stage by stage, and Redo
 //! forward again: whatever was deleted or restored on the way.
 
-use bl_model::{Clip, ClipId, NodeId, NodeKind, NodeSnapshot, Project};
+use bl_model::{
+    Clip, ClipId, LanePoint, LaneTarget, LineShape, NodeId, NodeKind, NodeSnapshot, Project,
+};
 use proptest::prelude::*;
 
 #[derive(Debug, Clone)]
@@ -20,6 +22,11 @@ enum Do {
     Keep(usize),
     Swap(usize, usize),
     Tempo(u8),
+    /// Points at this place and the next in the track's lane for this.
+    Points(usize, u8, i64),
+    MovePoint(usize, u8, i64),
+    Unlane(usize, u8),
+    LaneOff(usize, u8),
     Save,
     Restore(usize),
     Undo,
@@ -44,11 +51,23 @@ fn any_do() -> impl Strategy<Value = Do> {
         1 => n.clone().prop_map(Do::Keep),
         1 => two.prop_map(|(a, b)| Do::Swap(a, b)),
         1 => (60u8..200).prop_map(Do::Tempo),
+        3 => (n.clone(), 0u8..3, 0i64..9).prop_map(|(n, l, q)| Do::Points(n, l, q)),
+        2 => (n.clone(), 0u8..3, 0i64..9).prop_map(|(n, l, q)| Do::MovePoint(n, l, q)),
+        1 => (n.clone(), 0u8..3).prop_map(|(n, l)| Do::Unlane(n, l)),
+        1 => (n.clone(), 0u8..3).prop_map(|(n, l)| Do::LaneOff(n, l)),
         4 => Just(Do::Save),
         5 => n.prop_map(Do::Restore),
         2 => Just(Do::Undo),
         1 => Just(Do::Redo),
     ]
+}
+
+fn setting(l: u8) -> LaneTarget {
+    match l {
+        0 => LaneTarget::Fader,
+        1 => LaneTarget::Mute,
+        _ => LaneTarget::plugin("1@1", "gain"),
+    }
 }
 
 /// Somebody at a song.
@@ -163,6 +182,33 @@ impl Person {
                 self.p.swap_playlist(n, t.as_ref()).ok()?;
             }
             Do::Tempo(bpm) => self.p.set_tempo(f64::from(bpm)).ok()?,
+            Do::Points(n, l, q) => {
+                let n = self.track(n)?;
+                let at = |q: i64| LanePoint::new(q * bl_model::GRAINS_PER_QUARTER, q as f64);
+                let points = [at(q), at(q + 1)];
+                self.p.add_lane_points(n, &setting(l), &points).ok()?;
+            }
+            Do::MovePoint(n, l, q) => {
+                let n = self.track(n)?;
+                let lanes = self.p.lanes_of(n).unwrap();
+                let points = &bl_model::find_lane(&lanes, &setting(l))?.points;
+                let moved = LanePoint {
+                    at: q * bl_model::GRAINS_PER_QUARTER + 5,
+                    shape: LineShape::Stairs,
+                    ..points.get(q as usize % points.len().max(1))?.clone()
+                };
+                self.p.edit_lane_points(n, &setting(l), &[moved]).ok()?;
+            }
+            Do::Unlane(n, l) => {
+                let n = self.track(n)?;
+                self.p.remove_lane(n, &setting(l)).ok()?;
+            }
+            Do::LaneOff(n, l) => {
+                let n = self.track(n)?;
+                let lanes = self.p.lanes_of(n).unwrap();
+                let off = bl_model::find_lane(&lanes, &setting(l))?.off;
+                self.p.set_lane_off(n, &setting(l), !off).ok()?;
+            }
             Do::Save => {
                 self.p.save_version("v", self.now).unwrap();
             }

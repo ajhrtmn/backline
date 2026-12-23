@@ -4,7 +4,7 @@
 //!   the same project, and the scope tree stays well formed.
 //! - The loader never panics, whatever bytes it is given.
 
-use bl_model::{Clip, NodeId, NodeKind, Project, ProjectSnapshot};
+use bl_model::{Clip, LanePoint, LaneTarget, NodeId, NodeKind, Project, ProjectSnapshot};
 use proptest::prelude::*;
 use std::collections::HashSet;
 
@@ -19,6 +19,8 @@ enum Op {
     Fader { node: usize, db: f64 },
     Mute { node: usize, on: bool },
     Clip { node: usize, start: i64 },
+    Points { node: usize, at: i64, value: f64 },
+    Unlane { node: usize },
     Undo,
     Redo,
 }
@@ -41,6 +43,8 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (idx.clone(), -60.0f64..12.0).prop_map(|(node, db)| Op::Fader { node, db }),
         1 => (idx.clone(), any::<bool>()).prop_map(|(node, on)| Op::Mute { node, on }),
         1 => (idx.clone(), 0i64..1_000_000).prop_map(|(node, start)| Op::Clip { node, start }),
+        1 => (idx.clone(), 0i64..1_000_000, -99.0f64..12.0).prop_map(|(node, at, value)| Op::Points { node, at, value }),
+        1 => idx.clone().prop_map(|node| Op::Unlane { node }),
         1 => Just(Op::Undo),
         1 => Just(Op::Redo),
     ]
@@ -103,6 +107,14 @@ fn apply(p: &mut Project, op: &Op) {
             )
             .map(|_| ())
         }),
+        Op::Points { node, at, value } => pick(&ids, *node).map_or(Ok(()), |n| {
+            let points = [LanePoint::new(*at, *value)];
+            p.add_lane_points(n, &LaneTarget::Fader, &points)
+                .map(|_| ())
+        }),
+        Op::Unlane { node } => {
+            pick(&ids, *node).map_or(Ok(()), |n| p.remove_lane(n, &LaneTarget::Fader))
+        }
         Op::Undo => p.undo().map(|_| ()),
         Op::Redo => p.redo().map(|_| ()),
     };

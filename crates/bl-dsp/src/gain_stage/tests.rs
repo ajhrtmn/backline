@@ -1,0 +1,230 @@
+use super::*;
+use crate::automation::{Knot, Shape, Travel};
+
+const LEVEL: Travel = Travel::Level { top: 12.0 };
+
+fn lane(travel: Travel, points: &[(f64, f64, Shape)]) -> Option<Arc<Curve>> {
+    let knot = |&(frame, v, shape): &(f64, f64, Shape)| Knot {
+        frame,
+        pos: travel.to_pos(v),
+        shape,
+        bend: 0.0,
+    };
+    Curve::new(travel, points.iter().map(knot)).map(Arc::new)
+}
+
+/// Everything at once: a level that moves and jumps, a pan and a mute.
+fn busy() -> StripGains {
+    StripGains {
+        level: lane(
+            LEVEL,
+            &[
+                (100.0, 0.0, Shape::SCurve),
+                (9_000.0, -30.0, Shape::Hold),
+                (12_345.0, 6.0, Shape::Stairs(5)),
+                (30_000.0, -90.0, Shape::Fast),
+                (40_000.0, 0.0, Shape::Linear),
+            ],
+        ),
+        pan_lane: lane(
+            Travel::Pan,
+            &[(0.0, -1.0, Shape::Linear), (48_000.0, 1.0, Shape::Linear)],
+        ),
+        mute: lane(
+            Travel::Switch,
+            &[
+                (0.0, 0.0, Shape::Linear),
+                (20_000.0, 1.0, Shape::Linear),
+                (22_001.0, 0.0, Shape::Linear),
+            ],
+        ),
+        rate: 48_000.0,
+        ..Default::default()
+    }
+}
+
+/// The gain itself: what a steady 1 becomes, left and right.
+fn play(
+    s: &mut GainStage,
+    g: &StripGains,
+    from: i64,
+    frames: usize,
+    block: usize,
+) -> Vec<[f32; 2]> {
+    let mut out = Vec::new();
+    while out.len() < frames {
+        let n = block.min(frames - out.len());
+        let (mut l, mut r) = (vec![1.0f32; n], vec![1.0f32; n]);
+        s.process(
+            g,
+            from + out.len() as i64,
+            true,
+            false,
+            &mut [&mut l, &mut r],
+        );
+        out.extend(l.iter().zip(&r).map(|(l, r)| [*l, *r]));
+    }
+    out
+}
+
+#[test]
+fn it_is_the_same_at_any_buffer_size_and_after_a_jump() {
+    let g = busy();
+    let whole = play(&mut GainStage::new(48_000.0), &g, 0, 48_000, 48_000);
+    for block in [1, 7, 32, 33, 512, 2048] {
+        let got = play(&mut GainStage::new(48_000.0), &g, 0, 48_000, block);
+        assert!(got == whole, "in blocks of {block}");
+    }
+    // Started somewhere else, and jumped to from somewhere else.
+    for from in [1usize, 9_000, 12_345 - 7, 21_990, 39_999] {
+        let got = play(&mut GainStage::new(48_000.0), &g, from as i64, 5000, 256);
+        assert!(got[..] == whole[from..from + 5000], "from {from}");
+        let mut s = GainStage::new(48_000.0);
+        play(&mut s, &g, 3, 700, 256);
+        let got = play(&mut s, &g, from as i64, 5000, 256);
+        assert!(got[240..] == whole[from + 240..from + 5000], "to {from}");
+    }
+}
+
+#[test]
+fn without_lanes_it_is_a_fader_and_a_pan() {
+    for (db, pan) in [(0.0, 0.0), (-6.0, 0.3), (12.0, -1.0), (-99.0, 1.0)] {
+        let g = StripGains::fixed(db, pan);
+        let got = play(&mut GainStage::new(48_000.0), &g, 0, 100, 64);
+        let level = 10f64.powf(db / 20.0);
+        for [l, r] in got {
+            assert!((f64::from(l) - level * (1.0 - pan)).abs() < 1e-6);
+            assert!((f64::from(r) - level * (1.0 + pan)).abs() < 1e-6);
+        }
+    }
+    for db in [-100.0, -144.0, f64::NEG_INFINITY, f64::NAN] {
+        let got = play(
+            &mut GainStage::new(48_000.0),
+            &StripGains::fixed(db, 0.0),
+            0,
+            9,
+            9,
+        );
+        assert_eq!(got[8], [0.0, 0.0], "{db}");
+    }
+    // At 0 dB nothing is touched, whatever is in it.
+    let mut x = [0.1f32, -3.0, f32::MIN_POSITIVE];
+    let was = x;
+    GainStage::new(48_000.0).process(&StripGains::fixed(0.0, 0.0), 0, true, false, &mut [&mut x]);
+    assert_eq!(x, was);
+}
+
+/// The most the gain moves in one frame, and in how it moves.
+fn steepest(g: &[[f32; 2]]) -> f32 {
+    g.windows(2)
+        .map(|w| (w[1][0] - w[0][0]).abs())
+        .fold(0.0, f32::max)
+}
+
+#[test]
+fn a_full_jump_is_a_short_fade_that_is_over_when_it_comes() {
+    let to = |a, b| StripGains {
+        level: lane(LEVEL, &[(0.0, a, Shape::Hold), (4_800.0, b, Shape::Hold)]),
+        rate: 48_000.0,
+        ..Default::default()
+    };
+    let up = play(
+        &mut GainStage::new(48_000.0),
+        &to(-144.0, 0.0),
+        0,
+        9_600,
+        256,
+    );
+    assert_eq!(up[4_800 - 9 * 32][0], 0.0);
+    assert_eq!(up[4_800][0], 1.0);
+    assert!(steepest(&up) < 1.0 / 150.0, "{}", steepest(&up));
+    let down = play(
+        &mut GainStage::new(48_000.0),
+        &to(0.0, -144.0),
+        0,
+        9_600,
+        256,
+    );
+    assert_eq!((down[4_800 - 9 * 32][0], down[4_800][0]), (1.0, 0.0));
+    assert!(steepest(&down) < 1.0 / 150.0);
+}
+
+#[test]
+fn moves_by_hand_jumps_and_stops_all_go_on_from_what_was_heard() {
+    let mut s = GainStage::new(48_000.0);
+    let g = busy();
+    let loud = StripGains::fixed(0.0, 0.0);
+    let mut heard: Vec<[f32; 2]> = Vec::new();
+    let mut go = |g: &StripGains, at: i64, rolls: bool, changed: bool| {
+        for i in 0..4 {
+            let (mut l, mut r) = (vec![1.0f32; 100], vec![1.0f32; 100]);
+            let at = if rolls { at + i * 100 } else { at };
+            s.process(g, at, rolls, changed && i == 0, &mut [&mut l, &mut r]);
+            heard.extend(l.iter().zip(&r).map(|(l, r)| [*l, *r]));
+        }
+    };
+    go(&g, 0, true, false);
+    go(&g, 13_000, true, false); // a jump
+    go(&g, 13_400, false, false); // stopped there
+    go(&g, 13_400, true, false); // and on
+    go(&loud, 13_800, true, true); // no lanes any more
+    go(&StripGains::fixed(-144.0, 1.0), 14_200, true, true);
+    go(&StripGains::fixed(-144.0, 1.0), 99, false, false);
+    go(&g, 20_100, false, true);
+    let most = steepest(&heard);
+    assert!(most < 0.02, "{most}");
+}
+
+#[test]
+fn a_fader_moved_by_hand_gets_there_in_50_ms() {
+    let mut s = GainStage::new(48_000.0);
+    play(&mut s, &StripGains::fixed(0.0, 0.0), 0, 480, 480);
+    let mut x = vec![1.0f32; 4_800];
+    let to = StripGains::fixed(-144.0, 0.0);
+    s.process(&to, 480, true, true, &mut [&mut x]);
+    assert!((x[1_199] - 0.5).abs() < 0.001, "{}", x[1_199]);
+    assert!(x[2_398] > 0.0 && x[2_399] == 0.0);
+}
+
+#[test]
+fn a_song_at_another_rate_keeps_its_places() {
+    let g = StripGains {
+        level: lane(
+            LEVEL,
+            &[(0.0, 0.0, Shape::Hold), (48_000.0, -144.0, Shape::Hold)],
+        ),
+        rate: 48_000.0,
+        ..Default::default()
+    };
+    for rate in [8_000.0, 44_100.0, 96_000.0, 768_000.0] {
+        let one = rate as i64;
+        let got = play(&mut GainStage::new(rate), &g, one - 4_000, 8_000, 512);
+        assert_eq!((got[0][0], got[4_032][0]), (1.0, 0.0), "at {rate}");
+        assert!(got[3_900 - (0.0055 * rate).min(3_800.0) as usize][0] > 0.99);
+    }
+}
+
+#[test]
+fn nothing_odd_comes_out_whatever_goes_in() {
+    let odd = [f64::NAN, f64::INFINITY, -f64::INFINITY, 1e300, -1e300, 0.0];
+    for a in odd {
+        for b in odd {
+            let g = StripGains {
+                rate: b,
+                level_db: a.min(12.0),
+                pan: b,
+                level: lane(LEVEL, &[(a, b, Shape::Linear), (b, a, Shape::Fast)]),
+                ..Default::default()
+            };
+            let mut s = GainStage::new(a);
+            for at in [i64::MIN, -1, 0, i64::MAX] {
+                let (mut l, mut r, mut c) = ([1.0f32; 70], [1.0f32; 70], [1.0f32; 70]);
+                s.process(&g, at, at != 0, at == 0, &mut [&mut l, &mut r, &mut c]);
+                s.process(&g, at, at != 0, at == 0, &mut []);
+                for x in l.iter().chain(&r).chain(&c) {
+                    assert!((0.0..=8.0).contains(x), "{x} for {a} {b}");
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,302 @@
+//! What an automation lane says at any moment (ADR-0014): the one place
+//! that's worked out, for drawing it, for playing it and for the tests.
+//!
+//! A [`Curve`] is a lane made ready for that: its points at frames of the
+//! song and at places along the setting's travel (its control law), so a
+//! straight line is straight on the fader, not in dB or in Hz. What's
+//! between two points follows the first one's [`Shape`] and bend. Making
+//! one allocates; reading it doesn't, and can be done from the audio
+//! thread.
+
+use crate::taper::{db_to_pos, pos_to_db};
+use crate::{Law, ParamSpec};
+
+/// Levels at or below this are silence when played, as they always were.
+pub const SILENCE_DB: f64 = -100.0;
+
+/// A setting's control law: where a value sits along its travel, 0 to 1.
+/// Shared by its knob or fader, its lane and what plays.
+#[derive(Debug, Clone, Copy)]
+pub enum Travel {
+    /// A level in dB along the fader's taper, up to this.
+    Level { top: f64 },
+    /// -1 to 1, with more room near the centre.
+    Pan,
+    /// Off below a half, on from there.
+    Switch,
+    /// A setting of a plugin we know.
+    Setting(&'static ParamSpec),
+    /// A setting of an installed plugin, which counts 0 to 1 itself.
+    Share,
+}
+
+impl PartialEq for Travel {
+    fn eq(&self, o: &Travel) -> bool {
+        match (self, o) {
+            (Travel::Level { top: a }, Travel::Level { top: b }) => a == b,
+            (Travel::Setting(a), Travel::Setting(b)) => std::ptr::eq(*a, *b),
+            (Travel::Pan, Travel::Pan)
+            | (Travel::Switch, Travel::Switch)
+            | (Travel::Share, Travel::Share) => true,
+            _ => false,
+        }
+    }
+}
+
+fn unit(p: f64) -> f64 {
+    if p.is_finite() {
+        p.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Where a pan of -1 to 1 sits along the knob.
+pub fn pan_to_pos(pan: f64) -> f64 {
+    let p = if pan.is_nan() {
+        0.0
+    } else {
+        pan.clamp(-1.0, 1.0)
+    };
+    0.5 + 0.5 * p.signum() * (p * p).cbrt()
+}
+
+pub fn pos_to_pan(pos: f64) -> f64 {
+    let x = 2.0 * unit(pos) - 1.0;
+    x * x.abs().sqrt()
+}
+
+impl Travel {
+    pub fn to_pos(&self, v: f64) -> f64 {
+        match self {
+            Travel::Level { top } => unit(db_to_pos(v) / db_to_pos(*top)),
+            Travel::Pan => pan_to_pos(v),
+            Travel::Switch => f64::from(u8::from(v >= 0.5)),
+            Travel::Setting(s) => f64::from(s.to_pos(v as f32)),
+            Travel::Share => unit(v),
+        }
+    }
+
+    pub fn from_pos(&self, pos: f64) -> f64 {
+        let pos = unit(pos);
+        match self {
+            Travel::Level { top } => pos_to_db(pos * db_to_pos(*top)).min(*top),
+            Travel::Pan => pos_to_pan(pos),
+            Travel::Switch => f64::from(u8::from(pos >= 0.5)),
+            Travel::Setting(s) => f64::from(s.from_pos(pos as f32)),
+            Travel::Share => pos,
+        }
+    }
+
+    /// It has nothing between its values: a switch, or a choice. A lane of
+    /// one jumps from value to value whatever its shapes say.
+    pub fn is_stepped(&self) -> bool {
+        match self {
+            Travel::Switch => true,
+            Travel::Setting(s) => matches!(s.law, Law::Switch | Law::Choice(_)),
+            _ => false,
+        }
+    }
+}
+
+/// How a curve goes from a point to the next.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Shape {
+    #[default]
+    Linear,
+    /// Most of the way early, then levelling off.
+    Fast,
+    /// Little at first, then all at once.
+    Slow,
+    /// Slow at both ends.
+    SCurve,
+    /// Stays, and jumps at the next point.
+    Hold,
+    /// This many even steps. The last ends in a jump onto the next point.
+    Stairs(u8),
+}
+
+impl Shape {
+    /// How far it has come, 0 to 1, at `along` (0 to 1) the stretch. Bent
+    /// by `bend`: up to 1 it gets there sooner, down to -1 later.
+    pub fn at(self, along: f64, bend: f64) -> f64 {
+        let a = unit(along);
+        if a >= 1.0 {
+            return 1.0;
+        }
+        let half_pi = std::f64::consts::FRAC_PI_2;
+        let a = match self {
+            Shape::Linear => a,
+            Shape::Fast => (a * half_pi).sin(),
+            Shape::Slow => 1.0 - (a * half_pi).cos(),
+            Shape::SCurve => 0.5 - 0.5 * (a * 2.0 * half_pi).cos(),
+            Shape::Hold => return 0.0,
+            Shape::Stairs(n) => {
+                let n = f64::from(n.max(1));
+                (a * n).floor() / n
+            }
+        };
+        if bend == 0.0 || !bend.is_finite() {
+            return a;
+        }
+        a.powf((-2.5 * bend.clamp(-1.0, 1.0)).exp2())
+    }
+}
+
+/// A point of a curve.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Knot {
+    /// Frames of the song.
+    pub frame: f64,
+    /// Along the setting's travel.
+    pub pos: f64,
+    pub shape: Shape,
+    pub bend: f64,
+}
+
+/// A lane ready to be read. Never empty.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Curve {
+    knots: Box<[Knot]>,
+    travel: Travel,
+}
+
+impl Curve {
+    /// From points in the order of their places. Ones that aren't numbers
+    /// are left out, and one that goes back in time is where the last was.
+    /// `None` when nothing is left.
+    pub fn new(travel: Travel, knots: impl IntoIterator<Item = Knot>) -> Option<Curve> {
+        let mut last = f64::NEG_INFINITY;
+        let sound = |k: &Knot| k.frame.is_finite() && k.pos.is_finite();
+        let knots: Box<[Knot]> = knots
+            .into_iter()
+            .filter(sound)
+            .map(|mut k| {
+                k.frame = k.frame.max(last);
+                last = k.frame;
+                k.pos = unit(k.pos);
+                if travel.is_stepped() {
+                    k.pos = travel.to_pos(travel.from_pos(k.pos));
+                    k.shape = Shape::Hold;
+                }
+                k
+            })
+            .collect();
+        (!knots.is_empty()).then_some(Curve { knots, travel })
+    }
+
+    pub fn travel(&self) -> &Travel {
+        &self.travel
+    }
+
+    pub fn knots(&self) -> &[Knot] {
+        &self.knots
+    }
+
+    /// Where along the setting's travel it is. `hint` is where the last
+    /// look was, kept by whoever looks: going on from there costs nothing.
+    pub fn pos(&self, frame: f64, hint: &mut usize) -> f64 {
+        let k = &*self.knots;
+        // The last point at or before the frame.
+        let holds = |i: usize| {
+            k.get(i).is_some_and(|a| a.frame <= frame)
+                && k.get(i + 1).is_none_or(|b| b.frame > frame)
+        };
+        let i = if holds(*hint) {
+            *hint
+        } else if holds(hint.saturating_add(1)) {
+            *hint + 1
+        } else {
+            let after = k.partition_point(|a| a.frame <= frame);
+            if after == 0 {
+                *hint = 0;
+                return k.first().map_or(0.0, |a| a.pos);
+            }
+            after - 1
+        };
+        *hint = i;
+        let Some(a) = k.get(i) else { return 0.0 };
+        let Some(b) = k.get(i + 1) else { return a.pos };
+        if a.pos == b.pos {
+            return a.pos;
+        }
+        let along = (frame - a.frame) / (b.frame - a.frame);
+        a.pos + (b.pos - a.pos) * a.shape.at(along, a.bend)
+    }
+
+    /// The setting's value there, in its own units.
+    pub fn value(&self, frame: f64, hint: &mut usize) -> f64 {
+        self.travel.from_pos(self.pos(frame, hint))
+    }
+
+    /// The same moves as straight lines between values, for a host that
+    /// knows only those: never further off than `off` of the travel (but no
+    /// closer together than 1/512 of the way between two points), and at
+    /// every jump two points at one frame.
+    pub fn lines(&self, off: f64) -> Vec<(f64, f64)> {
+        let off = off.max(1e-4);
+        let mut out = Vec::with_capacity(self.knots.len() * 2);
+        let mut put = |frame: f64, pos: f64| {
+            let p = (frame, self.travel.from_pos(pos));
+            if out.last() != Some(&p) {
+                out.push(p);
+            }
+        };
+        for w in self.knots.windows(2) {
+            let (a, b) = (&w[0], &w[1]);
+            put(a.frame, a.pos);
+            let span = b.pos - a.pos;
+            if span == 0.0 {
+                continue;
+            }
+            let at = |x: f64| a.pos + span * a.shape.at(x, a.bend);
+            let frame = |x: f64| a.frame + (b.frame - a.frame) * x;
+            match a.shape {
+                Shape::Hold => put(b.frame, a.pos),
+                Shape::Stairs(n) => {
+                    let n = n.max(1);
+                    for i in 1..=n {
+                        let x = f64::from(i) / f64::from(n);
+                        put(frame(x), at((f64::from(i) - 0.5) / f64::from(n)));
+                        if i < n {
+                            put(frame(x), at((f64::from(i) + 0.5) / f64::from(n)));
+                        }
+                    }
+                }
+                _ => self.halve((0.0, 1.0), &at, off, 9, &mut |x| put(frame(x), at(x))),
+            }
+        }
+        if let Some(k) = self.knots.last() {
+            put(k.frame, k.pos);
+        }
+        out
+    }
+
+    /// Say where between `a` and `b` points are needed for lines to be
+    /// close enough, in order.
+    fn halve(
+        &self,
+        (a, b): (f64, f64),
+        at: &impl Fn(f64) -> f64,
+        off: f64,
+        deep: u8,
+        put: &mut impl FnMut(f64),
+    ) {
+        let (va, vb) = (self.travel.from_pos(at(a)), self.travel.from_pos(at(b)));
+        // From or to silence a line in dB says nothing: go on to the end.
+        let near = |x: f64| {
+            let on_line = va + (vb - va) * x;
+            on_line.is_finite() && (self.travel.to_pos(on_line) - at(a + (b - a) * x)).abs() <= off
+        };
+        if deep == 0 || [0.25, 0.5, 0.75].into_iter().all(near) {
+            return;
+        }
+        let mid = 0.5 * (a + b);
+        self.halve((a, mid), at, off, deep - 1, put);
+        put(mid);
+        self.halve((mid, b), at, off, deep - 1, put);
+    }
+}
+
+#[cfg(test)]
+mod tests;
