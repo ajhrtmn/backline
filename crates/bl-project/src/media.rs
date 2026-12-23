@@ -558,6 +558,17 @@ impl ProjectBundle {
         &self.copies.0
     }
 
+    /// The waveforms of the song's files.
+    pub fn waves(&self) -> &crate::waves::Waves {
+        &self.waves
+    }
+
+    /// What the edit window wants to draw now: read in the background.
+    pub fn want_waves(&self, asks: Vec<bl_edit::overview::Ask>) {
+        let rate = self.project().snapshot().sample_rate;
+        self.waves().want(asks, rate, &|id| self.source(id));
+    }
+
     /// Make them this way from now on. What was made another way has another
     /// name in the cache, so it is never mistaken for these.
     pub fn stretch_with(&mut self, settings: Settings) {

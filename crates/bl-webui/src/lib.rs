@@ -25,6 +25,7 @@ mod tempo_row;
 pub mod theme;
 mod toggle;
 pub mod transport;
+pub mod waves;
 
 pub use app::App;
 

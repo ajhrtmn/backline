@@ -26,6 +26,7 @@ pub mod media;
 pub mod recording;
 mod rf64;
 mod wav;
+pub mod waves;
 
 pub const SONG_FILE: &str = "song.loro";
 pub const AUTOSAVE_DIR: &str = "Autosave";
@@ -114,6 +115,7 @@ impl SessionLock {
 }
 
 pub struct ProjectBundle {
+    waves: waves::Waves,
     copies: OpenCopies,
     folder: ProjectFolder,
     project: Project,
@@ -149,6 +151,7 @@ impl ProjectBundle {
         let mut project = Project::new(peer)?;
         project.set_title(title)?;
         let b = ProjectBundle {
+            waves: waves::Waves::of(&folder),
             copies: OpenCopies::of(&folder),
             folder,
             project,
@@ -168,6 +171,7 @@ impl ProjectBundle {
         let folder = ProjectFolder::create(root)?;
         let (lock, _) = SessionLock::acquire(&root.join(PROJECT_DIR))?;
         let b = ProjectBundle {
+            waves: waves::Waves::of(&folder),
             copies: OpenCopies::of(&folder),
             folder,
             project,
@@ -214,6 +218,7 @@ impl ProjectBundle {
         };
 
         let b = ProjectBundle {
+            waves: waves::Waves::of(&folder),
             copies: OpenCopies::of(&folder),
             folder,
             project,
@@ -294,9 +299,11 @@ impl ProjectBundle {
             project,
             lock,
             copies,
+            waves,
             ..
         } = self;
         drop(copies);
+        drop(waves);
         lock.release();
         project
     }
@@ -309,9 +316,11 @@ impl ProjectBundle {
             project,
             lock,
             copies,
+            waves,
             ..
         } = self;
         drop(copies);
+        drop(waves);
         drop(lock);
         project
     }
@@ -325,9 +334,11 @@ impl ProjectBundle {
             project,
             lock,
             copies,
+            waves,
             ..
         } = self;
         drop(copies);
+        drop(waves);
         lock.release();
         Ok(project)
     }

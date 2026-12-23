@@ -24,11 +24,16 @@ use bl_canvas::{Input, Mods};
 use std::ffi::{c_char, c_void};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
+/// How soon to look again for waveforms being read.
+const WAVES_AGAIN_MS: u32 = 30;
+
 pub struct Canvas(
     bl_canvas::Canvas,
     /// Where previews play, once the shell has handed it over.
     Option<Box<crate::Preview>>,
     /// The version of the stretched copies its count is from.
+    u64,
+    /// Which song the waveforms are of (0: none in a folder).
     u64,
 );
 pub struct CanvasPainter(bl_canvas::Painter);
@@ -113,7 +118,7 @@ fn song_requests(
 pub fn canvas_new(project: &Project) -> Box<Canvas> {
     let mut c = bl_canvas::Canvas::new(project);
     c.app_mut().saved.desktop = true;
-    Box::new(Canvas(c, None, 0))
+    Box::new(Canvas(c, None, 0, 0))
 }
 
 /// The bridge's plain event as a canvas input.
@@ -310,6 +315,32 @@ impl Canvas {
         }
     }
 
+    /// Hand over the waveforms read since the last frame.
+    fn show_waves(&mut self, project: &Project) {
+        let waves = &mut self.0.app_mut().edit.waves;
+        let from = project.bundle().ok().map(|b| b.waves());
+        let id = from.map_or(0, |w| w.id);
+        if id != self.3 {
+            self.3 = id;
+            waves.clear();
+        }
+        for (ask, made) in from.map(|w| w.take()).unwrap_or_default() {
+            waves.put(ask, made);
+        }
+    }
+
+    /// Ask for the ones it couldn't draw. True while any are to come.
+    fn ask_waves(&self, project: &Project) -> bool {
+        let Ok(bundle) = project.bundle() else {
+            return false;
+        };
+        let asks = self.0.app().edit.waves.asks();
+        if !asks.is_empty() || bundle.waves().busy() {
+            bundle.want_waves(asks.to_vec());
+        }
+        bundle.waves().busy()
+    }
+
     pub fn run_frame(
         &mut self,
         project: &mut Project,
@@ -322,10 +353,13 @@ impl Canvas {
             self.0.app_mut().browser.set_status(deck.poll());
         }
         self.show_copies(project);
-        let deck = &self.1;
-        match catch_unwind(AssertUnwindSafe(|| {
+        self.show_waves(project);
+        let ran = catch_unwind(AssertUnwindSafe(|| {
             self.0.run(project, width_px, height_px, scale, now_ms)
-        })) {
+        }));
+        let waves_to_come = self.ask_waves(project);
+        let deck = &self.1;
+        match ran {
             Ok(f) => CanvasFrame {
                 choose_folder: {
                     for a in f.previews {
@@ -341,6 +375,9 @@ impl Canvas {
                 copied: f.copied.unwrap_or_default(),
                 repaint_after_ms: f
                     .repaint_after_ms
+                    .into_iter()
+                    .chain(waves_to_come.then_some(WAVES_AGAIN_MS))
+                    .min()
                     .map_or(-1, |ms| ms.min(i32::MAX as u32) as i32),
                 cpu_ms: f.cpu_ms,
                 triangles: f.triangles.min(u32::MAX as usize) as u32,

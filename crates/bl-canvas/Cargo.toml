@@ -15,3 +15,6 @@ glow = "0.17"
 
 [[test]]
 name = "perf"
+
+[dev-dependencies]
+bl-edit.workspace = true

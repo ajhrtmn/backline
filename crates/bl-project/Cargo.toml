@@ -10,6 +10,7 @@ publish.workspace = true
 bl-model.workspace = true
 bl-assets.workspace = true
 bl-dsp.workspace = true
+bl-edit.workspace = true
 bl-record.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

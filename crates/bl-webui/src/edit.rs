@@ -138,6 +138,7 @@ pub struct TimeRange {
 /// The edit window's own state (not part of the song).
 pub struct EditState {
     pub timeline: Timeline,
+    pub waves: crate::waves::Waves,
     pub tool: Tool,
     pub mode: EditMode,
     pub division: Division,
@@ -188,6 +189,7 @@ impl Default for EditState {
     fn default() -> Self {
         EditState {
             timeline: Timeline::default(),
+            waves: Default::default(),
             tool: Tool::Smart,
             mode: EditMode::Slip,
             division: Division::Quarter,
@@ -796,6 +798,7 @@ pub fn lanes(
     let painter = painter.with_clip_rect(below_ruler);
     let mut rolls = Vec::new();
     st.hits.clear();
+    st.waves.begin();
     let hover = resp.hover_pos();
     let mut hover_zone: Option<(String, Zone)> = None;
     for &(i, row) in rows {
@@ -842,7 +845,20 @@ pub fn lanes(
             };
             let m = model(c);
             let selected = st.selected_clip.as_deref() == Some(c.id.as_str());
-            draw_clip(&painter, t, &m, r, colour, selected, &tl, area.left());
+            draw_clip_body(&painter, t, &m, r, colour, selected);
+            let spot = crate::waves::Spot {
+                r,
+                shown: below_ruler,
+                tl: &tl,
+                left: area.left(),
+                colour: if m.muted {
+                    colour.gamma_multiply(0.35)
+                } else {
+                    colour
+                },
+            };
+            st.waves.draw(&painter, &m, &c.asset, &view.tempo, &spot);
+            draw_clip_lines(&painter, t, &m, r, &tl, area.left());
             draw_notches(&painter, t, &m, r, &tl, area.left(), &view.tempo);
             if n.kind == "instrument_track" {
                 // Notes: a piano roll in place on tall tracks, a sketch of
@@ -1610,16 +1626,13 @@ fn shape_name(s: FadeShape) -> &'static str {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_clip(
+fn draw_clip_body(
     painter: &egui::Painter,
     t: &Theme,
     c: &Clip,
     r: Rect,
     colour: Color32,
     selected: bool,
-    tl: &Timeline,
-    left: f32,
 ) {
     if c.muted {
         // Muted: hollow, outlined in the track's colour (§2m).
@@ -1661,6 +1674,17 @@ fn draw_clip(
             colour,
         );
     }
+}
+
+/// Its fades, gain line and gain, over the waveform.
+fn draw_clip_lines(
+    painter: &egui::Painter,
+    t: &Theme,
+    c: &Clip,
+    r: Rect,
+    tl: &Timeline,
+    left: f32,
+) {
     // Fades: the region darkened, and the curve.
     let (fi, fo) = c.fade_lengths();
     let px = |s: i64| left + tl.x_of((c.start + s) as f64) as f32;

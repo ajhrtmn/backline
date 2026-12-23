@@ -4,7 +4,8 @@
 //! | Module | What it decides |
 //! |---|---|
 //! | [`timeline`] | Where a sample is on screen, and zoom from a whole song to single samples |
-//! | [`peaks`] | A waveform's overview at any zoom, in the same time at every zoom |
+//! | [`overview`] | A whole recording's outline, small enough to keep for every file |
+//! | [`peaks`] | A stretch of samples at any zoom, in the same time at every zoom |
 //! | [`grid`] | Bars, beats and note divisions from the tempo and meter; snapping |
 //! | [`zones`] | What the smart tool does where the pointer is (fade, trim, gain, select, move) |
 //! | [`modes`] | Slip, grid, shuffle and spot: an edit as a checked plan, applied as one undo step |
@@ -21,6 +22,7 @@ pub mod grid;
 pub mod keys;
 pub mod modes;
 pub mod musical;
+pub mod overview;
 pub mod pads;
 pub mod peaks;
 pub mod roll;

@@ -567,6 +567,7 @@ dependencies = [
 name = "bl-canvas"
 version = "0.0.1"
 dependencies = [
+ "bl-edit",
  "bl-web",
  "bl-webui",
  "egui",
@@ -689,6 +690,7 @@ version = "0.0.1"
 dependencies = [
  "bl-assets",
  "bl-dsp",
+ "bl-edit",
  "bl-model",
  "bl-record",
  "bl-stretch",

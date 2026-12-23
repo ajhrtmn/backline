@@ -583,6 +583,7 @@ impl App {
             Ok(msg) => {
                 self.answer = Some((msg, false));
                 self.view = Arc::new(song.view());
+                self.edit.waves.song_changed();
                 self.dirty = true;
                 if filled.is_some_and(|l| l.starts_with("range.duplicate")) {
                     // On to the copy, so doing it again copies again.
@@ -1066,6 +1067,7 @@ impl App {
     /// The song changed outside the GUI (recording, the CLI, undo in the app).
     pub fn refresh(&mut self, song: &dyn Song) {
         self.view = Arc::new(song.view());
+        self.edit.waves.song_changed();
     }
 
     /// Draw one frame of `song`. `now_ms` stamps any command the frame runs.

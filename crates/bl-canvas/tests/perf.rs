@@ -4,6 +4,7 @@
 //! `cargo test --release -p bl-canvas --test perf -- --ignored --test-threads=1`.
 
 use bl_canvas::{Canvas, TransportState};
+use bl_edit::overview::{Ask, Made, Outliner};
 use bl_web::Session;
 use std::time::Instant;
 
@@ -49,6 +50,14 @@ fn canvas(song: &mut Session) -> Canvas {
     c.app_mut().set_transport(state(0, false));
     for _ in 0..5 {
         c.run(song, 1920, 1080, 1.0, 0);
+        // Their waveforms: a minute of stereo behind every clip.
+        let asks: Vec<Ask> = c.app().edit.waves.asks().to_vec();
+        for ask in asks {
+            let mut o = Outliner::new(2);
+            (0..48_000 * 120).for_each(|i| o.add((i as f32 * 0.37).sin()));
+            let made = Made::Outline(o.finish().unwrap());
+            c.app_mut().edit.waves.put(ask, made);
+        }
     }
     c
 }
@@ -102,6 +111,30 @@ fn a_frame_while_playing_with_1000_clips_in_view_is_under_4_ms() {
     let (typical, slow) = while_playing(&mut big_song(), 1000);
     println!("frame while playing, 1,000 clips: {typical:.2} ms typical, {slow:.2} ms at the 90th percentile");
     assert!(typical < 4.0 * slack(), "{typical:.2} ms");
+}
+
+/// Every waveform in view is worked out again in every one of these.
+#[test]
+#[ignore = "timing: run by the budget step"]
+fn a_frame_while_zooming_with_1000_waveforms_in_view_is_under_16_ms() {
+    let mut song = big_song();
+    let mut c = canvas(&mut song);
+    let before = c.app().edit.waves.made;
+    let mut ms: Vec<f64> = (0..100)
+        .map(|k| {
+            let zoom = 1260.0 + f64::from(k);
+            c.app_mut().edit.timeline = bl_edit::Timeline::new(0.0, zoom);
+            let t = Instant::now();
+            c.run(&mut song, 1920, 1080, 1.0, 0);
+            t.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    let made = c.app().edit.waves.made - before;
+    assert!(made >= 100 * 900, "{made} waveforms worked out");
+    ms.sort_by(f64::total_cmp);
+    let (typical, slow) = (ms[50], ms[90]);
+    println!("frame while zooming, 1,000 waveforms: {typical:.2} ms typical, {slow:.2} ms at the 90th percentile");
+    assert!(typical < 16.0 * slack(), "{typical:.2} ms");
 }
 
 #[test]

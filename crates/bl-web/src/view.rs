@@ -277,6 +277,9 @@ pub struct SendView {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ClipView {
     pub id: String,
+    /// Which of the song's files it plays (empty for MIDI), for drawing it.
+    #[serde(skip)]
+    pub asset: String,
     pub start: i64,
     pub length: i64,
     pub offset: i64,
@@ -336,6 +339,7 @@ impl ClipView {
         let (fi, fo) = c.fade_lengths();
         ClipView {
             id: c.id.0.clone(),
+            asset: c.asset.clone(),
             start: c.start,
             length: c.length,
             offset: c.offset,

@@ -392,3 +392,46 @@ fn after_a_tempo_change_48_tracks_have_something_to_play() {
     let budget = Duration::from_secs_f64(slack());
     assert!(slowest <= budget, "{slowest:?}, over {budget:?}");
 }
+
+/// The first time a long file is seen, and every time after.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn a_ten_minute_files_waveform_is_there_at_once() {
+    use bl_edit::overview::{Ask, Made};
+    let dir = tempfile::tempdir().unwrap();
+    let wav = dir.path().join("long.wav");
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: 48_000,
+        bits_per_sample: 24,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+    for i in 0..48_000i64 * 600 * 2 {
+        let x = (i * 7_919) % 8_000_000 - 4_000_000;
+        w.write_sample(x as i32).unwrap();
+    }
+    w.finalize().unwrap();
+    let mut b = ProjectBundle::create(dir.path().join("A.backline"), "A", None).unwrap();
+    let t = b.project_mut().add_node(None, NodeKind::AudioTrack, "T");
+    let asset = b.import_audio(&wav, t.unwrap(), 0).unwrap().clip.asset;
+    let get = |piece| loop {
+        let ask = Ask {
+            asset: asset.clone(),
+            piece,
+        };
+        b.want_waves(vec![ask]);
+        if let Some((_, made)) = b.waves().take().pop() {
+            assert!(!matches!(made, Made::Failed(_)), "{made:?}");
+            break made;
+        }
+        std::thread::sleep(Duration::from_micros(100));
+    };
+    timed("waveform of 10 min of stereo, first time", 1_500, || {
+        get(None)
+    });
+    timed("the same, kept", 30, || get(None));
+    timed("2.7 s of its samples for a close look", 60, || {
+        get(Some(50))
+    });
+}
