@@ -57,6 +57,10 @@ public:
     /** The same from nothing: every track and plugin is made again. For
         another song, or after the Edit was changed by something else. */
     void rebuild (const Project&, const AssetResolver& resolve = {});
+    /** The same for a copy of the song that isn't the one you hear (an
+        export's): the project isn't told that the engine has changed over,
+        so the quick copies the real one still plays stay. */
+    void buildApart (const Project&, const AssetResolver& resolve);
 
     /** The song as the engine has it now. During a take it can be behind the
         project; rows (`index` below) are this one's. */

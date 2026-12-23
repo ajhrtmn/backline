@@ -35,6 +35,7 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Start Page", Do::Line("start"))),
         None,
         Some(("Save a Version…", Do::Type("version.save "))),
+        Some(("Export as WAV…", Do::Line("song.export"))),
         None,
         Some(("Settings…", Do::Key(Action::Settings))),
         Some(("Close", Do::Close)),
@@ -208,6 +209,9 @@ impl App {
 
     /// Why an item can't be chosen now, if it can't.
     fn menu_why_not(&self, what: Do) -> Option<&'static str> {
+        if what == Do::Line("song.export") {
+            return self.export_why_not();
+        }
         let song = matches!(what, Do::Line("song.new" | "song.open"));
         if song && !self.saved.desktop {
             return Some("Songs open in the desktop app");

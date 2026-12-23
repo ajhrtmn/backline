@@ -131,6 +131,17 @@ impl<S: Store> GrowingWav<S> {
         Ok(())
     }
 
+    /// Keep only the first `frames`.
+    pub fn shorten(&mut self, frames: u64) -> io::Result<()> {
+        let data = frames.saturating_mul(self.frame_bytes);
+        if data < self.data {
+            self.data = data;
+            self.store.cut(DATA_AT + data)?;
+            self.store.seek(SeekFrom::Start(DATA_AT + data))?;
+        }
+        Ok(())
+    }
+
     /// The last sizes and the stamp; everything is on the disk after this.
     pub fn finish(mut self, info: &BextInfo) -> io::Result<()> {
         self.sizes()?;

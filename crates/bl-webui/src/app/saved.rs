@@ -26,6 +26,12 @@ pub enum SongRequest {
     },
     /// Take a song off the recent list.
     Forget(String),
+    /// Export the mix (`None`: ask where it goes), or give that up.
+    Export {
+        path: Option<String>,
+        replace: bool,
+    },
+    StopExport,
     /// Read installed plugins' settings into the song: something is about
     /// to be saved.
     KeepPlugins,
@@ -274,9 +280,19 @@ impl App {
     /// `song.new`, `song.open`, `song.forget`: the shell's work.
     pub(super) fn song_request(&mut self, r: SongRequest) -> (String, bool) {
         if !self.saved.desktop {
-            return ("songs open in the desktop app".into(), true);
+            return (
+                match r {
+                    SongRequest::Export { .. } | SongRequest::StopExport => {
+                        "exporting renders in the desktop app"
+                    }
+                    _ => "songs open in the desktop app",
+                }
+                .into(),
+                true,
+            );
         }
         let said = match &r {
+            SongRequest::Export { .. } | SongRequest::StopExport => return self.export_request(r),
             SongRequest::New(None) => "a new song: choose where it goes".into(),
             SongRequest::New(Some(t)) => format!("a new song from \"{t}\": choose where it goes"),
             SongRequest::Open { path: None, .. } => "choose a song's folder".into(),

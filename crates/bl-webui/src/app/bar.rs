@@ -30,6 +30,7 @@ const GROUPS: &[(Group, u8)] = &[
     (Group::Panes, 9),
     (Group::StreamSafe, 10),
     (Group::Stretching, 8),
+    (Group::Exporting, 9),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,6 +52,7 @@ enum Group {
     Panes,
     StreamSafe,
     Stretching,
+    Exporting,
 }
 
 /// Room kept for the More button.
@@ -142,6 +144,7 @@ impl App {
         // As wide as its digits, so a count going down doesn't measure again.
         self.stretching.to_string().len().hash(&mut h);
         (self.stretching > 0).hash(&mut h);
+        self.exporting.is_some().hash(&mut h);
         self.low_latency_now().hash(&mut h);
         format!(
             "{:.1}{:.1}",
@@ -252,6 +255,7 @@ impl App {
                     );
                 }
             }
+            Group::Exporting => self.export_progress(ui, t, out),
             Group::Stretching => {
                 if self.stretching > 0 {
                     let n = self.stretching;

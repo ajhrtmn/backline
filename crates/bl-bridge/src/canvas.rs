@@ -103,6 +103,8 @@ fn song_requests(
             New(template) => request("new", template, None),
             Open { path, version } => request("open", path, version),
             KeepPlugins => request("keep_plugins", None, None),
+            Export { path, replace } => request("export", path, replace.then(|| "replace".into())),
+            StopExport => request("stop_export", None, None),
             Forget(folder) => {
                 if let Some(k) = &project.kept {
                     if let Err(e) = k.recents.forget(&folder) {
@@ -304,6 +306,11 @@ impl Canvas {
 
     pub fn clear_meters(&mut self) {
         self.0.app_mut().clear_meters();
+    }
+
+    /// How much of the export is done, in percent; -1 when there's none.
+    pub fn set_exporting(&mut self, percent: i32) {
+        self.0.app_mut().exporting = u8::try_from(percent.min(100)).ok();
     }
 
     /// How many sounds are still being stretched, when that has changed.

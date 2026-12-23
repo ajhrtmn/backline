@@ -16,6 +16,7 @@
 #include "SessionState.h"
 #include "DevNotes.h"
 #include "SmokeTest.h"
+#include "SongExport.h"
 #include "Transport.h"
 #include "VersionsPanel.h"
 
@@ -211,6 +212,7 @@ public:
         versionsWindow = nullptr;
         closeCurrentSession();
         mainWindow = nullptr;
+        exporter = nullptr;
         transport = nullptr;
         recorder = nullptr; // stops listening to the transport before the edit goes
         midiInputs = nullptr; // stops listening to the engine's devices
@@ -220,7 +222,18 @@ public:
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     }
 
-    void systemRequestedQuit() override { quit(); }
+    void systemRequestedQuit() override
+    {
+        if (exporter == nullptr || smokeTest)
+            return quit();
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                          .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                          .withTitle ("Quit before the export is done?")
+                                          .withMessage ("The song is still being exported. If you quit now, there won't be a file.")
+                                          .withButton ("Keep exporting")
+                                          .withButton ("Quit"),
+                                      [this] (int result) { if (result != 1) quit(); });
+    }
     void anotherInstanceStarted (const juce::String&) override {}
 
     //==============================================================================
@@ -407,6 +420,11 @@ private:
     uint64_t copiesSeen = 0;
     juce::uint32 copiesTaken = 0, waitingSince = 0;
     juce::StringArray freezesWaiting;
+    /** The export under way, or one that waits for the same: its file, and
+        whether it may replace one. */
+    std::unique_ptr<SongExport> exporter;
+    std::optional<std::pair<juce::String, bool>> exportWaiting;
+    int exportShown = -1;
     static constexpr juce::uint32 mostWaitMs = 1000;
     /** One of these is the app's window: the canvas, or the classic one. */
     std::unique_ptr<CanvasWindow> canvasWindow;
@@ -774,6 +792,7 @@ private:
         if (now != transportState)
             project->copies_playhead (now.position, now.playing);
         followCopies (now);
+        followExport();
         if (now == transportState)
             return;
         const bool changed = now.playing != transportState.playing || now.recording != transportState.recording;
@@ -819,6 +838,8 @@ private:
             say (toJuce (why), true);
         for (const auto& id : std::exchange (freezesWaiting, {}))
             freezeTrack (id, true);
+        if (const auto waiting = std::exchange (exportWaiting, std::nullopt))
+            exportSong (waiting->first, waiting->second);
     }
 
     void refused (const juce::String& title, const juce::String& why)
@@ -1216,15 +1237,19 @@ private:
     void rebind (bool anotherSong = false)
     {
         if (anotherSong)
+        {
             freezesWaiting.clear();
+            if (exportWaiting.has_value())
+                stopExport();
+        }
         bindEngine (anotherSong);
         showSong();
     }
 
-    void bindEngine (bool anotherSong)
+    /** Where the song's sounds are. */
+    EditBinder::AssetResolver soundFiles()
     {
-        songRate = juce::jmax (1.0, (double) project->sample_rate());
-        const auto resolve = [this] (const juce::String& assetId)
+        return [this] (const juce::String& assetId)
         {
             if (! project->is_on_disk())
                 return juce::File();
@@ -1235,6 +1260,12 @@ private:
                 return juce::File();
             }
         };
+    }
+
+    void bindEngine (bool anotherSong)
+    {
+        songRate = juce::jmax (1.0, (double) project->sample_rate());
+        const auto resolve = soundFiles();
         const auto recording = recorder != nullptr ? recorder->getRecordingNodes() : std::vector<juce::String>();
         if (recorder != nullptr && ! anotherSong)
             recorder->followMonitors (*project);
@@ -1271,6 +1302,86 @@ private:
             mainComponent->setProject (*project);
         if (canvasWindow != nullptr)
             canvasWindow->view->setProject (*project);
+    }
+
+    /** File > Export as WAV, or `song.export`: where to, first. */
+    void exportSong (const juce::String& path, bool replace)
+    {
+        if (exporter != nullptr)
+            return say ("The song is being exported now", true);
+        if (recorder != nullptr && recorder->isRecording())
+            return say ("Stop recording first, then export the song", true);
+        if (path.isNotEmpty())
+            return exportTo (path, replace);
+        auto folder = project->is_on_disk() ? juce::File (toJuce (project->root_path())).getParentDirectory() : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+        chooser = std::make_unique<juce::FileChooser> ("Export the song as a WAV", folder.getChildFile (toJuce (project->export_name())), "*.wav");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this] (const juce::FileChooser& fc)
+                              {
+                                  if (const auto f = fc.getResult(); f != juce::File())
+                                      exportTo (f.getFullPathName(), true);
+                              });
+    }
+
+    void exportTo (const juce::String& path, bool replace)
+    {
+        if (binder == nullptr || exporter != nullptr)
+            return;
+        try
+        {
+            // Never from quick copies: it waits for the good ones.
+            uint32_t missing = 0;
+            const auto& song = binder->getSong();
+            for (size_t i = 0; i < song.nodes().size(); ++i)
+                missing += song.hurry (i) + (song.rough (i) ? 1 : 0);
+            if (missing > 0)
+            {
+                exportWaiting.emplace (path, replace);
+                showExport (0);
+                return say ("It's exported once its clips are stretched");
+            }
+            keepPluginStates();
+            const auto now = juce::Time::getCurrentTime();
+            auto out = project->start_export (toRust (path), replace, toRust (now.formatted ("%Y-%m-%d")), toRust (now.formatted ("%H:%M:%S")));
+            exporter = std::make_unique<SongExport> (*engine, *project, soundFiles(), std::move (out));
+            showExport (0);
+        }
+        catch (const std::exception& e)
+        {
+            showExport (-1);
+            say (juce::String::fromUTF8 (e.what()), true);
+        }
+    }
+
+    void showExport (int percent)
+    {
+        if (std::exchange (exportShown, percent) == percent || canvasWindow == nullptr)
+            return;
+        canvasWindow->view->gui().set_exporting (percent);
+        canvasWindow->view->requestFrame();
+    }
+
+    void stopExport()
+    {
+        exportWaiting.reset();
+        exporter = nullptr;
+        showExport (-1);
+    }
+
+    /** While it's made: how far it is, and what came of it. */
+    void followExport()
+    {
+        if (exporter == nullptr)
+            return;
+        // A take is worth more than an export that's done sooner.
+        exporter->setPaused (recorder != nullptr && recorder->isRecording());
+        if (! exporter->isDone())
+            return showExport ((int) (100.0f * exporter->getProgress()));
+        const auto [said, failed] = exporter->finish();
+        stopExport();
+        failed ? log_warn (toRust (said)) : log_info (toRust (said));
+        say (said, failed);
     }
 
     /** Freeze one track (the canvas asked): render it, keep the file in
@@ -1437,6 +1548,11 @@ private:
         for (const auto& r : asked)
         {
             const auto what = toJuce (r.what), value = toJuce (r.value), version = toJuce (r.version);
+            if (what == "stop_export")
+            {
+                stopExport();
+                continue;
+            }
             if (what == "keep_plugins")
             {
                 keepPluginStates();
@@ -1449,6 +1565,8 @@ private:
                     return;
                 if (what == "new")
                     alive->newProject (value);
+                else if (what == "export")
+                    alive->exportSong (value, version == "replace");
                 else if (value.isEmpty())
                     alive->openProject();
                 else

@@ -426,8 +426,10 @@ mod ffi {
 
     /// What the start page asks for. `what` is new (`value`: the template,
     /// or empty), open (`value`: the folder, or empty to choose one;
-    /// `version`: a Version's id or name, or empty) or keep_plugins (read
-    /// installed plugins' settings into the song now).
+    /// `version`: a Version's id or name, or empty), keep_plugins (read
+    /// installed plugins' settings into the song now), export (`value`: the
+    /// file, or empty to choose one; `version`: "replace" to write over it)
+    /// or stop_export.
     #[derive(Debug, Clone)]
     struct BridgeSongRequest {
         what: String,
@@ -648,6 +650,27 @@ mod ffi {
         /// (built now if missing, so this can take a moment).
         fn playable_path(self: &Project, asset_id: &str) -> Result<String>;
 
+        // The mix to a WAV (export.rs, engine/src/SongExport.h).
+        type Export;
+        /// What the file is called unless you say otherwise: "Song.wav".
+        fn export_name(self: &Project) -> String;
+        /// Begin the file. A `path` that isn't whole is beside the song's
+        /// folder. `date` and `time` go in it ("yyyy-mm-dd", "hh:mm:ss").
+        fn start_export(
+            self: &Project,
+            path: &str,
+            replace: bool,
+            date: &str,
+            time: &str,
+        ) -> Result<Box<Export>>;
+        /// The next samples, left and right.
+        fn add(self: &mut Export, left: &[f32], right: &[f32]) -> Result<()>;
+        /// Frames of silence since the last sound.
+        fn quiet_for(self: &Export) -> u64;
+        /// Put it where it goes, without the silence after `song_end`
+        /// (frames). `silent` sounds weren't found. Gives what to say.
+        fn finish_export(e: Box<Export>, song_end: u64, silent: u32) -> Result<String>;
+
         // Recording (ADR-0013; capture.rs).
         type Capture;
         /// What pressing Record does with the playhead here; `block` is the
@@ -830,6 +853,8 @@ mod ffi {
         fn choose_item(self: &mut Canvas, index: usize) -> bool;
         /// Audio files let go over the canvas, at a point of it.
         fn drop_files(self: &mut Canvas, files: &[String], x: f32, y: f32);
+        /// How much of the export is done, in percent; -1 when there's none.
+        fn set_exporting(self: &mut Canvas, percent: i32);
         /// Say something in the window; `refused` shows it as a problem.
         fn say(self: &mut Canvas, text: &str, refused: bool);
         /// What the last command or `say` said ("" when nothing yet).
@@ -1000,6 +1025,7 @@ mod clock;
 
 mod dress;
 mod dsp;
+mod export;
 mod instrument;
 mod loops;
 mod matcher;
@@ -1017,6 +1043,7 @@ use canvas::{canvas_new, Canvas, CanvasPainter};
 use capture::Capture;
 use clock::{song_clock_new, SongClock};
 use dsp::{dsp_new, Dsp};
+use export::{finish_export, Export};
 use ffi::{
     BridgeClip, BridgeInsert, BridgeNode, BridgePlan, BridgeSettings, BridgeVersion,
     MetricsSnapshot,
@@ -1695,6 +1722,26 @@ impl Project {
         Ok(bl_assets::states::read_state(&root, hash)?)
     }
 
+    fn export_name(&self) -> String {
+        export::name(&self.title())
+    }
+    fn start_export(
+        &self,
+        path: &str,
+        replace: bool,
+        date: &str,
+        time: &str,
+    ) -> Result<Box<Export>, String> {
+        let info = bl_assets::bwf::BextInfo {
+            description: self.title(),
+            originator: "Backline".into(),
+            origination_date: date.into(),
+            origination_time: time.into(),
+            ..Default::default()
+        };
+        let root = self.bundle().ok().map(|b| b.root());
+        export::start(path, root, replace, self.sample_rate(), info).map(Box::new)
+    }
     fn root_path(&self) -> String {
         match &self.session {
             Session::Disk(b) => b.root().to_string_lossy().into_owned(),

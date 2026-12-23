@@ -260,11 +260,16 @@ bool EditBinder::apply (const Project& project, const AssetResolver& resolve, co
 
 void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
 {
+    buildApart (project, resolve);
+    project.engine_has (*song);
+}
+
+void EditBinder::buildApart (const Project& project, const AssetResolver& resolve)
+{
     const auto nothing = engine_song_blank();
     auto wanted = project.engine_song (*nothing);
     const auto plan = engine_plan (*nothing, *wanted);
     carryOut (std::move (wanted), plan, resolve, false);
-    project.engine_has (*song);
 }
 
 /** Take everything we made away, keeping installed plugins' state. */
@@ -1369,8 +1374,23 @@ bool EditBinder::renderFreeze (size_t index, const juce::File& out, double rate,
         error = "there's nothing to render";
         return false;
     }
-    while (task->runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain)
-    {}
+    // It waits for a file it can't open, and would for ever.
+    auto got = task->getCurrentTaskProgress();
+    for (auto moved = juce::Time::getMillisecondCounter(); task->runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain;)
+    {
+        if (const auto now = task->getCurrentTaskProgress(); now != got)
+        {
+            got = now;
+            moved = juce::Time::getMillisecondCounter();
+        }
+        else if (juce::Time::getMillisecondCounter() - moved > 15000)
+        {
+            task = nullptr;
+            out.deleteFile();
+            error = "something on it can't be read";
+            return false;
+        }
+    }
     if (task->errorMessage.isNotEmpty() || ! out.existsAsFile() || out.getSize() <= 44)
     {
         error = task->errorMessage.isNotEmpty() ? task->errorMessage : juce::String ("the render didn't make a file");

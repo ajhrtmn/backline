@@ -23,6 +23,11 @@ struct EngineBehaviour : tracktion::EngineBehaviour
     bool bypassedLeaveGraph = false;
     bool shouldBypassedPluginsBeRemovedFromPlaybackGraph() override { return bypassedLeaveGraph; }
 
+    /** For a graph that isn't the device's: so many threads, not every core.
+        0 is as usual. Message thread. */
+    int fewerCores = 0;
+    int getNumberOfCPUsToUseForAudio() override { return fewerCores > 0 ? fewerCores : tracktion::EngineBehaviour::getNumberOfCPUsToUseForAudio(); }
+
     bool isDescriptionOfWaveDevicesSupported() override { return true; }
     void describeWaveDevices (std::vector<tracktion::WaveDeviceDescription>& all, juce::AudioIODevice& device, bool inputs) override
     {

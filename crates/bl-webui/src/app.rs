@@ -17,6 +17,7 @@ use egui::Rect;
 use std::sync::Arc;
 
 mod bar;
+mod export;
 mod files;
 mod inputs;
 mod inserts;
@@ -106,6 +107,8 @@ pub struct App {
     pub low_latency_report: (f32, f32, Vec<String>),
     /// Sounds still being stretched in the background (ADR-0012).
     pub stretching: usize,
+    /// How much of the song's export is done, in percent.
+    pub exporting: Option<u8>,
     /// Tracks the shell should freeze (node ids), oldest first.
     pub freeze_requests: Vec<String>,
     roll_state: crate::roll::RollState,
@@ -341,6 +344,7 @@ impl App {
             audio_requests: Vec::new(),
             low_latency_report: (0.0, 0.0, Vec::new()),
             stretching: 0,
+            exporting: None,
             freeze_requests: Vec::new(),
             roll_state: Default::default(),
             roll_view: None,
@@ -505,6 +509,12 @@ impl App {
                 Ok(bl_commands::WindowChange::NewSong(t)) => self.song_request(SongRequest::New(t)),
                 Ok(bl_commands::WindowChange::OpenSong { path, version }) => {
                     self.song_request(SongRequest::Open { path, version })
+                }
+                Ok(bl_commands::WindowChange::ExportSong { path, replace }) => {
+                    self.song_request(SongRequest::Export { path, replace })
+                }
+                Ok(bl_commands::WindowChange::StopExport) => {
+                    self.song_request(SongRequest::StopExport)
                 }
                 Ok(bl_commands::WindowChange::ForgetSong(p)) => {
                     self.song_request(SongRequest::Forget(p))

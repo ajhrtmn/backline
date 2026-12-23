@@ -504,7 +504,7 @@ fn ring(size: usize) -> (rtrb::Producer<f32>, rtrb::Consumer<f32>) {
     (p, c)
 }
 
-fn full(e: &io::Error) -> bool {
+pub(crate) fn full(e: &io::Error) -> bool {
     use io::ErrorKind::{FileTooLarge, QuotaExceeded, StorageFull, WriteZero};
     matches!(
         e.kind(),

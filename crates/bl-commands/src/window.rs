@@ -64,6 +64,12 @@ pub enum WindowChange {
     },
     /// Take a song off the start page's list.
     ForgetSong(String),
+    /// The whole song's mix to a WAV (`None`: ask where it goes).
+    ExportSong {
+        path: Option<String>,
+        replace: bool,
+    },
+    StopExport,
     /// Hear a sound in the song's key and tempo.
     PreviewPlay(String),
     PreviewStop,
@@ -177,6 +183,11 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
             "song.open" => Ok(WindowChange::OpenSong {
                 path: a.get(0).map(str::to_owned),
                 version: a.flag("version").map(str::to_owned),
+            }),
+            "song.export" if a.has("stop") => Ok(WindowChange::StopExport),
+            "song.export" => Ok(WindowChange::ExportSong {
+                path: a.get(0).map(str::to_owned),
+                replace: a.has("replace"),
             }),
             "song.forget" => Ok(WindowChange::ForgetSong(a.at(0).to_owned())),
             "loop.play" => Ok(WindowChange::PreviewPlay(a.at(0).to_owned())),
@@ -379,6 +390,10 @@ fn no_window() -> CommandError {
     CommandError::Failed("this opens in a Backline window".into())
 }
 
+fn no_export() -> CommandError {
+    CommandError::Failed("exporting renders in the Backline app".into())
+}
+
 fn no_preview() -> CommandError {
     CommandError::Failed("previews play in a Backline window".into())
 }
@@ -457,6 +472,15 @@ CommandSpec {
     positional: (0, 1),
     flags: &[("version", true)],
     run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "song.export",
+    aliases: &["export"],
+    usage: "song.export [<file>] [--replace] | --stop",
+    summary: "Export the whole song as a 24-bit stereo WAV, as you hear it: mutes, solos and the master's plugins included, the click left out. You can go on working while it's made; --stop gives up.",
+    positional: (0, 1),
+    flags: &[("replace", false), ("stop", false)],
+    run: |_, _, _| Err(no_export()),
 },
 CommandSpec {
     name: "song.forget",
