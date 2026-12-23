@@ -74,12 +74,19 @@ struct SmokeTest::Device : juce::Thread
     {
         auto& io = engine.getDeviceManager().getHostedAudioDeviceInterface();
         juce::AudioBuffer<float> buf (2, block);
+        // By the clock, like a real device: a wait that takes longer than
+        // asked for (up to 20 ms on a CI Mac) is caught up with.
+        constexpr double blockMs = 1000.0 * block / 48000.0;
+        auto due = juce::Time::getMillisecondCounterHiRes();
         while (! threadShouldExit())
         {
             buf.clear();
             juce::MidiBuffer midi;
             io.processBlock (buf, midi);
-            wait (5);
+            const auto now = juce::Time::getMillisecondCounterHiRes();
+            due = juce::jmax (due + blockMs, now - 100.0);
+            if (due > now)
+                wait (juce::jmax (1, (int) (due - now)));
         }
     }
 
@@ -249,7 +256,8 @@ void SmokeTest::runCanvasStep()
     }
     if (now - since > 10000.0)
     {
-        failures.add ("canvas: \"" + s.what + "\" didn't happen in 10 s (the window says: \"" + toJuce (view->gui().last_said()) + "\")");
+        failures.add ("canvas: \"" + s.what + "\" didn't happen in 10 s (the playhead is at "
+                      + juce::String (app.transport->poll (app.songRate).position) + ", the window says: \"" + toJuce (view->gui().last_said()) + "\")");
         return finish();
     }
     // An idle GUI asks for no frames after it settles: ask, as input would.

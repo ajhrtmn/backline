@@ -201,12 +201,24 @@ struct Loop : Stage
             poll();
         }
     }
-    /** Until this is so, or ten seconds have gone. */
+    /** Until this is so. It gives up after a while without a block from the
+        device, or after a minute: how fast the blocks come is up to the
+        machine (a CI Mac's sleeps are ten times as long as asked for). */
     bool until (const std::function<bool()>& so)
     {
-        for (const auto end = nowMs() + 10000.0; nowMs() < end; wait (2))
+        const auto from = nowMs();
+        auto heard = from, last = 0.0;
+        while (nowMs() - heard < 10000.0 && nowMs() - from < 60000.0)
+        {
             if (so())
                 return true;
+            if (const auto now = engine.getDeviceManager().getCurrentStreamTime(); now != last)
+            {
+                last = now;
+                heard = nowMs();
+            }
+            wait (2);
+        }
         return false;
     }
     /** The device's blocks from now on. */
@@ -554,7 +566,9 @@ static void punched()
             Loop s;
             s.run (round ? "cycle.set --from 0.5s --to 1.21s" : "cycle.clear");
             s.bring();
-            std::vector<int64_t> landings { 24000 };
+            // Where it starts, too: if the file is read late there, Tracktion
+            // fades it in, and the take has what was heard.
+            std::vector<int64_t> landings { 0, 24000 };
             CHECK (s.play().isEmpty());
             int in = 0;
             for (int i = 0; i < 24; ++i)
