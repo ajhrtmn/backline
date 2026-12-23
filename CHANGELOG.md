@@ -210,3 +210,9 @@
 - **Export the song as a WAV** (File menu, or `song.export`): 24-bit stereo, just as you hear it, without the click and with the last echo. You can go on working while it's made.
 - Fixed: a mono file could play on the left only, and 32 inputs took half a gigabyte of memory.
 - Fixed: a freeze waited for ever for a sound file that can't be read.
+- **Take lanes and comping** (ADR-0013). Click "5 takes" under a track's name, or press Shift+T, and its takes open under it. Drag over the part you like and press U, or the Use button; Alt-drag uses it at once. What plays is lit, the rest is dim. The joins are crossfades, and a take never changes.
+- **Pick with the keys:** select a stretch on the track, go through its takes with Up and Down, press U.
+- **Listen to one take alone** (its headphones, or L): the comp is untouched, and exports and freezes never have it.
+- **Playlists:** `comp.keep` sets the comp aside as a take, `comp.new` starts an empty one, `comp.swap` (the arrow on a lane) trades it for another. Takes can be renamed and coloured.
+- **Fades you can see and pull.** Pull a clip's top corner for a fade, and a join's handles for a crossfade: the length shows while you pull, and nothing is split or made. Click a handle for its shape. Also `clip.crossfade`, and Fade and Crossfade in the clip's menu.
+- Fixed: very rarely, a song started 5 ms late and lost its first notes' attack, in a recording too.

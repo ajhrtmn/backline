@@ -127,6 +127,18 @@ to CI.
   a cache that can't be written, closing in the middle) and
   `bl-webui/src/waves.rs` (height and place, gain, fades, loops, stretches,
   each sample close in, nothing done twice, 400 random clips and views).
+- **Comping:** `tests/cpp/Comping.cpp` compares 50 joins with a perfect
+  crossfade worked out from the takes, allowing for the two samples Tracktion
+  plays every file late. Its takes come in as the app brings them, so one at
+  another rate plays from its copy at the song's: Tracktion's own resampler
+  is up to 0.025 off. Below it: `bl-model/src/comp/tests.rs` (random comping,
+  tempo changes, undo, two people at once: no take is lost or changed),
+  `app/take_tests.rs` and `app/fade_tests.rs` in `bl-webui` (dragged and
+  clicked with real events; 200 takes cost only the lanes on screen).
+- **Blocks faster than real ones:** a test that asks for sound as fast as it
+  can may outrun the disk, and what Tracktion hasn't read yet is silent.
+  `played` in `Stage.h` asks the file cache whether that happened and plays
+  it again, out loud.
 - **Export:** `tests/cpp/Exporting.cpp` compares the file with what the device
   plays. `render()` in `Harness.h` ignores mutes, so it can't be the measure.
   Its speed budget is for an optimised build: a debug one takes 29 s of the

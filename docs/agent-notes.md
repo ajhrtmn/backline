@@ -11,9 +11,9 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nobody. M6 pieces 1 to 5 are built, and inputs, monitoring, waveforms and
-  export since (Dec 23, 2026; reports in `docs/milestones/M6.md`). Next is piece 6, the takes view and comping
-  (ADR-0013). One piece per chat, in order; read M6.md's piece and
+- Nobody. M6 pieces 1 to 6 are built (Dec 23, 2026; reports in
+  `docs/milestones/M6.md`). Next is piece 7, automation that plays
+  (ADR-0014). One piece per chat, in order; read M6.md's piece and
   its ADR first.
   Still waiting for AJ: the Logic loops licence, and fonts for Chinese and
   Arabic names.
@@ -76,6 +76,12 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   click have no such delay. Measured in `tests/cpp/TempoMap.cpp`. The
   recorder allows for it (`Recorder::lateness`), so a take lies where the
   song's own recordings do.
+- A comp is ordinary clips, so the engine knows nothing of takes. Listening
+  to one is not in the song: `Project::listening` in `bl-bridge` swaps it in
+  as the engine's song is made. Whatever writes a file (export, freeze) must
+  use `engine_song_kept` or call `stop_listening` first.
+- `SyncPoint` in a test is where a block *ends*; the block's own place is
+  `getNodePlayHead()->getPosition()`.
 - Tracktion doesn't smooth anything when a playing clip gets another file or
   the playhead moves (`WaveNode`; its own fades only cover a failed read), and
   it opens a new file late, silent until then. `EditBinder::openIfSoon` and
