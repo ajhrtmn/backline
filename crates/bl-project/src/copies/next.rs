@@ -11,8 +11,11 @@ const AHEAD: i64 = 20;
 /// soon...
 const FIRST: i64 = 2;
 /// ...and the ones after it as long as what's there already, so they're made
-/// before it runs out, up to this.
+/// before it runs out also on a computer that is hardly faster than the
+/// music, up to this...
 const LATER: i64 = 10;
+/// ...and no shorter than this, in hundredths of a second.
+const LEAST: i64 = 25;
 /// It starts this much before the playhead, in hundredths of a second.
 const BEFORE: i64 = 10;
 /// What's behind the playhead comes after all that's ahead of it.
@@ -98,7 +101,12 @@ impl Entry {
                 let early = from - BEFORE * rate / 100;
                 let there = self.pieces.range(..from).next_back();
                 let start = early.max(u.offset).max(there.map_or(0, |(_, p)| p.to));
-                let long = lead.clamp(FIRST * rate, LATER * rate);
+                let least = if from > u.from(at) {
+                    LEAST * rate / 100
+                } else {
+                    FIRST * rate
+                };
+                let long = lead.clamp(least, LATER * rate);
                 let next = self.pieces.range(from..).next();
                 let most = next.map_or(end, |(&k, _)| k.min(end));
                 let mut to = start.saturating_add(long);

@@ -430,32 +430,56 @@ fn deep_in_a_very_long_recording_is_as_near_as_its_start() {
     assert!(t.elapsed() < Duration::from_secs(5), "{:?}", t.elapsed());
 }
 
+/// Nothing made yet of these sounds: name, first second, seconds long.
+fn state(uses: &[(&str, i64, i64)]) -> State {
+    let mut st = State {
+        rate: RATE,
+        ..State::default()
+    };
+    for (id, start, length) in uses {
+        let mut w = want("a", even(1.1), start * SEC, length * SEC);
+        w.id = id.to_string();
+        let e = Entry {
+            want: w,
+            source: Err(String::new()),
+            file: PathBuf::new(),
+            good: Good::Missing,
+            pieces: Default::default(),
+            quick: false,
+            quick_failed: false,
+            urgent: false,
+            ready: None,
+            go: Arc::default(),
+        };
+        st.entries.insert(id.to_string(), e);
+    }
+    st
+}
+
+/// A computer that makes copies hardly faster than they're played.
+#[test]
+fn once_it_plays_the_next_quick_copy_is_there_in_time_on_a_slow_computer_too() {
+    for speed in [1.6, 2.2, 4.0, 30.0] {
+        let mut st = state(&[("a", 0, 120)]);
+        let mut at = 10 * SEC;
+        let mut there = 0;
+        while let Some(Job::Quick(id, from, to)) = st.next(at, true) {
+            // Making it, and a moment until the engine has it.
+            at += ((to - from) as f64 / speed) as i64 + SEC / 25;
+            assert!(there == 0 || at < there, "{speed}: late at {at}");
+            there = to;
+            let p = Piece {
+                to,
+                file: PathBuf::new(),
+            };
+            st.entries.get_mut(&id).unwrap().pieces.insert(from, p);
+        }
+        assert!(there >= at + 10 * SEC, "{speed}: {there} at {at}");
+    }
+}
+
 #[test]
 fn what_is_heard_soonest_comes_first() {
-    let state = |uses: &[(&str, i64, i64)]| {
-        let mut st = State {
-            rate: RATE,
-            ..State::default()
-        };
-        for (id, start, length) in uses {
-            let mut w = want("a", even(1.1), start * SEC, length * SEC);
-            w.id = id.to_string();
-            let e = Entry {
-                want: w,
-                source: Err(String::new()),
-                file: PathBuf::new(),
-                good: Good::Missing,
-                pieces: Default::default(),
-                quick: false,
-                quick_failed: false,
-                urgent: false,
-                ready: None,
-                go: Arc::default(),
-            };
-            st.entries.insert(id.to_string(), e);
-        }
-        st
-    };
     let piece = |st: &mut State, id: &str, from: i64, to: i64| {
         let p = Piece {
             to,
