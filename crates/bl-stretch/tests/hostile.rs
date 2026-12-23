@@ -7,14 +7,6 @@ use bl_stretch::RubberBand;
 use proptest::prelude::*;
 use std::cell::Cell;
 
-/// Nightly asks for many more.
-fn cases(few: u32) -> ProptestConfig {
-    let n = std::env::var("PROPTEST_CASES")
-        .ok()
-        .and_then(|s| s.parse().ok());
-    ProptestConfig::with_cases(n.unwrap_or(few).min(few * 40))
-}
-
 /// Samples from a seed, some of them nonsense.
 fn noise(n: usize, seed: u64, bad: bool) -> Vec<f32> {
     let mut s = seed | 1;
@@ -51,7 +43,8 @@ fn next_to_nothing_and_very_short_sounds_come_out_the_right_length() {
 }
 
 proptest! {
-    #![proptest_config(cases(12))]
+    // `PROPTEST_CASES` goes before this (nightly.yml).
+    #![proptest_config(ProptestConfig::with_cases(12))]
     #[test]
     fn any_map_and_any_sound_give_the_exact_length(
         steps in prop::collection::vec((1u64..9_000, 1u64..9_000), 1..12),
