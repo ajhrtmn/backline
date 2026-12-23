@@ -1,0 +1,24 @@
+# The lead vocal, sung round a cycle: a take each time.
+scale 2
+window 1600 1000
+open @/Northern Lights.backline
+say library.add @/loops
+wait 1000
+click 300 795
+say arm "Lead Vox" on
+hear @/input.wav
+say cycle.set --from 13.1 --to 15.1
+say transport.goto 13.1
+prefs zoom=1500
+prefs origin=1300000
+say transport.record
+prefs command=false
+wait 9000
+wait 5500
+picture 5-recording
+prefs command=true
+say transport.stop
+wait 1500
+prefs command=false
+wait 500
+picture 6-take

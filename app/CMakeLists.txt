@@ -13,6 +13,7 @@ target_sources(Backline PRIVATE
     src/BacklineApplication.h
     src/SmokeTest.h
     src/SmokeTest.cpp
+    src/Tour.cpp
     src/CanvasWindow.h
     src/BacklineLookAndFeel.h
     src/BacklineLookAndFeel.cpp

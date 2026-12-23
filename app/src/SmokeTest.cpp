@@ -47,7 +47,7 @@ static void writeTestTone (const juce::File& f, double rate, int frames)
     real one would run them, from a thread of its own. */
 struct SmokeTest::Device : juce::Thread
 {
-    explicit Device (te::Engine& e) : juce::Thread ("smoke audio"), engine (e)
+    explicit Device (te::Engine& e, SmokeTest& t) : juce::Thread ("smoke audio"), engine (e), test (t)
     {
         auto& dm = engine.getDeviceManager();
         te::HostedAudioDeviceInterface::Parameters p;
@@ -81,6 +81,12 @@ struct SmokeTest::Device : juce::Thread
         while (! threadShouldExit())
         {
             buf.clear();
+            if (const auto in = test.whatIsPlayed(); in != nullptr && in->getNumSamples() > block)
+            {
+                const auto from = (int) (test.playedTo.fetch_add (block) % (in->getNumSamples() - block));
+                for (int c = 0; c < buf.getNumChannels(); ++c)
+                    buf.copyFrom (c, 0, *in, 0, from, block);
+            }
             juce::MidiBuffer midi;
             io.processBlock (buf, midi);
             const auto now = juce::Time::getMillisecondCounterHiRes();
@@ -92,6 +98,7 @@ struct SmokeTest::Device : juce::Thread
 
     static constexpr int block = 256;
     te::Engine& engine;
+    SmokeTest& test;
 };
 
 //==============================================================================
@@ -104,8 +111,11 @@ SmokeTest::SmokeTest (BacklineApplication& a) : app (a)
         startTimer (1500);
         return;
     }
-    device = std::make_unique<Device> (*app.engine);
-    addCanvasSteps();
+    device = std::make_unique<Device> (*app.engine, *this);
+    if (const auto tour = juce::SystemStats::getEnvironmentVariable ("BL_TOUR", {}); tour.isNotEmpty())
+        addTour (juce::File (tour));
+    else
+        addCanvasSteps();
     startTimer (20);
 }
 

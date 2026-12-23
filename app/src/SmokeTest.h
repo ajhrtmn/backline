@@ -6,6 +6,7 @@
 
 #include "BacklineEngine.h"
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <vector>
@@ -22,6 +23,19 @@ struct SmokeTest : private juce::Timer
 
 private:
     struct Device;
+    /** `--smoke-test` with BL_TOUR=<file>: not a test, but the steps in
+        that file, for pictures of the app (Tour.cpp). */
+    void addTour (const juce::File&);
+    enum class Press { none, click, down, held, up };
+    void mouse (juce::Point<float> at, Press);
+    juce::CriticalSection playing;
+    std::shared_ptr<const juce::AudioBuffer<float>> played; // what the inputs hear
+    std::shared_ptr<const juce::AudioBuffer<float>> whatIsPlayed() const
+    {
+        const juce::ScopedLock lock (playing);
+        return played;
+    }
+    std::atomic<int64_t> playedTo { 0 };
     struct Step
     {
         juce::String what;

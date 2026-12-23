@@ -1,0 +1,44 @@
+# The first pictures scripts/showcase.sh takes. @ is the folder make.py
+# filled. Commands are typed, so the command bar is shown while they are.
+scale 2
+window 1600 1000
+open @/Northern Lights.backline
+say library.add @/loops
+wait 2000
+prefs zoom=5900
+prefs origin=0
+click 300 795
+say transport.goto 13.1
+prefs command=false
+# The whole song, playing.
+key spacebar
+wait 6500
+picture 1-main
+# The mixer, with the side panes put away.
+prefs tab=mixer
+prefs left=false
+prefs right=false
+window 1980 1000
+point 1500 62
+wait 1500
+picture 2-mixer
+key spacebar
+prefs tab=tracks
+prefs left=true
+prefs right=true
+window 1600 1000
+# The piano's part, in the roll.
+click 760 654
+prefs command=true
+say roll on
+prefs command=false
+drag 300 35 640 250
+wait 800
+picture 3-piano-roll
+prefs command=true
+say roll off
+prefs command=false
+# The sound library: a loop playing, in the song's key and tempo.
+click 1390 501
+wait 900
+picture 4-library
