@@ -192,3 +192,6 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
 - **An optimised app here:** a Release build links for half an hour in WSL (LTO). `-DCMAKE_BUILD_TYPE=RelWithDebInfo` in a `build-*` folder has none.
 - **`/tmp` in WSL is emptied** when WSL goes idle between two commands. Keep nothing there.
 - **Something in Tracktion has to change?** It's a submodule we don't edit. `cmake/TracktionFixes.cmake` compiles a changed copy of one file and stops the build if Tracktion's text is no longer what it expects. When Tracktion is updated, look there first.
+- **The tempo from a grain on is `bpm_from(grain)`,** not `bpm_at(grain_quarters(grain))`: a step's place is rounded to the nearest grain, which may be a hair before the step, where the old tempo still holds.
+- **A new random test: give it more than the nightly's 20,000 cases once.** Six copies of the release test program at once, each with `PROPTEST_CASES=60000`, take 12 s for a test of the model. 300,000 cases found a case that 20,000 had let through. Then ask whose rule is wrong, the code's or the test's: half of them were the test's.
+- **CI runs the budgets twice:** by themselves, and with all the C++ tests. Both steps need `BL_PERF_SLACK=10`; a new budget that forgets the slack fails there first.

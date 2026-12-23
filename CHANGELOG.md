@@ -216,3 +216,4 @@
 - **Playlists:** `comp.keep` sets the comp aside as a take, `comp.new` starts an empty one, `comp.swap` (the arrow on a lane) trades it for another. Takes can be renamed and coloured.
 - **Fades you can see and pull.** Pull a clip's top corner for a fade, and a join's handles for a crossfade: the length shows while you pull, and nothing is split or made. Click a handle for its shape. Also `clip.crossfade`, and Fade and Crossfade in the clip's menu.
 - Fixed: very rarely, a song started 5 ms late and lost its first notes' attack, in a recording too.
+- Fixed: a short piece of a loop could drift by up to half a millisecond where the tempo changed once inside it.
