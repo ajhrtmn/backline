@@ -14,8 +14,8 @@ mod sounds;
 mod view;
 
 pub use view::{
-    ClipView, InsertView, ModTargetView, ModulatorView, NodeView, ParamView, SendView, SongView,
-    VersionView,
+    ClipView, CompPart, CrossfadeView, InsertView, ModTargetView, ModulatorView, NodeView,
+    ParamView, SendView, SongView, VersionView,
 };
 
 use bl_commands::{library::SoundLibrary, start::RecentSong, CommandLog, Context};

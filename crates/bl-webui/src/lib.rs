@@ -11,6 +11,7 @@ pub mod budget;
 pub mod edit;
 mod explain;
 pub mod fader;
+mod fades;
 mod fold;
 pub mod knob;
 pub mod law;

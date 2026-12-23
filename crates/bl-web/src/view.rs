@@ -120,6 +120,21 @@ fn comp(n: &bl_model::NodeSnapshot, playing: &bl_model::Layout) -> Vec<CompPart>
     playing.pieces.iter().filter_map(part).collect()
 }
 
+/// Where its clips meet.
+fn joins(playing: &bl_model::Layout) -> Vec<CrossfadeView> {
+    let pairs = playing.pieces.windows(2).zip(&playing.crossfades);
+    let meet = pairs.filter(|(p, _)| p[0].end == p[1].start && p[0].clip != p[1].clip);
+    let join = |(p, x): (&[bl_model::Piece], &Option<bl_model::Crossfade>)| CrossfadeView {
+        out_clip: p[0].clip.0.clone(),
+        in_clip: p[1].clip.0.clone(),
+        at: p[1].start,
+        start: x.as_ref().map_or(p[1].start, |x| x.start),
+        length: x.as_ref().map_or(0, |x| x.length),
+        shape: x.as_ref().map_or("convex", |x| x.shape.as_str()),
+    };
+    meet.map(join).collect()
+}
+
 /// How a track's clips play: a muted one hides nothing.
 fn playing(n: &bl_model::NodeSnapshot, rate: u32) -> bl_model::Layout {
     if n.clips.iter().any(|c| c.muted) {
@@ -370,11 +385,14 @@ pub struct ClipView {
     pub repeat_length: i64,
 }
 
-/// A crossfade at a join between two clips on a track (§2p).
+/// A join between two clips on a track, and the crossfade over it (§2p):
+/// 0 long where one is cut straight to the other.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CrossfadeView {
     pub out_clip: String,
     pub in_clip: String,
+    /// Where one hands over to the other.
+    pub at: i64,
     pub start: i64,
     pub length: i64,
     pub shape: &'static str,
@@ -523,18 +541,7 @@ impl SongView {
                 takes: n.takes.clone(),
                 comp: comp(n, &plays),
                 listening: None,
-                crossfades: plays
-                    .crossfades
-                    .into_iter()
-                    .flatten()
-                    .map(|x| CrossfadeView {
-                        out_clip: x.out_clip.0,
-                        in_clip: x.in_clip.0,
-                        start: x.start,
-                        length: x.length,
-                        shape: x.shape.as_str(),
-                    })
-                    .collect(),
+                crossfades: joins(&plays),
             });
         }
         SongView {

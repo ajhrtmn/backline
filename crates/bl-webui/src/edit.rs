@@ -7,12 +7,13 @@
 //! chip and an edge, and the accent marks selection and what you're adjusting.
 
 use crate::explain::Explains;
+use crate::fades;
 use crate::theme::Theme;
 use bl_edit::keys::{Action, Chord, Keymap};
 use bl_edit::zones::{self, ClipBox, Tool, Zone};
 use bl_edit::{Division, EditMode, Grid, Timeline};
 use bl_model::{Clip, ClipId, Fade, FadeShape, GainPoint};
-use bl_web::{ClipView, NodeView, SongView};
+use bl_web::{ClipView, CrossfadeView, NodeView, SongView};
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, Sense, Stroke,
     StrokeKind,
@@ -41,15 +42,39 @@ pub struct ClipHit {
     pub midi: bool,
     /// A piano roll is open in it: only its top strip moves it.
     pub rolled: bool,
+    /// Where another clip meets its start and its end: the fades there are
+    /// a crossfade.
+    pub joins: [Option<CrossfadeView>; 2],
 }
 
 impl ClipHit {
+    /// The join a fade's handle is at, if another clip is there.
+    fn join(&self, zone: Zone) -> Option<&CrossfadeView> {
+        match zone {
+            Zone::FadeIn => self.joins[0].as_ref(),
+            Zone::FadeOut => self.joins[1].as_ref(),
+            _ => None,
+        }
+    }
+
     /// What it shows that the smart tool's zones follow.
     fn shown(&self, tl: &Timeline, gain_y: Option<f32>) -> zones::Shown {
         let px = |s: i64| (s as f64 / tl.samples_per_px) as f32;
         zones::Shown {
             gain_y,
-            fades: (!self.midi).then(|| (px(self.clip.fade_in), px(self.clip.fade_out))),
+            fades: (!self.midi).then(|| {
+                // At a join a handle sits where the crossfade ends, on the
+                // part of the clip you can see.
+                let (c, [a, b]) = (&self.clip, &self.joins);
+                let beside = zones::EDGE + zones::FADE_HANDLE / 2.0;
+                let start = a.as_ref().map_or(px(c.fade_in), |x| {
+                    px(x.start + x.length - c.start).max(px(x.at - c.start) + beside)
+                });
+                let end = b.as_ref().map_or(px(c.fade_out), |x| {
+                    px(c.end() - x.start).max(px(c.end() - x.at) + beside)
+                });
+                (start, end)
+            }),
             header: self.rolled.then_some(ROLL_HEADER),
         }
     }
@@ -184,6 +209,10 @@ pub struct EditState {
     /// A note drag in an in-place piano roll.
     pub roll: crate::roll::RollState,
     drag: Option<Drag>,
+    /// The fade or crossfade being pulled, to draw it where it is now.
+    pulled: Option<Gesture>,
+    /// The shapes of a fade, open to choose from.
+    pub(crate) shape_menu: Option<crate::fades::ShapeMenu>,
     fitted: bool,
 }
 
@@ -218,6 +247,8 @@ impl Default for EditState {
             take_lanes: Default::default(),
             roll: Default::default(),
             drag: None,
+            pulled: None,
+            shape_menu: None,
             fitted: false,
         }
     }
@@ -905,8 +936,17 @@ pub fn lanes(
                 rolled: n.kind == "instrument_track"
                     && row.height() >= ROLL_IN_PLACE
                     && r.width() > ROLL_EDGE + zones::EDGE + 24.0,
+                joins: [false, true].map(|out| fades::join(n, &c.id, out).cloned()),
             };
-            let m = model(c);
+            let mut m = model(c);
+            if let Some(Gesture::Fade { out, len }) = pulled_on(st, &c.id) {
+                let fade = if *out {
+                    &mut m.fade_out
+                } else {
+                    &mut m.fade_in
+                };
+                fade.length = *len;
+            }
             let selected = st.selected_clip.as_deref() == Some(c.id.as_str());
             draw_clip_body(&painter, t, &m, r, colour, selected);
             let spot = crate::waves::Spot {
@@ -921,7 +961,11 @@ pub fn lanes(
                 },
             };
             st.waves.draw(&painter, &m, &c.asset, &view.tempo, &spot);
-            draw_clip_lines(&painter, t, &m, r, &tl, area.left());
+            let crossed = hit
+                .joins
+                .each_ref()
+                .map(|x| x.as_ref().is_some_and(|x| x.length > 0));
+            draw_clip_lines(&painter, t, &m, r, &tl, area.left(), crossed);
             draw_notches(&painter, t, &m, r, &tl, area.left(), &view.tempo);
             if n.kind == "instrument_track" {
                 // Notes: a piano roll in place on tall tracks, a sketch of
@@ -995,43 +1039,23 @@ pub fn lanes(
             }
             st.hits.push(hit);
         }
-        // Crossfades at the joins: the zone tinted, both curves across it,
-        // the shape named on hover (§2p).
+        // Crossfades at the joins: both curves, named on hover (§2p).
         for x in &n.crossfades {
-            let (x0, x1) = (x_of(x.start), x_of(x.start.saturating_add(x.length)));
-            if x1 < area.left() || x0 > area.right() || x1 - x0 < 1.0 {
-                continue;
-            }
-            let zone =
-                Rect::from_min_max(pos2(x0, lane.top() + 2.0), pos2(x1, lane.bottom() - 2.0));
-            painter.rect_filled(zone, CornerRadius::ZERO, t.accent.gamma_multiply(0.12));
+            let pulled = [(&x.in_clip, false), (&x.out_clip, true)].into_iter();
+            let pulled = pulled.filter_map(|(c, end)| match pulled_on(st, c)? {
+                Gesture::Crossfade { out, from, len } if *out == end => Some((*from, *len)),
+                _ => None,
+            });
+            let (from, length) = pulled.last().unwrap_or((x.start, x.length));
+            let r = lane.shrink2(vec2(0.0, 2.0));
+            let r = fades::cross_rect(from, length, &tl, area.left(), r);
             let shape = FadeShape::parse(x.shape).unwrap_or_default();
-            let steps = ((x1 - x0) / 3.0).clamp(4.0, 200.0) as usize;
-            for fading_in in [false, true] {
-                let pts: Vec<Pos2> = (0..=steps)
-                    .map(|k| {
-                        let f = k as f64 / steps as f64;
-                        let g = if fading_in {
-                            shape.gain(f)
-                        } else {
-                            shape.gain(1.0 - f)
-                        };
-                        pos2(
-                            x0 + (x1 - x0) * f as f32,
-                            zone.bottom() - 2.0 - g as f32 * (zone.height() - 6.0),
-                        )
-                    })
-                    .collect();
-                painter.add(egui::Shape::line(pts, Stroke::new(1.5, t.line)));
-            }
-            if hover.is_some_and(|h| zone.contains(h)) {
-                painter.text(
-                    pos2(zone.center().x, zone.top() + 4.0),
-                    Align2::CENTER_TOP,
-                    format!("crossfade · {}", shape_name(shape)),
-                    FontId::proportional(t.size(0)),
-                    t.text,
-                );
+            fades::draw_cross(&painter, t, shape, r, t.text.gamma_multiply(0.85));
+            if st.drag.is_none() && r.width() > 6.0 && hover.is_some_and(|h| r.contains(h)) {
+                let long = fades::long(length, view.sample_rate);
+                let text = format!("Crossfade {long} · {}", fades::name(shape, true));
+                let at = pos2(r.center().x, r.bottom() - 4.0);
+                fades::say(&painter, t, at, Align2::CENTER_BOTTOM, text);
             }
         }
         if st.folded.contains(&n.id) {
@@ -1076,7 +1100,7 @@ pub fn lanes(
     if st.tool == Tool::Smart && st.drag.is_none() {
         if let Some((hit, zone)) = pointer.and_then(|p| hit_at(st, p)) {
             let stretch = stretches(ui, &hit, zone);
-            draw_handles(&painter, t, &hit, &tl, zone, stretch);
+            draw_handles(&painter, t, &hit, &tl, zone, stretch, view.sample_rate);
         }
     }
 
@@ -1094,8 +1118,12 @@ pub fn lanes(
                 .is_some_and(|(hit, z)| stretches(ui, &hit, z)),
             _ => false,
         };
+        let over = pointer.and_then(|p| hit_at(st, p)).map(|x| x.0);
+        let on = st.drag.as_ref().map(|d| &d.hit).or(over.as_ref());
+        let at_join = on.is_some_and(|h| h.join(z).is_some());
         let topic = match z {
             _ if stretch => "edit.stretch",
+            Zone::FadeIn | Zone::FadeOut if at_join => "edit.crossfade",
             Zone::FadeIn | Zone::FadeOut => "edit.fades",
             Zone::TrimStart | Zone::TrimEnd => "edit.trim",
             Zone::Gain => "edit.gain",
@@ -1105,6 +1133,7 @@ pub fn lanes(
         };
         crate::explain::here(ui.ctx(), topic);
         ui.ctx().set_cursor_icon(match z {
+            Zone::FadeIn | Zone::FadeOut if at_join => CursorIcon::ResizeHorizontal,
             Zone::FadeIn => CursorIcon::ResizeNeSw,
             Zone::FadeOut => CursorIcon::ResizeNwSe,
             Zone::TrimStart | Zone::TrimEnd => CursorIcon::ResizeHorizontal,
@@ -1176,8 +1205,9 @@ pub fn lanes(
     } else if let (Some(d), Some(p)) = (st.drag.clone(), resp.interact_pointer_pos().or(hover)) {
         let preview = gesture(st, view, rows, &d, p, fine);
         if let Some(g) = &preview {
-            draw_preview(&painter, t, g, &d, &tl, area.left(), &view.tempo);
+            draw_preview(&painter, t, g, &d, &tl, area.left(), view);
         }
+        st.pulled = preview.clone().filter(Gesture::is_fade);
         if resp.drag_stopped() {
             if let Some(g) = preview {
                 if let Some(line) = g.command(st) {
@@ -1185,9 +1215,11 @@ pub fn lanes(
                 }
             }
             st.drag = None;
+            st.pulled = None;
         }
     } else if resp.drag_stopped() {
         st.drag = None;
+        st.pulled = None;
     }
     if resp.double_clicked() {
         // A MIDI clip opens in the piano roll window.
@@ -1201,7 +1233,17 @@ pub fn lanes(
             }
         }
     }
-    if resp.clicked() {
+    // A click on a fade's handle opens its shapes; nothing else moves.
+    let clicked = resp.interact_pointer_pos().filter(|_| resp.clicked());
+    let handle = clicked.and_then(|p| {
+        let (hit, zone) = hit_at(st, p)?;
+        matches!(zone, Zone::FadeIn | Zone::FadeOut).then_some((hit, zone == Zone::FadeOut, p))
+    });
+    if let Some((hit, at_end, p)) = handle {
+        st.selected_clip = Some(hit.clip.id.clone());
+        st.selected_track = Some(hit.track.clone());
+        st.open_shapes(&hit, at_end, p);
+    } else if resp.clicked() {
         if let Some(p) = resp.interact_pointer_pos() {
             st.cursor = tl.sample_index_at((p.x - area.left()) as f64);
             st.take_lanes.selected = None;
@@ -1248,6 +1290,7 @@ pub fn lanes(
             st.selected_track = Some(hit.track.clone());
         }
     }
+    let mut menu_fades = None;
     let menu_clip = st
         .selected_clip
         .as_ref()
@@ -1258,6 +1301,7 @@ pub fn lanes(
                 .find(|(_, c)| &c.id == id)
         })
         .map(|(n, c)| {
+            menu_fades = Some((n, c));
             let audio = n.kind == "audio_track";
             let follows = c.own_time.is_none();
             let looped = c.repeat_length > 0;
@@ -1295,6 +1339,22 @@ pub fn lanes(
             {
                 out.push(format!("clip.stretch {id} off"));
                 ui.close();
+            }
+            for out_end in [false, true] {
+                let Some((n, c)) = menu_fades.filter(|_| audio) else {
+                    break;
+                };
+                let label = match (fades::join(n, &c.id, out_end), out_end) {
+                    (Some(_), false) => "Crossfade before",
+                    (Some(_), true) => "Crossfade after",
+                    (None, false) => "Fade in",
+                    (None, true) => "Fade out",
+                };
+                ui.menu_button(label, |ui| {
+                    if fades::shapes(ui, t, n, c, out_end, view.sample_rate, out) {
+                        ui.close();
+                    }
+                });
             }
             if ui
                 .button(if muted { "Unmute clip" } else { "Mute clip" })
@@ -1357,6 +1417,7 @@ pub fn lanes(
             });
         });
     }
+    st.show_shapes(ui, t, view, out);
 }
 
 /// The time selection, the edit cursor and the playhead, over everything
@@ -1685,6 +1746,7 @@ fn folded_lane(
                 group,
                 midi: child.kind == "instrument_track",
                 rolled: false,
+                joins: [None, None],
             });
         }
     }
@@ -1703,16 +1765,6 @@ pub(crate) fn clip_body(t: &Theme, colour: Color32) -> Color32 {
         lift(base.g(), colour.g(), 0.24),
         lift(base.b(), colour.b(), 0.24),
     )
-}
-
-/// A crossfade shape as the edit window names it (§2p).
-fn shape_name(s: FadeShape) -> &'static str {
-    match s {
-        FadeShape::Convex => "equal power",
-        FadeShape::Linear => "equal gain",
-        FadeShape::SCurve => "S-curve",
-        FadeShape::Concave => "slow start",
-    }
 }
 
 fn draw_clip_body(
@@ -1773,12 +1825,14 @@ fn draw_clip_lines(
     r: Rect,
     tl: &Timeline,
     left: f32,
+    crossed: [bool; 2],
 ) {
-    // Fades: the region darkened, and the curve.
+    // Fades: what they take away shaded, and the curve. A crossfade is drawn
+    // over both its clips.
     let (fi, fo) = c.fade_lengths();
     let px = |s: i64| left + tl.x_of((c.start + s) as f64) as f32;
     for (len, out) in [(fi, false), (fo, true)] {
-        if len <= 0 {
+        if len <= 0 || crossed[usize::from(out)] {
             continue;
         }
         let (a, b) = if out {
@@ -1786,38 +1840,13 @@ fn draw_clip_lines(
         } else {
             (r.left(), px(len))
         };
-        if b - a < 1.0 {
-            continue;
-        }
-        painter.rect_filled(
-            Rect::from_x_y_ranges(a..=b, r.y_range()),
-            CornerRadius::ZERO,
-            t.bg.gamma_multiply(0.45),
-        );
         let shape = if out {
             c.fade_out.shape
         } else {
             c.fade_in.shape
         };
-        let steps = ((b - a) / 3.0).clamp(4.0, 200.0) as usize;
-        let pts: Vec<Pos2> = (0..=steps)
-            .map(|i| {
-                let f = i as f64 / steps as f64;
-                let g = if out {
-                    shape.gain(1.0 - f)
-                } else {
-                    shape.gain(f)
-                };
-                pos2(
-                    a + (b - a) * f as f32,
-                    r.bottom() - 2.0 - g as f32 * (r.height() - 6.0),
-                )
-            })
-            .collect();
-        painter.add(egui::Shape::line(
-            pts,
-            Stroke::new(1.5, t.text.gamma_multiply(0.8)),
-        ));
+        let part = Rect::from_x_y_ranges(a..=b, r.y_range());
+        fades::draw(painter, t, shape, out, part, t.text.gamma_multiply(0.85));
     }
     // The gain line, quiet unless it's being adjusted.
     let shaped = c.gain_db != 0.0 || !c.gain_points.is_empty();
@@ -1924,6 +1953,7 @@ fn draw_handles(
     tl: &Timeline,
     zone: Zone,
     stretch: bool,
+    rate: u32,
 ) {
     let r = hit.rect;
     let b = cbox(r);
@@ -1952,16 +1982,26 @@ fn draw_handles(
             (t.raise.gamma_multiply(0.85), t.muted)
         };
         painter.rect_filled(h, CornerRadius::same(2), back);
-        draw_sign(painter, z, h, ink);
+        let join = hit.join(z);
+        if join.is_some() {
+            fades::draw_cross_sign(painter, h, ink);
+        } else {
+            draw_sign(painter, z, h, ink);
+        }
         if !lit || r.width() < 110.0 {
             continue;
         }
-        let name = match z {
-            Zone::Loop => "Loop",
-            Zone::FadeIn => "Fade in",
-            Zone::FadeOut => "Fade out",
-            _ if stretch => "Stretch",
-            _ => "Trim",
+        let timed = |what: &str, length: i64| match length {
+            0 => what.to_owned(),
+            n => format!("{what} {}", fades::long(n, rate)),
+        };
+        let name = match (z, join) {
+            (_, Some(x)) => timed("Crossfade", x.length),
+            (Zone::FadeIn, _) => timed("Fade in", hit.clip.fade_in),
+            (Zone::FadeOut, _) => timed("Fade out", hit.clip.fade_out),
+            (Zone::Loop, _) => "Loop".into(),
+            _ if stretch => "Stretch".into(),
+            _ => "Trim".into(),
         };
         // Beside the handle, on the clip's side of it.
         let (at, align) = match z {
@@ -1970,7 +2010,7 @@ fn draw_handles(
             }
             _ => (pos2(h.left() - 5.0, h.center().y), Align2::RIGHT_CENTER),
         };
-        let text = painter.layout_no_wrap(name.into(), FontId::proportional(t.size(0)), t.text);
+        let text = painter.layout_no_wrap(name, FontId::proportional(t.size(0)), t.text);
         let place = align.anchor_size(at, text.size());
         painter.rect_filled(
             place.expand2(vec2(3.0, 1.0)),
@@ -2055,12 +2095,28 @@ enum Gesture {
         out: bool,
         len: i64,
     },
+    /// At the clip's start or (`out`) its end: from a place, so long.
+    Crossfade {
+        out: bool,
+        from: i64,
+        len: i64,
+    },
     Gain {
         db: f64,
     },
 }
 
+/// The fade being pulled on a clip.
+fn pulled_on<'a>(st: &'a EditState, clip: &str) -> Option<&'a Gesture> {
+    let on = st.drag.as_ref().is_some_and(|d| d.hit.clip.id == clip);
+    st.pulled.as_ref().filter(|_| on)
+}
+
 impl Gesture {
+    fn is_fade(&self) -> bool {
+        matches!(self, Gesture::Fade { .. } | Gesture::Crossfade { .. })
+    }
+
     fn command(&self, st: &EditState) -> Option<String> {
         let d = st.drag.as_ref()?;
         let c = &d.hit.clip;
@@ -2120,6 +2176,14 @@ impl Gesture {
                     c.id,
                     if *out { "out" } else { "in" }
                 )
+            }
+            Gesture::Crossfade { out, len, .. } => {
+                let zone = if *out { Zone::FadeOut } else { Zone::FadeIn };
+                if d.hit.join(zone).is_some_and(|x| x.length == *len) {
+                    return None;
+                }
+                let end = if *out { "end" } else { "start" };
+                format!("clip.crossfade {} {end} {len}", c.id)
             }
             Gesture::Gain { db } => {
                 if (db - c.gain_db).abs() < 0.05 {
@@ -2182,6 +2246,19 @@ fn gesture(
             start: false,
             at: snap(c.end() + ds).max(c.start + 1),
         },
+        Zone::FadeIn | Zone::FadeOut if d.hit.join(d.zone).is_some() => {
+            // It opens both ways from its middle, so twice as fast.
+            let x = d.hit.join(d.zone)?;
+            let out = d.zone == Zone::FadeOut;
+            let track = view.nodes.iter().find(|n| n.id == d.hit.track)?;
+            let wider = if out { -ds } else { ds }.saturating_mul(2);
+            let len = x
+                .length
+                .saturating_add(wider)
+                .clamp(0, fades::most(track, x));
+            let from = x.start + (x.length - len) / 2;
+            Gesture::Crossfade { out, from, len }
+        }
         Zone::FadeIn => {
             // From where the fade ended: grabbing the handle changes nothing.
             let len = (c.fade_in + ds).clamp(0, c.length);
@@ -2223,8 +2300,9 @@ fn draw_preview(
     d: &Drag,
     tl: &Timeline,
     left: f32,
-    map: &bl_model::TempoMap,
+    view: &SongView,
 ) {
+    let map = &view.tempo;
     let c = &d.hit.clip;
     let r = d.hit.rect;
     let x_of = |s: i64| left + tl.x_of(s as f64) as f32;
@@ -2308,15 +2386,37 @@ fn draw_preview(
             }
         }
         Gesture::Fade { out, len } => {
-            let x = if *out {
-                x_of(c.end() - len)
+            let (x, what) = if *out {
+                (x_of(c.end() - len), "Fade out")
             } else {
-                x_of(c.start + len)
+                (x_of(c.start + len), "Fade in")
             };
             painter.line_segment(
                 [pos2(x, r.top()), pos2(x, r.bottom())],
                 Stroke::new(1.5, t.accent_bright),
             );
+            let text = format!("{what} {}", fades::long(*len, view.sample_rate));
+            let (at, align) = if *out {
+                (pos2(x - 6.0, r.center().y), Align2::RIGHT_CENTER)
+            } else {
+                (pos2(x + 6.0, r.center().y), Align2::LEFT_CENTER)
+            };
+            fades::say(painter, t, at, align, text);
+        }
+        Gesture::Crossfade { from, len, .. } => {
+            let zone = fades::cross_rect(*from, *len, tl, left, r);
+            for x in [zone.left(), zone.right()] {
+                painter.line_segment(
+                    [pos2(x, r.top()), pos2(x, r.bottom())],
+                    Stroke::new(1.5, t.accent_bright),
+                );
+            }
+            let text = match len {
+                0 => "Straight cut".into(),
+                n => format!("Crossfade {}", fades::long(*n, view.sample_rate)),
+            };
+            let at = pos2(zone.right() + 6.0, r.center().y);
+            fades::say(painter, t, at, Align2::LEFT_CENTER, text);
         }
         Gesture::Gain { db } => {
             let y = db_to_y(*db, r);

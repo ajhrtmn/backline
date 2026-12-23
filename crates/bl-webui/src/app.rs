@@ -2887,6 +2887,8 @@ pub(crate) fn quote(s: &str) -> String {
 }
 
 #[cfg(test)]
+mod fade_tests;
+#[cfg(test)]
 mod play_tests;
 #[cfg(test)]
 mod range_tests;
