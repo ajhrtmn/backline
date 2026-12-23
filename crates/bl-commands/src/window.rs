@@ -52,6 +52,17 @@ pub enum WindowChange {
         track: String,
         on: Option<bool>,
     },
+    /// Hear one take in place of what's on its track (`None`: stop). Names
+    /// as typed.
+    Listen {
+        track: String,
+        take: Option<String>,
+    },
+    /// A track's take lanes open, folded or flipped.
+    TakeLanes {
+        track: String,
+        on: Option<bool>,
+    },
     /// The start page open, closed or flipped.
     Start(Option<bool>),
     /// Begin a new song, from a template if one is named.
@@ -232,6 +243,17 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                     )?
                     .unwrap_or(1) as u16,
                 ),
+            }),
+            "take.listen" => Ok(WindowChange::Listen {
+                track: a.at(0).to_owned(),
+                take: a
+                    .get(1)
+                    .filter(|t| !t.trim().eq_ignore_ascii_case("off"))
+                    .map(str::to_owned),
+            }),
+            "take.lanes" => Ok(WindowChange::TakeLanes {
+                track: a.at(0).to_owned(),
+                on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
             }),
             "track.freeze" => Ok(WindowChange::Freeze {
                 track: a.at(0).to_owned(),
@@ -697,6 +719,32 @@ CommandSpec {
     run: |_, _, _| {
         Err(CommandError::Failed(
             "MIDI inputs belong to the computer Backline runs on; open a Backline window".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "take.listen",
+    aliases: &["listen"],
+    usage: "take.listen <track> [take|off]",
+    summary: "Hear one take in place of what's on its track, with the rest of the song. Nothing in the song changes, and exports keep what's on the track. Off, or just the track, goes back to it.",
+    positional: (1, 2),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "listening to a take is for a Backline window; comp.promote puts one on the track".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "take.lanes",
+    aliases: &["lanes"],
+    usage: "take.lanes <track> [on|off]",
+    summary: "Open or fold the lanes under a track that has takes.",
+    positional: (1, 2),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "take lanes are a Backline window; takes lists them here".into(),
         ))
     },
 },

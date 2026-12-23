@@ -1,8 +1,7 @@
 //! Recording as commands: the cycle and the punch range, pre-roll and
-//! post-roll, a track's takes, and working out what pressing Record does
+//! post-roll, and working out what pressing Record does
 //! ([`plan_recording`], [`record_onto`]). The engine only carries that out.
 
-use crate::lookup::{node, path_of};
 use crate::mixer::switch;
 use crate::registry::CommandSpec;
 use crate::time::song_place;
@@ -127,27 +126,6 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let pre = ws.project().settings().pre_roll_bars;
             ws.project_mut().set_rolls(pre, n)?;
             Ok(Outcome::changed(rolled("post-roll", n)))
-        },
-    },
-    CommandSpec {
-        name: "takes",
-        aliases: &["take.list"],
-        usage: "takes <track>",
-        summary: "List a track's takes: what was recorded there or set aside, and which play.",
-        positional: (1, 1),
-        flags: &[],
-        run: |ws, a, _| {
-            let s = ws.project().snapshot();
-            let n = node(&s, a.at(0))?;
-            if n.takes.is_empty() {
-                return Ok(Outcome::said(format!("\"{}\" has no takes", path_of(&s, n.id))));
-            }
-            let line = |t: &bl_model::Take| {
-                let plays = n.clips.iter().any(|c| c.from_take.as_ref() == Some(&t.id));
-                format!("{}{}", t.name, if plays { "  (on the track)" } else { "" })
-            };
-            let all: Vec<String> = n.takes.iter().map(line).collect();
-            Ok(Outcome::said(all.join("\n")))
         },
     },
 ];

@@ -89,6 +89,42 @@ pub(crate) fn clip(snap: &ProjectSnapshot, what: &str) -> Result<(NodeId, Clip)>
     )))
 }
 
+/// A clip's or a take's colour as typed: 0 follows the track.
+pub(crate) fn clip_colour(a: &Args, i: usize) -> Result<u8> {
+    use bl_model::CLIP_COLOURS;
+    let w = a.at(i).trim().to_ascii_lowercase();
+    if matches!(w.as_str(), "auto" | "track" | "0") {
+        return Ok(0);
+    }
+    let number = w.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
+    CLIP_COLOURS
+        .iter()
+        .position(|c| *c == w)
+        .or(number.filter(|n| *n < CLIP_COLOURS.len()))
+        .map(|k| k as u8 + 1)
+        .ok_or_else(|| {
+            a.wrong(format!(
+                "say auto, a colour ({}) or 1-6, not \"{w}\"",
+                CLIP_COLOURS.join(", ")
+            ))
+        })
+}
+
+pub(crate) fn colour_name(colour: u8) -> &'static str {
+    let k = usize::from(colour).checked_sub(1);
+    k.and_then(|k| bl_model::CLIP_COLOURS.get(k))
+        .copied()
+        .unwrap_or("the track's colour")
+}
+
+fn fade_shape(a: &Args, v: &str) -> Result<FadeShape> {
+    FadeShape::parse(v).ok_or_else(|| {
+        a.wrong(format!(
+            "shapes are linear, convex, concave and s-curve, not \"{v}\""
+        ))
+    })
+}
+
 pub(crate) fn position(a: &Args, i: usize, rate: u32, what: &str) -> Result<i64> {
     parse_position(a.at(i), rate).ok_or_else(|| {
         a.wrong(format!(
@@ -423,19 +459,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             if ids.is_empty() {
                 return Err(a.wrong("name at least one clip"));
             }
-            let w = a.at(1).trim().to_ascii_lowercase();
-            let colour = match w.as_str() {
-                "auto" | "track" | "0" => 0,
-                _ => bl_model::CLIP_COLOURS
-                    .iter()
-                    .position(|c| *c == w || w.parse::<usize>().ok() == Some(1 + bl_model::CLIP_COLOURS.iter().position(|x| x == c).unwrap_or(99)))
-                    .map(|k| k as u8 + 1)
-                    .ok_or_else(|| a.wrong(format!("say auto, a colour ({}) or 1-6, not \"{w}\"", bl_model::CLIP_COLOURS.join(", "))))?,
-            };
+            let colour = clip_colour(a, 1)?;
             ws.project_mut().set_clips_colour(&ids, colour)?;
             let what = if ids.len() == 1 { ids[0].to_string() } else { format!("{} clips", ids.len()) };
-            let name = if colour == 0 { "the track's colour" } else { bl_model::CLIP_COLOURS[usize::from(colour) - 1] };
-            Ok(Outcome::changed(format!("{what}: {name}")))
+            Ok(Outcome::changed(format!("{what}: {}", colour_name(colour))))
         },
     },
     CommandSpec {
@@ -520,6 +547,38 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "clip.crossfade",
+        aliases: &["crossfade"],
+        usage: "clip.crossfade <clip> <start|end> <length> [--shape linear|convex|concave|s-curve]",
+        summary: "Crossfade where a clip meets the next one (end) or the one before (start): both are pulled open around the middle of the join, as far as their recordings go. 0 cuts straight over.",
+        positional: (3, 3),
+        flags: &[("shape", true)],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let (track, c) = clip(&s, a.at(0))?;
+            let e = edge(a, 1, &["start", "in"], &["end", "out"])?;
+            let len = position(a, 2, s.sample_rate, "the length")?;
+            let shape = a.flag("shape").map(|v| fade_shape(a, v)).transpose()?;
+            // How far each recording goes, for clips in a song's folder.
+            let known = ws.bundle().map(|b| {
+                let audio = s.find(track).into_iter().flat_map(|n| n.clips.iter());
+                let near = audio.filter(|x| !x.asset.is_empty() && x.start <= c.end() && c.start <= x.end());
+                let mut long: std::collections::HashMap<String, Option<i64>> = Default::default();
+                for x in near {
+                    long.entry(x.asset.clone()).or_insert_with(|| b.frames_of(&x.asset));
+                }
+                long
+            });
+            let frames = |asset: &str| known.as_ref()?.get(asset).copied().flatten();
+            let got = ws.project_mut().set_crossfade(&c.id, e, len, shape, frames)?;
+            Ok(Outcome::changed(if got == 0 {
+                "no crossfade: a straight cut".into()
+            } else {
+                format!("a crossfade of {}", format_position(got, s.sample_rate))
+            }))
+        },
+    },
+    CommandSpec {
         name: "clip.fade",
         aliases: &["fade"],
         usage: "clip.fade <clip> <in|out> <length> [--shape linear|convex|concave|s-curve]",
@@ -534,8 +593,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let current = if e == Edge::Start { c.fade_in.shape } else { c.fade_out.shape };
             let shape = match a.flag("shape") {
                 None => current,
-                Some(v) => FadeShape::parse(v)
-                    .ok_or_else(|| a.wrong(format!("shapes are linear, convex, concave and s-curve, not \"{v}\"")))?,
+                Some(v) => fade_shape(a, v)?,
             };
             ws.project_mut().set_fade(&c.id, e, len, shape)?;
             let which = if e == Edge::Start { "in" } else { "out" };

@@ -227,6 +227,38 @@ fn range_command() -> impl Strategy<Value = String> {
         .prop_map(|(verb, a, b, t)| format!("range.{verb} --from {} --to {}{t}", quote(&a), quote(&b)))
 }
 
+/// Comping: takes that are there and some that aren't.
+fn comp_command() -> impl Strategy<Value = String> {
+    let track = || prop::sample::select(vec!["Kick", "Snare", "Vox", "Bass", "Keys", "nope"]);
+    let take = || {
+        prop::sample::select(vec![
+            "#1",
+            "#1",
+            "#2",
+            "#3",
+            "#5",
+            "#0",
+            "#",
+            "\"Take, pass 0\"",
+            "Before",
+            "\"Comp 1\"",
+            "x",
+        ])
+    };
+    prop_oneof![
+        6 => (track(), take(), pos(), pos())
+            .prop_map(|(n, t, a, b)| format!("comp.promote {n} {t} --from {} --to {}", quote(&a), quote(&b))),
+        2 => (track(), take()).prop_map(|(n, t)| format!("comp.promote {n} {t}")),
+        3 => (track(), take()).prop_map(|(n, t)| format!("comp.swap {n} {t}")),
+        1 => (prop::sample::select(vec!["comp.new", "comp.keep", "takes"]), track()).prop_map(|(c, n)| format!("{c} {n}")),
+        1 => (track(), take(), name()).prop_map(|(n, t, w)| format!("take.rename {n} {t} {}", quote(&w))),
+        1 => (track(), take(), prop::sample::select(vec!["green", "0", "6", "7", "pink"]))
+            .prop_map(|(n, t, c)| format!("take.colour {n} {t} {c}")),
+        2 => (clip_ref(), prop::sample::select(vec!["start", "end", "middle"]), pos(), prop::sample::select(vec!["", " --shape linear", " --shape no"]))
+            .prop_map(|(c, e, n, s)| format!("clip.crossfade {c} {e} {}{s}", quote(&n))),
+    ]
+}
+
 /// The cycle, the punch range, the rolls and the takes.
 fn taking_command() -> impl Strategy<Value = String> {
     let place = || {
@@ -243,6 +275,7 @@ fn taking_command() -> impl Strategy<Value = String> {
             "cycle.clear", "punch.clear", "cycle maybe", "punch.set", "cycle.set --from 1.1"]).prop_map(String::from),
         2 => (prop::sample::select(vec!["preroll", "postroll"]), bars).prop_map(|(c, n)| format!("{c} {n}")),
         1 => name().prop_map(|n| format!("takes {}", quote(&n))),
+        8 => comp_command(),
     ]
 }
 

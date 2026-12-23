@@ -35,6 +35,7 @@ pub fn all_commands() -> impl Iterator<Item = &'static CommandSpec> {
         crate::taking::CYCLE,
         crate::taking::PUNCH,
         crate::taking::SPECS,
+        crate::comping::SPECS,
         crate::taking::RECOVERY,
         crate::edit::SPECS,
         crate::tempo::SPECS,
