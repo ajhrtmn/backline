@@ -243,6 +243,9 @@ jobs:
       - name: C++ tests
         shell: bash
         run: ${{ matrix.tests }}
+        # Its budgets are in it too; the next step runs them by themselves.
+        env:
+          BL_PERF_SLACK: "10"
       # ADR-0010: one fader move and one clip move on 64 tracks. By itself, so
       # nothing else runs beside it; most of these are Debug builds on shared
       # machines, so this only catches big regressions.
