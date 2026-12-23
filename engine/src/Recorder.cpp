@@ -444,28 +444,36 @@ juce::String Recorder::poll()
             ++i;
             continue;
         }
-        // Taken first: onRecorded may come back here.
-        auto done = std::move (ending[i]);
-        ending.erase (ending.begin() + (std::ptrdiff_t) i);
-        done->detach();
-        auto capture = std::move (*done->capture);
-        if (onRecorded)
-            onRecorded (std::move (capture));
+        handOver (i);
     }
     return ear != nullptr && isRecording() ? toJuce ((*ear->capture)->problem()) : juce::String();
 }
 
-void Recorder::flush()
+void Recorder::handOver (size_t i)
+{
+    // Taken first: onRecorded may come back here.
+    auto done = std::move (ending[i]);
+    ending.erase (ending.begin() + (std::ptrdiff_t) i);
+    done->detach();
+    auto capture = std::move (*done->capture);
+    if (onRecorded)
+        onRecorded (std::move (capture));
+}
+
+void Recorder::flush (int inputMs)
 {
     finish();
-    // The rest of the input comes with the next blocks; `add_capture` waits
-    // for the disk after that.
-    for (auto until = juce::Time::getMillisecondCounterHiRes() + 2000.0; ! ending.empty() && juce::Time::getMillisecondCounterHiRes() < until;)
+    // The rest of the input comes with the next blocks.
+    for (auto until = juce::Time::getMillisecondCounterHiRes() + inputMs; ! ending.empty() && juce::Time::getMillisecondCounterHiRes() < until;)
     {
         poll();
         if (! ending.empty())
             juce::Thread::sleep (2);
     }
+    // A slow disk isn't done by now. `add_capture` waits for it, however long
+    // it takes: left here, a take would miss its song, or get into the next.
+    while (! ending.empty())
+        handOver (0);
 }
 
 std::vector<juce::String> Recorder::getRecordingNodes() const

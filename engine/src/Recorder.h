@@ -48,9 +48,9 @@ public:
     /** Call regularly: hands over what's on the disk, and gives why a
         recording can't go on (the disk is full), or "". */
     juce::String poll();
-    /** Hand over what's finished now, waiting for the disk: before the song
-        closes. */
-    void flush();
+    /** Hand over everything now, waiting for the disk: before the song
+        closes. The last of the input has this long to come. */
+    void flush (int inputMs = 2000);
 
     bool isRecording() const   { return state == State::recording || state == State::punchedIn; }
     bool isPunchedIn() const   { return state == State::punchedIn; }
@@ -87,6 +87,7 @@ private:
     EditBinder& binder;
     State state = State::idle;
     std::unique_ptr<Ear> ear;                 // the one that's listening
+    void handOver (size_t ended);
     std::vector<std::unique_ptr<Ear>> ending; // stopped, and not all on the disk yet
     std::vector<bool> heard;                  // which of the ear's tracks are, through their inputs
 

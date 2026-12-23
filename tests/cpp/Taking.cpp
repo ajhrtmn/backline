@@ -802,6 +802,9 @@ static void hostile()
         CHECK (s.heardFor (2.0));
         const int recording = s.allocated.exchange (0);
         s.stop();
+        CHECK (s.said.size() == 1 && s.lost.isEmpty());
+        for (const auto& x : s.said)
+            std::cout << "  " << x << "\n";
         std::cout << "  allocations: " << playing << " playing and listening, " << starting << " as it starts, " << recording << " recording\n";
         CHECK (recording == 0);
         for (int i = 1; i <= 8; ++i)
@@ -813,6 +816,22 @@ static void hostile()
                 for (const auto& p : t.parts)
                     CHECK (Loop::wrong (Loop::read (p.file, i - 1), p, &soft, { 24000 }, true) == 0);
         }
+    });
+
+    run ("a song that closes before the disk is done still gets its takes", []
+    {
+        Loop s;
+        CHECK (s.record().isEmpty());
+        CHECK (s.heardFor (0.5));
+        // Straight after the stop nothing is on the disk yet, however fast.
+        s.transport->stop();
+        s.rec->flush (0);
+        CHECK (s.said.size() == 1);
+        for (const auto& x : s.said)
+            std::cout << "  " << x << "\n";
+        CHECK (s.takes ("Vox1").size() == 1);
+        s.wait (50);
+        CHECK (s.said.size() == 1); // and nothing is left for the next song
     });
 
     run ("a block that took too long isn't lost from the take", []
