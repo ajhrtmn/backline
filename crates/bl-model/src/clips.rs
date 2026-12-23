@@ -1066,6 +1066,16 @@ impl Project {
         Ok(c)
     }
 
+    /// Write a clip back as it has been changed, where it is.
+    pub(crate) fn replace_clip(&mut self, c: &Clip) -> Result<()> {
+        let c = c.clone();
+        self.update_clip(&c.id.clone(), |was, _| {
+            *was = c;
+            Ok(())
+        })
+        .map(|_| ())
+    }
+
     /// Move a clip to `start`, and onto `to_track` if given. The clip keeps its id.
     pub fn move_clip(&mut self, id: &ClipId, start: i64, to_track: Option<NodeId>) -> Result<()> {
         if start < 0 {

@@ -524,6 +524,13 @@ impl ProjectBundle {
         Ok(peak)
     }
 
+    /// How long an asset's recording is at the song's rate, when its file
+    /// is there to ask. Reads only its header.
+    pub fn frames_of(&self, asset_id: &str) -> Option<i64> {
+        let info = probe(self.playable(asset_id).ok()?).ok()?;
+        i64::try_from(info.frames_at(self.project().tempo_map().rate())).ok()
+    }
+
     /// The file behind a name the engine knows: an asset's
     /// ([`Self::playable`]), or a stretched copy's (`copies.rs`), which is an
     /// error until it's made.

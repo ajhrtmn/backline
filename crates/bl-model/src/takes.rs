@@ -14,7 +14,7 @@ use crate::clips::{check, container_clip_id, read_clips, write_clip};
 use crate::{
     get_f64, get_str, limits, Clip, ClipId, ModelError, NodeId, NodeKind, Project, Result, TempoMap,
 };
-use loro::{LoroList, LoroMap, ValueOrContainer};
+use loro::{LoroList, LoroMap, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -22,7 +22,7 @@ use std::sync::Arc;
 pub const MAX_TAKES: usize = 200;
 /// Read at most: two people's takes can add up to more than one may make.
 const MOST_READ: usize = 4 * MAX_TAKES;
-const TAKE: &str = "take/";
+pub(crate) const TAKE: &str = "take/";
 
 /// A take's id: unique in the song, for its whole life.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -52,6 +52,10 @@ pub struct Take {
     pub colour: u8,
     /// Its place among the track's takes: later ones have higher numbers.
     pub number: i64,
+    /// A playlist that was set aside, not something recorded: it leaves the
+    /// takes when it's swapped back in.
+    #[serde(default)]
+    pub aside: bool,
     pub clips: Arc<[Clip]>,
 }
 
@@ -132,6 +136,10 @@ pub(crate) fn read_take(id: TakeId, m: &LoroMap, time: &SongTime) -> Option<Take
             .filter(|c| usize::from(*c) <= crate::CLIP_COLOURS.len())
             .unwrap_or(0),
         number: whole("number").clamp(0.0, 1e15) as i64,
+        aside: matches!(
+            m.get("aside"),
+            Some(ValueOrContainer::Value(LoroValue::Bool(true)))
+        ),
         clips: clips.into(),
     })
 }
@@ -208,8 +216,20 @@ impl Project {
             if !covered.is_empty() && room > 0 {
                 room -= 1;
                 number += 1;
-                let aside: Vec<Clip> = covered.iter().map(|(_, c)| c.clone()).collect();
-                let id = p.write_take(&meta, &new.covered_name, 0, number, &aside)?;
+                // Known by no take, whatever they say.
+                let own = |c: &Clip| Clip {
+                    from_take: None,
+                    ..c.clone()
+                };
+                let id = p.write_take(
+                    &meta,
+                    &Take {
+                        name: new.covered_name.clone(),
+                        number,
+                        clips: covered.iter().map(|(_, c)| own(c)).collect(),
+                        ..Default::default()
+                    },
+                )?;
                 for (m, _) in &covered {
                     m.insert("from_take", id.0.as_str())?;
                 }
@@ -228,7 +248,16 @@ impl Project {
                     continue;
                 };
                 number += 1;
-                let id = p.write_take(&meta, &t.name, t.pass, number, clips)?;
+                let id = p.write_take(
+                    &meta,
+                    &Take {
+                        name: t.name.clone(),
+                        pass: t.pass,
+                        number,
+                        clips: clips.as_slice().into(),
+                        ..Default::default()
+                    },
+                )?;
                 if i == new.play {
                     playing = Some(id.clone());
                 }
@@ -250,31 +279,27 @@ impl Project {
         })
     }
 
-    fn write_take(
-        &self,
-        meta: &LoroMap,
-        name: &str,
-        pass: u32,
-        number: i64,
-        clips: &[Clip],
-    ) -> Result<TakeId> {
+    /// A new take: `t` with an id of its own, and its clips too. Which of
+    /// them are on top, and which takes they came from, is kept.
+    pub(crate) fn write_take(&self, meta: &LoroMap, t: &Take) -> Result<TakeId> {
         let id = TakeId(self.fresh_id("k"));
         let m = meta.insert_container(&format!("{TAKE}{id}"), LoroMap::new())?;
-        m.insert("name", limits::name(name).as_str())?;
-        m.insert("number", number)?;
-        if pass > 0 {
-            m.insert("pass", i64::from(pass))?;
+        m.insert("name", limits::name(&t.name).as_str())?;
+        m.insert("number", t.number)?;
+        if t.pass > 0 {
+            m.insert("pass", i64::from(t.pass))?;
+        }
+        if t.colour > 0 {
+            m.insert("colour", i64::from(t.colour))?;
+        }
+        if t.aside {
+            m.insert("aside", true)?;
         }
         let list = m.insert_container("clips", LoroList::new())?;
-        for c in clips {
+        for c in t.clips.iter() {
             let m = list.push_container(LoroMap::new())?;
             m.insert("id", container_clip_id(&m).0.as_str())?;
-            let c = Clip {
-                layer: 0,
-                from_take: None,
-                ..c.clone()
-            };
-            write_clip(&m, &c)?;
+            write_clip(&m, c)?;
         }
         Ok(id)
     }

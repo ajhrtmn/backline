@@ -24,6 +24,8 @@ use std::sync::Arc;
 mod cache;
 mod changes;
 mod clips;
+mod comp;
+mod crossfade;
 pub mod freeze;
 mod inserts;
 mod instrument;
@@ -48,6 +50,7 @@ pub use clips::{
     crossfades, db_to_gain, layout, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, Layout,
     Piece, JOIN_CROSSFADE_MS, MAX_GAIN_POINTS,
 };
+pub use comp::Swapped;
 pub use course::{courses, Along, Course, Sound};
 pub use inserts::{is_state_hash, Insert, Strip, MAX_INSERTS, MAX_PARAMS};
 pub use midifx::MAX_MIDI_FX;
