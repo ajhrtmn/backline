@@ -155,6 +155,14 @@ The nightly job uploads those files as an artifact and opens an issue.
 
 ## Known gaps
 
+- **Undo past a restored Version can lose clips** (found by the nightly, Dec
+  23, 2026; not fixed). Add a track, save a Version, add a clip, delete the
+  track, restore the Version, then undo step by step: the track comes back
+  without the clip, and the next undo fails with `OutOfBound`, as does every
+  one after it. Loro's `revert_to` changes the deleted track's hidden clips,
+  which its undo then can't put back. No newer Loro has a fix (1.21.2). Until
+  it's fixed, `recordings_between_random_commands_keep_the_song_sound` fails
+  about once in 15,000 cases, so on some nights.
 - **Smoke test flakes on Linux under xvfb** (Dec 20, 2026): about 1 run in 8
   hangs while JUCE opens its windows (X "BadAtom" errors; xvfb has no window
   manager), and CI once saw the app killed (exit 137) after the test passed.
