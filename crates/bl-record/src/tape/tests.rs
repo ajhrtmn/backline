@@ -1,0 +1,461 @@
+use super::*;
+use crate::wav::tests::Filling;
+use crate::{left_behind, passes};
+use std::sync::atomic::AtomicU64;
+
+/// An engine that plays a song whose every sample is different, and hears
+/// itself back `latency` samples later.
+struct Engine {
+    clock: i64,
+    pos: i64,
+    playing: bool,
+    beats: f64,
+    cycle: Option<(i64, i64)>,
+    /// What it played, by its own clock.
+    played: Vec<f32>,
+    latency: usize,
+    was: Heard,
+}
+
+/// The song at `pos`: a number a 24-bit file holds exactly.
+fn song(pos: i64) -> f32 {
+    ((pos * 7_919 + 13).rem_euclid(1 << 23)) as f32 / 8_388_608.0 - 0.5
+}
+
+impl Engine {
+    fn new(latency: usize) -> Engine {
+        Engine {
+            clock: 0,
+            pos: 0,
+            playing: false,
+            beats: 0.0,
+            cycle: None,
+            played: Vec::new(),
+            latency,
+            was: Heard::default(),
+        }
+    }
+
+    /// Play a block, and hear what was played `latency` ago.
+    fn block(&mut self, tape: &Tape, n: usize) {
+        let before = self.played.len();
+        for _ in 0..n {
+            if !self.playing {
+                self.played.push(0.0);
+                continue;
+            }
+            if let Some((a, b)) = self.cycle.filter(|c| self.pos >= c.1) {
+                self.pos = a + (self.pos - a).rem_euclid(b - a);
+            }
+            self.played
+                .push(if self.pos < 0 { 0.0 } else { song(self.pos) });
+            self.pos += 1;
+        }
+        let input: Vec<f32> = (0..n)
+            .map(|i| {
+                let at = before + i;
+                let from = at.checked_sub(self.latency);
+                from.and_then(|k| self.played.get(k))
+                    .copied()
+                    .unwrap_or(0.0)
+            })
+            .collect();
+        let right: Vec<f32> = input.iter().map(|s| -s).collect();
+        let both = [input.as_ptr(), right.as_ptr()];
+        unsafe { tape.rt_block(both.as_ptr(), 2, n, self.was) };
+        self.clock += n as i64;
+        if self.playing {
+            self.beats += n as f64 / 24_000.0;
+        }
+        self.was = Heard {
+            clock: self.clock,
+            pos: self.pos,
+            beats: self.beats,
+            cycle: self.cycle,
+        };
+    }
+
+    fn run(&mut self, tape: &Tape, frames: usize, block: usize) {
+        for _ in 0..frames.div_ceil(block) {
+            self.block(tape, block);
+        }
+    }
+
+    /// Until the recorder has what it wants.
+    fn finish(&mut self, tape: Tape, block: usize) -> Recording {
+        tape.stop();
+        self.playing = false;
+        while !tape.is_done() {
+            self.block(&tape, block);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        tape.finish().unwrap()
+    }
+}
+
+fn plan(folder: &Path, tracks: usize, latency: i64) -> Plan {
+    Plan {
+        folder: folder.into(),
+        rate: 48_000,
+        channels: 1,
+        tracks: (1..=tracks)
+            .map(|i| For {
+                node: format!("n{i}"),
+                name: format!("Gtr {i} take 01"),
+            })
+            .collect(),
+        latency,
+        input_latency: latency / 2,
+        date: "2026-12-22".into(),
+        time: "14:03:00".into(),
+        note: "a note".into(),
+    }
+}
+
+fn read(p: &Path) -> Vec<f32> {
+    let r = hound::WavReader::open(p).unwrap();
+    r.into_samples::<i32>()
+        .map(|s| s.unwrap() as f32 / 8_388_608.0)
+        .collect()
+}
+
+/// Each take holds exactly what the song played there.
+fn assert_lines_up(r: &Recording) {
+    for f in &r.files {
+        let sound = read(&f.path);
+        assert_eq!(sound.len() as u64, f.frames);
+        for p in r.passes.iter().flat_map(|p| &p.pieces) {
+            let part = &sound[p.offset as usize..(p.offset + p.length) as usize];
+            let wrong = (part.iter().enumerate()).find(|(i, &s)| s != song(p.pos + *i as i64));
+            assert_eq!(wrong, None, "in {p:?}");
+        }
+    }
+}
+
+#[test]
+fn eight_times_round_a_cycle_are_eight_takes_that_line_up_to_the_sample() {
+    for (block, latency) in [(64, 0), (256, 613), (480, 100), (1_024, 1_500)] {
+        let d = tempfile::tempdir().unwrap();
+        let mut e = Engine::new(latency);
+        let (a, b) = (10_007, 21_010);
+        e.cycle = Some((a, b));
+        e.pos = 4_000; // counting in
+        let tape = Tape::start(plan(d.path(), 2, latency as i64)).unwrap();
+        tape.record(Window { from: a, to: b });
+        e.run(&tape, 500, block);
+        e.playing = true;
+        e.run(
+            &tape,
+            (a - 4_000 + (b - a) * 8) as usize + latency + 200,
+            block,
+        );
+        let r = e.finish(tape, block);
+        assert_eq!((r.files.len(), r.lost, &r.problem), (2, 0, &None));
+        let whole: Vec<_> = r.passes.iter().filter(|p| !p.cut).collect();
+        assert_eq!(whole.len(), 8, "block {block}, latency {latency}");
+        for p in whole {
+            assert_eq!(p.pieces.len(), 1);
+            assert_eq!((p.pieces[0].pos, p.pieces[0].length), (a, b - a));
+        }
+        assert_lines_up(&r);
+        let hash = bl_assets::hash_file(&r.files[0].path).unwrap();
+        assert_eq!(r.files[0].hash, hash);
+        assert!(r.journal.exists());
+        let stamp = bl_assets::bwf::read_bext(&r.files[0].path)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (stamp.time_reference, &*stamp.description),
+            (4_000, "Gtr 1 take 01")
+        );
+        r.discard();
+        assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn a_count_in_before_the_song_starts_isnt_in_the_file() {
+    let d = tempfile::tempdir().unwrap();
+    let mut e = Engine::new(300);
+    e.pos = -5_000;
+    let tape = Tape::start(plan(d.path(), 1, 300)).unwrap();
+    tape.record(Window::ALL);
+    e.run(&tape, 1_000, 128);
+    e.playing = true;
+    e.run(&tape, 9_000, 128);
+    let r = e.finish(tape, 128);
+    assert_eq!(r.passes.len(), 1);
+    assert_eq!(
+        (r.passes[0].pieces[0].pos, r.passes[0].pieces[0].offset),
+        (0, 0)
+    );
+    assert_eq!(
+        bl_assets::bwf::read_time_reference(&r.files[0].path).unwrap(),
+        Some(0)
+    );
+    assert_lines_up(&r);
+}
+
+#[test]
+fn a_punch_on_the_fly_misses_nothing_at_either_end() {
+    let d = tempfile::tempdir().unwrap();
+    let latency = 400;
+    let mut e = Engine::new(latency);
+    let tape = Tape::start(plan(d.path(), 1, latency as i64)).unwrap();
+    e.playing = true;
+    e.run(&tape, 5_000, 64);
+    // What the player hears at the key: half the latency is on the way in.
+    let heard = |e: &Engine| e.pos - latency as i64 / 2;
+    let start = heard(&e);
+    tape.punch_in(Window::ALL);
+    e.run(&tape, 7_000, 64);
+    let end = heard(&e);
+    tape.punch_out();
+    e.run(&tape, 3_000, 64);
+    let r = e.finish(tape, 64);
+    let p = r.passes[0].pieces[0];
+    assert_eq!((r.passes.len(), p.pos, p.pos + p.length), (1, start, end));
+    assert!(!r.passes[0].cut);
+    assert!(
+        p.offset > 0 && (r.files[0].frames as i64) > p.offset + p.length,
+        "all of it is on disk"
+    );
+    assert_lines_up(&r);
+}
+
+#[test]
+fn a_disk_that_fills_keeps_what_fitted_and_says_so() {
+    let d = tempfile::tempdir().unwrap();
+    let room = Arc::new(AtomicU64::new(200_000));
+    let open = |p: &Path| {
+        let file = File::create(p)?;
+        let room = room.clone();
+        Ok(Box::new(Filling { file, room }) as Box<dyn Store>)
+    };
+    let mut e = Engine::new(0);
+    e.cycle = Some((0, 9_000));
+    e.playing = true;
+    let tape = Tape::start_on(plan(d.path(), 2, 0), &open).unwrap();
+    tape.record(Window { from: 0, to: 9_000 });
+    let started = Instant::now();
+    while tape.problem().is_none() {
+        e.block(&tape, 256);
+        std::thread::sleep(Duration::from_micros(200));
+        assert!(started.elapsed().as_secs() < 20);
+    }
+    assert_eq!(tape.problem().unwrap(), "The disk is full");
+    let r = e.finish(tape, 256);
+    assert_eq!(r.files.len(), 2);
+    assert_eq!(r.problem.as_deref(), Some("The disk is full"));
+    assert!(r.passes.iter().filter(|p| !p.cut).count() >= 2);
+    let least = r.files.iter().map(|f| f.frames).min().unwrap();
+    assert!(least > 20_000);
+    for f in &r.files {
+        assert_eq!(read(&f.path).len() as u64, f.frames);
+        for (i, s) in read(&f.path).iter().enumerate() {
+            assert_eq!(*s, song(i as i64 % 9_000));
+        }
+    }
+
+    // Full before it starts: refused, and nothing is left behind.
+    let d = tempfile::tempdir().unwrap();
+    room.store(700, Ordering::SeqCst);
+    let why = Tape::start_on(plan(d.path(), 3, 0), &open).err().unwrap();
+    assert!(why.contains("full"), "{why}");
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn a_disk_too_slow_leaves_silence_of_the_same_length() {
+    let d = tempfile::tempdir().unwrap();
+    let mut e = Engine::new(0);
+    e.playing = true;
+    let mut p = plan(d.path(), 1, 0);
+    p.rate = 1_000; // ten seconds of it are soon full
+    let tape = Tape::start(p).unwrap();
+    tape.record(Window::ALL);
+    // Faster than any disk: the thread looks a hundred times a second.
+    for _ in 0..40 {
+        e.run(&tape, 16_000, 160);
+        std::thread::sleep(Duration::from_millis(12));
+    }
+    assert!(tape.lost() > 0);
+    let r = e.finish(tape, 160);
+    assert!(r.lost > 0);
+    let sound = read(&r.files[0].path);
+    let silent = |i: usize| sound[i] == 0.0 && song(i as i64) != 0.0;
+    let holes = (0..sound.len()).filter(|&i| silent(i)).count();
+    assert!(holes as u64 <= r.lost && holes > 0);
+    let wrong = (0..sound.len()).find(|&i| !silent(i) && sound[i] != song(i as i64));
+    assert_eq!(wrong, None, "what comes after a hole still lines up");
+    assert_eq!(r.passes.len(), 1);
+}
+
+#[test]
+fn a_recording_cut_short_by_a_crash_is_found_and_made_whole() {
+    let d = tempfile::tempdir().unwrap();
+    let mut e = Engine::new(128);
+    e.cycle = Some((2_000, 12_000));
+    e.pos = 2_000;
+    e.playing = true;
+    let tape = Tape::start(plan(d.path(), 2, 128)).unwrap();
+    tape.record(Window {
+        from: 2_000,
+        to: 12_000,
+    });
+    e.run(&tape, 35_000, 256);
+    std::thread::sleep(Duration::from_millis(100));
+    // As a kill leaves it: the files as they are at this moment.
+    let after = tempfile::tempdir().unwrap();
+    for f in std::fs::read_dir(d.path()).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), after.path().join(f.file_name())).unwrap();
+    }
+    e.finish(tape, 256).discard();
+
+    let left = left_behind(after.path());
+    assert_eq!(left.len(), 1);
+    assert!(left[0].wanted);
+    assert_eq!(left[0].names(), ["Gtr 1 take 01", "Gtr 2 take 01"]);
+    assert_eq!(left[0].began(), "14:03");
+    let r = left[0].mend();
+    assert_eq!((r.files.len(), &r.problem), (2, &None));
+    assert!(r.passes.iter().filter(|p| !p.cut).count() >= 3);
+    assert_lines_up(&r);
+    // Not wanted after all.
+    left_behind(after.path()).remove(0).discard();
+    assert_eq!(std::fs::read_dir(after.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn playing_along_without_a_punch_leaves_nothing_to_offer() {
+    let d = tempfile::tempdir().unwrap();
+    let mut e = Engine::new(0);
+    e.playing = true;
+    let tape = Tape::start(plan(d.path(), 1, 0)).unwrap();
+    e.run(&tape, 9_000, 256);
+    std::thread::sleep(Duration::from_millis(50));
+    assert!(!tape.is_wanted());
+    assert!(!left_behind(d.path())[0].wanted);
+    let r = e.finish(tape, 256);
+    assert!(r.passes.is_empty());
+}
+
+#[test]
+fn with_the_device_gone_it_still_ends() {
+    let d = tempfile::tempdir().unwrap();
+    let mut e = Engine::new(512);
+    e.playing = true;
+    let tape = Tape::start(plan(d.path(), 1, 512)).unwrap();
+    tape.record(Window::ALL);
+    e.run(&tape, 5_000, 500);
+    let t = Instant::now();
+    let r = tape.finish().unwrap();
+    assert!(t.elapsed() < Duration::from_secs(5));
+    assert_eq!(r.passes.len(), 1);
+    assert_lines_up(&r);
+}
+
+/// Random keys, jumps, cycles and block sizes: every take holds what the
+/// song played there, and nothing is out of place.
+#[test]
+fn random_punch_keys_never_put_a_sample_in_the_wrong_place() {
+    let mut seed = 0x2545_F491u32;
+    let mut next = move |n: u32| {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        (seed >> 4) % n
+    };
+    let cases = std::env::var("BL_FUZZ_CASES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30usize);
+    for case in 0..cases {
+        let d = tempfile::tempdir().unwrap();
+        let latency = [0, 77, 256, 900][next(4) as usize];
+        let block = [32, 64, 100, 441][next(4) as usize];
+        let mut e = Engine::new(latency);
+        let tape = Tape::start(plan(d.path(), 1, latency as i64)).unwrap();
+        for _ in 0..next(40) {
+            match next(8) {
+                0 => tape.punch_in(Window::ALL),
+                1 => tape.punch_out(),
+                2 => {
+                    let from = next(3_000) as i64;
+                    tape.punch_in(Window {
+                        from,
+                        to: from + next(3_000) as i64,
+                    });
+                }
+                3 => e.playing = !e.playing,
+                4 => e.pos = next(6_000) as i64,
+                5 => {
+                    let a = next(3_000) as i64;
+                    e.cycle = (next(2) == 0).then(|| (a, a + 450 + next(2_000) as i64));
+                    if let Some((_, b)) = e.cycle {
+                        e.pos = e.pos.min(b);
+                    }
+                }
+                _ => {}
+            }
+            // Not to a place less than a block before the cycle's end: which
+            // part of such a block is which, the engine doesn't say.
+            if let Some((a, b)) = e.cycle {
+                if e.pos + block as i64 > b {
+                    e.pos = a;
+                }
+            }
+            e.run(&tape, next(3_000) as usize, block);
+        }
+        let r = e.finish(tape, block);
+        assert_eq!(r.lost, 0, "case {case}");
+        assert_lines_up(&r);
+    }
+}
+
+#[test]
+fn a_journal_full_of_nonsense_is_survived() {
+    let d = tempfile::tempdir().unwrap();
+    let mut e = Engine::new(64);
+    e.playing = true;
+    let tape = Tape::start(plan(d.path(), 1, 64)).unwrap();
+    tape.record(Window::ALL);
+    e.run(&tape, 4_000, 128);
+    let r = e.finish(tape, 128);
+    let good = std::fs::read(&r.journal).unwrap();
+    for cut in (0..good.len()).step_by(3) {
+        std::fs::write(&r.journal, &good[..cut]).unwrap();
+        for l in left_behind(d.path()) {
+            l.mend();
+        }
+    }
+    let mut seed = 77u32;
+    for _ in 0..500 {
+        let mut b = good.clone();
+        for _ in 0..3 {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let i = seed as usize % b.len();
+            b[i] = b"0123456789-,{}[]\"x"[(seed >> 9) as usize % 18];
+        }
+        std::fs::write(&r.journal, &b).unwrap();
+        for l in left_behind(d.path()) {
+            let _ = (l.names(), l.began());
+            assert!(l
+                .mend()
+                .passes
+                .iter()
+                .flat_map(|p| &p.pieces)
+                .all(|p| p.length > 0));
+        }
+    }
+    // A name that leaves the folder is refused, not followed.
+    let sly = String::from_utf8(good)
+        .unwrap()
+        .replace(" 01.wav", "/../../x.wav");
+    std::fs::write(&r.journal, sly).unwrap();
+    assert!(left_behind(d.path()).is_empty());
+    assert_eq!(passes::to_play(&[]), None);
+}

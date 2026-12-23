@@ -39,6 +39,7 @@ bl-meters = { path = "crates/bl-meters" }
 bl-dsp = { path = "crates/bl-dsp" }
 bl-canvas = { path = "crates/bl-canvas" }
 bl-assets = { path = "crates/bl-assets" }
+bl-record = { path = "crates/bl-record" }
 bl-metrics = { path = "crates/bl-metrics" }
 bl-project = { path = "crates/bl-project" }
 bl-commands = { path = "crates/bl-commands" }

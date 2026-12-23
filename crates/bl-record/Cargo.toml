@@ -1,0 +1,19 @@
+[package]
+name = "bl-record"
+description = "Backline's recorder: input from the audio thread to files on disk, and which part of them each take is"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bl-assets.workspace = true
+rtrb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+hound.workspace = true
+proptest.workspace = true
+tempfile.workspace = true

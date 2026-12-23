@@ -2,10 +2,13 @@
 //! reference, so a file dropped into Pro Tools, Logic or most DAWs lands at
 //! the right timeline position (plan §4b).
 //!
-//! Only the `bext` chunk is touched; audio and every other chunk are copied
-//! byte for byte. Writes go to a temp file and are renamed into place.
-//! RF64 (files over 4 GiB) is not supported yet. Reading and writing stream:
-//! only chunk headers are parsed, and the audio is copied in blocks.
+//! Only the `bext` chunk is touched. A file that already has one (every take
+//! Backline records) is stamped where it is, which costs the same for a take
+//! of a second and one of a day. A file without one is copied, byte for byte
+//! and in blocks, to a temp file that is renamed into place.
+//!
+//! RF64 and BW64 (WAV past 4 GiB: EBU Tech 3306, ITU-R BS.2088) are read and
+//! written too. Their real sizes are in a `ds64` chunk at the start.
 
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -20,8 +23,6 @@ pub enum BwfError {
     Io(#[from] io::Error),
     #[error("not a RIFF/WAVE file")]
     NotWave,
-    #[error("RF64 files are not supported yet")]
-    Rf64,
     #[error("malformed chunk at byte {0}")]
     Malformed(usize),
 }
@@ -55,8 +56,11 @@ struct Chunk {
 /// handful; this stops a crafted file of millions of empty chunks).
 const MAX_CHUNKS: usize = 4096;
 
+/// A size of -1 in a chunk's header: the real one is in `ds64`.
+const IN_DS64: u32 = u32::MAX;
+
 /// List the chunks by reading only their 8-byte headers, so this costs the
-/// same for a 1 KB file and a 4 GB one.
+/// same for a 1 KB file and a 40 GB one.
 fn chunks(f: &mut fs::File) -> Result<Vec<Chunk>, BwfError> {
     let size = f.metadata()?.len();
     if size < 12 {
@@ -65,14 +69,10 @@ fn chunks(f: &mut fs::File) -> Result<Vec<Chunk>, BwfError> {
     let mut head = [0u8; 12];
     f.seek(SeekFrom::Start(0))?;
     f.read_exact(&mut head)?;
-    match &head[0..4] {
-        b"RIFF" => {}
-        b"RF64" => return Err(BwfError::Rf64),
-        _ => return Err(BwfError::NotWave),
-    }
-    if &head[8..12] != b"WAVE" {
+    if !matches!(&head[0..4], b"RIFF" | b"RF64" | b"BW64") || &head[8..12] != b"WAVE" {
         return Err(BwfError::NotWave);
     }
+    let mut data_size = None;
     let mut out = Vec::new();
     let mut at: u64 = 12;
     while at + 8 <= size {
@@ -83,8 +83,19 @@ fn chunks(f: &mut fs::File) -> Result<Vec<Chunk>, BwfError> {
         f.seek(SeekFrom::Start(at))?;
         f.read_exact(&mut h)?;
         let id: [u8; 4] = [h[0], h[1], h[2], h[3]];
-        let len = u32::from_le_bytes([h[4], h[5], h[6], h[7]]) as u64;
+        let len = u32::from_le_bytes([h[4], h[5], h[6], h[7]]);
         let start = at + 8;
+        if &id == b"ds64" && len >= 16 && size - start >= 16 {
+            let mut d = [0u8; 16];
+            f.read_exact(&mut d)?;
+            let mut n = [0u8; 8];
+            n.copy_from_slice(&d[8..16]);
+            data_size = Some(u64::from_le_bytes(n));
+        }
+        let len = match data_size {
+            Some(n) if &id == b"data" && len == IN_DS64 => n,
+            _ => len as u64,
+        };
         // Some writers leave a short final chunk; clamp rather than fail.
         let len = len.min(size - start);
         out.push(Chunk { id, start, len });
@@ -140,7 +151,8 @@ fn put_text(buf: &mut [u8], s: &str) {
     buf[..end].copy_from_slice(&s.as_bytes()[..end]);
 }
 
-fn bext_body(info: &BextInfo) -> Vec<u8> {
+/// The body of a `bext` chunk (602 bytes, no coding history).
+pub fn bext_body(info: &BextInfo) -> Vec<u8> {
     let mut b = vec![0u8; BEXT_FIXED];
     put_text(&mut b[0..256], &info.description);
     put_text(&mut b[256..288], &info.originator);
@@ -153,67 +165,26 @@ fn bext_body(info: &BextInfo) -> Vec<u8> {
     b
 }
 
-/// Write (or replace) the file's `bext` chunk. The new chunk goes where the
-/// old one was, or just before `data` if there was none. Streams: memory use
-/// is a small copy buffer whatever the file's size.
+/// Write (or replace) the file's `bext` chunk: in place if it has one, else
+/// in a copy, just before `data`. Memory use is a small copy buffer whatever
+/// the file's size.
 pub fn write_bext(path: impl AsRef<Path>, info: &BextInfo) -> Result<(), BwfError> {
     let path = path.as_ref();
+    let body = bext_body(info);
     let mut src = fs::File::open(path)?;
     let cs = chunks(&mut src)?;
-    let body = bext_body(info);
+    if let Some(c) = cs.iter().find(|c| &c.id == b"bext" && c.len >= STAMPED) {
+        drop(src);
+        let mut f = fs::OpenOptions::new().write(true).open(path)?;
+        f.seek(SeekFrom::Start(c.start))?;
+        // The version, loudness and history after these stay as they are.
+        f.write_all(&body[..STAMPED as usize])?;
+        f.sync_all()?;
+        return Ok(());
+    }
 
     let tmp = path.with_extension("bwf.part");
-    let result = (|| -> Result<(), BwfError> {
-        let mut out = io::BufWriter::with_capacity(1 << 20, fs::File::create(&tmp)?);
-        out.write_all(b"RIFF\0\0\0\0WAVE")?;
-        let mut total: u64 = 4; // "WAVE"
-        let emit_bext = |out: &mut io::BufWriter<fs::File>, total: &mut u64| -> io::Result<()> {
-            out.write_all(b"bext")?;
-            out.write_all(&(body.len() as u32).to_le_bytes())?;
-            out.write_all(&body)?;
-            if body.len() & 1 == 1 {
-                out.write_all(&[0])?;
-            }
-            *total += 8 + body.len() as u64 + (body.len() as u64 & 1);
-            Ok(())
-        };
-        let mut written = false;
-        for c in &cs {
-            if &c.id == b"bext" {
-                if !written {
-                    emit_bext(&mut out, &mut total)?;
-                    written = true;
-                }
-                continue;
-            }
-            if &c.id == b"data" && !written {
-                emit_bext(&mut out, &mut total)?;
-                written = true;
-            }
-            out.write_all(&c.id)?;
-            out.write_all(&(c.len as u32).to_le_bytes())?;
-            src.seek(SeekFrom::Start(c.start))?;
-            let copied = io::copy(&mut (&mut src).take(c.len), &mut out)?;
-            if copied != c.len {
-                return Err(BwfError::Malformed(c.start as usize));
-            }
-            if c.len & 1 == 1 {
-                out.write_all(&[0])?;
-            }
-            total += 8 + c.len + (c.len & 1);
-        }
-        if !written {
-            emit_bext(&mut out, &mut total)?;
-        }
-        if total > u32::MAX as u64 {
-            return Err(BwfError::Rf64);
-        }
-        let mut f = out.into_inner().map_err(|e| e.into_error())?;
-        f.seek(SeekFrom::Start(4))?;
-        f.write_all(&(total as u32).to_le_bytes())?;
-        f.sync_all()?;
-        Ok(())
-    })();
+    let result = copy_with_bext(&mut src, &cs, &body, &tmp);
     drop(src);
     if let Err(e) = result {
         let _ = fs::remove_file(&tmp);
@@ -221,6 +192,102 @@ pub fn write_bext(path: impl AsRef<Path>, info: &BextInfo) -> Result<(), BwfErro
     }
     fs::rename(&tmp, path)?;
     Ok(())
+}
+
+/// The bytes of `bext` a stamp writes: up to and with the time reference.
+const STAMPED: u64 = 346;
+
+/// Copy a file's chunks to `to` with a new `bext`, as RF64 if it's too big
+/// for plain WAV's 32-bit sizes.
+fn copy_with_bext(
+    src: &mut fs::File,
+    cs: &[Chunk],
+    body: &[u8],
+    to: &Path,
+) -> Result<(), BwfError> {
+    let on_disk = |len: u64| 8 + len + (len & 1);
+    let kept = |c: &&Chunk| &c.id != b"bext" && &c.id != b"ds64";
+    let data = cs.iter().find(|c| &c.id == b"data").map_or(0, |c| c.len);
+    let mut total = 4
+        + on_disk(body.len() as u64)
+        + cs.iter().filter(kept).map(|c| on_disk(c.len)).sum::<u64>();
+    let big = total >= IN_DS64 as u64;
+
+    let mut out = io::BufWriter::with_capacity(1 << 20, fs::File::create(to)?);
+    if big {
+        total += on_disk(DS64_LEN);
+        out.write_all(b"RF64")?;
+        out.write_all(&IN_DS64.to_le_bytes())?;
+        out.write_all(b"WAVE")?;
+        out.write_all(&ds64(total, data, data / frame_bytes(src, cs)?))?;
+    } else {
+        out.write_all(b"RIFF")?;
+        out.write_all(&(total as u32).to_le_bytes())?;
+        out.write_all(b"WAVE")?;
+    }
+    let mut stamp = Some(body);
+    for c in cs.iter().filter(kept) {
+        if &c.id == b"data" {
+            if let Some(b) = stamp.take() {
+                put_chunk(&mut out, b"bext", b)?;
+            }
+        }
+        let len32 = match u32::try_from(c.len) {
+            _ if big && &c.id == b"data" => IN_DS64,
+            Ok(n) if n != IN_DS64 => n,
+            _ => return Err(BwfError::Malformed(c.start as usize)),
+        };
+        out.write_all(&c.id)?;
+        out.write_all(&len32.to_le_bytes())?;
+        src.seek(SeekFrom::Start(c.start))?;
+        if io::copy(&mut (&mut *src).take(c.len), &mut out)? != c.len {
+            return Err(BwfError::Malformed(c.start as usize));
+        }
+        if c.len & 1 == 1 {
+            out.write_all(&[0])?;
+        }
+    }
+    if let Some(b) = stamp {
+        put_chunk(&mut out, b"bext", b)?;
+    }
+    let f = out.into_inner().map_err(|e| e.into_error())?;
+    f.sync_all()?;
+    Ok(())
+}
+
+fn put_chunk(out: &mut impl Write, id: &[u8; 4], body: &[u8]) -> io::Result<()> {
+    out.write_all(id)?;
+    out.write_all(&(body.len() as u32).to_le_bytes())?;
+    out.write_all(body)?;
+    if body.len() & 1 == 1 {
+        out.write_all(&[0])?;
+    }
+    Ok(())
+}
+
+/// The bytes of one frame, from the file's `fmt ` chunk.
+fn frame_bytes(src: &mut fs::File, cs: &[Chunk]) -> Result<u64, BwfError> {
+    let Some(c) = cs.iter().find(|c| &c.id == b"fmt " && c.len >= 16) else {
+        return Err(BwfError::Malformed(12));
+    };
+    let mut b = [0u8; 2];
+    src.seek(SeekFrom::Start(c.start + 12))?;
+    src.read_exact(&mut b)?;
+    Ok(u16::from_le_bytes(b).max(1) as u64)
+}
+
+/// The body length of the `ds64` chunk written here (it has no table).
+pub const DS64_LEN: u64 = 28;
+
+/// A whole `ds64` chunk, header and all: the real sizes of an RF64 file.
+pub fn ds64(riff: u64, data: u64, frames: u64) -> [u8; 36] {
+    let mut b = [0u8; 36];
+    b[0..4].copy_from_slice(b"ds64");
+    b[4..8].copy_from_slice(&(DS64_LEN as u32).to_le_bytes());
+    b[8..16].copy_from_slice(&riff.to_le_bytes());
+    b[16..24].copy_from_slice(&data.to_le_bytes());
+    b[24..32].copy_from_slice(&frames.to_le_bytes());
+    b
 }
 
 /// Set just the time reference, keeping any other bext fields.
@@ -339,7 +406,108 @@ mod tests {
         let p = d.path().join("x.wav");
         fs::write(&p, b"not a wave file at all").unwrap();
         assert!(matches!(read_time_reference(&p), Err(BwfError::NotWave)));
+        // RF64 with nothing in it is malformed, not a crash.
         fs::write(&p, b"RF64\0\0\0\0WAVE").unwrap();
-        assert!(matches!(stamp_time_reference(&p, 1), Err(BwfError::Rf64)));
+        assert!(matches!(
+            stamp_time_reference(&p, 1),
+            Err(BwfError::Malformed(_))
+        ));
+    }
+
+    /// An RF64 file of `data` bytes of sparse silence after two known frames.
+    fn rf64(path: &Path, data: u64, with_bext: bool) {
+        let mut f = fs::File::create(path).unwrap();
+        f.write_all(b"RF64\xff\xff\xff\xffWAVE").unwrap();
+        let bext = if with_bext { 610 } else { 0 };
+        f.write_all(&ds64(4 + 36 + 24 + bext + 8 + data, data, data / 2))
+            .unwrap();
+        f.write_all(&wav(&[], false)[12..36]).unwrap();
+        if with_bext {
+            put_chunk(&mut f, b"bext", &bext_body(&BextInfo::default())).unwrap();
+        }
+        f.write_all(b"data\xff\xff\xff\xff").unwrap();
+        f.write_all(&[1, 0, 2, 0]).unwrap();
+        let at = f.stream_position().unwrap();
+        f.set_len(at - 4 + data).unwrap();
+    }
+
+    #[test]
+    fn a_take_past_four_gib_is_stamped_where_it_is() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("long.wav");
+        let data = 5u64 << 30;
+        rf64(&p, data, true); // sparse: no disk used
+        let size = fs::metadata(&p).unwrap().len();
+        let t = std::time::Instant::now();
+        stamp_time_reference(&p, 77).unwrap();
+        assert!(t.elapsed().as_secs() < 2, "it wasn't copied");
+        assert_eq!(read_time_reference(&p).unwrap(), Some(77));
+        assert_eq!(fs::metadata(&p).unwrap().len(), size);
+        let cs = chunks(&mut fs::File::open(&p).unwrap()).unwrap();
+        let c = cs.iter().find(|c| &c.id == b"data").unwrap();
+        assert_eq!(c.len, data);
+    }
+
+    #[test]
+    fn an_rf64_file_with_no_stamp_gets_one_and_keeps_its_audio() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("small.wav");
+        rf64(&p, 4_000, false);
+        stamp_time_reference(&p, 9).unwrap();
+        assert_eq!(read_time_reference(&p).unwrap(), Some(9));
+        let after = fs::read(&p).unwrap();
+        // Small enough for plain WAV, so that's what the copy is.
+        assert_eq!(&after[0..4], b"RIFF");
+        let audio = data_of(&after);
+        assert_eq!((audio.len(), &audio[..4]), (4_000, &[1u8, 0, 2, 0][..]));
+    }
+
+    #[test]
+    fn stamping_in_place_keeps_what_another_program_wrote_after() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("v2.wav");
+        let mut body = bext_body(&BextInfo::default());
+        body[346] = 2; // version 2, with loudness and a history
+        body[412] = 0x5a;
+        body.extend_from_slice(b"A=PCM\r\n");
+        let mut v = wav(&[], false)[..36].to_vec();
+        put_chunk(&mut v, b"bext", &body).unwrap();
+        v.extend_from_slice(&wav(&[7, 8], false)[36..]);
+        let n = (v.len() - 8) as u32;
+        v[4..8].copy_from_slice(&n.to_le_bytes());
+        fs::write(&p, &v).unwrap();
+        stamp_time_reference(&p, 123).unwrap();
+        let after = fs::read(&p).unwrap();
+        assert_eq!(after.len(), v.len());
+        let differ: Vec<_> = (0..v.len()).filter(|&i| v[i] != after[i]).collect();
+        let bext = 44;
+        assert!(differ.iter().all(|i| (bext..bext + 346).contains(i)));
+        assert_eq!(read_time_reference(&p).unwrap(), Some(123));
+    }
+
+    #[test]
+    fn damaged_rf64_files_never_crash_the_stamp() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("x.wav");
+        rf64(&p, 64, true);
+        let good = fs::read(&p).unwrap();
+        for cut in 0..good.len() {
+            fs::write(&p, &good[..cut]).unwrap();
+            let _ = stamp_time_reference(&p, 5);
+        }
+        let mut seed = 0x9E37_79B9u32;
+        for _ in 0..2_000 {
+            let mut b = good.clone();
+            for _ in 0..3 {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                let i = seed as usize % b.len();
+                b[i] = (seed >> 8) as u8;
+            }
+            fs::write(&p, &b).unwrap();
+            let _ = stamp_time_reference(&p, 5);
+            assert!(fs::metadata(&p).unwrap().len() <= good.len() as u64 + 700);
+        }
     }
 }

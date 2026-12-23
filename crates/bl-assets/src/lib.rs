@@ -192,6 +192,31 @@ impl ProjectFolder {
         self.bring_in(src.as_ref(), kind, name, true)
     }
 
+    /// [`Self::adopt`] several recordings at once, whose content's hashes are
+    /// known: nothing is read, and the manifest is written once. In the
+    /// order given: `(file, name, hash)`.
+    pub fn adopt_recorded(&mut self, files: &[(&Path, &str, &str)]) -> Result<Vec<Asset>> {
+        let mut out = Vec::with_capacity(files.len());
+        let mut moved = Ok(());
+        for (src, name, hash) in files {
+            let known = hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit());
+            let hash = match known {
+                true => (*hash).to_string(),
+                false => hash_file(src)?,
+            };
+            match self.place(src, AssetKind::Audio, name, true, hash) {
+                Ok(a) => out.push(a),
+                Err(e) => {
+                    moved = Err(e);
+                    break;
+                }
+            }
+        }
+        // Those that did get here are known, whatever happened to the rest.
+        self.save()?;
+        moved.map(|()| out)
+    }
+
     /// Copy a file into the project. If the same content is already there, the
     /// existing asset is returned and nothing is copied.
     pub fn import(&mut self, src: impl AsRef<Path>, kind: AssetKind, name: &str) -> Result<Asset> {
@@ -205,7 +230,20 @@ impl ProjectFolder {
         name: &str,
         by_moving: bool,
     ) -> Result<Asset> {
-        let hash = hash_file(src)?;
+        let asset = self.place(src, kind, name, by_moving, hash_file(src)?)?;
+        self.save()?;
+        Ok(asset)
+    }
+
+    /// [`Self::bring_in`] without writing the manifest.
+    fn place(
+        &mut self,
+        src: &Path,
+        kind: AssetKind,
+        name: &str,
+        by_moving: bool,
+        hash: String,
+    ) -> Result<Asset> {
         if let Some(a) = self.find_by_hash(&hash) {
             let a = a.clone();
             if by_moving {
@@ -232,7 +270,6 @@ impl ProjectFolder {
             kind,
         };
         self.manifest.assets.insert(asset.id.clone(), asset.clone());
-        self.save()?;
         Ok(asset)
     }
 
