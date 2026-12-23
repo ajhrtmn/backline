@@ -162,6 +162,30 @@ fn a_tempo_change_on_a_big_song_is_quick() {
 
 #[test]
 #[ignore = "performance budget: run in release"]
+fn restoring_a_version_of_a_big_song_is_quick() {
+    let mut p = big_song();
+    let v = p.save_version("all", 1_000).unwrap();
+    for gone in [0, 1, 64, 512] {
+        let all: Vec<_> = p.snapshot().roots.iter().map(|n| n.id).collect();
+        for n in &all[..gone] {
+            p.delete_node(*n).unwrap();
+        }
+        let t = Instant::now();
+        p.restore_version(&v.id, 2_000 + gone as i64).unwrap();
+        let restore = ms_since(t);
+        let t = Instant::now();
+        assert!(p.undo().unwrap());
+        let undo = ms_since(t);
+        println!("{gone} deleted tracks back: {restore:.0} ms, its undo {undo:.0} ms");
+        assert_eq!(p.snapshot().roots.len(), 1_024 - gone);
+        assert!(p.redo().unwrap());
+        assert_eq!(p.snapshot().roots.len(), 1_024);
+        assert!(restore.max(undo) <= 1_000.0 * slack());
+    }
+}
+
+#[test]
+#[ignore = "performance budget: run in release"]
 fn a_snapshot_with_twenty_takes_on_each_of_64_tracks_is_quick() {
     let mut p = Project::new(Some(1)).unwrap();
     let takes = |t: usize| Recordings {

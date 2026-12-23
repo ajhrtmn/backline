@@ -1,9 +1,13 @@
 //! Versions: named points in the project's history (git "commits"), stored in
 //! the document so they sync to collaborators. See docs/plan.md section 2.
 
-use crate::{frontiers_decode, snapshot_of, ModelError, Project, ProjectSnapshot, Result};
-use loro::{LoroMap, LoroValue, ValueOrContainer};
+use crate::{frontiers_decode, limits, snapshot_of, ModelError, Project, ProjectSnapshot, Result};
+use loro::event::{Diff, DiffBatch};
+use loro::{
+    Frontiers, LoroMap, LoroValue, TreeExternalDiff, TreeID, TreeParentId, ValueOrContainer, ID,
+};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Version {
@@ -105,8 +109,17 @@ impl Project {
             return Err(ModelError::NoSuchVersion(version_id.to_string()));
         };
 
-        self.undo.group_start()?;
-        let result = (|| -> Result<()> {
+        // What was deleted since comes back first, as it was, and only then
+        // changes to what it was at the Version. In one go, Loro would change
+        // it while it's deleted, and Undo doesn't put that back: a track would
+        // come back without its clips, and the Undo after that would fail.
+        self.undo.start_joined();
+        let before = self.doc().oplog_frontiers();
+        let mut result = self.revive_for(&target);
+        if result.is_ok() {
+            result = self.undo.group_start().map_err(Into::into);
+        }
+        let result = result.and_then(|()| {
             self.doc().revert_to(&target)?;
             let versions = self.doc().get_map("versions");
             for (id, v) in saved.iter() {
@@ -119,12 +132,93 @@ impl Project {
                     m.insert(k, x.clone())?;
                 }
             }
-            self.doc().commit();
             Ok(())
-        })();
+        });
+        self.doc().commit();
         self.undo.group_end();
+        self.undo.end_joined();
+        if result.is_err() && self.doc().oplog_frontiers() != before {
+            self.undo()?;
+        }
         result?;
         Ok(safety)
+    }
+
+    /// Bring back what was deleted since `target`, each as it was when it
+    /// went.
+    fn revive_for(&self, target: &Frontiers) -> Result<()> {
+        let now = self.doc().state_frontiers();
+        let wanted = created_in(&self.doc().diff(&now, target)?);
+        let mut back: Vec<TreeID> = wanted.into_iter().map(|(n, _)| n).collect();
+        // What went right after each other comes back in one go.
+        let tree = self.tree();
+        let gone = back.iter().filter_map(|n| self.gone(*n));
+        let went = gone.filter_map(|n| Some((tree.get_last_move_id(&n)?, n)));
+        let went: HashMap<ID, TreeID> = went.collect();
+        let still = |by: ID| {
+            let node = went.get(&by)?;
+            (tree.get_last_move_id(node) == Some(by)).then_some(by)
+        };
+        let next_to = |by: ID, step| still(ID::new(by.peer, by.counter.checked_add(step)?));
+
+        let mut waited = HashSet::new();
+        while let Some(&node) = back.last() {
+            let by = self.gone(node).and_then(|g| tree.get_last_move_id(&g));
+            let Some(by) = by else {
+                back.pop();
+                continue;
+            };
+            let first = std::iter::successors(Some(by), |b| next_to(*b, -1)).last();
+            let last = std::iter::successors(Some(by), |b| next_to(*b, 1)).last();
+            let (first, last) = (first.unwrap_or(by), last.unwrap_or(by));
+            let Some(diff) = self.before(first, last) else {
+                back.pop();
+                continue;
+            };
+            // One that was in something else that's gone waits for that.
+            let made = created_in(&diff);
+            let here: HashSet<TreeID> = made.iter().map(|(n, _)| *n).collect();
+            let home = made.iter().find_map(|(_, parent)| match parent {
+                TreeParentId::Node(up) if !here.contains(up) => self.gone(*up).and(Some(*up)),
+                _ => None,
+            });
+            if let Some(up) = home.filter(|_| waited.insert(first)) {
+                back.push(up);
+                continue;
+            }
+            self.doc().apply_diff(diff)?;
+            self.doc().commit();
+            if self.gone(node).and_then(|g| tree.get_last_move_id(&g)) == Some(by) {
+                back.pop();
+            }
+        }
+        Ok(())
+    }
+
+    /// The one that was deleted, if `node` isn't in the song: itself, or
+    /// something it was in.
+    fn gone(&self, node: TreeID) -> Option<TreeID> {
+        let tree = self.tree();
+        let mut at = node;
+        for _ in 0..=limits::MAX_DEPTH * 2 {
+            match tree.parent(at)? {
+                TreeParentId::Node(up) => at = up,
+                TreeParentId::Deleted => return Some(at),
+                _ => return None,
+            }
+        }
+        None
+    }
+
+    /// What it takes to get from just after one edit to just before another.
+    fn before(&self, first: ID, last: ID) -> Option<DiffBatch> {
+        let change = self.doc().get_change(first)?;
+        let before = if first.counter > change.id.counter {
+            ID::new(first.peer, first.counter - 1).into()
+        } else {
+            change.deps
+        };
+        self.doc().diff(&last.into(), &before).ok()
     }
 
     /// Start an Alternate (git "branch") from a Version. The new project shares
@@ -137,4 +231,18 @@ impl Project {
         }
         Ok(Project::wrap(doc))
     }
+}
+
+/// The nodes a change of the song makes or brings back, and what they go in.
+fn created_in(diff: &DiffBatch) -> Vec<(TreeID, TreeParentId)> {
+    let mut out = Vec::new();
+    for (_, d) in diff.iter() {
+        let Diff::Tree(d) = d else { continue };
+        for item in &d.diff {
+            if let TreeExternalDiff::Create { parent, .. } = item.action {
+                out.push((item.target, parent));
+            }
+        }
+    }
+    out
 }

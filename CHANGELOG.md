@@ -217,3 +217,5 @@
 - **Fades you can see and pull.** Pull a clip's top corner for a fade, and a join's handles for a crossfade: the length shows while you pull, and nothing is split or made. Click a handle for its shape. Also `clip.crossfade`, and Fade and Crossfade in the clip's menu.
 - Fixed: very rarely, a song started 5 ms late and lost its first notes' attack, in a recording too.
 - Fixed: a short piece of a loop could drift by up to half a millisecond where the tempo changed once inside it.
+- Fixed: after restoring a Version, undoing further back could bring a deleted track back without its clips, and then Undo stopped working.
+- Fixed: clearing the cache stopped at the first file that was in use.

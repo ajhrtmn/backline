@@ -33,7 +33,7 @@ Kept current with each milestone. Decisions are recorded in `docs/decisions/`. T
 
 1. **Every edit goes into the CRDT document** (`bl-model::Project`), whether it comes from the UI, an undo, or a collaborator's update arriving over sync.
 2. **The document is the single source of truth.** `EditBinder` mirrors it one way into Tracktion's `Edit`, which plays it. Only what changed is applied (ADR-0010), so everything else plays on.
-3. **Tracktion's own undo is off** (`numUndoLevelsToStore = 0`). Undo is per-user and lives in the CRDT (Loro `UndoManager`), so it only undoes *my* changes.
+3. **Tracktion's own undo is off** (`numUndoLevelsToStore = 0`). Undo is per-user and lives in the CRDT (Loro `UndoManager`), so it only undoes *my* changes. `bl-model/src/steps.rs` owns it: restoring a Version is two steps underneath (deleted tracks back as they were, then the rest) that are undone as one, and an undo that fails leaves the song as it was.
 4. **Audio never enters the document.** Clips hold an asset id; `bl-assets` maps ids to files by BLAKE3 hash in `Project/assets.json`.
 
 ## Notes and instruments (M4)

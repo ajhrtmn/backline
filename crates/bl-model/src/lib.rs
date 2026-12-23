@@ -16,7 +16,7 @@
 
 use loro::{
     ExportMode, Frontiers, LoroDoc, LoroList, LoroMap, LoroTree, LoroValue, TreeID, TreeParentId,
-    UndoManager, ValueOrContainer,
+    ValueOrContainer,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -42,6 +42,7 @@ mod repeat;
 mod routing;
 mod scale;
 mod song;
+mod steps;
 mod takes;
 mod tempo;
 mod versions;
@@ -459,7 +460,7 @@ impl ProjectSnapshot {
 /// A Backline project document.
 pub struct Project {
     doc: LoroDoc,
-    undo: UndoManager,
+    undo: steps::Steps,
     cache: cache::SnapshotCache,
 }
 
@@ -481,23 +482,15 @@ impl Project {
     }
 
     fn wrap(doc: LoroDoc) -> Self {
-        let undo = Self::undo_for(&doc);
+        let undo = steps::Steps::new(&doc);
         let cache = cache::SnapshotCache::new(&doc);
         Project { doc, undo, cache }
-    }
-
-    fn undo_for(doc: &LoroDoc) -> UndoManager {
-        let mut undo = UndoManager::new(doc);
-        undo.set_max_undo_steps(10_000);
-        // A plugin's state being saved isn't something you did (ADR-0006).
-        undo.add_exclude_origin_prefix(plugin_state::STATE_ORIGIN);
-        undo
     }
 
     /// Everything up to now is how the song starts: Undo stops here.
     pub fn forget_undo(&mut self) {
         self.doc.commit();
-        self.undo = Self::undo_for(&self.doc);
+        self.undo = steps::Steps::new(&self.doc);
     }
 
     /// Load from bytes saved by [`Project::save`].
@@ -779,11 +772,11 @@ impl Project {
 
     /// Undo this user's last change (never other collaborators').
     pub fn undo(&mut self) -> Result<bool> {
-        Ok(self.undo.undo()?)
+        self.undo.undo(&self.doc)
     }
 
     pub fn redo(&mut self) -> Result<bool> {
-        Ok(self.undo.redo()?)
+        self.undo.redo(&self.doc)
     }
 
     /// Run several edits as one undo step (a shuffle edit moves many clips).
@@ -800,7 +793,7 @@ impl Project {
         self.doc.commit();
         self.undo.group_end();
         if out.is_err() && self.doc.oplog_frontiers() != before {
-            self.undo.undo()?;
+            self.undo.undo(&self.doc)?;
         }
         out
     }
