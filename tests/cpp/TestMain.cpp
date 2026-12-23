@@ -11,6 +11,7 @@ void tempoMapTests();
 void followingTests();
 void takingTests();
 void exportingTests();
+void compingTests();
 
 int main (int argc, char** argv)
 {
@@ -2152,6 +2153,7 @@ int main (int argc, char** argv)
     followingTests();
     takingTests();
     exportingTests();
+    compingTests();
 
     std::cout << "\n" << checks << " checks, " << failures << " failed\n";
     return failures == 0 ? 0 : 1;

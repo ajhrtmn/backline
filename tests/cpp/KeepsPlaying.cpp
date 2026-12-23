@@ -85,6 +85,7 @@ struct AnyEdit
     juce::String bar()    { return juce::String (1 + upTo (6)); }
     juce::String slot()   { return juce::String (1 + upTo (4)); }
     juce::String onOff()  { return any ({ "on", "off" }); }
+    juce::String take()   { return any ({ "Low", "High", "#1", "#3", "nope" }); }
     juce::String db()     { return juce::String (upTo (40) - 30); }
 
     /** A song with something of everything. */
@@ -95,13 +96,14 @@ struct AnyEdit
                  "track.add instrument Keys", "track.add instrument Pad", "track.add aux Verb", "track.add aux Echo",
                  "instrument.set Keys synth", "instrument.set Pad keys", "insert.add Kick compressor",
                  "insert.add Vox eq", "insert.add Vox delay", "insert.add Verb reverb", "send.set Vox Verb -12",
-                 "clip.add Kick tone 0s 4s", "clip.add Kick quiet 5s 2s", "clip.add Vox tone 1s 3s",
+                 "clip.add Kick tone 0s 4s", "clip.add Kick quiet 5s 2s", "clip.add Vox quiet 0s 6s", "comp.keep Vox Low", "comp.new Vox",
+                 "clip.add Vox tone 1s 3s", "comp.keep Vox High",
                  "clip.new Keys 0s 4s", "note.add Keys#1 C4 0 1", "note.add Keys#1 E4 1 1", "midifx.add Keys arp" };
     }
 
     juce::String next()
     {
-        switch (upTo (68))
+        switch (upTo (75))
         {
             case 0:  return "track.add " + any ({ "audio", "instrument", "aux", "stack", "folder", "vca" }) + " " + track();
             case 1:  return "track.add " + any ({ "audio", "instrument", "stack" }) + " " + track() + " --in " + any ({ "Drums", "Gtrs" });
@@ -166,6 +168,10 @@ struct AnyEdit
             case 66:
                 return any ({ "cycle", "cycle on", "cycle off", "cycle.clear", "cycle.set --from " + place() + " --to " + place(),
                               "cycle.set --from " + bar() + ".1 --to " + bar() + ".3" });
+            case 67: case 68: return "comp.promote Vox " + take() + any ({ "", " --from " + place() + " --to " + place(), " --from " + place() + " --to " + place() });
+            case 69: return any ({ "comp.swap Vox " + take(), "comp.keep Vox", "comp.new Vox" });
+            case 70: case 71: return "clip.crossfade " + clip() + " " + any ({ "start", "end" }) + " " + any ({ "0", "0.02s", "1s" }) + any ({ "", " --shape linear" });
+            case 72: case 73: return "listen " + any ({ take(), "off" });
             default: return any ({ "undo", "redo", "redo" });
         }
     }
@@ -234,6 +240,15 @@ static void anyRunOfEdits()
                         s.binder->setLowLatency (on);
                         fresh.binder->setLowLatency (on);
                         done.add (line);
+                        continue;
+                    }
+                    if (line.startsWith ("listen "))
+                    {
+                        // The window's, too, and both engines are built from it.
+                        const auto what = line.fromFirstOccurrenceOf (" ", false, false);
+                        const auto vox = nodeIndex (*s.song, "Vox");
+                        try { if (vox >= 0) s.song->listen (s.song->nodes()[(size_t) vox].id, bl::toRust (what == "off" ? juce::String() : what)); done.add (line); }
+                        catch (const std::exception&) {}
                         continue;
                     }
                     try { s.run (line); done.add (line); ++changed; }

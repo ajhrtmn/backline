@@ -548,6 +548,9 @@ mod ffi {
         /// The same with nothing listened to: what's on the tracks, for a
         /// file.
         fn engine_song_kept(self: &Project, last: &EngineSong) -> Box<EngineSong>;
+        /// Hear a take (its id, name or `#n`) in place of a track's
+        /// playlist; "" goes back to the playlist.
+        fn listen(self: &mut Project, node_id: &str, take: &str) -> Result<()>;
         /// Back to the playlists; whether anything was listened to.
         fn stop_listening(self: &mut Project) -> bool;
         fn nodes(self: &EngineSong) -> &Vec<BridgeNode>;
@@ -1563,6 +1566,20 @@ impl Project {
             Some(t) => self.listening.insert(track, t),
             None => self.listening.remove(&track),
         };
+    }
+
+    fn listen(&mut self, node_id: &str, take: &str) -> BridgeResult<()> {
+        let id = self.find(node_id)?;
+        let song = self.model().snapshot();
+        let take = match take {
+            "" => None,
+            what => {
+                let n = song.find(id).ok_or("there's no such track")?;
+                Some(bl_commands::find_take(&n.name, &n.takes, what)?.id.clone())
+            }
+        };
+        self.listen_to(id, take);
+        Ok(())
     }
 
     fn stop_listening(&mut self) -> bool {

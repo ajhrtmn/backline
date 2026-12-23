@@ -155,3 +155,46 @@ fn a_stopped_idle_canvas_asks_for_no_frames() {
         "nothing moves, so nothing is drawn"
     );
 }
+
+/// The other half of a promoted stretch: the command, the song read again
+/// and the window drawn with the lanes of three tracks open. The engine's
+/// half is in tests/cpp/Comping.cpp; together they have 16 ms.
+#[test]
+#[ignore = "timing: run by the budget step"]
+fn a_promoted_stretch_is_on_screen_in_under_8_ms_with_20_takes_on_64_tracks() {
+    let mut s = Session::empty().unwrap();
+    for t in 0..64 {
+        s.run(&format!("track.add audio T{t}"), 0).unwrap();
+        s.run(&format!("clip.add T{t} take.wav 0s 40s"), 0).unwrap();
+        for _ in 0..20 {
+            s.run(&format!("comp.keep T{t}"), 0).unwrap();
+        }
+    }
+    let mut c = canvas(&mut s);
+    c.app_mut().edit.row_height = 44.0;
+    for t in 0..3 {
+        c.app_mut().run(&mut s, &format!("take.lanes T{t} on"), 0);
+    }
+    for _ in 0..5 {
+        c.run(&mut s, 1920, 1080, 1.0, 0);
+    }
+    let lanes = c.app().edit.take_lanes.shown.len();
+    assert!(lanes >= 20, "{lanes} lanes in view");
+    let mut ms: Vec<f64> = (0..40)
+        .map(|i| {
+            let (track, take, from) = (i % 3, 1 + i % 20, i * 24_000);
+            let to = from + 20_000;
+            let line = format!("comp.promote T{track} #{take} --from {from} --to {to}");
+            let t = Instant::now();
+            c.app_mut().run(&mut s, &line, 0);
+            c.run(&mut s, 1920, 1080, 1.0, 0);
+            t.elapsed().as_secs_f64() * 1000.0
+        })
+        .collect();
+    let parts = s.view().nodes[0].comp.len();
+    assert!(parts > 10, "{parts} stretches play");
+    ms.sort_by(f64::total_cmp);
+    let (typical, worst) = (ms[20], ms[39]);
+    println!("a promoted stretch on screen: {typical:.2} ms typical, {worst:.2} at worst");
+    assert!(typical < 8.0 * slack(), "{typical:.2} ms");
+}

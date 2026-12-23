@@ -57,6 +57,8 @@ struct Stage
     std::unique_ptr<bl::EditBinder> binder;
     juce::AudioBuffer<float> buf { 2, block };
     std::vector<float> heard;
+    /** Where a test's own files are; the tone and the silence if it's empty. */
+    std::function<juce::File (const juce::String&)> own;
 
     explicit Stage (std::unique_ptr<HeadlessBehaviour> behaviour = std::make_unique<HeadlessBehaviour>())
         : engine (std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::move (behaviour))
@@ -99,6 +101,8 @@ struct Stage
     {
         return [this] (const juce::String& id)
         {
+            if (own)
+                return own (id);
             if (id.startsWith ("tone@"))
                 return sounds().copies[(size_t) (id.hashCode64() & 0xffff) % sounds().copies.size()].getFile();
             return id.startsWith ("tone") ? tone.getFile() : quiet.getFile();
@@ -178,6 +182,41 @@ struct Stage
         }
     }
 };
+
+/** The biggest difference over what both have, from `from` on. */
+inline float apart (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, int from = 0)
+{
+    float most = 0;
+    for (int c = 0; c < 2; ++c)
+        for (int i = from; i < juce::jmin (a.getNumSamples(), b.getNumSamples()); ++i)
+            most = juce::jmax (most, std::abs (a.getSample (c, i) - b.getSample (juce::jmin (c, b.getNumChannels() - 1), i)));
+    return most;
+}
+
+/** What the device plays, both sides, from the top. */
+inline juce::AudioBuffer<float> played (Stage& s, double seconds)
+{
+    s.play (false);
+    s.edit->getTransport().stop (false, false);
+    s.bind();
+    s.settle();
+    s.sound (4);
+    const auto blocks = (int) (seconds * rate) / block;
+    juce::AudioBuffer<float> b (2, blocks * block);
+    for (int i = 0; i < blocks; ++i)
+    {
+        i == 0 ? s.start() : s.sound();
+        for (int c = 0; c < 2; ++c)
+            b.copyFrom (c, i * block, s.buf, c, 0, block);
+    }
+    s.edit->getTransport().stop (false, false);
+    return b;
+}
+
+/** A place both the device's blocks and the export's begin at. Tracktion
+    comes into a clip that starts within a block a part of a sample late, by
+    how long its blocks are, and has caught up by the next one. */
+inline juce::String even (int blocks) { return juce::String (blocks * 512 / rate, 7) + "s"; }
 
 /** Everything the binder set, and the time plugins keep. */
 juce::String everything (const Stage& s)
