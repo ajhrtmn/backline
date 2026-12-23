@@ -11,6 +11,9 @@ use bl_project::copies::{piece_id, quick_margin, Have};
 const STEP: i64 = 64;
 /// The shortest crossfade at a join reaches this far each way, in samples.
 const LEAST: i64 = 16;
+/// The finest step of a gain line made here: a fade shorter than this (a
+/// sixth of a millisecond) becomes this long where its clip is cut.
+const FINE: i64 = 8;
 /// Most entries a gain line made here has.
 const MOST: i64 = 1 << 20;
 
@@ -21,7 +24,7 @@ fn fades_in_line(b: &BridgeClip) -> BridgeClip {
     if b.gain_line.is_empty() {
         b.gain_line_origin = b.start;
         let fades = [b.fade_in, b.fade_out].into_iter().filter(|f| *f > 0);
-        let fine = (fades.min().unwrap_or(0) / 16).clamp(8, STEP);
+        let fine = (fades.min().unwrap_or(0) / 16).clamp(FINE, STEP);
         b.gain_line_step = fine.max(b.length / MOST + 1);
         let n = b.length / b.gain_line_step + 2;
         b.gain_line = vec![1.0; n as usize];
@@ -366,6 +369,10 @@ mod tests {
             let pieces: Vec<(i64, i64)> = ends.windows(2).map(|w| (w[0], w[1])).collect();
             let got = dressed(&b, &pieces);
             for into in (0..length).step_by(331) {
+                let short = |fade: i64, near: i64| (1..FINE).contains(&fade) && near <= FINE;
+                if short(b.fade_in, into) || short(b.fade_out, length - into) {
+                    continue;
+                }
                 let mut want = 1.0;
                 if into < b.fade_in {
                     want *= FadeShape::Convex.gain((into as f64 + 0.5) / b.fade_in as f64);

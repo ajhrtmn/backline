@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc e5fd8c43c4d0fa34445cb58c0b986367dc4d2f68e205927297a89056e96f6d16 # shrinks to cuts = {18042}, (start, length, offset) = (0, 5000, 17797), (fade_in, fade_out) = (0.0085961186412408, 0.0)
+cc ac063bd3fdadda18ac91973832b53dd815a00c57b08064b5fcd5bed92a8911c2 # shrinks to cuts = {112119}, (start, length, offset) = (0, 95656, 16464), (fade_in, fade_out) = (2.0616101194687077e-5, 0.4281770616251955)
