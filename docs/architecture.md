@@ -17,6 +17,7 @@ Kept current with each milestone. Decisions are recorded in `docs/decisions/`. T
  ┌──────────────▼──────────── crates/ (Rust) ──────────────────────────────┐
  │ bl-model   CRDT project document (Loro): scopes, clips, Versions, undo  │
  │ bl-assets  content-addressed manifest, readable project folder          │
+ │ bl-record  recordings and exports to disk: files, passes, crash journal │
  │ bl-loops   what a loop is (tempo, key, tags) and how it follows a song  │
  │ bl-library the library folder: sounds (SQLite index), saved strips,     │
  │            patches and templates, recent songs                          │
@@ -106,6 +107,7 @@ Kept current with each milestone. Decisions are recorded in `docs/decisions/`. T
 | Message (UI) | GUI, CRDT edits, the binder's steps | block on disk or network |
 | Metrics drain (`bl-metrics-drain`) | Moves audio-thread events into the log every 50 ms | — |
 | Log writer (tracing-appender) | Writes rotating log files | — |
+| Recording's writer (`bl-record::Tape`), export (`Export`), waveforms (`bl-project::Waves`, two) | Files being recorded, the song's mix, outlines and samples to draw | touch the Edit or the document |
 | Background workers (from M1) | File writes, BWF stamping, MIDI mirroring, analysis, proxies | touch the Edit off the message thread |
 
 **Enforcement**
@@ -120,8 +122,14 @@ My Song.backline/
   Audio Files/  MIDI Files/  Samples/  Bounces/  Lyrics & Notes/
   Project/      song.loro (CRDT snapshot) · assets.json (manifest)
                 Autosave/song-<ms>.loro (20 kept) · .session.lock (unclean-shutdown detection)
-                Cache/ (converted copies, ADR-0003; never synced)
+                Cache/ (converted copies, ADR-0003; Waves/ for waveforms; never synced)
 ```
+
+## Recording, hearing yourself, and what's drawn
+
+- **Inputs.** `Inputs.*` tells the engine that every channel, and every two neighbours, is an input. `Recorder` listens to the ones its tracks use, once each. An input is *heard* through a track only while that's recorded and `ProjectSnapshot::monitored` says so; what's recorded doesn't depend on it.
+- **Waveforms.** `bl_edit::overview` is a file's outline: the loudest and quietest of every 256 frames, and coarser ones made from it. `bl-project` makes and keeps it on threads of its own; `bl-webui::waves` asks for what's on screen and lacks a shape, and works a shape out again only when its clip, file or view changed.
+- **Export.** `SongExport` builds a second Edit with its own binder, so the one that plays is never touched, and renders it on a thread. The writer (`bl_record::Mixdown`) makes a `.part` file and gives it its name at the end.
 
 ## Parameter and id scheme
 
@@ -134,6 +142,7 @@ My Song.backline/
 - **Diagnostics panel** (Ctrl/Cmd+Alt+D): audio load and peak, xruns, RT violations, dropped events, UI frame time, device rate, buffer and latency, and the live event log.
 - **Logs:** `<app data>/Backline/Logs/backline.<date>.log`, kept for 14 days. `BACKLINE_LOG=debug` raises the level.
 - **Crash reports:** `<app data>/Backline/Crashes/crash-*.txt`, offered on the next launch and never sent anywhere.
+- **Pictures for sharing:** `scripts/showcase.sh <folder>` makes a full song and photographs the app with it, by `scripts/showcase/tour-*.txt` (`BL_TOUR`, `app/src/Tour.cpp`).
 - **`--smoke-test`:** opens the demo project headless, checks the views and diagnostics, and exits with 0 or 1.
 
 ## Licensing

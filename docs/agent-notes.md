@@ -11,8 +11,8 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nobody. M6 pieces 1 to 5 are built (Dec 22, 2026; reports in
-  `docs/milestones/M6.md`). Next is piece 6, the takes view and comping
+- Nobody. M6 pieces 1 to 5 are built, and inputs, monitoring, waveforms and
+  export since (Dec 23, 2026; reports in `docs/milestones/M6.md`). Next is piece 6, the takes view and comping
   (ADR-0013). One piece per chat, in order; read M6.md's piece and
   its ADR first.
   Still waiting for AJ: the Logic loops licence, and fonts for Chinese and
@@ -181,4 +181,8 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
 - **Why a test that passes on Linux fails on CI's Windows and Macs (M6 piece 5).** `sleep_for` of a few microseconds can take a millisecond or more there, so never play a long stretch in short sleeps against a time limit: jump. CI's Macs are worse (700 µs became 6 ms), so a fake device keeps to a clock (`SmokeTest`'s) or the time limit follows its blocks (`Loop::until`). And nobody can read a file another handle has locked, so copying an open song's folder fails at `Project/.session.lock` (`copyAsLeft` in `tests/cpp/Taking.cpp`).
 - **"*** Cache miss" in a test's output** is Tracktion reading a file too late (3 ms at most on the audio thread). That block is silent and the next is faded in over 40 samples, also where Play starts. A recording of it is right to have the fade. To see it at home: six copies of the test under `taskset -c 0,1`.
 - **Speed tests that write files need a real disk:** `tempfile::tempdir()` is in memory on many Linux systems (also AJ's WSL), where a flush is free. Use `tempdir_in(env!("CARGO_TARGET_TMPDIR"))`; `bl_assets::time_writing` tells how long `write_atomic` waited. Check that the PC is on mains first: on battery it's half as fast.
+- **Monitoring:** taking an input off one of its tracks changes the graph by itself only if that was its last track; else call `edit.restartPlayback()`. A track with no clips and no input leaves the graph, and its plugins' delay with it, which shifts the whole song: `EditBinder::keepRecorded`.
+- **A clip starting within a block** is a little late until the block ends, by the block's length. To compare two renders sample for sample, start clips at multiples of 512 (`even` in `tests/cpp/Exporting.cpp`).
+- **An optimised app here:** a Release build links for half an hour in WSL (LTO). `-DCMAKE_BUILD_TYPE=RelWithDebInfo` in a `build-*` folder has none.
+- **`/tmp` in WSL is emptied** when WSL goes idle between two commands. Keep nothing there.
 - **Something in Tracktion has to change?** It's a submodule we don't edit. `cmake/TracktionFixes.cmake` compiles a changed copy of one file and stops the build if Tracktion's text is no longer what it expects. When Tracktion is updated, look there first.

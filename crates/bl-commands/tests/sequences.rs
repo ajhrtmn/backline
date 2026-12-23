@@ -356,6 +356,7 @@ fn command() -> impl Strategy<Value = String> {
         1 => number().prop_map(|v| format!("click.level {}", quote(&v))),
         1 => prop::sample::select(vec!["0", "1", "2", "3", "5", "-1", "1.5", "x"]).prop_map(|n| format!("countin {n}")),
         2 => (name(), prop::sample::select(vec!["", " on", " off"])).prop_map(|(n, s)| format!("arm {}{s}", quote(&n))),
+        2 => (name(), prop::sample::select(vec!["", " on", " off"])).prop_map(|(n, s)| format!("monitor {}{s}", quote(&n))),
         8 => clip_command(),
         5 => tempo_command(),
         3 => range_command(),

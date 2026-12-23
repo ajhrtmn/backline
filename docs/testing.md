@@ -120,6 +120,15 @@ to CI.
   version, a slow and a full disk, a journal cut anywhere),
   `bl-model/src/takes/tests.rs`, `bl-project/src/recording/` and
   `bl-commands/tests/sequences.rs`, which records between random commands.
+  Several inputs at once, each on its own track; monitor switches at random
+  moments of a take (`monitored` in the same file).
+- **Waveforms:** `bl-edit/src/overview.rs` (against looking at every sample),
+  `bl-project/src/waves.rs` (damaged and forged kept files, a missing sound,
+  a cache that can't be written, closing in the middle) and
+  `bl-webui/src/waves.rs` (height and place, gain, fades, loops, stretches,
+  each sample close in, nothing done twice, 400 random clips and views).
+- **Export:** `tests/cpp/Exporting.cpp` compares the file with what the device
+  plays. `render()` in `Harness.h` ignores mutes, so it can't be the measure.
 - **The C++ tests in parts:** `scripts/cpp-tests.sh` runs four at once, each
   with an empty HOME. `--part 2/4` runs one of them, `--only` some by name.
 

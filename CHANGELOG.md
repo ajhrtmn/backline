@@ -204,3 +204,9 @@
 - Recordings over 4 GB come in as takes.
 - Fixed: a new track, a send or the start of a recording could cost a tiny piece of sound while playing.
 - Fixed: on a slow computer the music could go silent for a moment, a second or two after a tempo change.
+- **Each armed track records its own input**, or a stereo pair. The list shows what your interface has, by the names it gives its channels. A track with no input, or one your interface lacks, says so before anything starts.
+- **Monitor on or off** for each audio track and each stack (the headphones; `monitor <track>`): whether you hear it through Backline while it records. A stack's switch is for every track in it. It works in the middle of a take, and the recording is the same either way.
+- **Clips show their waveforms**, solid and in the clip's colour, sharp from the whole song down to single samples. Gain, fades, loops and stretches shape them as you hear them; a stereo file has two lanes.
+- **Export the song as a WAV** (File menu, or `song.export`): 24-bit stereo, just as you hear it, without the click and with the last echo. You can go on working while it's made.
+- Fixed: a mono file could play on the left only, and 32 inputs took half a gigabyte of memory.
+- Fixed: a freeze waited for ever for a sound file that can't be read.
