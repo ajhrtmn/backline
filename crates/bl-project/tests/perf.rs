@@ -256,7 +256,6 @@ fn a_hundred_takes_are_placed_at_once() {
         };
         let rec = Recording {
             rate: 48_000,
-            channels: 1,
             date: "2026-12-22".into(),
             time: "21:00:00".into(),
             note: String::new(),

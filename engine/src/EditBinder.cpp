@@ -1021,6 +1021,7 @@ void EditBinder::openIfSoon (const BridgeClip& c, const juce::File& file) const
     juce::AudioBuffer<float> first (juce::jlimit (1, 2, reader->getNumChannels()), frames);
     const auto channels = juce::AudioChannelSet::canonicalChannelSet (first.getNumChannels());
     reader->setReadPosition (from);
+    // -1: map it now, on this thread (a debug build grumbles about it).
     reader->readSamples (frames, first, channels, 0, channels, -1);
 }
 

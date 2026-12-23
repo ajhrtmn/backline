@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Recorder.h"
+#include "Inputs.h"
 #include <tracktion_graph/tracktion_graph.h>
 
 namespace te = tracktion;
@@ -7,63 +8,116 @@ namespace te = tracktion;
 namespace bl
 {
 
-/** Most channels of one input. */
-static constexpr size_t mostChannels = 64;
-
-/** On the input, a block at a time: into the capture with where the song is. */
-struct Recorder::Ear : te::InputDeviceInstance::Consumer
+/** On the inputs, a block at a time: into the capture with where the song is.
+    The engine hands over one input after the other; when the last one has
+    come, the block is whole. */
+struct Recorder::Ear
 {
-    Ear (rust::Box<Capture> c, te::Edit& e, te::EditPlaybackContext& ctx, te::InputDeviceInstance& in, const Cycle& cy, int64_t lateBy)
-        : capture (std::move (c)), edit (e), context (ctx), input (in), cycle (cy), late (lateBy)
+    /** One of the inputs, and what it brought last. */
+    struct In : te::InputDeviceInstance::Consumer
     {
-        for (const auto& n : (*capture)->nodes())
-            nodes.push_back (toJuce (n));
-        input.addConsumer (this);
+        In (Ear& e, te::InputDeviceInstance& i, BridgeHears h) : ear (e), input (i), hears (h) {}
+
+        /** Audio thread, before the block is played. */
+        void acceptInputBuffer (choc::buffer::ChannelArrayView<float> in) override
+        {
+            const auto sync = ear.context.getSyncPoint();
+            if (! sync)
+                return;
+            // Good until the input's next block.
+            for (size_t c = 0; c < block.size(); ++c)
+                block[c] = c < in.getNumChannels() ? in.getChannel ((choc::buffer::ChannelCount) c).data.data : nullptr;
+            clock = sync->referenceSamplePosition;
+            if (last)
+                ear.rt_take (*sync, in.getNumFrames());
+        }
+
+        Ear& ear;
+        te::InputDeviceInstance& input;
+        const BridgeHears hears;
+        std::array<const float*, 2> block {};
+        int64_t clock = std::numeric_limits<int64_t>::min();
+        bool last = false;
+    };
+
+    using Inputs = std::vector<std::pair<te::InputDeviceInstance*, BridgeHears>>;
+
+    /** `inputs`: each once, in the engine's order. */
+    Ear (rust::Box<Capture> c, te::Edit& e, te::EditPlaybackContext& ctx, const Inputs& inputs, Who w, const Cycle& cy, int64_t lateBy)
+        : capture (std::move (c)), edit (e), context (ctx), cycle (cy), late (lateBy), who (std::move (w))
+    {
+        for (const auto& [input, hears] : inputs)
+        {
+            ins.push_back (std::make_unique<In> (*this, *input, hears));
+            for (uint32_t i = 0; i < hears.channels; ++i)
+                channels.push_back (nullptr);
+        }
+        if (ins.empty())
+            return;
+        // The last one last: nothing is taken before all the others are there.
+        ins.back()->last = true;
+        for (auto& in : ins)
+            in->input.addConsumer (in.get());
+        attached = true;
     }
 
-    ~Ear() override { detach(); }
+    ~Ear() { detach(); }
 
-    /** Take it off the input, if that's still there. */
+    /** Take it off the inputs that are still there. */
     void detach()
     {
-        if (std::exchange (attached, false))
-            if (auto* now = edit.getCurrentPlaybackContext(); now == &context && now->getAllInputs().contains (&input))
-                input.removeConsumer (this);
+        if (! std::exchange (attached, false))
+            return;
+        if (auto* now = edit.getCurrentPlaybackContext(); now == &context)
+        {
+            const auto there = now->getAllInputs();
+            for (auto in = ins.rbegin(); in != ins.rend(); ++in)
+                if (there.contains (&(*in)->input))
+                    (*in)->input.removeConsumer (in->get());
+        }
     }
 
-    /** Audio thread, before the block is played. */
-    void acceptInputBuffer (choc::buffer::ChannelArrayView<float> in) override
+    /** Audio thread: all inputs have brought this block. */
+    void rt_take (const te::SyncPoint& sync, uint32_t frames)
     {
         auto* ph = context.getNodePlayHead();
-        const auto sync = context.getSyncPoint();
-        if (ph == nullptr || ! sync)
+        if (ph == nullptr)
             return;
         cycle.rt_hold (*ph);
-        std::array<const float*, mostChannels> channels {};
-        const auto count = juce::jmin ((size_t) in.getNumChannels(), channels.size());
-        for (size_t i = 0; i < count; ++i)
-            channels[i] = in.getChannel ((choc::buffer::ChannelCount) i).data.data;
+        size_t c = 0;
+        for (const auto& in : ins)
+        {
+            // Put on the inputs in the middle of a block: from the next one.
+            const bool came = in->clock == sync.referenceSamplePosition;
+            if (! came && ! begun)
+                return;
+            for (uint32_t i = 0; i < in->hears.channels && c < channels.size(); ++i)
+                channels[c++] = came && i < in->block.size() ? in->block[i] : nullptr;
+        }
+        begun = true;
         EnginePlace was {};
-        was.clock = sync->referenceSamplePosition;
-        was.position = te::toSamples (sync->time, context.getSampleRate());
-        was.beats = sync->monotonicBeat.v.inBeats();
+        was.clock = sync.referenceSamplePosition;
+        was.position = te::toSamples (sync.time, context.getSampleRate());
+        was.beats = sync.monotonicBeat.v.inBeats();
         if (ph->isLooping())
         {
             const auto r = ph->getLoopRange();
             was.cycle_from = r.getStart();
             was.cycle_to = r.getEnd();
         }
-        (*capture)->rt_capture (channels.data(), (uint32_t) count, in.getNumFrames(), was);
+        (*capture)->rt_capture (channels.data(), (uint32_t) channels.size(), frames, was);
     }
 
     std::optional<rust::Box<Capture>> capture;
     te::Edit& edit;
-    te::EditPlaybackContext& context; // these two can be gone: see detach
-    te::InputDeviceInstance& input;
+    te::EditPlaybackContext& context; // it and the inputs can be gone: see detach
     const Cycle& cycle;
     const int64_t late;
-    std::vector<juce::String> nodes;
-    bool attached = true;
+    const Who who;
+    std::vector<std::unique_ptr<In>> ins;
+    std::vector<const float*> channels; // audio thread
+    bool begun = false;                 // audio thread
+    bool attached = false;
 };
 
 Recorder::Recorder (te::Edit& e, EditBinder& b) : edit (e), binder (b)
@@ -84,38 +138,61 @@ Recorder::~Recorder()
     edit.getTransport().removeListener (this);
 }
 
-te::InputDeviceInstance* Recorder::firstAudioInput() const
+te::InputDeviceInstance* Recorder::inputFor (const BridgeHears& hears) const
 {
     auto* ctx = edit.getCurrentPlaybackContext();
     if (ctx == nullptr)
         return nullptr;
+    const auto name = inputName ((int) hears.first, (int) hears.channels);
     for (auto* in : ctx->getAllInputs())
-        if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice && in->getInputDevice().isEnabled())
+        if (auto& d = in->getInputDevice(); d.getDeviceType() == te::InputDevice::waveDevice && d.isEnabled() && d.getName() == name)
             return in;
     return nullptr;
 }
 
-juce::String Recorder::whyNot (const Project& project) const
+Recorder::Who Recorder::whoIs (const Project& project, const rust::Vec<rust::String>& nodes)
+{
+    Who who;
+    for (const auto& n : nodes)
+        who.nodes.push_back (toJuce (n));
+    for (const auto& h : project.inputs_of (nodes))
+        who.hears.push_back (h);
+    return who;
+}
+
+juce::String Recorder::whyNot (const Project& project, const rust::Vec<rust::String>& nodes) const
 {
     if (! project.is_on_disk())
         return "Save the project first, so the takes have a folder to go in.";
-    if (edit.getCurrentPlaybackContext() != nullptr && firstAudioInput() == nullptr)
-        return "There's no audio input to record from. Pick one in File > Audio Settings.";
+    try
+    {
+        const auto who = whoIs (project, nodes);
+        if (edit.engine.getDeviceManager().deviceManager.getCurrentAudioDevice() == nullptr)
+            return {}; // that's said better elsewhere
+        const auto all = project.nodes();
+        for (size_t i = 0; i < who.nodes.size(); ++i)
+        {
+            const auto n = std::find_if (all.begin(), all.end(), [&] (const auto& x) { return toJuce (x.id) == who.nodes[i]; });
+            if (auto why = whyNoInput (edit.engine, n != all.end() ? toJuce (n->name) : juce::String(), (int) who.hears[i].first, (int) who.hears[i].channels); why.isNotEmpty())
+                return why;
+        }
+    }
+    catch (const std::exception& e) { return juce::String::fromUTF8 (e.what()); }
     return {};
 }
 
 int64_t Recorder::lateness() const
 {
     auto* ctx = edit.getCurrentPlaybackContext();
-    auto* in = firstAudioInput();
-    auto* wave = in != nullptr ? dynamic_cast<te::WaveInputDevice*> (&in->getInputDevice()) : nullptr;
-    if (ctx == nullptr || wave == nullptr)
+    const auto& waves = edit.engine.getDeviceManager().getWaveInputDevices();
+    if (ctx == nullptr || waves.empty())
         return 0;
-    // The device's own delays, the user's correction, and the plugins'.
+    // The device's own delays, the user's correction (the same for every
+    // input), and the plugins'.
     const auto device = te::TimeDuration::fromSeconds (edit.engine.getDeviceManager().getRecordAdjustmentMs() / 1000.0);
     // Every file is heard two samples late, too: Tracktion's reader. What was
     // played along to it goes where the file has it.
-    return te::toSamples (device + wave->getRecordAdjustment(), ctx->getSampleRate()) + ctx->getLatencySamples()
+    return te::toSamples (device + waves.front()->getRecordAdjustment(), ctx->getSampleRate()) + ctx->getLatencySamples()
            + juce::roundToInt (juce::LagrangeInterpolator::getBaseLatency());
 }
 
@@ -138,44 +215,75 @@ int64_t Recorder::toDevice (const Project& project, int64_t s) const
 
 juce::String Recorder::listenTo (const Project& project, const rust::Vec<rust::String>& nodes)
 {
-    if (auto why = whyNot (project); why.isNotEmpty())
+    if (auto why = whyNot (project, nodes); why.isNotEmpty())
         return why;
     edit.getTransport().ensureContextAllocated();
     auto* ctx = edit.getCurrentPlaybackContext();
-    auto* input = firstAudioInput();
-    auto* wave = input != nullptr ? dynamic_cast<te::WaveInputDevice*> (&input->getInputDevice()) : nullptr;
-    if (ctx == nullptr || wave == nullptr)
-        return "There's no audio input to record from. Pick one in File > Audio Settings.";
-    const auto now = juce::Time::getCurrentTime();
-    auto* device = edit.engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
-    BridgeListening how;
-    how.rate = (uint32_t) juce::roundToInt (ctx->getSampleRate());
-    how.channels = (uint32_t) juce::jlimit ((size_t) 1, mostChannels, wave->getChannels().size());
-    how.latency = lateness();
-    how.input_latency = device != nullptr ? juce::jmax (0, device->getInputLatencyInSamples()) : 0;
-    how.date = now.formatted ("%Y-%m-%d").toStdString();
-    how.time = now.formatted ("%H:%M:%S").toStdString();
+    if (ctx == nullptr)
+        return "There's no audio device to record from. Pick one in Settings.";
     try
     {
+        auto who = whoIs (project, nodes);
+        // Each input once, however many tracks hear it, as the engine has them.
+        Ear::Inputs inputs;
+        for (auto* in : ctx->getAllInputs())
+            for (const auto& h : who.hears)
+                if (in == inputFor (h) && (inputs.empty() || inputs.back().first != in))
+                    inputs.emplace_back (in, h);
+        const auto& waves = edit.engine.getDeviceManager().getWaveInputDevices();
+        const auto place = [&] (const auto& x)
+        {
+            return std::distance (waves.begin(), std::find_if (waves.begin(), waves.end(), [&] (const auto& w) { return w == &x.first->getInputDevice(); }));
+        };
+        std::sort (inputs.begin(), inputs.end(), [&] (const auto& a, const auto& b) { return place (a) < place (b); });
+
+        const auto now = juce::Time::getCurrentTime();
+        auto* device = edit.engine.getDeviceManager().deviceManager.getCurrentAudioDevice();
+        BridgeListening how;
+        how.rate = (uint32_t) juce::roundToInt (ctx->getSampleRate());
+        how.channels = 0;
+        for (const auto& x : inputs)
+            how.channels += x.second.channels;
+        for (const auto& h : who.hears)
+        {
+            uint32_t first = 0;
+            auto x = inputs.begin();
+            for (; x != inputs.end() && ! (x->second == h); ++x)
+                first += x->second.channels;
+            if (x == inputs.end())
+                return "The audio inputs are changing. Try again in a moment.";
+            how.hears.push_back ({ first, h.channels });
+        }
+        how.latency = lateness();
+        how.input_latency = device != nullptr ? juce::jmax (0, device->getInputLatencyInSamples()) : 0;
+        how.date = now.formatted ("%Y-%m-%d").toStdString();
+        how.time = now.formatted ("%H:%M:%S").toStdString();
         const auto late = how.latency;
-        ear = std::make_unique<Ear> (project.start_capture (nodes, std::move (how)), edit, *ctx, *input, binder.getCycle(), late);
+        ear = std::make_unique<Ear> (project.start_capture (nodes, std::move (how)), edit, *ctx, inputs, std::move (who), binder.getCycle(), late);
     }
     catch (const std::exception& e) { return juce::String::fromUTF8 (e.what()); }
     return {};
 }
 
-juce::String Recorder::openInputs (const std::vector<juce::String>& nodes)
+juce::String Recorder::openInputs (const Who& who)
 {
-    auto* input = firstAudioInput();
-    if (input == nullptr)
-        return "There's no audio input to record from. Pick one in File > Audio Settings.";
+    auto* ctx = edit.getCurrentPlaybackContext();
+    if (ctx == nullptr)
+        return "There's no audio device to record from. Pick one in Settings.";
     // They aren't armed in Tracktion, which would record them too.
-    for (auto target : input->getTargets())
-        (void) input->removeTarget (target, nullptr);
-    for (const auto& id : nodes)
-        if (auto* track = dynamic_cast<te::AudioTrack*> (binder.trackForNodeId (id)))
+    for (auto* in : ctx->getAllInputs())
+        if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice)
+            for (auto target : in->getTargets())
+                (void) in->removeTarget (target, nullptr);
+    for (size_t i = 0; i < who.nodes.size(); ++i)
+        if (auto* track = dynamic_cast<te::AudioTrack*> (binder.trackForNodeId (who.nodes[i])))
+        {
+            auto* input = inputFor (who.hears[i]);
+            if (input == nullptr)
+                return "The audio inputs are changing. Try again in a moment.";
             if (auto res = input->setTarget (track->itemID, false, nullptr); ! res)
                 return "Couldn't route the input to \"" + track->getName() + "\": " + res.error();
+        }
     return {};
 }
 
@@ -184,14 +292,11 @@ juce::String Recorder::start (const Project& project, const rust::Vec<rust::Stri
     if (isRecording())
         return {};
     finish();
-    if (auto why = whyNot (project); why.isNotEmpty())
+    if (auto why = whyNot (project, nodes); why.isNotEmpty())
         return why;
     hearInputs();
     edit.getTransport().ensureContextAllocated();
-    std::vector<juce::String> ids;
-    for (const auto& n : nodes)
-        ids.push_back (toJuce (n));
-    if (auto why = openInputs (ids); why.isNotEmpty())
+    if (auto why = openInputs (whoIs (project, nodes)); why.isNotEmpty())
         return why;
     // The graph with the inputs in it, now: its delay is part of the plan.
     edit.dispatchPendingUpdatesSynchronously();
@@ -238,12 +343,12 @@ juce::String Recorder::punchIn (const Project& project, const rust::Vec<rust::St
 {
     if (isRecording())
         return {};
-    std::vector<juce::String> ids;
-    for (const auto& n : nodes)
-        ids.push_back (toJuce (n));
-    // Something else was armed since, or the sound now comes later than what
+    if (auto why = whyNot (project, nodes); why.isNotEmpty())
+        return why;
+    const auto who = whoIs (project, nodes);
+    // Something else was armed or chosen since, or the sound now comes later than what
     // it's listening with: from here on, then.
-    const bool ready = ear != nullptr && ear->nodes == ids && ear->late == lateness() && (*ear->capture)->problem().empty();
+    const bool ready = ear != nullptr && ear->who == who && ear->late == lateness() && (*ear->capture)->problem().empty();
     if (! ready)
     {
         finish();
@@ -253,7 +358,7 @@ juce::String Recorder::punchIn (const Project& project, const rust::Vec<rust::St
     const auto window = project.punch_window();
     (*ear->capture)->punch_in (toDevice (project, window[0]), toDevice (project, window[1]));
     state = State::punchedIn;
-    if (auto why = openInputs (ids); why.isNotEmpty())
+    if (auto why = openInputs (who); why.isNotEmpty())
     {
         finish();
         return why;
@@ -318,7 +423,7 @@ void Recorder::flush()
 
 std::vector<juce::String> Recorder::getRecordingNodes() const
 {
-    return isRecording() && ear != nullptr ? ear->nodes : std::vector<juce::String>();
+    return isRecording() && ear != nullptr ? ear->who.nodes : std::vector<juce::String>();
 }
 
 void Recorder::releaseInputs()

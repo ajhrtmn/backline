@@ -14,7 +14,7 @@ pub mod wav;
 
 pub use journal::{left_behind, Left};
 pub use passes::{Pass, Piece, Punch, Window};
-pub use tape::{For, Heard, Plan, Tape};
+pub use tape::{For, Heard, Hears, Plan, Tape};
 
 use std::path::PathBuf;
 
@@ -22,7 +22,6 @@ use std::path::PathBuf;
 #[derive(Debug, Clone, PartialEq)]
 pub struct Recording {
     pub rate: u32,
-    pub channels: u16,
     /// When it began ("yyyy-mm-dd", "hh:mm:ss").
     pub date: String,
     pub time: String,

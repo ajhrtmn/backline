@@ -3,6 +3,8 @@ use crate::wav::tests::Filling;
 use crate::{left_behind, passes};
 use std::sync::atomic::AtomicU64;
 
+const INPUTS: u16 = 6;
+
 /// An engine that plays a song whose every sample is different, and hears
 /// itself back `latency` samples later.
 struct Engine {
@@ -20,6 +22,15 @@ struct Engine {
 /// The song at `pos`: a number a 24-bit file holds exactly.
 fn song(pos: i64) -> f32 {
     ((pos * 7_919 + 13).rem_euclid(1 << 23)) as f32 / 8_388_608.0 - 0.5
+}
+
+/// The same sound on another input: moved up a little, so each input has its
+/// own, and silence stays silent. Exact in a file, up to 16 inputs.
+fn on(input: u16, s: f32) -> f32 {
+    match s {
+        0.0 => 0.0,
+        s => s + f32::from(input) / 64.0,
+    }
 }
 
 impl Engine {
@@ -60,9 +71,11 @@ impl Engine {
                     .unwrap_or(0.0)
             })
             .collect();
-        let right: Vec<f32> = input.iter().map(|s| -s).collect();
-        let both = [input.as_ptr(), right.as_ptr()];
-        unsafe { tape.rt_block(both.as_ptr(), 2, n, self.was) };
+        let all: Vec<Vec<f32>> = (0..INPUTS)
+            .map(|c| input.iter().map(|s| on(c, *s)).collect())
+            .collect();
+        let all: Vec<*const f32> = all.iter().map(|c| c.as_ptr()).collect();
+        unsafe { tape.rt_block(all.as_ptr(), all.len(), n, self.was) };
         self.clock += n as i64;
         if self.playing {
             self.beats += n as f64 / 24_000.0;
@@ -102,6 +115,7 @@ fn plan(folder: &Path, tracks: usize, latency: i64) -> Plan {
             .map(|i| For {
                 node: format!("n{i}"),
                 name: format!("Gtr {i} take 01"),
+                hears: Hears::default(),
             })
             .collect(),
         latency,
@@ -121,15 +135,38 @@ fn read(p: &Path) -> Vec<f32> {
 
 /// Each take holds exactly what the song played there.
 fn assert_lines_up(r: &Recording) {
-    for f in &r.files {
-        let sound = read(&f.path);
-        assert_eq!(sound.len() as u64, f.frames);
+    assert_heard(r, &vec![Hears::default(); r.files.len()]);
+}
+
+/// The same, with each file from its own inputs.
+fn assert_heard(r: &Recording, by: &[Hears]) {
+    assert_eq!(r.files.len(), by.len());
+    for (f, h) in r.files.iter().zip(by) {
+        let (sound, wide) = (read(&f.path), usize::from(h.channels));
+        assert_eq!(sound.len() as u64, f.frames * wide as u64);
         for p in r.passes.iter().flat_map(|p| &p.pieces) {
-            let part = &sound[p.offset as usize..(p.offset + p.length) as usize];
-            let wrong = (part.iter().enumerate()).find(|(i, &s)| s != song(p.pos + *i as i64));
-            assert_eq!(wrong, None, "in {p:?}");
+            let part = &sound[p.offset as usize * wide..(p.offset + p.length) as usize * wide];
+            let wrong = part.iter().enumerate().find(|(i, &s)| {
+                let input = h.first + (i % wide) as u16;
+                s != on(input, song(p.pos + (i / wide) as i64))
+            });
+            assert_eq!(wrong, None, "in {p:?}, hearing {h:?}");
         }
     }
+}
+
+fn hears(first: u16, channels: u16) -> Hears {
+    Hears { first, channels }
+}
+
+/// A plan with a track for each of these.
+fn plan_of(folder: &Path, by: &[Hears], latency: i64) -> Plan {
+    let mut p = plan(folder, by.len(), latency);
+    p.channels = INPUTS;
+    for (t, h) in p.tracks.iter_mut().zip(by) {
+        t.hears = *h;
+    }
+    p
 }
 
 #[test]
@@ -327,6 +364,80 @@ fn a_recording_cut_short_by_a_crash_is_found_and_made_whole() {
     assert_eq!(std::fs::read_dir(after.path()).unwrap().count(), 0);
 }
 
+/// One input on two tracks, a pair that starts on an even one, a pair and one
+/// of its halves.
+#[test]
+fn each_track_has_its_own_inputs_also_after_a_crash() {
+    let by = [
+        hears(2, 1),
+        hears(0, 2),
+        hears(5, 1),
+        hears(2, 1),
+        hears(1, 2),
+        hears(0, INPUTS),
+    ];
+    let d = tempfile::tempdir().unwrap();
+    let mut e = Engine::new(300);
+    (e.cycle, e.pos, e.playing) = (Some((2_000, 12_000)), 2_000, true);
+    let tape = Tape::start(plan_of(d.path(), &by, 300)).unwrap();
+    tape.record(Window {
+        from: 2_000,
+        to: 12_000,
+    });
+    e.run(&tape, 35_000, 256);
+    std::thread::sleep(Duration::from_millis(100));
+    let after = tempfile::tempdir().unwrap();
+    for f in std::fs::read_dir(d.path()).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), after.path().join(f.file_name())).unwrap();
+    }
+    let r = e.finish(tape, 256);
+    assert_eq!((r.lost, &r.problem), (0, &None));
+    assert_heard(&r, &by);
+    let r = left_behind(after.path())[0].mend();
+    assert_eq!(r.problem, None);
+    assert!(r.passes.iter().filter(|p| !p.cut).count() >= 3);
+    assert_heard(&r, &by);
+}
+
+/// Before tracks had inputs of their own, the journal said it for all.
+#[test]
+fn a_recording_left_by_an_earlier_version_is_still_made_whole() {
+    let d = tempfile::tempdir().unwrap();
+    let mut e = Engine::new(64);
+    e.playing = true;
+    let by = [hears(0, INPUTS); 2];
+    let tape = Tape::start(plan_of(d.path(), &by, 64)).unwrap();
+    tape.record(Window::ALL);
+    e.run(&tape, 9_000, 128);
+    let r = e.finish(tape, 128);
+    let now = std::fs::read_to_string(&r.journal).unwrap();
+    let then = now.replace("\"version\":2", "\"version\":1");
+    let then = then.replace(".wav\",\"channels\":6}", ".wav\"}");
+    assert!(then.len() < now.len() - 20, "{then}");
+    std::fs::write(&r.journal, then).unwrap();
+    let r = left_behind(d.path())[0].mend();
+    assert_eq!(r.problem, None);
+    assert_heard(&r, &by);
+}
+
+#[test]
+fn an_input_that_isnt_there_is_refused_and_leaves_no_files() {
+    let d = tempfile::tempdir().unwrap();
+    for h in [hears(6, 1), hears(5, 2), hears(0, 0), hears(u16::MAX, 2)] {
+        let why = Tape::start(plan_of(d.path(), &[h], 0)).err().unwrap();
+        assert!(why.contains("Gtr 1 take 01"), "{why}");
+    }
+    for channels in [0, MOST_CHANNELS + 1, u16::MAX] {
+        let p = Plan {
+            channels,
+            ..plan(d.path(), 1, 0)
+        };
+        assert!(Tape::start(p).is_err());
+    }
+    assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
+}
+
 #[test]
 fn playing_along_without_a_punch_leaves_nothing_to_offer() {
     let d = tempfile::tempdir().unwrap();
@@ -376,7 +487,13 @@ fn random_punch_keys_never_put_a_sample_in_the_wrong_place() {
         let latency = [0, 77, 256, 900][next(4) as usize];
         let block = [32, 64, 100, 441][next(4) as usize];
         let mut e = Engine::new(latency);
-        let tape = Tape::start(plan(d.path(), 1, latency as i64)).unwrap();
+        let by: Vec<Hears> = (0..1 + next(4))
+            .map(|_| {
+                let first = next(u32::from(INPUTS)) as u16;
+                hears(first, 1 + next(u32::from(INPUTS - first)) as u16)
+            })
+            .collect();
+        let tape = Tape::start(plan_of(d.path(), &by, latency as i64)).unwrap();
         for _ in 0..next(40) {
             match next(8) {
                 0 => tape.punch_in(Window::ALL),
@@ -410,7 +527,7 @@ fn random_punch_keys_never_put_a_sample_in_the_wrong_place() {
         }
         let r = e.finish(tape, block);
         assert_eq!(r.lost, 0, "case {case}");
-        assert_lines_up(&r);
+        assert_heard(&r, &by);
     }
 }
 

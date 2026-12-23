@@ -2,9 +2,10 @@
 //! input to a [`Capture`]; what it recorded comes into the song with
 //! `Project::add_capture`. The work is `bl_record`'s and `bl_project`'s.
 
-use crate::ffi::{BridgeListening, BridgeOnto, BridgeRecordPlan, EnginePlace};
+use crate::ffi::{BridgeHears, BridgeListening, BridgeOnto, BridgeRecordPlan, EnginePlace};
+use bl_model::Input;
 use bl_project::recording::Listening;
-use bl_record::{Heard, Left, Recording, Tape, Window};
+use bl_record::{Heard, Hears, Left, Recording, Tape, Window};
 use std::thread::JoinHandle;
 
 /// A recording under way, or one a crash cut short that's being put right.
@@ -153,6 +154,29 @@ impl super::Project {
         })
     }
 
+    pub(super) fn inputs_of(&self, nodes: &[String]) -> Said<Vec<BridgeHears>> {
+        let snap = self.model().snapshot();
+        let all = snap.walk();
+        let of = |node: &String| {
+            let id = self.find(node)?;
+            let n = all.iter().find(|(_, n)| n.id == id);
+            let n = n.ok_or("That track is gone.")?.1;
+            let (first, channels) = match n.input {
+                Input::Mono(c) => (c, 1),
+                Input::Stereo(c) => (c, 2),
+                Input::None | Input::Midi => {
+                    let why = "has no input. Pick one in the inspector or the mixer.";
+                    return Err(format!("\"{}\" {why}", n.name).into());
+                }
+            };
+            Ok(BridgeHears {
+                first: u32::from(first).saturating_sub(1),
+                channels,
+            })
+        };
+        nodes.iter().map(of).collect()
+    }
+
     pub(super) fn start_capture(
         &self,
         tracks: &[String],
@@ -163,7 +187,13 @@ impl super::Project {
             &ids?,
             Listening {
                 rate: how.rate,
-                channels: how.channels as u16,
+                channels: u16::try_from(how.channels).unwrap_or(u16::MAX),
+                hears: (how.hears.iter())
+                    .map(|h| Hears {
+                        first: u16::try_from(h.first).unwrap_or(u16::MAX),
+                        channels: u16::try_from(h.channels).unwrap_or(u16::MAX),
+                    })
+                    .collect(),
                 latency: how.latency,
                 input_latency: how.input_latency,
                 date: how.date,

@@ -184,7 +184,7 @@ juce::String Transport::record (const Project& project, const rust::Vec<rust::St
         return {};
     }
     // What the song is missing first: it's quicker to put right.
-    if (auto why = recorder.whyNot (project); why.isNotEmpty())
+    if (auto why = recorder.whyNot (project, onto); why.isNotEmpty())
         return why;
     if (! hasDevice())
         return "There's no audio device to record from. Pick one in Settings.";

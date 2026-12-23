@@ -11,7 +11,8 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
 const ENDING: &str = "recording";
-const VERSION: u32 = 1;
+/// 1: every file had all of the input's channels. 2: each has its own.
+pub(crate) const VERSION: u32 = 2;
 /// More lines than any recording writes: a cycle going round a hundred
 /// times a second for hours.
 const MOST_LINES: usize = 4_000_000;
@@ -36,6 +37,9 @@ pub(crate) struct Entry {
     pub name: String,
     /// Its file's name, in the journal's own folder.
     pub file: String,
+    /// 0 in version 1: as many as the input.
+    #[serde(default)]
+    pub channels: u16,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -142,7 +146,7 @@ fn read(path: &Path) -> Option<Left> {
         return None;
     };
     let inside = |f: &Entry| Path::new(&f.file).file_name() == Some(f.file.as_ref());
-    if head.version != VERSION
+    if !(1..=VERSION).contains(&head.version)
         || head.rate == 0
         || head.channels == 0
         || head.files.len() > MOST_FILES
@@ -192,7 +196,11 @@ impl Left {
         let mut problem = None;
         for f in &h.files {
             let path = folder.join(&f.file);
-            let done = wav::mend(&path, h.rate, h.channels).and_then(|frames| {
+            let channels = match f.channels {
+                0 => h.channels,
+                n => n,
+            };
+            let done = wav::mend(&path, h.rate, channels).and_then(|frames| {
                 stamp(&path, &f.name, h, &self.story)?;
                 Ok((frames, hash(&path)?))
             });
@@ -212,7 +220,6 @@ impl Left {
         let end = end.saturating_add(self.story.first.unwrap_or(0));
         Recording {
             rate: h.rate,
-            channels: h.channels,
             date: h.date.clone(),
             time: h.time.clone(),
             note: h.note.clone(),

@@ -10,7 +10,7 @@ use crate::{ProjectBundle, ProjectError, Result};
 use bl_assets::{safe_file_name, PROJECT_DIR};
 use bl_model::{Clip, NewTake, NodeId, NodeKind, Recordings, TakePart, TempoMap};
 use bl_record::passes::to_play;
-use bl_record::{For, Left, Pass, Plan, Recording, Taken};
+use bl_record::{For, Hears, Left, Pass, Plan, Recording, Taken};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -85,6 +85,8 @@ impl Brought {
 pub struct Listening {
     pub rate: u32,
     pub channels: u16,
+    /// What each track hears of them.
+    pub hears: Vec<Hears>,
     /// See [`Plan`].
     pub latency: i64,
     pub input_latency: i64,
@@ -129,11 +131,18 @@ impl ProjectBundle {
     /// A recording on `tracks`. It keeps the song's time along, so what's
     /// played stays on its beats if that changes before it ends.
     pub fn plan_recording(&self, tracks: &[NodeId], how: Listening) -> Result<Plan> {
+        let mut named = self.name_takes(tracks)?;
+        if named.len() != how.hears.len() {
+            return Err(ProjectError::Media("a track has no input".into()));
+        }
+        for (t, hears) in named.iter_mut().zip(&how.hears) {
+            t.hears = *hears;
+        }
         Ok(Plan {
             folder: self.recording_folder(),
             rate: how.rate,
             channels: how.channels,
-            tracks: self.name_takes(tracks)?,
+            tracks: named,
             latency: how.latency,
             input_latency: how.input_latency,
             date: how.date,
@@ -185,6 +194,7 @@ impl ProjectBundle {
             out.push(For {
                 node: id.to_string(),
                 name,
+                hears: Hears::default(),
             });
         }
         Ok(out)

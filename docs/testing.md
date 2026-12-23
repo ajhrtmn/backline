@@ -8,7 +8,7 @@ before it's done. This page says how to run each layer and what it covers.
 | What | Command | When CI runs it |
 |---|---|---|
 | Everything in Rust (unit, property, hostile input) | `cargo test --workspace` | every push, Linux, Windows, both Macs |
-| Performance budgets | `cargo test --release -p bl-model -p bl-project -p bl-edit -p bl-library -p bl-dsp -p bl-canvas --test perf -- --ignored --nocapture --test-threads=1` | every push, every OS |
+| Performance budgets | `cargo test --release -p bl-model -p bl-project -p bl-record -p bl-edit -p bl-library -p bl-dsp -p bl-canvas --test perf -- --ignored --nocapture --test-threads=1` | every push, every OS |
 | Deep fuzz | `PROPTEST_CASES=20000 cargo test --release --workspace --no-fail-fast` | nightly, three OSes |
 | Lint and format | `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` | every push |
 | Licenses, bans, sources | `cargo deny check licenses bans sources` | every push |

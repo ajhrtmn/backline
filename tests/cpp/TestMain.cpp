@@ -1875,7 +1875,7 @@ int main (int argc, char** argv)
         {
             const auto before = t.poll (rate).position;
             auto ins = dm.getWaveInputDevices();
-            CHECK (ins.size() == 2);
+            CHECK (ins.size() == 3);
             ins.back()->setEnabled (turn % 2 == 1);
             bool dropped = false;
             for (int i = 0; i < 40; ++i)

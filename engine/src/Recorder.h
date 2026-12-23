@@ -8,8 +8,8 @@ namespace bl
 {
 
 /** Hands the audio input to the recorder (bl-record, ADR-0013) and tells it
-    where the song is. Each track gets the first enabled audio input and one
-    file, however often the song goes round or is punched in and out; which
+    where the song is. Each track gets its own input (Inputs.h) and one file,
+    however often the song goes round or is punched in and out; which
     part of it goes where is worked out from the engine's own sample count.
     Tracktion doesn't record: it only counts in and clicks.
 
@@ -66,11 +66,18 @@ public:
     std::function<void (rust::Box<Capture>)> onRecorded;
 
     /** Why recording can't start right now (empty if it can). Changes nothing. */
-    juce::String whyNot (const Project&) const;
+    juce::String whyNot (const Project&, const rust::Vec<rust::String>& nodes) const;
 
 private:
     enum class State { idle, listening, recording, punchedIn };
     struct Ear;
+    /** Tracks, and the device's channels each of them hears. */
+    struct Who
+    {
+        std::vector<juce::String> nodes;
+        std::vector<BridgeHears> hears;
+        bool operator== (const Who& o) const   { return nodes == o.nodes && hears == o.hears; }
+    };
 
     tracktion::Edit& edit;
     EditBinder& binder;
@@ -78,12 +85,14 @@ private:
     std::unique_ptr<Ear> ear;                 // the one that's listening
     std::vector<std::unique_ptr<Ear>> ending; // stopped, and not all on the disk yet
 
-    tracktion::InputDeviceInstance* firstAudioInput() const;
+    tracktion::InputDeviceInstance* inputFor (const BridgeHears&) const;
+    /** Throws, in words, if one of them has no input. */
+    static Who whoIs (const Project&, const rust::Vec<rust::String>& nodes);
     juce::String listenTo (const Project&, const rust::Vec<rust::String>& nodes);
     /** An input is heard through the tracks it's given, and it's given them
         only while they're recorded. */
     void hearInputs();
-    juce::String openInputs (const std::vector<juce::String>& nodes);
+    juce::String openInputs (const Who&);
     int64_t lateness() const;
     int64_t toDevice (const Project&, int64_t songSample) const;
     void playbackContextChanged() override;

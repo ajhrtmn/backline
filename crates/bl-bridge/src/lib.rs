@@ -138,11 +138,21 @@ mod ffi {
         cycle_to: i64,
     }
 
+    /// Which channels a track hears: from 0, one or two.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    struct BridgeHears {
+        first: u32,
+        channels: u32,
+    }
+
     /// How the engine hears, for a recording (bl-project recording.rs).
     #[derive(Debug, Clone, Default)]
     struct BridgeListening {
         rate: u32,
+        /// Of the input as the engine hands it over, and which of them each
+        /// track hears.
         channels: u32,
+        hears: Vec<BridgeHears>,
         /// How late what's played to is heard back, and the part of that
         /// which is the input's own, in samples.
         latency: i64,
@@ -647,6 +657,9 @@ mod ffi {
         fn punch_window(self: &Project) -> [i64; 2];
         /// Which tracks Record records: see [`BridgeTransportRequest`].
         fn record_onto(self: &Project, on: &str, recent: &Vec<String>) -> Result<BridgeOnto>;
+        /// The audio device's channels each of these tracks listens to. An
+        /// error names one that has no input.
+        fn inputs_of(self: &Project, nodes: &Vec<String>) -> Result<Vec<BridgeHears>>;
         /// Listen for these tracks. Makes the files; nothing in it is wanted
         /// until it records or punches in.
         fn start_capture(
@@ -2160,6 +2173,10 @@ mod tests {
         let how = || ffi::BridgeListening {
             rate: 48_000,
             channels: 1,
+            hears: vec![ffi::BridgeHears {
+                first: 0,
+                channels: 1,
+            }],
             date: "2026-12-19".into(),
             time: "21:00:00".into(),
             ..Default::default()

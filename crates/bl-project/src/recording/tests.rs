@@ -31,7 +31,6 @@ fn recorded(b: &ProjectBundle, tracks: &[NodeId], rate: u32, passes: Vec<Pass>) 
     std::fs::write(&journal, "x").unwrap();
     Recording {
         rate,
-        channels: 1,
         date: String::new(),
         time: String::new(),
         note: String::new(),

@@ -18,6 +18,7 @@ use std::sync::Arc;
 
 mod bar;
 mod files;
+mod inputs;
 mod inserts;
 mod menus;
 pub use menus::MenuItem;
@@ -1723,50 +1724,6 @@ impl App {
             .map(|i| format!("Bus {i}"))
             .find(|name| !self.view.nodes.iter().any(|n| &n.name == name))
             .unwrap_or_else(|| "Bus".into())
-    }
-
-    /// Logic-style input: one click, a list of inputs and pairs.
-    fn input_picker(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
-        let t = self.theme.clone();
-        ui.label(RichText::new("INPUT").size(t.size(0) - 1.0).color(t.muted));
-        if is_stack(n) || n.input.is_empty() {
-            ui.label(RichText::new("—").monospace().color(t.muted));
-            return;
-        }
-        ui.menu_button(RichText::new(&n.input).monospace().color(t.accent), |ui| {
-            egui::ScrollArea::vertical()
-                .max_height(320.0)
-                .show(ui, |ui| {
-                    let mut pick = |ui: &mut egui::Ui, label: String, arg: String| {
-                        if ui.selectable_label(n.input == label, &label).clicked() {
-                            out.push(format!("track.input {} {arg}", quote(&n.path)));
-                            ui.close();
-                        }
-                    };
-                    pick(ui, "No input".into(), "none".into());
-                    ui.separator();
-                    ui.label(RichText::new("Mono").size(t.size(0)).color(t.muted));
-                    for i in 1..=16 {
-                        pick(ui, format!("In {i}"), i.to_string());
-                    }
-                    ui.separator();
-                    ui.label(RichText::new("Stereo").size(t.size(0)).color(t.muted));
-                    for i in (1..=15).step_by(2) {
-                        pick(
-                            ui,
-                            format!("In {}-{}", i, i + 1),
-                            format!("{}-{}", i, i + 1),
-                        );
-                    }
-                });
-            ui.label(
-                RichText::new("Your interface's own channel names arrive with the mixer (M3).")
-                    .size(t.size(0))
-                    .color(t.muted),
-            );
-        })
-        .response
-        .explains("mixer.input");
     }
 
     /// Logic-style output: Main, or any bus.

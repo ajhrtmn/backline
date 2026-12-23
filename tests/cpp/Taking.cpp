@@ -42,6 +42,7 @@ struct With
     Sound sound = codeAt;
     int size = block; // of the device's blocks
     bool guarded = false; // count what the audio thread allocates
+    int inputs = 2; // of the device; with more, each track has one of its own
 };
 
 /** A song in a folder whose output is its input, with a device that runs by
@@ -60,11 +61,27 @@ struct Loop : Stage
     std::vector<float> out;
     std::atomic<bool> keep { false }, running { true };
     std::atomic<int> pauseUs { 700 }, allocated { 0 };
+    /** Samples kept that weren't the same on the left and the right. */
+    std::atomic<int> lopsided { 0 };
     std::thread device;
+
+    /** Every input has the same sound a little higher, so that each has its
+        own and silence stays silent. */
+    static float onInput (int input, float x)  { return x == 0.0f || input < 2 ? x : x + (float) input / 64.0f; }
 
     explicit Loop (With w = {}) : Stage (w.guarded ? std::make_unique<OneThread>() : std::make_unique<HeadlessBehaviour>()), with (w)
     {
-        if (with.size != block)
+        if (with.inputs != 2)
+        {
+            te::HostedAudioDeviceInterface::Parameters p;
+            p.sampleRate = rate;
+            p.blockSize = with.size;
+            p.inputChannels = with.inputs;
+            io().initialise (p);
+            io().prepareToPlay (rate, with.size);
+            engine.getDeviceManager().dispatchPendingUpdates();
+        }
+        else if (with.size != block)
             io().prepareToPlay (rate, with.size);
         song = bl::project_create_at (bl::toRust (dir.getFullPathName()), "Taking");
         for (const char* l : { "click off", "countin 0", "track.add audio Guide" })
@@ -87,6 +104,8 @@ struct Loop : Stage
             run ("track.add audio " + n);
             run ("mute " + n); // or what's heard would go round again
             run ("arm " + n);
+            if (with.inputs > 2)
+                run ("track.input " + n + " " + juce::String ((i - 1) % with.inputs + 1));
         }
         auto& dm = engine.getDeviceManager();
         for (auto* in : dm.getWaveInputDevices())
@@ -149,14 +168,14 @@ struct Loop : Stage
     void turn()
     {
         const int n = with.size;
-        juce::AudioBuffer<float> b (2, n);
+        juce::AudioBuffer<float> b (juce::jmax (2, with.inputs), n);
         std::vector<float> wire ((size_t) (n + cable), 0.0f); // the last ones out
         juce::MidiBuffer midi;
         while (running)
         {
             for (int i = 0; i < n; ++i)
-                for (int c = 0; c < 2; ++c)
-                    b.setSample (c, i, wire[(size_t) i]);
+                for (int c = 0; c < b.getNumChannels(); ++c)
+                    b.setSample (c, i, onInput (c, wire[(size_t) i]));
             if (with.guarded)
             {
                 const auto before = bl::rt::getViolationCount();
@@ -170,6 +189,9 @@ struct Loop : Stage
                 io().processBlock (b, midi);
             std::copy (wire.begin() + n, wire.end(), wire.begin());
             std::copy_n (b.getReadPointer (0), n, wire.end() - n);
+            if (keep)
+                for (int i = 0; i < n; ++i)
+                    lopsided += b.getSample (0, i) != b.getSample (1, i) ? 1 : 0;
             if (keep && out.size() + (size_t) n <= out.capacity())
                 out.insert (out.end(), b.getReadPointer (0), b.getReadPointer (0) + n);
             const int us = pauseUs;
@@ -264,16 +286,24 @@ struct Loop : Stage
         return found;
     }
 
-    /** A recording, as it is on the disk. */
-    static juce::AudioBuffer<float> read (const juce::File& f)
+    /** A recording, as it is on the disk: one channel of it, which heard
+        this input. */
+    static juce::AudioBuffer<float> read (const juce::File& f, int input = 0, int channel = 0, int channels = 1)
     {
         juce::WavAudioFormat wav;
         std::unique_ptr<juce::AudioFormatReader> r (f.existsAsFile() ? wav.createReaderFor (f.createInputStream().release(), true) : nullptr);
         CHECK (r != nullptr);
-        juce::AudioBuffer<float> a (1, r != nullptr ? (int) r->lengthInSamples : 0);
-        if (r != nullptr)
-            r->read (&a, 0, a.getNumSamples(), 0, true, false);
-        return a;
+        juce::AudioBuffer<float> a (channels, r != nullptr ? (int) r->lengthInSamples : 0), one (1, a.getNumSamples());
+        one.clear();
+        if (r == nullptr)
+            return one;
+        CHECK ((int) r->numChannels == channels);
+        r->read (a.getArrayOfWritePointers(), channels, 0, a.getNumSamples());
+        const float higher = onInput (input, 1.0f) - 1.0f;
+        for (int i = 0; i < a.getNumSamples(); ++i)
+            if (const auto x = a.getSample (channel, i); x != 0.0f)
+                one.setSample (0, i, x - higher);
+        return one;
     }
 
     /** How many samples of this part aren't what the song plays there. The
@@ -695,7 +725,7 @@ static void hostile()
             return;
         }
         bl::rt::setAssertOnViolation (false);
-        Loop s ({ 8, codeAt, 64, true });
+        Loop s ({ 8, codeAt, 64, true, 8 });
         s.pauseUs = 200;
         s.run ("cycle.set --from 0.5s --to 1.1s");
         s.bring();
@@ -721,7 +751,7 @@ static void hostile()
             int soft = 0;
             for (const auto& t : takes)
                 for (const auto& p : t.parts)
-                    CHECK (Loop::wrong (Loop::read (p.file), p, &soft, { 24000 }, true) == 0);
+                    CHECK (Loop::wrong (Loop::read (p.file, i - 1), p, &soft, { 24000 }, true) == 0);
         }
     });
 
@@ -882,8 +912,182 @@ static void noHoles()
     });
 }
 
+/** What each track records is what came in where it listens. */
+static void inputs()
+{
+    struct Track { const char* input; int first, channels; };
+    static constexpr Track tracks[] = { { "3", 2, 1 }, { "1-2", 0, 2 }, { "6", 5, 1 }, { "2-3", 1, 2 }, { "3", 2, 1 }, { "8", 7, 1 } };
+    const auto right = [] (Loop& s, const juce::String& name, const Track& t, const std::vector<int64_t>& landings)
+    {
+        const auto takes = s.takes (name);
+        CHECK (! takes.empty());
+        int off = 0, soft = 0;
+        for (const auto& take : takes)
+            for (const auto& p : take.parts)
+                for (int c = 0; c < t.channels; ++c)
+                    off += Loop::wrong (Loop::read (p.file, t.first + c, c, t.channels), p, &soft, landings, true);
+        CHECK (off == 0);
+        return (int) takes.size();
+    };
+
+    run ("each track records its own input or pair, all lined up to the sample", [&]
+    {
+        Loop s ({ (int) std::size (tracks), codeAt, 128, false, 8 });
+        for (size_t i = 0; i < std::size (tracks); ++i)
+            s.run ("track.input Vox" + juce::String (i + 1) + " " + tracks[i].input);
+        s.run ("cycle.set --from 1.5s --to 2.31s");
+        s.bring();
+        CHECK (s.record().isEmpty());
+        // In the engine, too, a track is reached by its own input only.
+        size_t routed = 0;
+        for (auto* in : s.edit->getCurrentPlaybackContext()->getAllInputs())
+        {
+            const auto name = in->getInputDevice().getName();
+            const auto mine = std::count_if (std::begin (tracks), std::end (tracks), [&] (const Track& t) { return bl::inputName (t.first, t.channels) == name; });
+            CHECK ((int) mine == in->getTargets().size());
+            routed += (size_t) in->getTargets().size();
+        }
+        CHECK (routed == std::size (tracks));
+        CHECK (s.heardFor (0.81 * 3.4));
+        s.stop();
+        for (size_t i = 0; i < std::size (tracks); ++i)
+            CHECK (right (s, "Vox" + juce::String (i + 1), tracks[i], { 72000 }) == 4);
+    });
+
+    run ("an input chosen while the song plays is the one a punch records", [&]
+    {
+        Loop s ({ 1, codeAt, block, false, 8 });
+        juce::String last = "Vox1";
+        for (const auto& t : tracks)
+        {
+            CHECK (s.transport->moveTo (0, rate).isEmpty());
+            CHECK (s.play().isEmpty());
+            CHECK (s.heardFor (0.2));
+            const auto name = "X" + juce::String (&t - tracks);
+            s.run ("arm " + last + " off");
+            s.run ("track.add audio " + name);
+            s.run ("mute " + name);
+            s.run ("arm " + name);
+            last = name;
+            s.bring();
+            s.run ("track.input " + name + " " + t.input);
+            CHECK (s.record().isEmpty());
+            CHECK (s.heardFor (0.3));
+            CHECK (s.record().isEmpty());
+            s.stop();
+            CHECK (right (s, name, t, { 0 }) == 1);
+        }
+    });
+
+    run ("a track with no input, or one the device doesn't have, says so and nothing starts", []
+    {
+        Loop s ({ 2, codeAt, block, false, 8 });
+        for (const char* bad : { "none", "9", "8-9", "256" })
+        {
+            s.run ("track.input Vox2 " + juce::String (bad));
+            for (const bool playing : { false, true })
+            {
+                if (playing)
+                    CHECK (s.play().isEmpty());
+                const auto why = s.record();
+                if (! playing)
+                    std::cout << "  " << why << "\n";
+                CHECK (why.contains ("Vox2") && ! s.rec->isRecording());
+                s.stop();
+            }
+        }
+        CHECK (s.dir.getChildFile ("Project/Recording").getNumberOfChildFiles (juce::File::findFiles) == 0);
+        CHECK (s.said.empty());
+        s.run ("track.input Vox2 7-8");
+        CHECK (s.record().isEmpty());
+        s.stop();
+    });
+
+    run ("channels switched off in the audio settings are left out, and the others keep their numbers", []
+    {
+        struct Partly : juce::AudioIODevice
+        {
+            Partly() : AudioIODevice ("Partly", "Test") {}
+            juce::BigInteger ins, outs;
+            static juce::StringArray named (int n)   { juce::StringArray s; for (int i = 0; i < n; ++i) s.add ("x"); return s; }
+            juce::StringArray getOutputChannelNames() override   { return named (5); }
+            juce::StringArray getInputChannelNames() override    { return named (6); }
+            juce::Array<double> getAvailableSampleRates() override { return {}; }
+            juce::Array<int> getAvailableBufferSizes() override  { return {}; }
+            int getDefaultBufferSize() override                  { return 0; }
+            juce::String open (const juce::BigInteger&, const juce::BigInteger&, double, int) override { return {}; }
+            void close() override {}
+            bool isOpen() override                               { return true; }
+            void start (juce::AudioIODeviceCallback*) override {}
+            void stop() override {}
+            bool isPlaying() override                            { return true; }
+            juce::String getLastError() override                 { return {}; }
+            int getCurrentBufferSizeSamples() override           { return 64; }
+            double getCurrentSampleRate() override               { return rate; }
+            int getCurrentBitDepth() override                    { return 24; }
+            juce::BigInteger getActiveOutputChannels() const override { return outs; }
+            juce::BigInteger getActiveInputChannels() const override  { return ins; }
+            int getOutputLatencyInSamples() override             { return 0; }
+            int getInputLatencyInSamples() override              { return 0; }
+        } device;
+        const auto said = [] (const std::vector<te::WaveDeviceDescription>& all)
+        {
+            juce::String s;
+            for (const auto& d : all)
+            {
+                s << d.name << ":";
+                for (const auto& c : d.channels)
+                    s << " " << c.indexInDevice;
+                s << "; ";
+            }
+            return s;
+        };
+        std::vector<te::WaveDeviceDescription> in, out, none;
+        for (int c : { 1, 3, 4, 5 })
+            device.ins.setBit (c);
+        for (int c : { 2, 3, 4 })
+            device.outs.setBit (c);
+        bl::describeInputs (in, device);
+        bl::describeOutputs (out, device);
+        std::cout << "  " << said (in) << "\n  " << said (out) << "\n";
+        // The numbers after the names: where a block has them.
+        CHECK (said (in) == "In 2: 0; In 4: 1; In 4-5: 1 2; In 5: 2; In 5-6: 2 3; In 6: 3; ");
+        CHECK (said (out) == "Out 3-4: 0 1; Out 5: 2; ");
+        device.ins.clear();
+        bl::describeInputs (none, device);
+        CHECK (none.empty());
+    });
+
+    run ("a mono file plays on both sides, and 32 inputs cost next to nothing", []
+    {
+        for (const int count : { 2, 32 })
+        {
+            Loop s ({ 1, codeAt, 64, false, count });
+            s.lopsided = 0;
+            s.keep = true;
+            CHECK (s.play().isEmpty());
+            CHECK (s.heardFor (0.5));
+            s.keep = false;
+            s.wait (10);
+            CHECK (std::count_if (s.out.begin(), s.out.end(), [] (float x) { return x != 0.0f; }) > 12000);
+            CHECK (s.lopsided == 0);
+            s.engine.getDeviceManager().restCPUStatistics();
+            CHECK (s.heardFor (2.0));
+            const auto cost = s.engine.getDeviceManager().getCPUStatistics();
+            s.halt();
+            const auto t0 = nowMs(); // as when another device is picked
+            s.engine.getDeviceManager().rescanWaveDeviceList();
+            s.engine.getDeviceManager().dispatchPendingUpdates();
+            std::cout << "  the inputs made again in " << nowMs() - t0 << " ms\n";
+            std::cout << "  " << count << " inputs: " << s.engine.getDeviceManager().getWaveInputDevices().size() << " to choose from, "
+                      << cost.meanSeconds * 1.0e6 << " us a block\n";
+        }
+    });
+}
+
 void takingTests()
 {
+    inputs();
     noHoles();
     eightPasses();
     theSeam();

@@ -4,7 +4,8 @@
 //! copies it into a ring made beforehand, and notes where the song was when
 //! that changes otherwise than by going on. It never waits, allocates or
 //! fails. A thread of the tape's own empties the ring into one file for each
-//! track, keeps the journal, and at the end stamps and hashes the files, so
+//! track, with the channels that track hears, keeps the journal, and at the
+//! end stamps and hashes the files, so
 //! the window's thread only has to put clips on tracks.
 //!
 //! If the disk can't keep up for longer than the ring holds, the missing
@@ -34,17 +35,36 @@ const REFRESH: Duration = Duration::from_secs(1);
 /// the device gone, it never does.
 const LAST_WAIT: Duration = Duration::from_millis(1_500);
 
+/// Which of the input's channels a track hears.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hears {
+    /// From 0.
+    pub first: u16,
+    pub channels: u16,
+}
+
+impl Default for Hears {
+    fn default() -> Self {
+        Hears {
+            first: 0,
+            channels: 1,
+        }
+    }
+}
+
 /// A track to record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct For {
     pub node: String,
     /// "Lead Vox take 03".
     pub name: String,
+    pub hears: Hears,
 }
 
 pub struct Plan {
     pub folder: PathBuf,
     pub rate: u32,
+    /// Of the whole input.
     pub channels: u16,
     pub tracks: Vec<For>,
     /// Samples from what the engine plays to hearing it back.
@@ -147,7 +167,16 @@ impl Tape {
 
     /// As [`Tape::start`], on whatever `open` gives (tests: a full disk).
     pub fn start_on(plan: Plan, open: Opener) -> Result<Tape, String> {
-        let channels = plan.channels.clamp(1, MOST_CHANNELS);
+        let channels = plan.channels;
+        if !(1..=MOST_CHANNELS).contains(&channels) {
+            return Err(format!(
+                "At most {MOST_CHANNELS} inputs can be recorded at once."
+            ));
+        }
+        let there = |h: Hears| h.channels > 0 && h.first.saturating_add(h.channels) <= channels;
+        if let Some(t) = plan.tracks.iter().find(|t| !there(t.hears)) {
+            return Err(format!("\"{}\" has an input that isn't there.", t.name));
+        }
         let rate = plan.rate.clamp(1, 1_000_000);
         let why = |e: io::Error| match full(&e) {
             true => "The disk is full, so there's no room to record.".to_string(),
@@ -159,9 +188,10 @@ impl Tape {
             node: t.node.clone(),
             name: t.name.clone(),
             file: format!("{stem} {:02}.wav", i + 1),
+            channels: t.hears.channels,
         };
         let head = Head {
-            version: 1,
+            version: journal::VERSION,
             rate,
             channels,
             latency: plan.latency,
@@ -171,14 +201,27 @@ impl Tape {
             files: plan.tracks.iter().enumerate().map(named).collect(),
         };
         let journal = Journal::start(&plan.folder, &stem, &head).map_err(why)?;
-        let made: io::Result<Vec<_>> = head
-            .files
-            .iter()
-            .map(|f| {
+        // Tracks that hear the same share one copy of it.
+        let mut parts: Vec<Part> = Vec::new();
+        for t in &plan.tracks {
+            if !parts.iter().any(|p| p.hears == t.hears) {
+                parts.push(Part {
+                    hears: t.hears,
+                    bytes: Vec::new(),
+                });
+            }
+        }
+        let made: io::Result<Vec<_>> = (head.files.iter().zip(&plan.tracks))
+            .map(|(f, t)| {
                 let info = journal::info(&f.name, &head, &Story::default());
                 let store = open(&plan.folder.join(&f.file))?;
-                let wav = GrowingWav::start(store, rate, channels, &info)?;
-                Ok(Track { wav, failed: false })
+                let wav = GrowingWav::start(store, rate, t.hears.channels, &info)?;
+                let part = parts.iter().position(|p| p.hears == t.hears).unwrap_or(0);
+                Ok(Track {
+                    wav,
+                    part,
+                    failed: false,
+                })
             })
             .collect();
         let files = made.map_err(|e| {
@@ -218,12 +261,12 @@ impl Tape {
             noted,
             folder: plan.folder,
             files,
+            parts,
             head,
             journal,
             waiting: Vec::new(),
             told_punches: 0,
             taken: 0,
-            bytes: Vec::new(),
         };
         let thread = std::thread::Builder::new()
             .name("recorder".into())
@@ -489,7 +532,35 @@ fn free_stem(folder: &Path) -> String {
 /// after wouldn't line up.
 struct Track {
     wav: GrowingWav<Box<dyn Store>>,
+    /// Which of the writer's parts goes into it.
+    part: usize,
     failed: bool,
+}
+
+/// What's next for the files whose tracks hear these channels.
+struct Part {
+    hears: Hears,
+    bytes: Vec<u8>,
+}
+
+impl Part {
+    /// Its channels of whole frames of `of` channels each.
+    fn pick(&mut self, sound: &[f32], of: usize) {
+        let (first, n) = (
+            usize::from(self.hears.first),
+            usize::from(self.hears.channels),
+        );
+        if n == of {
+            return put_24(sound, &mut self.bytes);
+        }
+        for frame in sound.chunks_exact(of) {
+            put_24(frame.get(first..first + n).unwrap_or(&[]), &mut self.bytes);
+        }
+    }
+
+    fn frame(&self) -> usize {
+        usize::from(self.hears.channels) * 3
+    }
 }
 
 struct Writer {
@@ -499,6 +570,7 @@ struct Writer {
     folder: PathBuf,
     /// In the order of the journal's.
     files: Vec<Track>,
+    parts: Vec<Part>,
     head: Head,
     journal: Journal,
     /// Holes further on than what's written.
@@ -506,7 +578,6 @@ struct Writer {
     told_punches: usize,
     /// Frames taken off the ring, holes included.
     taken: i64,
-    bytes: Vec<u8>,
 }
 
 impl Writer {
@@ -524,7 +595,7 @@ impl Writer {
                 }
             } else if refreshed.elapsed() >= REFRESH {
                 refreshed = Instant::now();
-                self.each(|f| f.sizes());
+                self.each(|f| f.wav.sizes());
             }
             std::thread::park_timeout(LOOK);
         }
@@ -596,9 +667,12 @@ impl Writer {
                 break;
             };
             let (a, b) = chunk.as_slices();
-            self.bytes.clear();
-            put_24(a, &mut self.bytes);
-            put_24(b, &mut self.bytes);
+            // The ring holds whole frames, so neither slice ends inside one.
+            for p in &mut self.parts {
+                p.bytes.clear();
+                p.pick(a, channels);
+                p.pick(b, channels);
+            }
             chunk.commit_all();
             self.write(n as i64, &mut lines);
             ready -= n;
@@ -613,17 +687,18 @@ impl Writer {
     }
 
     fn silence(&mut self, mut frames: u64, lines: &mut Vec<Line>) {
-        let bytes = self.shared.channels * 3;
         while frames > 0 {
             let n = frames.min(16_384);
-            self.bytes.clear();
-            self.bytes.resize(n as usize * bytes, 0);
+            for p in &mut self.parts {
+                p.bytes.clear();
+                p.bytes.resize(n as usize * p.frame(), 0);
+            }
             self.write(n as i64, lines);
             frames -= n;
         }
     }
 
-    /// `n` frames from `self.taken` on are in `self.bytes`. What was heard
+    /// `n` frames from `self.taken` on are in `self.parts`. What was heard
     /// before the song's start, or before it played, is left out.
     fn write(&mut self, n: i64, lines: &mut Vec<Line>) {
         let at = self.taken;
@@ -643,18 +718,21 @@ impl Writer {
         // Nothing past the end is kept.
         let end = self.shared.end.load(Ordering::Acquire);
         let keep = (end - at).clamp(skip, n);
-        let frame = self.shared.channels * 3;
-        let (from, to) = (skip as usize * frame, keep as usize * frame);
-        let bytes = std::mem::take(&mut self.bytes);
-        let part = bytes.get(from..to).unwrap_or(&[]);
-        self.each(|f| f.add(part));
-        self.bytes = bytes;
+        let parts = std::mem::take(&mut self.parts);
+        self.each(|f| {
+            let Some(p) = parts.get(f.part) else {
+                return Ok(());
+            };
+            let (from, to) = (skip as usize * p.frame(), keep as usize * p.frame());
+            f.wav.add(p.bytes.get(from..to).unwrap_or(&[]))
+        });
+        self.parts = parts;
     }
 
     /// Do this with every file that's still good.
-    fn each(&mut self, mut what: impl FnMut(&mut GrowingWav<Box<dyn Store>>) -> io::Result<()>) {
+    fn each(&mut self, mut what: impl FnMut(&mut Track) -> io::Result<()>) {
         for f in self.files.iter_mut().filter(|f| !f.failed) {
-            if let Err(e) = what(&mut f.wav) {
+            if let Err(e) = what(f) {
                 f.failed = true;
                 say_problem(&self.shared, &e);
             }
@@ -698,7 +776,6 @@ impl Writer {
         let problem = lock(&self.shared.problem).clone();
         Recording {
             rate: self.head.rate,
-            channels: self.head.channels,
             date: self.head.date,
             time: self.head.time,
             note: self.head.note,

@@ -3,6 +3,7 @@
 #pragma once
 
 #include "BacklineEngine.h"
+#include "Inputs.h"
 
 namespace bl
 {
@@ -22,6 +23,12 @@ struct EngineBehaviour : tracktion::EngineBehaviour
     bool bypassedLeaveGraph = false;
     bool shouldBypassedPluginsBeRemovedFromPlaybackGraph() override { return bypassedLeaveGraph; }
 
+    bool isDescriptionOfWaveDevicesSupported() override { return true; }
+    void describeWaveDevices (std::vector<tracktion::WaveDeviceDescription>& all, juce::AudioIODevice& device, bool inputs) override
+    {
+        inputs ? describeInputs (all, device) : describeOutputs (all, device);
+    }
+
     tracktion::EditLimits getEditLimits() override
     {
         tracktion::EditLimits l;
@@ -38,11 +45,16 @@ struct EngineBehaviour : tracktion::EngineBehaviour
     name for the two inputs it gives each track it makes, and never removes
     them: thousands of lines, all read and written again with every setting.
     A track's name is in the song, so these aren't kept, and what earlier
-    versions left goes when the engine starts. */
+    versions left goes when the engine starts.
+
+    Tracktion also keeps the last half minute of every input in memory, to be
+    recorded afterwards. Our recorder listens for itself (ADR-0013), so that
+    is off: with 32 inputs it was half a gigabyte. */
 struct EngineSettings : tracktion::PropertyStorage
 {
     explicit EngineSettings (const juce::String& appName);
 
+    juce::var getProperty (tracktion::SettingID, const juce::var& defaultValue) override;
     juce::var getPropertyItem (tracktion::SettingID, juce::StringRef item, const juce::var& defaultValue) override;
     void setPropertyItem (tracktion::SettingID, juce::StringRef item, const juce::var& value) override;
     void removePropertyItem (tracktion::SettingID, juce::StringRef item) override;

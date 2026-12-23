@@ -56,6 +56,11 @@ EngineSettings::EngineSettings (const juce::String& appName) : tracktion::Proper
         file.setValue (keys[i], values[i]);
 }
 
+juce::var EngineSettings::getProperty (tracktion::SettingID setting, const juce::var& defaultValue)
+{
+    return setting == tracktion::SettingID::retrospectiveRecord ? juce::var (0) : PropertyStorage::getProperty (setting, defaultValue);
+}
+
 juce::var EngineSettings::getPropertyItem (tracktion::SettingID setting, juce::StringRef item, const juce::var& defaultValue)
 {
     return isTrackInputName (item) ? defaultValue : PropertyStorage::getPropertyItem (setting, item, defaultValue);

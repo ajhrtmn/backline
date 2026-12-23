@@ -54,7 +54,6 @@ if(MSVC)
 endif()
 add_subdirectory(third_party/tracktion_engine/modules EXCLUDE_FROM_ALL)
 include(cmake/TracktionFixes.cmake)
-bl_fix_tracktion_graph()
 
 # ---------------------------------------------------------------- design tokens
 include(cmake/GenerateTokens.cmake)
