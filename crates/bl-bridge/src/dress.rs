@@ -11,8 +11,9 @@ use bl_project::copies::{piece_id, quick_margin, Have};
 const STEP: i64 = 64;
 /// The shortest crossfade at a join reaches this far each way, in samples.
 const LEAST: i64 = 16;
-/// The finest step of a gain line made here: a fade shorter than this (a
-/// sixth of a millisecond) becomes this long where its clip is cut.
+/// The finest step of a gain line made here. Where its clip is cut, a fade
+/// under two and a half of these (0.4 ms) loses its shape until the good copy
+/// is there; a finer line would take more memory than that is worth.
 const FINE: i64 = 8;
 /// Most entries a gain line made here has.
 const MOST: i64 = 1 << 20;
@@ -348,6 +349,39 @@ mod tests {
         assert_eq!(c.asset, "a@x~10000");
     }
 
+    /// The shortest fade a gain line keeps the shape of, by the test below.
+    const SHAPED: i64 = 20;
+
+    #[test]
+    fn a_gain_line_keeps_a_fades_shape_wherever_its_steps_fall() {
+        let line = |c: &BridgeClip, at: i64| {
+            let k = (at - c.gain_line_origin) as f64 / c.gain_line_step as f64;
+            let (x, y) = (c.gain_line[k as usize], c.gain_line[k as usize + 1]);
+            f64::from(x) + f64::from(y - x) * k.fract()
+        };
+        for fade in (SHAPED..300).chain([1_000, 1_024, 5_000]) {
+            for more in 0..STEP {
+                let mut b = clip(0, 20_000 + more, 0);
+                (b.fade_in, b.fade_out) = (fade, fade);
+                b.fade_in_shape = "convex".into();
+                b.fade_out_shape = "s-curve".into();
+                let c = fades_in_line(&b);
+                for n in 0..fade + STEP {
+                    let x = ((n as f64 + 0.5) / fade as f64).min(1.0);
+                    let (up, down) = (line(&c, n), line(&c, b.length - 1 - n));
+                    let (up, down) = (
+                        up - FadeShape::Convex.gain(x),
+                        down - FadeShape::SCurve.gain(x),
+                    );
+                    assert!(
+                        up.abs() < 0.12 && down.abs() < 0.12,
+                        "{fade}, {more}, {n}: {up} {down}"
+                    );
+                }
+            }
+        }
+    }
+
     proptest! {
         /// Cut anywhere, a clip with its fades sounds as it does whole.
         #[test]
@@ -369,7 +403,7 @@ mod tests {
             let pieces: Vec<(i64, i64)> = ends.windows(2).map(|w| (w[0], w[1])).collect();
             let got = dressed(&b, &pieces);
             for into in (0..length).step_by(331) {
-                let short = |fade: i64, near: i64| (1..FINE).contains(&fade) && near <= FINE;
+                let short = |fade: i64, near: i64| (1..SHAPED).contains(&fade) && near <= fade + FINE;
                 if short(b.fade_in, into) || short(b.fade_out, length - into) {
                     continue;
                 }
