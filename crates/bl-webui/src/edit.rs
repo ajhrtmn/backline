@@ -179,6 +179,8 @@ pub struct EditState {
     pub ruler: f32,
     /// The cycle and punch range in the ruler.
     pub ranges: crate::ranges::Ranges,
+    /// Take lanes: which are open, and what's chosen in them.
+    pub take_lanes: crate::take_lanes::TakeLanes,
     /// A note drag in an in-place piano roll.
     pub roll: crate::roll::RollState,
     drag: Option<Drag>,
@@ -213,6 +215,7 @@ impl Default for EditState {
             hits: Vec::new(),
             rows: Vec::new(),
             lanes: Rect::NOTHING,
+            take_lanes: Default::default(),
             roll: Default::default(),
             drag: None,
             fitted: false,
@@ -316,6 +319,7 @@ impl EditState {
         if self.selecting.as_ref().is_some_and(|s| !there(&s.1)) {
             self.selecting = None;
         }
+        self.take_lanes.settle(view, self.range.as_ref());
         self.playhead = playhead;
         self.ruler = RULER + self.tempo_row.height(&view.tempo);
     }
@@ -325,9 +329,18 @@ impl EditState {
         self.fitted = true;
     }
 
+    /// There's an engine, and it isn't playing: a click may move the
+    /// playhead.
+    pub(crate) fn idle(&self) -> bool {
+        self.playhead.is_some_and(|s| !(s.playing || s.recording))
+    }
+
     /// A drag is under way.
     pub(crate) fn busy(&self) -> bool {
-        self.drag.is_some() || self.selecting.is_some() || self.tempo_row.busy()
+        self.drag.is_some()
+            || self.selecting.is_some()
+            || self.take_lanes.busy()
+            || self.tempo_row.busy()
     }
 
     /// Select from where the drag was pressed to `p`.
@@ -447,6 +460,20 @@ impl EditState {
                 out.push(line);
             }
             Action::ReturnToStart => out.push("transport.start".into()),
+            // A stretch of a take isn't on the track: nothing to cut there.
+            Action::Split | Action::Delete | Action::Duplicate
+                if self.take_lanes.selected.is_some() =>
+            {
+                return Some("that's a take: Use (U) puts it on the track".into());
+            }
+            Action::TakeLanes | Action::UseTake | Action::ListenToTake => {
+                return self.take_key(action, view, out);
+            }
+            Action::NextTake | Action::PreviousTake => {
+                let down = action == Action::NextTake;
+                let track = self.selected_track.as_deref();
+                self.take_lanes.step(view, track, down, out);
+            }
             // The time selection first, while there is one.
             Action::Split if self.range.is_some() => out.push("range.split".into()),
             Action::Delete if self.range.is_some() => out.push("range.delete".into()),
@@ -539,6 +566,42 @@ impl EditState {
             }
         }
         None
+    }
+
+    /// The keys that open, use and listen to takes.
+    fn take_key(
+        &mut self,
+        action: Action,
+        view: &SongView,
+        out: &mut Vec<String>,
+    ) -> Option<String> {
+        let track = self.selected_track.as_ref();
+        let track = view.nodes.iter().find(|n| Some(&n.id) == track);
+        if action == Action::TakeLanes {
+            return match track {
+                None => Some("select a track first".into()),
+                Some(n) if n.takes.is_empty() => Some(format!("{} has no takes yet", n.name)),
+                Some(n) => {
+                    out.push(format!("take.lanes {}", quote(&n.id)));
+                    None
+                }
+            };
+        }
+        if let Some((n, k)) = self.take_lanes.chosen(view) {
+            let take = &n.takes[k];
+            if action == Action::UseTake {
+                crate::take_lanes::use_take(n, take, self.range.as_ref(), out);
+            } else {
+                let heard = n.listening.as_ref() == Some(&take.id);
+                out.push(crate::take_lanes::listen(n, (!heard).then_some(&take.id)));
+            }
+            return None;
+        }
+        if let Some(n) = track.filter(|n| action == Action::ListenToTake && n.listening.is_some()) {
+            out.push(crate::take_lanes::listen(n, None));
+            return None;
+        }
+        Some("choose a take first: open a track's takes and drag along one".into())
     }
 
     /// The toolbar above the edit window: tool, mode, grid, keys. On one
@@ -1078,11 +1141,13 @@ pub fn lanes(
         ) {
             let at = sample_at(&tl, area.left(), p.x);
             st.selecting = Some((at, view.nodes[i].id.clone()));
+            st.take_lanes.selected = None;
         } else if let Some(press) = press.filter(|p| ruler.contains(*p)) {
             let g = grid(view, st.division);
             st.ranges.grab(view, &g, &tl, ruler, press);
         } else if let Some(press) = press.filter(|p| below_ruler.contains(*p)) {
             st.range = None;
+            st.take_lanes.selected = None;
             st.drag = hit_at(st, press).map(|(hit, zone)| Drag {
                 stretch: stretches(ui, &hit, zone),
                 hit,
@@ -1139,6 +1204,7 @@ pub fn lanes(
     if resp.clicked() {
         if let Some(p) = resp.interact_pointer_pos() {
             st.cursor = tl.sample_index_at((p.x - area.left()) as f64);
+            st.take_lanes.selected = None;
             let on_ruler = !below_ruler.contains(p);
             // The ruler always moves the playhead; a lane only when it
             // isn't playing, so editing doesn't jump the song about.
@@ -1291,7 +1357,22 @@ pub fn lanes(
             });
         });
     }
+}
 
+/// The time selection, the edit cursor and the playhead, over everything
+/// drawn in the lanes.
+pub(crate) fn marks(
+    ui: &egui::Ui,
+    t: &Theme,
+    view: &SongView,
+    st: &EditState,
+    rows: &[(usize, Rect)],
+    area: Rect,
+) {
+    let tl = st.timeline;
+    let x_of = |s: i64| area.left() + tl.x_of(s as f64) as f32;
+    let below_ruler = Rect::from_min_max(pos2(area.left(), area.top() + st.ruler), area.max);
+    let painter = ui.painter_at(below_ruler);
     draw_range(&painter, t, view, st, rows, below_ruler, &x_of);
 
     // The edit cursor.
@@ -1344,6 +1425,14 @@ fn draw_range(
     // Kept near the window: a painter's numbers lose their edges far outside.
     let x = |s| x_of(s).min(area.right() + 20.0).max(area.left() - 20.0);
     let band = Rect::from_min_max(pos2(x(r.from), top.top()), pos2(x(r.to), bottom));
+    if st.take_lanes.selected.is_some() {
+        // A stretch of a take: only where it would go.
+        for x in [band.left(), band.right()] {
+            let line = Stroke::new(1.0, t.accent_bright);
+            painter.line_segment([pos2(x, band.top()), pos2(x, band.bottom())], line);
+        }
+        return;
+    }
     painter.rect_filled(band, CornerRadius::ZERO, t.accent.gamma_multiply(0.18));
     let line = Stroke::new(2.0, t.accent_bright);
     for (x, inward) in [(band.left(), 5.0), (band.right(), -5.0)] {

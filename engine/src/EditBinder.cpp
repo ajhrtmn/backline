@@ -260,15 +260,20 @@ bool EditBinder::apply (const Project& project, const AssetResolver& resolve, co
 
 void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
 {
-    buildApart (project, resolve);
+    const auto nothing = engine_song_blank();
+    build (project.engine_song (*nothing), resolve);
     project.engine_has (*song);
 }
 
 void EditBinder::buildApart (const Project& project, const AssetResolver& resolve)
 {
     const auto nothing = engine_song_blank();
-    auto wanted = project.engine_song (*nothing);
-    const auto plan = engine_plan (*nothing, *wanted);
+    build (project.engine_song_kept (*nothing), resolve);
+}
+
+void EditBinder::build (rust::Box<EngineSong> wanted, const AssetResolver& resolve)
+{
+    const auto plan = engine_plan (*engine_song_blank(), *wanted);
     carryOut (std::move (wanted), plan, resolve, false);
 }
 

@@ -49,7 +49,13 @@ impl bl_web::Song for Project {
     }
 
     fn view(&self) -> bl_web::SongView {
-        bl_web::SongView::of(self.model())
+        bl_web::SongView::of(self.model()).listening_to(&self.listening)
+    }
+
+    fn listen(&mut self, track: &str, take: Option<&bl_model::TakeId>) {
+        if let Ok(track) = track.parse() {
+            self.listen_to(track, take.cloned());
+        }
     }
 
     fn with_library(

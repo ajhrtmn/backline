@@ -59,7 +59,8 @@ public:
     void rebuild (const Project&, const AssetResolver& resolve = {});
     /** The same for a copy of the song that isn't the one you hear (an
         export's): the project isn't told that the engine has changed over,
-        so the quick copies the real one still plays stay. */
+        so the quick copies the real one still plays stay. It has what's on
+        the tracks, whatever take is being listened to. */
     void buildApart (const Project&, const AssetResolver& resolve);
 
     /** The song as the engine has it now. During a take it can be behind the
@@ -219,6 +220,7 @@ private:
     std::map<juce::String, juce::File> files;
 
     void carryOut (rust::Box<EngineSong> next, const BridgePlan&, const AssetResolver&, bool recording);
+    void build (rust::Box<EngineSong> wanted, const AssetResolver& resolve);
     void clearAll();
     void setTempo();
     void removeRow (size_t row);

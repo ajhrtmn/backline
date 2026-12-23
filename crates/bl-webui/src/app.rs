@@ -576,6 +576,12 @@ impl App {
                     self.edit.range = None;
                     ("nothing selected".into(), false)
                 }
+                Ok(bl_commands::WindowChange::Listen { track, take }) => {
+                    self.listen(song, &track, take.as_deref())
+                }
+                Ok(bl_commands::WindowChange::TakeLanes { track, on }) => {
+                    self.take_lanes(&track, on)
+                }
                 Err(e) => (e.to_string(), true),
             });
             return;
@@ -604,6 +610,58 @@ impl App {
             }
             Err(e) => self.answer = Some((e, true)),
         }
+    }
+
+    /// Play a take in place of what's on its track, or stop doing so.
+    fn listen(&mut self, song: &mut dyn Song, track: &str, take: Option<&str>) -> (String, bool) {
+        let n = match self.track_called(track) {
+            Ok(n) => n,
+            Err(e) => return (e, true),
+        };
+        let (id, name) = (n.id.clone(), n.name.clone());
+        let take = match take {
+            None => None,
+            Some(what) => match bl_commands::find_take(&n.path, &n.takes, what) {
+                Ok(t) => Some((t.id.clone(), t.name.clone())),
+                Err(e) => return (e.to_string(), true),
+            },
+        };
+        song.listen(&id, take.as_ref().map(|t| &t.0));
+        let said = match &take {
+            Some((_, take)) => format!("listening to {take} on {name}"),
+            None => format!("{name} plays what's on it"),
+        };
+        let nodes = &mut Arc::make_mut(&mut self.view).nodes;
+        if let Some(n) = nodes.iter_mut().find(|n| n.id == id) {
+            n.listening = take.map(|t| t.0);
+        }
+        self.dirty = true;
+        (said, false)
+    }
+
+    fn take_lanes(&mut self, track: &str, on: Option<bool>) -> (String, bool) {
+        let (id, name, takes) = match self.track_called(track) {
+            Ok(n) => (n.id.clone(), n.name.clone(), n.takes.len()),
+            Err(e) => return (e, true),
+        };
+        if takes == 0 {
+            return (format!("{name} has no takes yet"), true);
+        }
+        let open = &mut self.edit.take_lanes.open;
+        if on.unwrap_or(!open.contains(&id)) {
+            open.insert(id);
+            (format!("{name}'s takes are open"), false)
+        } else {
+            open.remove(&id);
+            (format!("{name}'s takes are folded"), false)
+        }
+    }
+
+    fn track_called(&self, what: &str) -> Result<&NodeView, String> {
+        let nodes = &self.view.nodes;
+        let known = |n: &&NodeView| n.id == what || n.path == what || n.name == what;
+        let n = nodes.iter().find(known);
+        n.ok_or_else(|| format!("there's no track \"{what}\""))
     }
 
     /// What Record goes onto: the track or stack typed, else the stack
@@ -648,11 +706,22 @@ impl App {
         let name = bl_commands::find_command(words.first()?)?.name;
         let said = |f: &str| words.iter().any(|w| w == f);
         let place_only = matches!(name, "cycle.set" | "punch.set");
-        if !(place_only || name.starts_with("range.")) || said("--from") || said("--to") {
+        let fills = place_only || name == "comp.promote" || name.starts_with("range.");
+        if !fills || said("--from") || said("--to") {
             return None;
         }
         let r = self.edit.range.as_ref()?;
+        if name == "comp.promote" {
+            // Only a selection on that very track.
+            let on = self.track_called(words.get(1)?).ok()?;
+            if r.first != on.id || r.last != on.id {
+                return None;
+            }
+        }
         let mut full = format!("{line} --from {} --to {}", r.from, r.to);
+        if name == "comp.promote" {
+            return Some(full);
+        }
         if !place_only && !said("--tracks") {
             full += &format!(" --tracks {}..{}", r.first, r.last);
         }
@@ -925,6 +994,11 @@ impl App {
                 format!("folded={}\n", f.join(","))
             }
             + &{
+                let mut f: Vec<_> = e.take_lanes.open.iter().map(String::as_str).collect();
+                f.sort();
+                format!("take_lanes={}\n", f.join(","))
+            }
+            + &{
                 let mut hs: Vec<_> = e.heights.iter().collect();
                 hs.sort_by(|a, b| a.0.cmp(b.0));
                 hs.iter()
@@ -1017,15 +1091,8 @@ impl App {
                         self.budget_set = true;
                     }
                 }
-                ("folded", _) => {
-                    self.edit.folded = v
-                        .split(',')
-                        .map(str::trim)
-                        .filter(|id| !id.is_empty() && id.len() <= 64)
-                        .take(edit::MAX_HEIGHTS)
-                        .map(String::from)
-                        .collect();
-                }
+                ("folded", _) => self.edit.folded = ids(v),
+                ("take_lanes", _) => self.edit.take_lanes.open = ids(v),
                 (k, _) if k.starts_with("height.") => {
                     let id = &k["height.".len()..];
                     if let Ok(h) = v.trim().parse::<f32>() {
@@ -1238,7 +1305,13 @@ impl App {
                         modifiers,
                         ..
                     } if !*repeat
-                        || matches!(key, egui::Key::ArrowLeft | egui::Key::ArrowRight) =>
+                        || matches!(
+                            key,
+                            egui::Key::ArrowLeft
+                                | egui::Key::ArrowRight
+                                | egui::Key::ArrowUp
+                                | egui::Key::ArrowDown
+                        ) =>
                     {
                         Some((*key, *modifiers))
                     }
@@ -1350,30 +1423,22 @@ impl App {
         if self.edit.keep_fitting || std::mem::take(&mut self.fit_now) {
             self.edit.fit_rows(&ids, area.height() - self.edit.ruler);
         }
-        // Each track's own height (Logic-style), laid out top to bottom.
-        let heights: Vec<f32> = ids.iter().map(|id| self.edit.height_of(id)).collect();
-        let content: f32 = heights.iter().sum();
+        // Each track's own height (Logic-style), its take lanes under it.
+        let tall = |i: &usize| {
+            let n = &view.nodes[*i];
+            self.edit.height_of(&n.id) + self.edit.take_lanes.height(n)
+        };
+        let content: f32 = shown.iter().map(tall).sum();
         // Headers give way in a narrow window, so there's always song to see.
         let header_w = edit::HEADER.min(area.width() * 0.5).max(0.0);
         let lanes_left = area.left() + header_w;
         edit::wheel(ui, &mut self.edit, area, lanes_left, content);
-        let top = area.top() + self.edit.ruler - self.edit.scroll_y;
         let body = Rect::from_min_max(
             egui::pos2(area.left(), area.top() + self.edit.ruler),
             area.max,
         );
-        let mut y = top;
-        let rows: Vec<(usize, Rect)> = heights
-            .iter()
-            .zip(&shown)
-            .map(|(h, &i)| {
-                let r =
-                    Rect::from_min_max(egui::pos2(area.left(), y), egui::pos2(area.right(), y + h));
-                y += h;
-                (i, r)
-            })
-            .filter(|(_, r)| r.bottom() >= body.top() && r.top() <= body.bottom())
-            .collect();
+        let crate::take_lanes::Placed { rows, lanes: takes } =
+            crate::take_lanes::place(&view, &mut self.edit, &shown, area, body);
         let lanes = Rect::from_min_max(egui::pos2(lanes_left, area.top()), area.max);
         if !self.edit.busy() {
             // Not under someone's hand.
@@ -1381,6 +1446,15 @@ impl App {
             self.transport.follow_in(&mut self.edit.timeline, width);
         }
         edit::lanes(ui, &t, &view, &mut self.edit, &rows, lanes, out);
+        for (i, r) in rows
+            .iter()
+            .filter(|(i, _)| view.nodes[*i].listening.is_some())
+        {
+            let lane = Rect::from_x_y_ranges(lanes.x_range(), r.y_range()).intersect(body);
+            crate::take_lanes::listening(ui, &t, &view.nodes[*i], lane, out);
+        }
+        crate::take_lanes::show(ui, &t, &view, &mut self.edit, takes, body, lanes_left, out);
+        edit::marks(ui, &t, &view, &self.edit, &rows, lanes);
         self.edit.rows = rows
             .iter()
             .map(|(i, r)| (view.nodes[*i].id.clone(), *r))
@@ -1554,12 +1628,25 @@ impl App {
                         t.muted,
                     );
                 }
+                // How many takes it has: opens and folds their lanes.
+                let mut under = inner.left();
+                let short = header.height() <= 34.0;
+                if !n.takes.is_empty() && !short {
+                    let line = Rect::from_min_max(
+                        egui::pos2(inner.left(), header.bottom() - 20.0),
+                        egui::pos2(inner.right(), header.bottom() - 2.0),
+                    );
+                    let made = ui.scope_builder(egui::UiBuilder::new().max_rect(line), |ui| {
+                        crate::take_lanes::count(ui, &t, &view, &mut self.edit.take_lanes, n, false);
+                    });
+                    under = made.response.rect.right() + 8.0;
+                }
                 // An instrument track: what plays its notes (UX fix 7);
                 // its record button records MIDI.
-                if n.kind == "instrument_track" && header.height() > 34.0 {
+                if n.kind == "instrument_track" && !short {
                     let what = n.instrument.as_ref().map_or("no instrument", |i| i.name.as_str());
                     ui.painter().text(
-                        egui::pos2(inner.left(), header.bottom() - 4.0),
+                        egui::pos2(under, header.bottom() - 4.0),
                         Align2::LEFT_BOTTOM,
                         format!("INST {}", what.chars().take(24).collect::<String>()),
                         FontId::monospace(t.size(0) - 2.0),
@@ -1588,6 +1675,9 @@ impl App {
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                 let below = header.height() >= 54.0;
                                 self.header_switches(ui, n, below, out);
+                                if short {
+                                    crate::take_lanes::count(ui, &t, &view, &mut self.edit.take_lanes, n, true);
+                                }
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                     // Not selectable: a selectable label takes the
                                     // click, and the header wouldn't select (UX fix 8).
@@ -2724,6 +2814,16 @@ fn monitor_of(n: &NodeView) -> Kind {
     }
 }
 
+/// Ids of tracks as the preferences keep them.
+fn ids(line: &str) -> std::collections::HashSet<String> {
+    line.split(',')
+        .map(str::trim)
+        .filter(|id| !id.is_empty() && id.len() <= 64)
+        .take(edit::MAX_HEIGHTS)
+        .map(String::from)
+        .collect()
+}
+
 fn is_stack(n: &NodeView) -> bool {
     n.kind.ends_with("stack")
 }
@@ -2790,6 +2890,8 @@ pub(crate) fn quote(s: &str) -> String {
 mod play_tests;
 #[cfg(test)]
 mod range_tests;
+#[cfg(test)]
+mod take_tests;
 #[cfg(test)]
 mod tempo_tests;
 #[cfg(test)]

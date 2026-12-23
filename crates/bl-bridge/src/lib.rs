@@ -545,6 +545,11 @@ mod ffi {
         fn meter_steps(self: &EngineSong) -> Vec<BridgeMeter>;
         /// This song now; what `last` already worked out is shared.
         fn engine_song(self: &Project, last: &EngineSong) -> Box<EngineSong>;
+        /// The same with nothing listened to: what's on the tracks, for a
+        /// file.
+        fn engine_song_kept(self: &Project, last: &EngineSong) -> Box<EngineSong>;
+        /// Back to the playlists; whether anything was listened to.
+        fn stop_listening(self: &mut Project) -> bool;
         fn nodes(self: &EngineSong) -> &Vec<BridgeNode>;
         fn settings(self: &EngineSong) -> &BridgeSettings;
         fn sample_rate(self: &EngineSong) -> u32;
@@ -1076,7 +1081,12 @@ pub struct Project {
     playhead: std::cell::Cell<i64>,
     playing: std::cell::Cell<bool>,
     ahead: std::cell::RefCell<Option<(Arc<bl_model::TempoMap>, Arc<bl_model::TempoMap>)>>,
+    /// Takes heard in place of their tracks' playlists. Not in the song:
+    /// nothing saves, exports or freezes it.
+    listening: Listening,
 }
+
+type Listening = std::collections::HashMap<bl_model::NodeId, bl_model::TakeId>;
 
 enum Session {
     Memory(bl_model::Project),
@@ -1215,6 +1225,7 @@ impl Project {
             playhead: Default::default(),
             playing: Default::default(),
             ahead: Default::default(),
+            listening: Default::default(),
         })
     }
 
@@ -1268,6 +1279,7 @@ fn project_create_at(path: &str, title: &str) -> BridgeResult<Box<Project>> {
         playhead: Default::default(),
         playing: Default::default(),
         ahead: Default::default(),
+        listening: Default::default(),
     }))
 }
 
@@ -1287,6 +1299,7 @@ fn project_open_at(path: &str) -> BridgeResult<Box<Project>> {
         playhead: Default::default(),
         playing: Default::default(),
         ahead: Default::default(),
+        listening: Default::default(),
     }))
 }
 
@@ -1410,8 +1423,9 @@ impl Project {
 
     /// Every node as the engine needs it, depth first, and where its clips
     /// come from.
-    fn flatten(&self) -> (Vec<BridgeNode>, Vec<ClipSource>) {
+    fn flatten(&self, listening: &Listening) -> (Vec<BridgeNode>, Vec<ClipSource>) {
         fn go(
+            listening: &Listening,
             snap: &bl_model::ProjectSnapshot,
             n: &bl_model::NodeSnapshot,
             depth: u32,
@@ -1424,10 +1438,12 @@ impl Project {
             let on = n.on(parents_on);
             // A fresh freeze plays its file instead of its clips and
             // plugins (all baked in); an out-of-date one plays live.
+            let take = listening.get(&n.id);
+            let take = take.and_then(|id| n.takes.iter().find(|t| t.id == *id));
             let frozen = n
                 .frozen
                 .as_ref()
-                .filter(|_| bl_model::freeze::is_fresh(snap, n));
+                .filter(|_| take.is_none() && bl_model::freeze::is_fresh(snap, n));
             let live = frozen.is_none();
             nodes.push(BridgeNode {
                 id: n.id.to_string(),
@@ -1465,18 +1481,27 @@ impl Project {
                     .collect(),
             });
             sources.push(ClipSource {
-                clips: n.clips.clone(),
+                clips: take.map_or(&n.clips, |t| &t.clips).clone(),
                 on,
                 frozen: frozen.map(|f| (f.asset.clone(), f.length)),
             });
             for ch in &n.children {
-                go(snap, ch, depth + 1, me as i32, on, nodes, sources);
+                go(
+                    listening,
+                    snap,
+                    ch,
+                    depth + 1,
+                    me as i32,
+                    on,
+                    nodes,
+                    sources,
+                );
             }
         }
         let s = self.model().snapshot();
         let (mut nodes, mut sources) = (Vec::new(), Vec::new());
         for r in &s.roots {
-            go(&s, r, 0, -1, true, &mut nodes, &mut sources);
+            go(listening, &s, r, 0, -1, true, &mut nodes, &mut sources);
         }
         // Routing by index; a route to a bus that no longer exists is dropped.
         let index: std::collections::HashMap<String, i32> = nodes
@@ -1513,18 +1538,41 @@ impl Project {
     }
 
     fn nodes(&self) -> Vec<BridgeNode> {
-        self.flatten().0
+        self.flatten(&self.listening).0
     }
     fn clips(&self) -> Vec<BridgeClip> {
         let tempo = self.model().tempo_map();
-        let sources = self.flatten().1;
+        let sources = self.flatten(&self.listening).1;
         (0..)
             .zip(&sources)
             .flat_map(|(row, s)| source_clips(row, s, &tempo).0)
             .collect()
     }
     fn engine_song(&self, last: &EngineSong) -> Box<EngineSong> {
-        let (nodes, sources) = self.flatten();
+        self.song_for(last, &self.listening)
+    }
+
+    fn engine_song_kept(&self, last: &EngineSong) -> Box<EngineSong> {
+        self.song_for(last, &Listening::new())
+    }
+
+    /// Hear a take in place of its track's playlist, or (`None`) the
+    /// playlist again. A take that goes away stops by itself.
+    pub(crate) fn listen_to(&mut self, track: bl_model::NodeId, take: Option<bl_model::TakeId>) {
+        match take {
+            Some(t) => self.listening.insert(track, t),
+            None => self.listening.remove(&track),
+        };
+    }
+
+    fn stop_listening(&mut self) -> bool {
+        let any = !self.listening.is_empty();
+        self.listening.clear();
+        any
+    }
+
+    fn song_for(&self, last: &EngineSong, listening: &Listening) -> Box<EngineSong> {
+        let (nodes, sources) = self.flatten(listening);
         let mut song = EngineSong::new(
             self.settings(),
             self.model().tempo_map(),

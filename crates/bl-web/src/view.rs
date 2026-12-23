@@ -81,6 +81,52 @@ pub struct NodeView {
     pub clips: Vec<ClipView>,
     /// Where its audio clips overlap: the crossfades at the joins.
     pub crossfades: Vec<CrossfadeView>,
+    /// Its takes, oldest first: the model's own list, shared.
+    #[serde(skip)]
+    pub takes: std::sync::Arc<[bl_model::Take]>,
+    /// Which stretches of its takes play on it, in time order.
+    #[serde(skip)]
+    pub comp: Vec<CompPart>,
+    /// The take heard in place of what's on it.
+    #[serde(skip)]
+    pub listening: Option<bl_model::TakeId>,
+}
+
+/// A stretch of a take that plays on its track.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompPart {
+    pub take: bl_model::TakeId,
+    pub from: i64,
+    pub to: i64,
+}
+
+/// What of its takes a track plays.
+fn comp(n: &bl_model::NodeSnapshot, playing: &bl_model::Layout) -> Vec<CompPart> {
+    if n.takes.is_empty() {
+        return Vec::new();
+    }
+    let from: std::collections::HashMap<&bl_model::ClipId, &bl_model::TakeId> = n
+        .clips
+        .iter()
+        .filter_map(|c| Some((&c.id, c.from_take.as_ref()?)))
+        .collect();
+    let part = |p: &bl_model::Piece| {
+        Some(CompPart {
+            take: (*from.get(&p.clip)?).clone(),
+            from: p.start,
+            to: p.end,
+        })
+    };
+    playing.pieces.iter().filter_map(part).collect()
+}
+
+/// How a track's clips play: a muted one hides nothing.
+fn playing(n: &bl_model::NodeSnapshot, rate: u32) -> bl_model::Layout {
+    if n.clips.iter().any(|c| c.muted) {
+        let heard: Vec<_> = n.clips.iter().filter(|c| !c.muted).cloned().collect();
+        return bl_model::layout(&heard, rate);
+    }
+    bl_model::layout(&n.clips, rate)
 }
 
 /// One insert slot: the plugin, whether it's bypassed, and its settings
@@ -381,6 +427,21 @@ pub struct VersionView {
 }
 
 impl SongView {
+    /// With the takes being listened to, by their tracks' node ids. One
+    /// whose take is gone isn't.
+    pub fn listening_to<I: ToString>(
+        mut self,
+        takes: &std::collections::HashMap<I, bl_model::TakeId>,
+    ) -> SongView {
+        for (track, take) in takes {
+            let id = track.to_string();
+            if let Some(n) = self.nodes.iter_mut().find(|n| n.id == id) {
+                n.listening = n.takes.iter().any(|t| t.id == *take).then(|| take.clone());
+            }
+        }
+        self
+    }
+
     pub fn of(p: &Project) -> Self {
         let snap = p.snapshot();
         let names: std::collections::HashMap<bl_model::NodeId, String> = snap
@@ -408,6 +469,7 @@ impl SongView {
             heard_at.push(monitored);
             let on = n.on(on_at.last().copied().unwrap_or(true));
             on_at.push(on);
+            let plays = playing(n, snap.sample_rate);
             nodes.push(NodeView {
                 id: n.id.to_string(),
                 kind: n.kind.as_str(),
@@ -458,8 +520,13 @@ impl SongView {
                 instrument: n.instrument.as_ref().map(InsertView::of),
                 midi_fx: n.midi_fx.iter().map(InsertView::of).collect(),
                 clips: n.clips.iter().map(ClipView::of).collect(),
-                crossfades: bl_model::crossfades(&n.clips, snap.sample_rate)
+                takes: n.takes.clone(),
+                comp: comp(n, &plays),
+                listening: None,
+                crossfades: plays
+                    .crossfades
                     .into_iter()
+                    .flatten()
                     .map(|x| CrossfadeView {
                         out_clip: x.out_clip.0,
                         in_clip: x.in_clip.0,

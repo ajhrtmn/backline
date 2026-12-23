@@ -1396,6 +1396,8 @@ private:
             return;
         }
         waitingSince = 0;
+        if (project->stop_listening())
+            bindEngine (false); // it freezes what's on the track
         const auto& nodes = binder->getSong().nodes();
         size_t index = nodes.size();
         for (size_t i = 0; i < nodes.size(); ++i)

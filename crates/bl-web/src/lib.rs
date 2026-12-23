@@ -30,6 +30,9 @@ pub trait Song {
     fn run(&mut self, line: &str, now_ms: i64) -> Result<String, String>;
     /// Everything the GUI draws.
     fn view(&self) -> SongView;
+    /// Hear a take (its track's node id) in place of the track's playlist,
+    /// or, with `None`, the playlist again. Nothing in the song changes.
+    fn listen(&mut self, _track: &str, _take: Option<&bl_model::TakeId>) {}
     /// Look something up in the sound library, where there is one.
     fn with_library(&mut self, _look: &mut dyn FnMut(&mut dyn SoundLibrary)) -> bool {
         false
@@ -51,6 +54,12 @@ impl Song for Session {
     fn view(&self) -> SongView {
         Session::view(self)
     }
+    fn listen(&mut self, track: &str, take: Option<&bl_model::TakeId>) {
+        match take {
+            Some(t) => self.listening.insert(track.into(), t.clone()),
+            None => self.listening.remove(track),
+        };
+    }
     fn with_library(&mut self, look: &mut dyn FnMut(&mut dyn SoundLibrary)) -> bool {
         look(&mut self.sounds);
         true
@@ -68,6 +77,8 @@ pub struct Session {
     sounds: sounds::DemoSounds,
     /// Kept until the page closes.
     templates: MemoryStore,
+    /// Takes heard in place of their tracks (by node id); not in the song.
+    listening: std::collections::HashMap<String, bl_model::TakeId>,
 }
 
 impl Session {
@@ -97,6 +108,7 @@ impl Session {
             log: CommandLog::default(),
             sounds: Default::default(),
             templates: Default::default(),
+            listening: Default::default(),
         }
     }
 
@@ -119,7 +131,7 @@ impl Session {
 
     /// Everything the page draws.
     pub fn view(&self) -> SongView {
-        SongView::of(&self.project)
+        SongView::of(&self.project).listening_to(&self.listening)
     }
 
     /// The same, as JSON (for the plain-JavaScript loader and tests).

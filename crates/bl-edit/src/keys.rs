@@ -52,6 +52,15 @@ pub enum Action {
     GridCoarser,
     CheatSheet,
     ToggleSingleKey,
+    /// Open or fold the selected track's take lanes.
+    TakeLanes,
+    /// The take in the next lane down, or up.
+    NextTake,
+    PreviousTake,
+    /// Put the chosen stretch of the chosen take on its track.
+    UseTake,
+    /// Hear the chosen take in place of its track.
+    ListenToTake,
 }
 
 impl Action {
@@ -92,6 +101,11 @@ impl Action {
             Action::GridCoarser => "Coarser grid".into(),
             Action::CheatSheet => "Show these keys".into(),
             Action::ToggleSingleKey => "Single-key mode on / off".into(),
+            Action::TakeLanes => "Show / hide the track's takes".into(),
+            Action::NextTake => "Next take".into(),
+            Action::PreviousTake => "Previous take".into(),
+            Action::UseTake => "Put the selected stretch of a take on the track".into(),
+            Action::ListenToTake => "Listen to a take / back to the track".into(),
         }
     }
 }
@@ -251,6 +265,11 @@ const COMMON: &[(Chord, Action)] = &[
     (Chord::cmd("Plus"), Action::ZoomIn),
     (Chord::cmd("Minus"), Action::ZoomOut),
     (Chord::alt("K"), Action::ToggleSingleKey),
+    (Chord::shift("T"), Action::TakeLanes),
+    (Chord::key("Down"), Action::NextTake),
+    (Chord::key("Up"), Action::PreviousTake),
+    (Chord::key("U"), Action::UseTake),
+    (Chord::key("L"), Action::ListenToTake),
 ];
 
 /// The DAW spec's table.

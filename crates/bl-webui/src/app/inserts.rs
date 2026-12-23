@@ -110,6 +110,9 @@ impl App {
             midi_fx: Vec::new(),
             clips: Default::default(),
             crossfades: Vec::new(),
+            takes: Default::default(),
+            comp: Vec::new(),
+            listening: None,
         }
     }
 
