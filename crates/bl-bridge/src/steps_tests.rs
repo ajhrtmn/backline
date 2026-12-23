@@ -48,6 +48,7 @@ struct Engine {
     rows: Vec<Id>,
     master: Vec<Plug>,
     master_set: (f64, bool, u32, f64, u32, Vec<bool>),
+    cycle: (i64, i64),
     tempo: Option<Arc<TempoMap>>,
     next: Id,
     fulls: usize,
@@ -141,6 +142,7 @@ impl Engine {
                 StepKind::Click => self.master_set.2 = set.click,
                 StepKind::ClickLevel => self.master_set.3 = set.click_level_db,
                 StepKind::CountIn => self.master_set.4 = set.count_in_bars,
+                StepKind::Cycle => self.cycle = (set.cycle_from, set.cycle_to),
                 StepKind::Fader => self.master_set.0 = set.master_fader_db,
                 StepKind::PluginsOn => {}
                 StepKind::Insert => {
@@ -292,7 +294,7 @@ impl Engine {
                 t.map_or("GONE".into(), |t| t.name.clone())
             })
         };
-        let mut out = format!("{:?} {:?}\n", self.master_set, self.tempo);
+        let mut out = format!("{:?} {:?} {:?}\n", self.master_set, self.cycle, self.tempo);
         for p in &self.master {
             out += &format!("master {} {:?} {:?}\n", p.kind, p.values, p.matching);
         }
@@ -702,6 +704,7 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
                 master_mono: click == 1,
                 master_fader_db: fader as f64,
                 master_inserts,
+                cycle_to: i64::from(tempo % 3) * 48_000,
                 ..blank_settings()
             };
             let bpm = if tempo == 0 { 90.0 } else { 120.0 };

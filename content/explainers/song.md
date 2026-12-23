@@ -16,7 +16,7 @@ Try: Click a lane while the song is stopped, and Space plays from there.
 
 Record on every armed track from the playhead. Press it again to stop and keep the take.
 
-Arm a track with its R button first. If it can't record, it says why.
+Arm a track with its R button first. On a stack, the armed tracks in it record, or the one you picked last. While the song plays, R punches in, and R again punches out. If it can't record, it says why.
 
 Try: Set Count-in to one bar to get your hands in place.
 
@@ -120,3 +120,57 @@ Try: Get one vocal sounding right, save it as a patch, and start the next song w
 A set of inserts you can put on any track in one go. Backline has a few of its own, and you can save yours.
 
 Try: Apply a strip, then bypass each insert in turn to hear what it does.
+
+## cycle: Cycle
+
+A stretch of the song that plays round and round, with no gap where it starts again.
+
+```figure
+caption Plays to the end of the range, then from its start
+line 20,14 80,14
+line 80,14 80,38 20,38 20,14
+line faint 5,14 20,14
+line faint 80,14 95,14
+label 34,32 round again
+```
+
+Drag along the ruler to set it, drag an end to move it, and press C to switch it on or off. Or type cycle.set --from 5.1 --to 9.1. Record while it's on and every time round is a take of its own.
+
+Try: Cycle eight bars and sing the line six times without stopping. The last one plays, and the others wait underneath.
+
+## punch: Punch range
+
+Record only between two places, so the good part of a take on either side is safe.
+
+```figure
+caption Only the middle is recorded
+line 5,30 35,30
+line faint 35,30 65,30
+line 65,30 95,30
+line 35,14 65,14
+label 40,12 recorded
+label 8,44 old take
+label 70,44 old take
+```
+
+Type punch.set --from 5.1 --to 7.1, or select the time first and right-click the ruler. The whole pass is kept in the file, so either end can be pulled open afterwards.
+
+You can also punch by hand: arm a track, play, press R to punch in and R again to punch out.
+
+Try: Punch in on a breath or just before a word. An edit hides best where something new begins.
+
+## preroll: Pre-roll and post-roll
+
+Bars of the song that play before recording starts, and after it punches out. Pre-roll is played instead of the count-in, so you hear the band and come in with it.
+
+Post-roll plays on for a few bars after the punch range, then stops, so you hear whether the end joins up. With none, the song plays on.
+
+Try: Two bars of pre-roll is usually enough to find the feel.
+
+## takes: Takes
+
+Everything recorded on a track, one for each time round. The newest plays; the others are kept, whole, and so is whatever it covered.
+
+Undo takes back a whole recording at once. The takes stay with the track when it's moved, and their files count as used when a song is cleaned up.
+
+Try: Keep the first take. It's often the one with the most life in it.

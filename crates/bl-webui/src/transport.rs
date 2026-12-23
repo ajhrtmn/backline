@@ -13,15 +13,30 @@ pub struct State {
     pub position: i64,
     pub playing: bool,
     pub recording: bool,
+    /// Recording was punched in by hand while playing: Record ends it, and
+    /// the song plays on.
+    pub by_hand: bool,
+}
+
+/// What a recording goes onto: worked out when it starts
+/// (`bl_commands::record_onto`).
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Aim {
+    /// A track or stack asked for, by id.
+    pub on: Option<String>,
+    /// The tracks selected lately, newest first.
+    pub recent: Vec<String>,
 }
 
 /// What the page asks of the engine, in order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    Play,
+    /// Play, listening for a punch by hand.
+    Play(Aim),
     /// Stop playing, or stop recording and keep the take.
     Stop,
-    Record,
+    /// Record; while playing, punch in or out.
+    Record(Aim),
     Goto(i64),
 }
 
@@ -85,7 +100,7 @@ impl Transport {
 
     /// Do what a transport command asks. Returns what to say, and whether
     /// it was refused.
-    pub(crate) fn ask(&mut self, ask: TransportAsk, grid: &Grid) -> (String, bool) {
+    pub(crate) fn ask(&mut self, ask: TransportAsk, grid: &Grid, aim: Aim) -> (String, bool) {
         if let TransportAsk::Follow(on) = ask {
             self.follow = on.unwrap_or(!self.follow);
             let what = if self.follow {
@@ -103,17 +118,19 @@ impl Transport {
         };
         let busy = state.playing || state.recording;
         let (request, said) = match ask {
-            TransportAsk::Toggle | TransportAsk::Record
-                if busy && (state.recording || ask == TransportAsk::Toggle) =>
-            {
-                (Request::Stop, "stopped".to_owned())
+            TransportAsk::Toggle if busy => (Request::Stop, "stopped".to_owned()),
+            TransportAsk::Record(_) if state.recording && !state.by_hand => {
+                (Request::Stop, "stopped".into())
+            }
+            TransportAsk::Record(_) if state.recording => {
+                (Request::Record(aim), "punched out".into())
             }
             TransportAsk::Play | TransportAsk::Toggle => {
                 let at = grid.bar_beat(state.position);
-                (Request::Play, format!("playing from {at}"))
+                (Request::Play(aim), format!("playing from {at}"))
             }
             TransportAsk::Stop => (Request::Stop, "stopped".into()),
-            TransportAsk::Record => (Request::Record, "recording".into()),
+            TransportAsk::Record(_) => (Request::Record(aim), "recording".into()),
             TransportAsk::Start => {
                 state.position = 0;
                 (Request::Goto(0), "at the start".into())

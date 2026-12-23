@@ -29,25 +29,32 @@ public:
     {
         int64_t position = 0;
         bool playing = false, recording = false;
-        bool operator== (const State& o) const { return position == o.position && playing == o.playing && recording == o.recording; }
+        /** Punched in while playing: Record ends that, and the song plays on. */
+        bool byHand = false;
+        bool operator== (const State& o) const { return position == o.position && playing == o.playing && recording == o.recording && byHand == o.byHand; }
         bool operator!= (const State& o) const { return ! operator== (o); }
     };
 
-    /** Each returns an empty string when done, else why not. */
-    juce::String play();
-    juce::String record (const Project&);
+    /** Each returns an empty string when done, else why not.
+        `play` listens on what Record would record now, for a punch by hand;
+        `record` starts there, or while playing punches in, and out again.
+        `onto` is which tracks (`Project::record_onto`). */
+    juce::String play (const Project&, const rust::Vec<rust::String>& onto = {});
+    juce::String record (const Project&, const rust::Vec<rust::String>& onto);
     /** Move the playhead: before the start is the start, and past the
         longest song there can be is its end. */
     juce::String moveTo (int64_t sample, double songRate);
 
     /** Stop playing, or stop recording and keep the takes. */
     void stop();
+    /** The recording ends, and the song plays on. */
+    void punchOut (const Project&);
 
     /** Where things are now. Call it regularly (each tick of a timer): it's
         also how a device that went away is noticed, through `onLost`. */
     State poll (double songRate);
 
-    /** Playback stopped by itself: why, in words. */
+    /** Playback or recording stopped by itself: why, in words. */
     std::function<void (const juce::String&)> onLost;
 
     bool isBusy() const;
@@ -55,8 +62,15 @@ public:
 private:
     tracktion::Edit& edit;
     Recorder& recorder;
+    Cycle& cycle;
     /** When the playhead last moved while playing, and where it was. */
     double movedAt = 0, lastPoll = 0, lastSeconds = 0;
+
+    /** Where a recording punches out, and where it stops, by itself (seconds
+        into the song; never: none). */
+    std::optional<double> recordTo, stopAt;
+    /** Where a count-in leads: stopped before that, the playhead is there. */
+    std::optional<double> countedTo;
 
     /** Playing was asked for and nobody has stopped it since. */
     bool wanted = false;
@@ -72,6 +86,8 @@ private:
     int midiScanSeconds = 0;
 
     bool hasDevice() const;
+    void goFrom (tracktion::TimePosition);
+    void endRecording();
     bool carryOn (double now);
     void guardTake();
     void releaseTake();

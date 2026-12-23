@@ -31,6 +31,9 @@ inline int checks = 0;
 inline bool updateGolden = false;
 /** `--only text`: just the tests with this in their name (while working). */
 inline juce::String only;
+/** `--part 2/4`: every fourth test, from the second. All four at once, each
+    with a HOME of its own, take a quarter of the time. */
+inline int part = 1, parts = 1;
 
 inline void check (bool ok, const char* what, const char* file, int line)
 {
@@ -46,6 +49,9 @@ inline void check (bool ok, const char* what, const char* file, int line)
 inline void run (const char* name, const std::function<void()>& fn)
 {
     if (only.isNotEmpty() && ! juce::String (name).containsIgnoreCase (only))
+        return;
+    static int number = 0;
+    if (number++ % parts != part - 1)
         return;
     std::cout << "[ RUN  ] " << name << "\n";
     const int before = failures;

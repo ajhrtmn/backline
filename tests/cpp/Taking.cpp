@@ -1,0 +1,833 @@
+// Recording takes, the cycle and punches (M6 piece 5), all the way round:
+// what the engine plays goes back into its input, so what a take holds at a
+// place in the song has to be what the song plays there, to the sample.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "Stage.h"
+
+#include <random>
+#if JUCE_LINUX || JUCE_MAC
+ #include <csignal>
+ #include <sys/resource.h>
+#endif
+
+namespace
+{
+/** The guide track says where in the song each sample is. It rises all the
+    way, so a missing or repeated sample shows, and is never silent. */
+constexpr int period = 16381;
+constexpr float scale = 1.0f / 32768.0f;
+/** SeamPlugin lets go of a jump over five milliseconds. */
+constexpr int smoothing = 244;
+float codeAt (int64_t place)  { return (float) (place % period + 1) * scale; }
+int placeOf (float x)         { return juce::roundToInt (x / scale) - 1; }
+
+struct Part { int64_t start = 0, length = 0, offset = 0; juce::File file; };
+struct TakeSeen { juce::String name; std::vector<Part> parts; };
+
+using Sound = float (*) (int64_t);
+constexpr double turnOf = 2.0 * juce::MathConstants<double>::pi;
+/** A tone that fits any cycle of whole hundreds of samples. */
+float toneAt (int64_t i)  { return 0.25f * (float) std::sin (turnOf * (double) (i % 100) / 100.0); }
+/** A hit on the second second, out of silence. */
+float hitAt (int64_t i)
+{
+    i -= 48000;
+    return i < 0 || i > 6000 ? 0.0f : 0.8f * (float) (std::exp (-(double) i / 700.0) * std::cos (turnOf * (double) i / 61.0));
+}
+
+/** What a song is made of here. */
+struct With
+{
+    int tracks = 1;
+    Sound sound = codeAt;
+    int size = block; // of the device's blocks
+    bool guarded = false; // count what the audio thread allocates
+};
+
+/** A song in a folder whose output is its input, with a device that runs by
+    itself, some times faster than a real one. */
+struct Loop : Stage
+{
+    /** What goes round comes back this much later, and a block. */
+    static constexpr int cable = 100;
+    const With with;
+    juce::File dir = juce::File::createTempFile ("taking");
+    std::unique_ptr<bl::Recorder> rec;
+    std::unique_ptr<bl::Transport> transport;
+    std::vector<juce::String> said;
+    juce::String lost;
+    /** What came out, and where the song was then. */
+    std::vector<float> out;
+    std::atomic<bool> keep { false }, running { true };
+    std::atomic<int> pauseUs { 700 }, allocated { 0 };
+    std::thread device;
+
+    explicit Loop (With w = {}) : Stage (w.guarded ? std::make_unique<OneThread>() : std::make_unique<HeadlessBehaviour>()), with (w)
+    {
+        if (with.size != block)
+            io().prepareToPlay (rate, with.size);
+        song = bl::project_create_at (bl::toRust (dir.getFullPathName()), "Taking");
+        for (const char* l : { "click off", "countin 0", "track.add audio Guide" })
+            run (l);
+        static std::map<Sound, juce::TemporaryFile> files;
+        const auto code = files.try_emplace (with.sound, ".wav").first->second.getFile();
+        if (! code.existsAsFile())
+        {
+            juce::WavAudioFormat wav;
+            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (code), rate, 1, 24, {}, 0));
+            juce::AudioBuffer<float> a (1, (int) rate * 60);
+            for (int i = 0; i < a.getNumSamples(); ++i)
+                a.setSample (0, i, with.sound (i));
+            w->writeFromAudioSampleBuffer (a, 0, a.getNumSamples());
+        }
+        song->import_audio (song->nodes()[(size_t) nodeIndex (*song, "Guide")].id, bl::toRust (code.getFullPathName()), 0);
+        for (int i = 1; i <= with.tracks; ++i)
+        {
+            const auto n = "Vox" + juce::String (i);
+            run ("track.add audio " + n);
+            run ("mute " + n); // or what's heard would go round again
+            run ("arm " + n);
+        }
+        auto& dm = engine.getDeviceManager();
+        for (auto* in : dm.getWaveInputDevices())
+        {
+            in->setEnabled (true);
+            in->setRecordAdjustmentMs (1000.0 * (with.size + cable) / rate);
+        }
+        dm.dispatchPendingUpdates();
+        rebuild();
+        settle();
+        rec = std::make_unique<bl::Recorder> (*edit, *binder);
+        transport = std::make_unique<bl::Transport> (*edit, *rec);
+        rec->onRecorded = [this] (rust::Box<bl::Capture> c)
+        {
+            try
+            {
+                // Nothing punched in while it listened: nothing to say.
+                if (const auto s = bl::toJuce (song->add_capture (std::move (c))); s.isNotEmpty())
+                    said.push_back (s);
+            }
+            catch (const std::exception& e) { said.push_back ("refused: " + juce::String (e.what())); }
+        };
+        transport->onLost = [this] (const juce::String& why) { lost = why; };
+        out.reserve ((size_t) rate * 120);
+        device = std::thread ([this] { turn(); });
+        // The guide's file is open once it has been heard.
+        for (int i = 0; i < 100 && ! hears(); ++i) {}
+        CHECK (transport->moveTo (0, rate).isEmpty());
+        wait (40);
+    }
+
+    ~Loop()
+    {
+        transport->stop();
+        rec->flush();
+        halt();
+        transport = nullptr;
+        rec = nullptr;
+        for (auto* in : engine.getDeviceManager().getWaveInputDevices())
+            in->setRecordAdjustmentMs (0.0);
+        song->close_session();
+        dir.deleteRecursively();
+    }
+
+    void halt()
+    {
+        running = false;
+        if (device.joinable())
+            device.join();
+    }
+
+    bl::EditBinder::AssetResolver sounds()
+    {
+        return [this] (const juce::String& id) { return juce::File (bl::toJuce (song->playable_path (bl::toRust (id)))); };
+    }
+    void rebuild()  { binder->rebuild (*song, sounds()); }
+    void bring()    { binder->apply (*song, sounds(), rec->getRecordingNodes()); settle(); }
+
+    /** The device's own thread. */
+    void turn()
+    {
+        const int n = with.size;
+        juce::AudioBuffer<float> b (2, n);
+        std::vector<float> wire ((size_t) (n + cable), 0.0f); // the last ones out
+        juce::MidiBuffer midi;
+        while (running)
+        {
+            for (int i = 0; i < n; ++i)
+                for (int c = 0; c < 2; ++c)
+                    b.setSample (c, i, wire[(size_t) i]);
+            if (with.guarded)
+            {
+                const auto before = bl::rt::getViolationCount();
+                {
+                    bl::rt::ScopedNoAlloc guard;
+                    io().processBlock (b, midi);
+                }
+                allocated += (int) (bl::rt::getViolationCount() - before);
+            }
+            else
+                io().processBlock (b, midi);
+            std::copy (wire.begin() + n, wire.end(), wire.begin());
+            std::copy_n (b.getReadPointer (0), n, wire.end() - n);
+            if (keep && out.size() + (size_t) n <= out.capacity())
+                out.insert (out.end(), b.getReadPointer (0), b.getReadPointer (0) + n);
+            const int us = pauseUs;
+            std::this_thread::sleep_for (std::chrono::microseconds (us));
+        }
+    }
+
+    bool hears()
+    {
+        out.clear();
+        keep = true;
+        CHECK (play().isEmpty());
+        wait (30);
+        transport->stop();
+        keep = false;
+        wait (10);
+        return std::any_of (out.begin(), out.end(), [] (float x) { return x != 0.0f; });
+    }
+
+    rust::Vec<rust::String> onto() const  { return song->record_onto ("", {}).nodes; }
+    juce::String play()    { return transport->play (*song, onto()); }
+    juce::String record()  { return transport->record (*song, onto()); }
+    bl::Transport::State poll()  { return transport->poll (rate); }
+    void wait (int ms)
+    {
+        for (const auto until = nowMs() + ms; nowMs() < until;)
+        {
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (2);
+            poll();
+        }
+    }
+    /** Until this is so, or ten seconds have gone. */
+    bool until (const std::function<bool()>& so)
+    {
+        for (const auto end = nowMs() + 10000.0; nowMs() < end; wait (2))
+            if (so())
+                return true;
+        return false;
+    }
+    /** The device's blocks from now on. */
+    bool heardFor (double seconds)
+    {
+        const auto from = engine.getDeviceManager().getCurrentStreamTime();
+        return until ([&] { return engine.getDeviceManager().getCurrentStreamTime() - from >= seconds; });
+    }
+    void stop()
+    {
+        transport->stop();
+        rec->flush();
+    }
+
+    /** The track's takes, oldest first, from the song as it's written. */
+    std::vector<TakeSeen> takes (const juce::String& track) const
+    {
+        const auto all = bl::toJuce (song->snapshot_json());
+        std::vector<TakeSeen> found;
+        // The track's own part of it: up to the next track.
+        const auto own = all.fromFirstOccurrenceOf ("name: \"" + track + "\"", false, false);
+        auto rest = own.substring (0, own.indexOf ("NodeSnapshot {") < 0 ? own.length() : own.indexOf ("NodeSnapshot {"));
+        const auto number = [] (const juce::String& s, const char* what)
+        {
+            return s.fromFirstOccurrenceOf (juce::String ("\n") + what, false, false).trimStart().getLargeIntValue();
+        };
+        while (rest.contains (" Take {"))
+        {
+            rest = rest.fromFirstOccurrenceOf (" Take {", false, false);
+            auto mine = rest.contains (" Take {") ? rest.upToFirstOccurrenceOf (" Take {", false, false) : rest;
+            TakeSeen t { mine.fromFirstOccurrenceOf ("name: \"", false, false).upToFirstOccurrenceOf ("\"", false, false), {} };
+            while (mine.contains (" Clip {"))
+            {
+                mine = mine.fromFirstOccurrenceOf (" Clip {", false, false);
+                auto clip = juce::String ("\n");
+                for (const auto& l : juce::StringArray::fromLines (mine.upToFirstOccurrenceOf (" Clip {", false, false)))
+                    clip << l.trim() << "\n";
+                t.parts.push_back ({ number (clip, "start:"), number (clip, "length:"), number (clip, "offset:"),
+                                    juce::File (bl::toJuce (song->playable_path (bl::toRust (clip.fromFirstOccurrenceOf ("\nasset: \"", false, false).upToFirstOccurrenceOf ("\"", false, false))))) });
+            }
+            found.push_back (t);
+        }
+        return found;
+    }
+
+    /** A recording, as it is on the disk. */
+    static juce::AudioBuffer<float> read (const juce::File& f)
+    {
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> r (f.existsAsFile() ? wav.createReaderFor (f.createInputStream().release(), true) : nullptr);
+        CHECK (r != nullptr);
+        juce::AudioBuffer<float> a (1, r != nullptr ? (int) r->lengthInSamples : 0);
+        if (r != nullptr)
+            r->read (&a, 0, a.getNumSamples(), 0, true, false);
+        return a;
+    }
+
+    /** How many samples of this part aren't what the song plays there. The
+        first ones after a jump to one of `landings`, and the last two before
+        one, are smoothed by the engine and count only as that. */
+    static int wrong (const juce::AudioBuffer<float>& a, const Part& p, int* smoothed = nullptr, const std::vector<int64_t>& landings = {}, bool jumpsAfter = false)
+    {
+        int bad = 0, soft = 0;
+        for (int64_t i = 0; i < p.length; ++i)
+        {
+            const auto at = p.offset + i;
+            const bool fine = at >= 0 && at < a.getNumSamples()
+                                && std::abs (a.getSample (0, (int) at) - codeAt (p.start + i)) < 0.5f * scale;
+            const auto place = p.start + i;
+            const bool jumped = std::any_of (landings.begin(), landings.end(), [&] (int64_t l) { return place >= l && place < l + smoothing; });
+            if (! fine && (jumped || (jumpsAfter && i >= p.length - 2)))
+                ++soft;
+            else if (! fine)
+                ++bad;
+        }
+        if (smoothed != nullptr)
+            *smoothed += soft;
+        if (bad > 0)
+        {
+            // What it is there instead, for the first few.
+            std::cerr << "  from " << p.start << ", " << p.length << " long, at " << p.offset << " of " << a.getNumSamples() << ":";
+            int shown = 0;
+            for (int64_t i = 0; i < p.length && shown < 6; ++i)
+                if (const auto at = p.offset + i; at < 0 || at >= a.getNumSamples() || std::abs (a.getSample (0, (int) at) - codeAt (p.start + i)) >= 0.5f * scale)
+                {
+                    std::cerr << " +" << i << " " << (at < 0 || at >= a.getNumSamples() ? -1.0f : a.getSample (0, (int) at) / scale - 1.0f) << " for " << (p.start + i) % period;
+                    ++shown;
+                }
+            std::cerr << "\n";
+        }
+        return bad;
+    }
+};
+} // namespace
+
+static void eightPasses()
+{
+    run ("eight times round the cycle give eight takes that line up to the sample, and the cycle has no gap", []
+    {
+        Loop s;
+        // Neither end is on a beat, or on a block.
+        s.run ("cycle.set --from 1.5s --to 2.73s");
+        s.bring();
+        const int64_t from = 72000, to = 131040;
+        s.out.clear();
+        s.keep = true;
+        CHECK (s.record().isEmpty());
+        CHECK (s.rec->isRecording() && s.poll().recording);
+        // Eight whole ones and a bit of the ninth.
+        CHECK (s.heardFor (8.4 * (double) (to - from) / rate));
+        s.stop();
+        s.keep = false;
+        CHECK (s.said.size() == 1);
+        for (const auto& x : s.said)
+            std::cout << "  " << x << "\n";
+        const auto takes = s.takes ("Vox1");
+        CHECK (takes.size() == 9); // the ninth, cut by Stop, is kept too
+        const auto file = Loop::read (takes.empty() || takes[0].parts.empty() ? juce::File() : takes[0].parts[0].file);
+        int off = 0, whole = 0, soft = 0;
+        for (const auto& t : takes)
+        {
+            CHECK (t.parts.size() == 1);
+            for (const auto& p : t.parts)
+            {
+                CHECK (p.start == from);
+                whole += p.length == to - from;
+                off += Loop::wrong (file, p, &soft, { from });
+            }
+        }
+        std::cout << "  " << takes.size() << " takes, " << whole << " whole, " << off << " samples off, " << soft << " smoothed at the seam\n";
+        CHECK (whole == 8);
+        CHECK (off == 0);
+        // One of the whole ones plays.
+        const auto clips = s.song->clips();
+        CHECK (std::count_if (clips.begin(), clips.end(), [&] (const auto& c) { return c.start == from && c.length == to - from; }) == 1);
+
+        // And what was heard: straight on, but at the cycle's end.
+        int gaps = 0, rounds = 0, near = 1000;
+        size_t i = 0;
+        while (i < s.out.size() && s.out[i] == 0.0f)
+            ++i;
+        // Up to where it was stopped, which fades.
+        const auto end = s.out.size() > 0 ? (size_t) std::distance (s.out.begin(), std::find_if (s.out.rbegin(), s.out.rend(), [] (float x) { return x != 0.0f; }).base()) : 0;
+        for (++i; i + block < end; ++i, ++near)
+        {
+            const int a = placeOf (s.out[i - 1]), b = placeOf (s.out[i]);
+            if (b == (a + 1) % period)
+                continue;
+            if (a == (int) ((to - 1) % period))
+            {
+                ++rounds;
+                near = 0;
+            }
+            else if (near > smoothing && ++gaps < 12)
+                std::cerr << "  a gap, " << near << " after the seam: " << a << " then " << b << "\n";
+        }
+        std::cout << "  heard: " << rounds << " times round, " << gaps << " gaps\n";
+        CHECK (rounds >= 8 && gaps == 0);
+    });
+}
+
+static void theSeam()
+{
+    run ("a tone that fits the cycle goes on through its end, and a hit on its first beat keeps its attack", []
+    {
+        for (const bool hit : { false, true })
+        {
+            Loop s ({ 1, hit ? hitAt : toneAt });
+            s.run ("cycle.set --from 1s --to 1.5s");
+            s.bring();
+            CHECK (s.transport->moveTo (48000, rate).isEmpty());
+            s.wait (20);
+            s.out.clear();
+            s.keep = true;
+            CHECK (s.play().isEmpty());
+            CHECK (s.heardFor (3.2));
+            s.keep = false;
+            s.stop();
+            // From the second time round: the first comes out of a stop.
+            size_t from = 0;
+            while (from < s.out.size() && s.out[from] == 0.0f)
+                ++from;
+            float worst = 0.0f;
+            size_t where = 0;
+            // The first sample of a tone is nothing: what's heard is its second.
+            const auto first = from;
+            for (size_t i = first + 12000; i < first + 24000 * 5 && i < s.out.size(); ++i)
+            {
+                const auto want = s.with.sound (48000 + (int64_t) ((i - first + (hit ? 0 : 1)) % 24000));
+                if (const auto d = std::abs (s.out[i] - want); d > worst)
+                {
+                    worst = d;
+                    where = (i - first) % 24000;
+                }
+            }
+            std::cout << "  " << (hit ? "a hit" : "a tone") << " is off by " << juce::Decibels::gainToDecibels (worst) << " dB at most, " << where << " into the cycle\n";
+            CHECK (s.out.size() > first + 24000 * 5);
+            CHECK (worst < 0.01f);
+        }
+    });
+}
+
+/** Tracktion lets go of parts of a file it hasn't read for a while, and is
+    silent until it has one back. */
+static void theFarSeam()
+{
+    run ("a long cycle goes back to a place last heard long ago without a gap", []
+    {
+        Loop s;
+        s.run ("cycle.set --from 1s --to 41s");
+        s.bring();
+        CHECK (s.transport->moveTo (48000, rate).isEmpty());
+        CHECK (s.play().isEmpty());
+        s.heardFor (0.5);
+        for (int round = 0; round < 2; ++round)
+        {
+            // Quickly through the middle, and at a real device's pace where
+            // it goes round.
+            s.pauseUs = 60;
+            CHECK (s.until ([&] { return s.poll().position > 39 * 48000; }));
+            s.pauseUs = 5000;
+            s.wait (300);
+            CHECK (s.poll().position > 39 * 48000);
+            s.out.clear();
+            s.keep = true;
+            CHECK (s.until ([&] { return s.poll().position < 20 * 48000; }));
+            s.heardFor (0.5);
+            s.keep = false;
+            s.wait (20);
+            const auto silent = std::count (s.out.begin(), s.out.end(), 0.0f);
+            std::cout << "  " << s.out.size() << " samples round the seam, " << silent << " of them silent\n";
+            CHECK (silent == 0);
+        }
+    });
+}
+
+static void punched()
+{
+    run ("a punch by hand has every sample from the key down to the key up", []
+    {
+        Loop s;
+        CHECK (s.play().isEmpty());
+        CHECK (s.heardFor (1.0));
+        CHECK (! s.rec->isRecording());
+        const auto before = s.poll().position;
+        CHECK (s.record().isEmpty());
+        const auto after = s.poll().position;
+        CHECK (s.poll().recording && s.poll().byHand && s.poll().playing);
+        CHECK (s.heardFor (1.5));
+        const auto outBefore = s.poll().position;
+        CHECK (s.record().isEmpty()); // R again: out, and the song plays on
+        const auto outAfter = s.poll().position;
+        CHECK (! s.poll().recording && s.poll().playing);
+        CHECK (s.until ([&] { return ! s.said.empty(); }));
+        CHECK (s.poll().playing);
+        s.stop();
+        CHECK (s.said.size() == 1);
+        const auto takes = s.takes ("Vox1");
+        CHECK (takes.size() == 1 && takes[0].parts.size() == 1);
+        if (takes.size() == 1 && takes[0].parts.size() == 1)
+        {
+            const auto p = takes[0].parts[0];
+            std::cout << "  in at " << p.start << " (key between " << before << " and " << after << "), out at " << p.start + p.length
+                      << " (" << outBefore << " and " << outAfter << ")\n";
+            const auto file = Loop::read (p.file);
+            CHECK (Loop::wrong (file, p) == 0);
+            // To the block the key came in, and no later than it.
+            CHECK (p.start >= before - 2 * block && p.start <= after + 2 * block);
+            CHECK (p.start + p.length >= outBefore - 2 * block && p.start + p.length <= outAfter + 2 * block);
+            // The rest is there to be pulled open, before it and after.
+            CHECK (p.offset > (int64_t) (0.9 * rate));
+            CHECK (Loop::wrong (file, { p.start - p.offset + 64, p.offset - 64, 64, {} }) == 0);
+        }
+    });
+
+    run ("the punch range records from its first sample to its last, then plays on or stops after the post-roll", []
+    {
+        for (const bool roll : { false, true })
+        {
+            Loop s;
+            s.run ("punch.set --from 1.01s --to 1.9s");
+            if (roll)
+                s.run ("postroll 1");
+            s.bring();
+            CHECK (s.record().isEmpty());
+            CHECK (s.until ([&] { return ! s.poll().recording; }));
+            const auto now = s.poll();
+            std::cout << "  over at " << now.position << (now.playing ? ", playing on" : ", stopped") << "\n";
+            CHECK (now.playing == ! roll);
+            CHECK (now.position >= (roll ? 91200 + 96000 : 91200));
+            s.stop();
+            const auto takes = s.takes ("Vox1");
+            CHECK (takes.size() == 1 && takes[0].parts.size() == 1);
+            if (takes.size() == 1 && takes[0].parts.size() == 1)
+            {
+                const auto p = takes[0].parts[0];
+                CHECK (p.start == 48480 && p.length == 91200 - 48480);
+                CHECK (Loop::wrong (Loop::read (p.file), p) == 0);
+            }
+        }
+    });
+
+    run ("the punch range inside a cycle gives a take each time round", []
+    {
+        Loop s;
+        for (const char* l : { "cycle.set --from 1s --to 2s", "punch.set --from 1.2s --to 1.61s", "preroll 1" })
+            s.run (l);
+        s.bring();
+        CHECK (s.record().isEmpty());
+        CHECK (s.heardFor (1.0 + 4.7)); // a bar's pre-roll is cut to the song's start
+        s.stop();
+        const auto takes = s.takes ("Vox1");
+        std::cout << "  " << takes.size() << " takes\n";
+        CHECK (takes.size() == 4 || takes.size() == 5);
+        for (size_t i = 0; i < 4 && i < takes.size(); ++i)
+        {
+            CHECK (takes[i].parts.size() == 1);
+            for (const auto& p : takes[i].parts)
+            {
+                CHECK (p.start == 57600 && p.length == 77280 - 57600);
+                CHECK (Loop::wrong (Loop::read (p.file), p) == 0);
+            }
+        }
+    });
+
+    run ("any run of punches, with a cycle or without, misses no sample", []
+    {
+        std::mt19937 dice (20261222);
+        const auto roll = [&] (int a, int b) { return std::uniform_int_distribution<int> (a, b) (dice); };
+        for (const bool round : { false, true })
+        {
+            Loop s;
+            s.run (round ? "cycle.set --from 0.5s --to 1.21s" : "cycle.clear");
+            s.bring();
+            std::vector<int64_t> landings { 24000 };
+            CHECK (s.play().isEmpty());
+            int in = 0;
+            for (int i = 0; i < 24; ++i)
+            {
+                s.wait (roll (0, 4) == 0 ? 0 : roll (1, 90));
+                CHECK (s.poll().playing);
+                in += s.rec->isPunchedIn() ? 0 : 1;
+                CHECK (s.record().isEmpty());
+                if (roll (0, 5) == 0)
+                {
+                    s.wait (roll (0, 20));
+                    const int64_t to = roll (0, 20) * 4801;
+                    CHECK (s.transport->moveTo (to, rate).isEmpty() != s.rec->isRecording());
+                    landings.push_back (to);
+                }
+            }
+            s.stop();
+            int parts = 0, off = 0, soft = 0;
+            std::map<juce::String, juce::AudioBuffer<float>> files;
+            const auto takes = s.takes ("Vox1");
+            for (const auto& t : takes)
+                for (const auto& p : t.parts)
+                {
+                    const bool after = std::any_of (takes.begin(), takes.end(), [&] (const auto& u)
+                    {
+                        return std::any_of (u.parts.begin(), u.parts.end(), [&] (const auto& q) { return q.file == p.file && q.offset == p.offset + p.length; });
+                    });
+                    auto& file = files[p.file.getFileName()];
+                    if (file.getNumSamples() == 0)
+                        file = Loop::read (p.file);
+                    ++parts;
+                    off += Loop::wrong (file, p, &soft, landings, after);
+                }
+            std::cout << "  " << in << " punches, " << files.size() << " recordings, " << parts << " parts, " << off << " samples off, " << soft << " smoothed\n";
+            CHECK ((int) files.size() > in / 2 && off == 0);
+        }
+    });
+}
+
+/** Three blocks that each take three times as long as they last. */
+struct Slow : te::InputDeviceInstance::Consumer
+{
+    int left = 3;
+    void acceptInputBuffer (choc::buffer::ChannelArrayView<float>) override
+    {
+        if (left-- > 0)
+            std::this_thread::sleep_for (std::chrono::milliseconds (16));
+    }
+};
+
+static void hostile()
+{
+    run ("a cycle shorter than a block is refused in words, and one just longer records round and round", []
+    {
+        Loop s ({ 1, codeAt, 1024 });
+        s.run ("cycle.set --from 1s --to 1.0125s");
+        s.bring();
+        const auto why = s.record();
+        std::cout << "  " << why << "\n";
+        CHECK (why.contains ("too short") && ! s.rec->isRecording() && ! s.poll().playing);
+        CHECK (s.play().isEmpty()); // plays as if it weren't there
+        CHECK (s.heardFor (0.5));
+        CHECK (s.poll().position > 0);
+        s.stop();
+
+        CHECK (s.transport->moveTo (0, rate).isEmpty());
+        s.run ("cycle.set --from 1s --to 1.025s");
+        s.bring();
+        CHECK (s.record().isEmpty());
+        CHECK (s.heardFor (0.8));
+        s.stop();
+        const auto takes = s.takes ("Vox1");
+        int off = 0, soft = 0;
+        size_t whole = 0;
+        for (const auto& t : takes)
+            for (const auto& p : t.parts)
+            {
+                CHECK (p.start == 48000);
+                whole += p.length == 1200;
+                off += Loop::wrong (Loop::read (p.file), p, &soft, { 48000 }, true);
+            }
+        std::cout << "  " << takes.size() << " takes of 1200 samples, " << off << " samples off\n";
+        CHECK (whole >= 25 && whole + 1 >= takes.size() && off == 0);
+    });
+
+    run ("a tempo change inside the cycle, and one made while recording, keep every pass where it was played", []
+    {
+        Loop s;
+        // Half as fast from bar 1's third beat: 1 s, then 2 s to bar 2.
+        for (const char* l : { "clip.follow Guide#1 off", "tempo.add 1.3 60", "cycle.set --from 1.2 --to 2.1", "punch.clear" })
+            s.run (l);
+        s.bring();
+        CHECK (s.record().isEmpty());
+        CHECK (s.heardFor (1.0));
+        s.run ("song.tempo 90"); // the engine keeps the old one until Stop
+        s.bring();
+        CHECK (s.rec->isRecording());
+        CHECK (s.heardFor (4.5));
+        const auto was = s.said.size();
+        s.stop();
+        CHECK (s.said.size() == was + 1);
+        const auto takes = s.takes ("Vox1");
+        std::cout << "  " << takes.size() << " takes\n";
+        CHECK (takes.size() == 3);
+        // From beat 2, which is somewhere else now.
+        for (const auto& t : takes)
+            for (const auto& p : t.parts)
+                CHECK (std::abs (p.start - 32000) <= 1);
+        // On the disk each pass is still two and a half seconds of the song.
+        if (takes.size() == 3 && ! takes[1].parts.empty())
+        {
+            const auto file = Loop::read (takes[1].parts[0].file);
+            int soft = 0;
+            CHECK (Loop::wrong (file, { 24000, 120000, 0, {} }, &soft, { 24000 }) == 0);
+            CHECK (Loop::wrong (file, { 24000, 120000, 120000, {} }, &soft, { 24000 }) == 0);
+        }
+    });
+
+    run ("eight tracks record at 64 samples with nothing allocated on the audio thread", []
+    {
+        if (! bl::rt::isEnabled())
+        {
+            std::cout << "  (guard compiled out in this configuration; skipped)\n";
+            return;
+        }
+        bl::rt::setAssertOnViolation (false);
+        Loop s ({ 8, codeAt, 64, true });
+        s.pauseUs = 200;
+        s.run ("cycle.set --from 0.5s --to 1.1s");
+        s.bring();
+        s.wait (100);
+        s.allocated = 0;
+        CHECK (s.play().isEmpty());
+        CHECK (s.heardFor (1.0));
+        const int playing = s.allocated.exchange (0);
+        s.stop();
+        s.wait (50);
+        CHECK (s.record().isEmpty());
+        s.wait (50); // the graph with the inputs in it is made by now
+        const int starting = s.allocated.exchange (0);
+        CHECK (s.heardFor (2.0));
+        const int recording = s.allocated.exchange (0);
+        s.stop();
+        std::cout << "  allocations: " << playing << " playing and listening, " << starting << " as it starts, " << recording << " recording\n";
+        CHECK (recording == 0);
+        for (int i = 1; i <= 8; ++i)
+        {
+            const auto takes = s.takes ("Vox" + juce::String (i));
+            CHECK (takes.size() >= 3 && ! takes[0].parts.empty());
+            int soft = 0;
+            for (const auto& t : takes)
+                for (const auto& p : t.parts)
+                    CHECK (Loop::wrong (Loop::read (p.file), p, &soft, { 24000 }, true) == 0);
+        }
+    });
+
+    run ("a block that took too long isn't lost from the take", []
+    {
+        for (const bool muting : { true, false })
+        {
+            Loop s;
+            auto& dm = s.engine.getDeviceManager();
+            // As the app sets it, and as Tracktion does by itself.
+            dm.setCpuLimitBeforeMuting (muting ? 0.98 : std::numeric_limits<double>::max());
+            CHECK (s.record().isEmpty());
+            CHECK (s.heardFor (0.5));
+            for (auto* in : s.edit->getCurrentPlaybackContext()->getAllInputs())
+                if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice && in->getInputDevice().isEnabled())
+                {
+                    Slow slow;
+                    in->addConsumer (&slow);
+                    CHECK (s.heardFor (0.1));
+                    in->removeConsumer (&slow);
+                    break;
+                }
+            CHECK (s.heardFor (0.5));
+            s.stop();
+            const auto takes = s.takes ("Vox1");
+            CHECK (takes.size() == 1 && ! takes[0].parts.empty());
+            int off = 0;
+            for (const auto& t : takes)
+                for (const auto& p : t.parts)
+                    off += Loop::wrong (Loop::read (p.file), p, nullptr, { 0 });
+            std::cout << "  " << (muting ? "with" : "without") << " Tracktion's mute: " << off << " samples off\n";
+            CHECK (muting || off == 0);
+        }
+    });
+
+   #if JUCE_LINUX || JUCE_MAC
+    run ("a disk that fills in the middle of a pass stops the recording in words and keeps what was written", []
+    {
+        Loop s;
+        s.run ("cycle.set --from 0.5s --to 1.1s");
+        s.bring();
+        // No file may get bigger than this: what a full disk says, for a file.
+        rlimit was {};
+        getrlimit (RLIMIT_FSIZE, &was);
+        const auto old = std::signal (SIGXFSZ, SIG_IGN);
+        rlimit small = was;
+        small.rlim_cur = 300000; // 2 s at 24 bits
+        CHECK (s.record().isEmpty());
+        setrlimit (RLIMIT_FSIZE, &small);
+        const bool over = s.until ([&] { return s.lost.isNotEmpty(); });
+        setrlimit (RLIMIT_FSIZE, &was);
+        std::signal (SIGXFSZ, old);
+        CHECK (over && ! s.poll().recording && ! s.poll().playing);
+        s.stop();
+        std::cout << "  " << s.lost << "\n";
+        for (const auto& x : s.said)
+            std::cout << "  " << x << "\n";
+        CHECK (s.lost.contains ("disk is full") && s.said.size() == 1);
+        const auto takes = s.takes ("Vox1");
+        CHECK (takes.size() == 4); // three whole ones and a part
+        int soft = 0;
+        for (const auto& t : takes)
+            for (const auto& p : t.parts)
+                CHECK (Loop::wrong (Loop::read (p.file), p, &soft, { 24000 }, true) == 0);
+        // And the next one is as good as ever.
+        CHECK (s.record().isEmpty() && s.heardFor (0.7));
+        s.stop();
+        CHECK (s.said.size() == 2);
+    });
+   #endif
+
+    run ("closed in the middle of a pass, the recording is offered at the next start and comes back whole", []
+    {
+        Loop s;
+        s.run ("cycle.set --from 0.5s --to 1.1s");
+        s.bring();
+        s.song->autosave (juce::Time::currentTimeMillis());
+        CHECK (s.record().isEmpty());
+        CHECK (s.heardFor (1.6));
+        s.wait (1100); // sizes are brought up to date once a second
+        // What the disk holds this moment is what a crash would leave.
+        const auto left = juce::File::createTempFile ("left");
+        CHECK (s.dir.copyDirectoryTo (left));
+        s.stop();
+        CHECK (s.song->unfinished_recordings().empty());
+        {
+            auto song = bl::project_open_at (bl::toRust (left.getFullPathName()));
+            const auto what = bl::toJuce (song->unfinished_recordings());
+            std::cout << "  offered: " << what << "\n";
+            CHECK (what.contains ("Vox1"));
+            auto mending = song->recover_recordings();
+            for (int i = 0; i < 500 && ! mending->is_done(); ++i)
+                juce::Thread::sleep (10);
+            const auto said = bl::toJuce (song->add_capture (std::move (mending)));
+            std::cout << "  " << said << "\n";
+            CHECK (said.contains ("take"));
+            CHECK (song->unfinished_recordings().empty());
+            std::swap (s.song, song);
+            const auto takes = s.takes ("Vox1");
+            CHECK (takes.size() >= 3);
+            int off = 0, soft = 0;
+            for (const auto& t : takes)
+                for (const auto& p : t.parts)
+                    off += Loop::wrong (Loop::read (p.file), p, &soft, { 24000 }, true);
+            CHECK (off == 0);
+            std::swap (s.song, song);
+            song->close_session();
+        }
+        left.deleteRecursively();
+    });
+
+    run ("the input device stopping in the middle keeps what there was", []
+    {
+        Loop s;
+        CHECK (s.record().isEmpty());
+        CHECK (s.heardFor (0.5));
+        s.halt(); // no block comes any more
+        const auto t0 = nowMs();
+        s.stop();
+        std::cout << "  over in " << juce::roundToInt (nowMs() - t0) << " ms\n";
+        CHECK (nowMs() - t0 < 3000);
+        const auto takes = s.takes ("Vox1");
+        CHECK (takes.size() == 1 && takes[0].parts.size() == 1);
+        if (takes.size() == 1 && takes[0].parts.size() == 1)
+            CHECK (takes[0].parts[0].length > 12000 && Loop::wrong (Loop::read (takes[0].parts[0].file), takes[0].parts[0], nullptr, { 0 }) == 0);
+    });
+}
+
+void takingTests()
+{
+    eightPasses();
+    theSeam();
+    theFarSeam();
+    punched();
+    hostile();
+}

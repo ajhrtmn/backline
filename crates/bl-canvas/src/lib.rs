@@ -26,7 +26,7 @@ pub use bl_webui::browser::{
     LEVEL_MIN as PREVIEW_LEVEL_MIN,
 };
 pub use bl_webui::meter::Reading as MeterReading;
-pub use bl_webui::transport::{Request as TransportRequest, State as TransportState};
+pub use bl_webui::transport::{Aim, Request as TransportRequest, State as TransportState};
 use bl_webui::App;
 use egui::{CursorIcon, Pos2, Rect, Vec2, ViewportId};
 use painter::{Handoff, Job};

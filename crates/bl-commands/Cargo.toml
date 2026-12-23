@@ -13,6 +13,7 @@ bl-dsp.workspace = true
 bl-edit.workspace = true
 bl-explain.workspace = true
 bl-project.workspace = true
+bl-record.workspace = true
 bl-assets.workspace = true
 bl-privacy.workspace = true
 bl-templates.workspace = true

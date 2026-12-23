@@ -1,7 +1,7 @@
 //! Getting ready to record: meter and key of the song, the metronome,
 //! count-in, and arming tracks. (Pressing record itself is the engine's job:
 //! the app records into armed tracks and brings each take in with
-//! `ProjectBundle::add_recorded_take`.)
+//! `ProjectBundle::add_recording`.)
 
 use crate::lookup::{node, path_of};
 use crate::mixer::switch;

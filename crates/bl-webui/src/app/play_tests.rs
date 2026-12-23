@@ -4,7 +4,7 @@
 
 use super::tests::{drag, drawn_at, edit_window, frame, key, press};
 use super::*;
-use crate::transport::{Request, State};
+use crate::transport::{Aim, Request, State};
 use bl_web::Session;
 use egui::Key;
 
@@ -46,7 +46,7 @@ fn at(position: i64, playing: bool) -> Option<State> {
     Some(State {
         position,
         playing,
-        recording: false,
+        ..Default::default()
     })
 }
 
@@ -73,20 +73,30 @@ fn asked(app: &mut App) -> Vec<Request> {
 fn space_r_and_enter_work_wherever_there_is_an_engine() {
     let (mut song, mut app, ctx) = with_engine();
     frame(&mut app, &mut song, &ctx, tap(Key::Space));
-    assert_eq!(asked(&mut app), [Request::Play]);
+    assert_eq!(asked(&mut app), [Request::Play(Aim::default())]);
     app.set_transport(at(5_000, true));
     frame(&mut app, &mut song, &ctx, tap(Key::Space));
     assert_eq!(asked(&mut app), [Request::Stop]);
     app.set_transport(at(5_000, false));
     frame(&mut app, &mut song, &ctx, tap(Key::R));
-    assert_eq!(asked(&mut app), [Request::Record]);
+    assert_eq!(asked(&mut app), [Request::Record(Aim::default())]);
     app.set_transport(Some(State {
         position: 9_000,
         playing: true,
         recording: true,
+        by_hand: false,
     }));
     frame(&mut app, &mut song, &ctx, tap(Key::R));
     assert_eq!(asked(&mut app), [Request::Stop], "R again keeps the take");
+    app.set_transport(Some(State {
+        position: 9_000,
+        playing: true,
+        recording: true,
+        by_hand: true,
+    }));
+    frame(&mut app, &mut song, &ctx, tap(Key::R));
+    let punch = Request::Record(Aim::default());
+    assert_eq!(asked(&mut app), [punch], "punched in by hand: out again");
     app.set_transport(at(9_000, false));
     for k in [Key::Enter, Key::Home] {
         frame(&mut app, &mut song, &ctx, tap(k));
@@ -544,7 +554,7 @@ mod fuzz {
                 match s {
                     Step::Line(l) => app.run(&mut song, &l, 0),
                     Step::Key(k) => { frame_at(&mut app, &mut song, &ctx, size, tap(k)); }
-                    Step::Engine(e) => app.set_transport(e.map(|(position, playing, recording)| State { position, playing, recording })),
+                    Step::Engine(e) => app.set_transport(e.map(|(position, playing, recording)| State { position, playing, recording, by_hand: false })),
                     Step::Size(w, h) => size = vec2(w, h),
                     Step::Drag(a, b, c, d) => {
                         let (from, to) = (egui::pos2(a * size.x, b * size.y), egui::pos2(c * size.x, d * size.y));

@@ -250,7 +250,7 @@ pub(crate) fn spot(grid: &Grid, tl: &Timeline, row: Rect, x: f32) -> Spot {
 
 /// Where in the song `x` is: the nearest grid line, or beat when the grid is
 /// coarser.
-fn place(grid: &Grid, tl: &Timeline, row: Rect, x: f32, free: bool) -> i64 {
+pub(crate) fn place(grid: &Grid, tl: &Timeline, row: Rect, x: f32, free: bool) -> i64 {
     let at = tl.sample_index_at(f64::from(x - row.left())).max(0);
     if free {
         return at;
@@ -263,7 +263,7 @@ fn place(grid: &Grid, tl: &Timeline, row: Rect, x: f32, free: bool) -> i64 {
 }
 
 /// "5.1" when that's exactly it, else the sample.
-fn named(grid: &Grid, at: i64) -> String {
+pub(crate) fn named(grid: &Grid, at: i64) -> String {
     let name = grid.bar_beat(at);
     if grid.at_bar_beat(&name) == Some(at) {
         name

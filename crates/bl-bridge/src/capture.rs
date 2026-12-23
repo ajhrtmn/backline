@@ -1,0 +1,225 @@
+//! Recording across the bridge (ADR-0013). The engine hands each block of
+//! input to a [`Capture`]; what it recorded comes into the song with
+//! `Project::add_capture`. The work is `bl_record`'s and `bl_project`'s.
+
+use crate::ffi::{BridgeListening, BridgeOnto, BridgeRecordPlan, EnginePlace};
+use bl_project::recording::Listening;
+use bl_record::{Heard, Left, Recording, Tape, Window};
+use std::thread::JoinHandle;
+
+/// A recording under way, or one a crash cut short that's being put right.
+pub struct Capture {
+    what: What,
+    nodes: Vec<String>,
+}
+
+enum What {
+    Tape(Tape),
+    Mending(JoinHandle<Vec<Recording>>),
+}
+
+/// `to` is -1 for no end, as everywhere on the bridge.
+fn window(from: i64, to: i64) -> Window {
+    let to = if to < 0 { i64::MAX } else { to };
+    Window { from, to }
+}
+
+impl Capture {
+    fn tape(&self) -> Option<&Tape> {
+        match &self.what {
+            What::Tape(t) => Some(t),
+            What::Mending(_) => None,
+        }
+    }
+
+    pub(super) fn mending(left: Vec<Left>) -> Result<Capture, String> {
+        let thread = std::thread::Builder::new().name("recovering".into());
+        let work = thread.spawn(move || left.iter().map(Left::mend).collect());
+        Ok(Capture {
+            what: What::Mending(work.map_err(|e| e.to_string())?),
+            nodes: Vec::new(),
+        })
+    }
+
+    pub(super) fn finish(self) -> Result<Vec<Recording>, String> {
+        let broke = "the recorder stopped by itself; its files are in Project/Recording";
+        match self.what {
+            What::Tape(t) => t.finish().map(|r| vec![r]),
+            What::Mending(w) => w.join().ok(),
+        }
+        .ok_or_else(|| broke.into())
+    }
+
+    /// The tracks it's recording.
+    pub fn nodes(&self) -> Vec<String> {
+        self.nodes.clone()
+    }
+
+    /// Record from its first frame on, between two places of the song.
+    pub fn record(&self, from: i64, to: i64) {
+        if let Some(t) = self.tape() {
+            t.record(window(from, to));
+        }
+    }
+
+    pub fn punch_in(&self, from: i64, to: i64) {
+        if let Some(t) = self.tape() {
+            t.punch_in(window(from, to));
+        }
+    }
+
+    pub fn punch_out(&self) {
+        if let Some(t) = self.tape() {
+            t.punch_out();
+        }
+    }
+
+    /// Whether there's anything in it to keep.
+    pub fn is_wanted(&self) -> bool {
+        self.tape().is_none_or(Tape::is_wanted)
+    }
+
+    /// Why it can't go on, or "".
+    pub fn problem(&self) -> String {
+        self.tape().and_then(Tape::problem).unwrap_or_default()
+    }
+
+    pub fn stop(&self) {
+        if let Some(t) = self.tape() {
+            t.stop();
+        }
+    }
+
+    pub fn is_done(&self) -> bool {
+        match &self.what {
+            What::Tape(t) => t.is_done(),
+            What::Mending(w) => w.is_finished(),
+        }
+    }
+
+    /// Audio thread: a block of input, and where the engine was when it had
+    /// played the block before it.
+    ///
+    /// # Safety
+    /// `input` holds `channels` pointers, each null or to `frames` samples.
+    pub unsafe fn rt_capture(
+        &self,
+        input: *const *const f32,
+        channels: u32,
+        frames: u32,
+        was: EnginePlace,
+    ) {
+        let Some(t) = self.tape() else { return };
+        let was = Heard {
+            clock: was.clock,
+            pos: was.position,
+            beats: was.beats,
+            cycle: (was.cycle_to > was.cycle_from).then_some((was.cycle_from, was.cycle_to)),
+        };
+        // SAFETY: the caller's promise is the same.
+        unsafe { t.rt_block(input, channels as usize, frames as usize, was) }
+    }
+}
+
+type Said<T> = Result<T, Box<dyn std::error::Error>>;
+
+impl super::Project {
+    pub(super) fn plan_recording(&self, playhead: i64, block: i64) -> Said<BridgeRecordPlan> {
+        let p = bl_commands::plan_recording(&self.model().snapshot(), playhead, block)?;
+        let cycle = p.cycle.unwrap_or_default();
+        Ok(BridgeRecordPlan {
+            start: p.start,
+            count_in: p.count_in,
+            from: p.from,
+            to: p.to.unwrap_or(-1),
+            stop: p.stop.unwrap_or(-1),
+            cycle_from: cycle.0,
+            cycle_to: cycle.1,
+        })
+    }
+
+    pub(super) fn punch_window(&self) -> [i64; 2] {
+        let (from, to) = bl_commands::punch_window(&self.model().snapshot());
+        [from, to.unwrap_or(-1)]
+    }
+
+    pub(super) fn record_onto(&self, on: &str, recent: &[String]) -> Said<BridgeOnto> {
+        let on = (!on.is_empty()).then(|| self.find(on)).transpose()?;
+        let recent: Vec<_> = recent.iter().filter_map(|n| self.find(n).ok()).collect();
+        let (nodes, said) = bl_commands::record_onto(&self.model().snapshot(), on, &recent)?;
+        Ok(BridgeOnto {
+            nodes: nodes.iter().map(ToString::to_string).collect(),
+            said,
+        })
+    }
+
+    pub(super) fn start_capture(
+        &self,
+        tracks: &[String],
+        how: BridgeListening,
+    ) -> Said<Box<Capture>> {
+        let ids: Result<Vec<_>, _> = tracks.iter().map(|t| self.find(t)).collect();
+        let plan = self.bundle()?.plan_recording(
+            &ids?,
+            Listening {
+                rate: how.rate,
+                channels: how.channels as u16,
+                latency: how.latency,
+                input_latency: how.input_latency,
+                date: how.date,
+                time: how.time,
+            },
+        )?;
+        Ok(Box::new(Capture {
+            what: What::Tape(Tape::start(plan)?),
+            nodes: tracks.to_vec(),
+        }))
+    }
+
+    /// Bring it into the song (waits for the disk if it has to). What to say.
+    #[allow(clippy::boxed_local)] // the bridge hands over a box
+    pub(super) fn add_capture(&mut self, c: Box<Capture>) -> Said<String> {
+        let wanted = c.is_wanted();
+        let recordings = c.finish()?;
+        if !wanted {
+            recordings.into_iter().for_each(Recording::discard);
+            return Ok(String::new());
+        }
+        let super::Session::Disk(b) = &mut self.session else {
+            return Err("the song isn't in a folder any more".into());
+        };
+        // One that can't come in stays on the disk; the others still do.
+        let all: Vec<_> = recordings
+            .into_iter()
+            .map(|r| b.add_recording(r).map(|b| b.says()))
+            .collect();
+        let said: Result<Vec<String>, _> = all.into_iter().collect();
+        Ok(said?.join(". "))
+    }
+
+    /// What a crash cut short, in words; "" if nothing.
+    pub(super) fn unfinished_recordings(&self) -> String {
+        let left = self
+            .bundle()
+            .map_or(Vec::new(), |b| b.unfinished_recordings());
+        let names: Vec<String> = left
+            .iter()
+            .map(|l| format!("\"{}\" ({})", l.names().join("\", \""), l.began()))
+            .collect();
+        names.join(", ")
+    }
+
+    /// Start putting those right: they're then as one just recorded.
+    pub(super) fn recover_recordings(&self) -> Said<Box<Capture>> {
+        let left = self.bundle()?.unfinished_recordings();
+        Ok(Box::new(Capture::mending(left)?))
+    }
+
+    /// Delete them.
+    pub(super) fn discard_recordings(&self) -> Said<usize> {
+        let left = self.bundle()?.unfinished_recordings();
+        let n = left.len();
+        left.into_iter().for_each(Left::discard);
+        Ok(n)
+    }
+}

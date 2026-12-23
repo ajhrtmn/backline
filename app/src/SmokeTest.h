@@ -40,6 +40,9 @@ private:
     bool acting = false, noGl = false;
     double since = 0, idleSince = 0;
     juce::uint64 frameMark = 0, idleFrames = 0;
+    /** The cycle: how often it has gone round, and where it was last. */
+    int rounds = 0;
+    int64_t lastPlace = 0;
 
     void timerCallback() override;
     void expect (bool ok, const juce::String& what);

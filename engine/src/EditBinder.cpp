@@ -374,6 +374,9 @@ void EditBinder::carryOut (rust::Box<EngineSong> next, const BridgePlan& plan, c
                                                : te::Edit::CountIn::twoBar);
                 break;
             }
+            case StepKind::Cycle:
+                cycle.set (song->settings().cycle_from, song->settings().cycle_to, (double) song->sample_rate());
+                break;
             case StepKind::PluginsOn:  settle = true; break;
         }
     }
@@ -1794,7 +1797,11 @@ static juce::String describeEdit (te::Edit& edit, bool all)
     for (auto* m : edit.tempoSequence.getTimeSigs())
         out << place (m->startBeatNumber) << m->numerator.get() << "/" << m->denominator.get();
     out << ", click " << (! edit.clickTrackEnabled ? "off" : edit.clickTrackRecordingOnly ? "recording" : "always")
-        << ", count-in " << edit.getNumCountInBeats() << " beats\n";
+        << ", count-in " << edit.getNumCountInBeats() << " beats";
+    const auto cycle = edit.getTransport().getLoopRange();
+    if (! cycle.isEmpty())
+        out << ", cycle " << juce::String (cycle.getStart().inSeconds(), 9) << " to " << juce::String (cycle.getEnd().inSeconds(), 9) << " s";
+    out << "\n";
     for (auto p : edit.getMasterPluginList().getPlugins())
         if (dynamic_cast<MonoPlugin*> (p) != nullptr)
             out << "master mono\n";

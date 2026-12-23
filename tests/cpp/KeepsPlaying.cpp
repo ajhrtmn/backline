@@ -101,7 +101,7 @@ struct AnyEdit
 
     juce::String next()
     {
-        switch (upTo (67))
+        switch (upTo (68))
         {
             case 0:  return "track.add " + any ({ "audio", "instrument", "aux", "stack", "folder", "vca" }) + " " + track();
             case 1:  return "track.add " + any ({ "audio", "instrument", "stack" }) + " " + track() + " --in " + any ({ "Drums", "Gtrs" });
@@ -163,6 +163,9 @@ struct AnyEdit
             case 63: return any ({ "meter.add " + bar() + " " + any ({ "3/4", "6/8", "7/8", "5/4" }), "meter.remove " + bar() });
             case 64: return "clip.follow " + any ({ clip(), keys() + "#1" }) + " " + onOff();
             case 65: return "clip.stretch " + clip() + " " + any ({ "1.5x", "0.7x", "off", "start 1s", "end " + place() });
+            case 66:
+                return any ({ "cycle", "cycle on", "cycle off", "cycle.clear", "cycle.set --from " + place() + " --to " + place(),
+                              "cycle.set --from " + bar() + ".1 --to " + bar() + ".3" });
             default: return any ({ "undo", "redo", "redo" });
         }
     }
@@ -445,8 +448,8 @@ static void takes()
         s.settle();
         bl::Recorder rec (*s.edit, *s.binder);
         bl::Transport transport (*s.edit, rec); // guards the take, as in the app
-        std::vector<bl::Recorder::Take> got;
-        rec.onTakes = [&] (std::vector<bl::Recorder::Take> t) { for (auto& x : t) got.push_back (x); };
+        std::vector<juce::String> got;
+        rec.onRecorded = [&] (rust::Box<bl::Capture> c) { got.push_back (bl::toJuce (s.song->add_capture (std::move (c)))); };
 
         // The device on its own thread; every sample that goes in is a step
         // up from the last, so a lost or repeated one shows in the take.
@@ -471,7 +474,7 @@ static void takes()
         wait (100);
         CHECK (rec.getRecordingNodes().empty());
         CHECK (transport.moveTo (0, rate).isEmpty());
-        CHECK (transport.record (*s.song).isEmpty());
+        CHECK (transport.record (*s.song, s.song->record_onto ("", {}).nodes).isEmpty());
         wait (200);
         CHECK (rec.isRecording() && rec.getRecordingNodes().size() == 1);
         const auto vox = rec.getRecordingNodes().empty() ? juce::String() : rec.getRecordingNodes()[0];
@@ -518,7 +521,7 @@ static void takes()
         if (got.size() == 1)
         {
             juce::WavAudioFormat wav;
-            std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (got[0].file.createInputStream().release(), true));
+            std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (dir.getChildFile ("Audio Files").getChildFile ("Vox take 01.wav").createInputStream().release(), true));
             CHECK (r != nullptr && r->lengthInSamples > (int) rate / 2);
             if (r != nullptr)
             {
@@ -534,11 +537,9 @@ static void takes()
                 std::cout << "  the take: " << a.getNumSamples() << " samples, " << jumps << " lost or repeated\n";
                 CHECK (jumps == 0);
             }
-            CHECK (s.song->add_recorded_take (bl::toRust (got[0].nodeId), bl::toRust (got[0].file.getFullPathName()),
-                                              got[0].startSample, "2026-12-22", "10:00:00").length > 0);
+            CHECK (got[0].contains ("Vox"));
         }
-        // Over: the rest goes in, Tracktion's own clip of the take goes, and
-        // the input lets go of the track.
+        // Over: the rest goes in, and the input lets go of the track.
         rec.releaseInputs();
         CHECK (! s.binder->apply (*s.song, files, rec.getRecordingNodes()));
         for (auto* in : ctx->getAllInputs())

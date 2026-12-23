@@ -7,7 +7,8 @@
 //!
 //! Layout of the document:
 //! - `scopes` (tree): one node per track or stack; the node's metadata map holds
-//!   its properties, and tracks hold a `clips` list of clip maps.
+//!   its properties, and tracks hold a `clips` list of clip maps and their
+//!   takes (`takes.rs`).
 //! - `versions` (map): version id → { name, frontiers, created_ms, author }.
 //! - `song` (map): tempo, sample rate, title, the settings in `song.rs`
 //!   (meter, key, metronome, count-in), and the tempo and meter changes
@@ -39,6 +40,7 @@ mod repeat;
 mod routing;
 mod scale;
 mod song;
+mod takes;
 mod tempo;
 mod versions;
 pub use changes::TempoEdit;
@@ -58,7 +60,11 @@ pub use recorded::Recorded;
 pub use repeat::{Pass, Repeat, MAX_PASSES};
 pub use routing::{is_bus, Input, Output, Send, MAX_SENDS};
 pub use scale::{Scale, ScaleLock};
-pub use song::{ClickMode, Key, Meter, SongSettings, LOUDNESS_TARGET_MAX, LOUDNESS_TARGET_MIN};
+pub use song::{
+    ClickMode, Key, Meter, SongRange, SongSettings, LOUDNESS_TARGET_MAX, LOUDNESS_TARGET_MIN,
+    ROLL_MAX_BARS,
+};
+pub use takes::{AddedTakes, NewTake, Recordings, Take, TakeId, TakePart, MAX_TAKES};
 pub use tempo::{
     grain_quarters, quarters, to_grain, BarBeat, MeterChange, TempoChange, TempoId, TempoMap,
     TempoStep, GRAINS_PER_QUARTER, GRAINS_PER_TICK, MAX_CHANGES, MAX_METER_BAR,
@@ -228,10 +234,15 @@ pub struct Clip {
     /// changes, and its notes go at this tempo. `None` follows the song.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub own_time: Option<f64>,
+    /// The take it's a copy of a part of, if it is (ADR-0013). Changes
+    /// nothing about how it plays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_take: Option<TakeId>,
 }
 
 /// As derived, with the stretch and the loop only when there is one, and
-/// without its musical place (its samples follow from it): a freeze's
+/// without its musical place (its samples follow from it) or the take it's
+/// from: a freeze's
 /// fingerprint is made from this text, so a track frozen before clips could
 /// be stretched must still read the same.
 impl std::fmt::Debug for Clip {
@@ -361,6 +372,10 @@ pub struct NodeSnapshot {
     /// Shared, not copied: a track's clips are the same list in every
     /// snapshot until one of them changes.
     pub clips: Arc<[Clip]>,
+    /// Its takes, oldest first: what was recorded or set aside, beside the
+    /// playlist (`clips`, what plays). Shared the same way.
+    #[serde(default)]
+    pub takes: Arc<[Take]>,
     pub children: Vec<NodeSnapshot>,
     /// Its freeze, if it has one (fresh or out of date; see [`freeze`]).
     #[serde(default)]
@@ -376,6 +391,12 @@ impl NodeSnapshot {
     /// stack above it on. `parents_on` is that of its parent.
     pub fn on(&self, parents_on: bool) -> bool {
         parents_on && self.active
+    }
+
+    /// Its clips, those of its takes too: every file it needs kept.
+    pub fn every_clip(&self) -> impl Iterator<Item = &Clip> {
+        let takes = self.takes.iter().flat_map(|t| t.clips.iter());
+        self.clips.iter().chain(takes)
     }
 }
 
@@ -775,6 +796,7 @@ trait NodeSource {
     /// empty. `None` if it's damaged beyond reading.
     fn strip(&self, id: TreeID, meta: &LoroMap) -> Option<NodeSnapshot>;
     fn clips(&self, list: &LoroList, time: &changes::SongTime) -> Arc<[Clip]>;
+    fn takes(&self, meta: &LoroMap, time: &changes::SongTime) -> Arc<[Take]>;
     fn time(&self, doc: &LoroDoc) -> changes::SongTime;
 }
 
@@ -788,6 +810,12 @@ impl NodeSource for Fresh {
 
     fn clips(&self, list: &LoroList, time: &changes::SongTime) -> Arc<[Clip]> {
         clips::read_clips(list, time).into()
+    }
+
+    fn takes(&self, meta: &LoroMap, time: &changes::SongTime) -> Arc<[Take]> {
+        let maps = takes::take_maps(meta).into_iter();
+        let read = maps.filter_map(|(id, m)| takes::read_take(id, &m, time));
+        takes::in_order(read.collect()).into()
     }
 
     fn time(&self, doc: &LoroDoc) -> changes::SongTime {
@@ -831,6 +859,7 @@ fn node_snapshot(
     let mut node = from.strip(id, &m)?;
     if let Some(ValueOrContainer::Container(loro::Container::List(l))) = m.get("clips") {
         node.clips = from.clips(&l, time);
+        node.takes = from.takes(&m, time);
     }
     // An audio clip without a file can't play; a damaged song may hold one.
     if node.kind == NodeKind::AudioTrack && node.clips.iter().any(|c| c.asset.is_empty()) {
@@ -875,6 +904,7 @@ fn read_strip(id: TreeID, m: &LoroMap) -> Option<NodeSnapshot> {
             Vec::new()
         },
         clips: Arc::default(),
+        takes: Arc::default(),
         children: Vec::new(),
         frozen: freeze::read_frozen(m),
     })

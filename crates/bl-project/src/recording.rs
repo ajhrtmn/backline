@@ -1,0 +1,285 @@
+//! Recordings and the project: what to call one, and bringing it into the
+//! song once it's finished (ADR-0013).
+//!
+//! `bl-record` writes the files, named and stamped, into
+//! `Project/Recording`. Here they move to `Audio Files`, each pass becomes a
+//! take on its track, and the newest whole one goes on the playlist, all in
+//! one undo step. Nothing is read or copied, so it takes no time.
+
+use crate::{ProjectBundle, ProjectError, Result};
+use bl_assets::{safe_file_name, PROJECT_DIR};
+use bl_model::{Clip, NewTake, NodeId, NodeKind, Recordings, TakePart, TempoMap};
+use bl_record::passes::to_play;
+use bl_record::{For, Left, Pass, Plan, Recording, Taken};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+/// Where recordings are while they're made, in `Project`.
+pub const RECORDING_DIR: &str = "Recording";
+/// A last pass that Stop cut off this soon is the time it took to press it.
+const SCRAP_SECONDS: f64 = 0.1;
+
+/// What a finished recording brought to the song.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Brought {
+    pub tracks: Vec<BroughtTrack>,
+    /// Takes on each track.
+    pub takes: usize,
+    /// The one that plays.
+    pub plays: String,
+    /// Takes that found no room on some track.
+    pub left_out: usize,
+    /// Seconds that are silent because the disk was too slow.
+    pub silent: f64,
+    /// What went wrong while recording, if something did.
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BroughtTrack {
+    pub track: NodeId,
+    pub name: String,
+    /// Path relative to the project folder.
+    pub path: String,
+    /// The track it was recorded on is gone, so it has a new one.
+    pub new_track: bool,
+}
+
+impl Brought {
+    /// For the status line.
+    pub fn says(&self) -> String {
+        let on = match &*self.tracks {
+            [] => return "Nothing was recorded".into(),
+            [t] => format!("\"{}\"", t.name),
+            all => format!("{} tracks", all.len()),
+        };
+        let mut out = match self.takes {
+            0 | 1 => format!("Recorded {on}"),
+            n => format!("Recorded {n} takes on {on}: \"{}\" plays", self.plays),
+        };
+        if self.tracks.iter().any(|t| t.new_track) {
+            out.push_str(". A track it was made on is gone, so it has a new one");
+        }
+        if self.left_out > 0 {
+            out.push_str(&format!(
+                ". A track keeps {} takes, so {} of these weren't kept as takes; the recording still has them",
+                bl_model::MAX_TAKES,
+                self.left_out
+            ));
+        }
+        if self.silent > 0.0 {
+            out.push_str(&format!(
+                ". The disk was too slow: {:.2} seconds of it are silent",
+                self.silent.max(0.01)
+            ));
+        }
+        if let Some(p) = &self.problem {
+            out.push_str(&format!(". {p}, so it stops there"));
+        }
+        out
+    }
+}
+
+/// How the engine hears: what a recording needs to know of it.
+#[derive(Debug, Clone, Default)]
+pub struct Listening {
+    pub rate: u32,
+    pub channels: u16,
+    /// See [`Plan`].
+    pub latency: i64,
+    pub input_latency: i64,
+    /// Now ("yyyy-mm-dd", "hh:mm:ss").
+    pub date: String,
+    pub time: String,
+}
+
+/// "Lead Vox take 03" as the track's name and the number.
+fn take_of(name: &str) -> Option<(&str, u32)> {
+    let (track, n) = name.rsplit_once(" take ")?;
+    Some((track, n.parse().ok()?))
+}
+
+/// The parts of a pass as clips, counted at the song's rate.
+fn parts(pass: &Pass, asset: &str, from: u32, to: u32) -> Vec<TakePart> {
+    let (from, to) = (i128::from(from.max(1)), i128::from(to));
+    let at = |x: i64| ((i128::from(x) * to + from / 2) / from) as i64;
+    let part = |p: &bl_record::Piece| {
+        let start = at(p.pos);
+        let offset = at(p.offset);
+        TakePart {
+            clip: Clip {
+                asset: asset.into(),
+                start,
+                length: (at(p.pos.saturating_add(p.length)) - start).max(1),
+                offset,
+                ..Clip::default()
+            },
+            lead: (offset - at(p.since)).max(0),
+        }
+    };
+    pass.pieces.iter().map(part).collect()
+}
+
+impl ProjectBundle {
+    /// Where recordings go while they're made.
+    pub fn recording_folder(&self) -> PathBuf {
+        self.root().join(PROJECT_DIR).join(RECORDING_DIR)
+    }
+
+    /// A recording on `tracks`. It keeps the song's time along, so what's
+    /// played stays on its beats if that changes before it ends.
+    pub fn plan_recording(&self, tracks: &[NodeId], how: Listening) -> Result<Plan> {
+        Ok(Plan {
+            folder: self.recording_folder(),
+            rate: how.rate,
+            channels: how.channels,
+            tracks: self.name_takes(tracks)?,
+            latency: how.latency,
+            input_latency: how.input_latency,
+            date: how.date,
+            time: how.time,
+            note: serde_json::to_string(&*self.project().tempo_map()).unwrap_or_default(),
+        })
+    }
+
+    /// What a recording on each of `tracks` is called: "Lead Vox take 03",
+    /// one more than the highest there is, also among those still being
+    /// written.
+    pub fn name_takes(&self, tracks: &[NodeId]) -> Result<Vec<For>> {
+        let snap = self.project().snapshot();
+        let nodes = snap.walk();
+        let writing = std::fs::read_dir(self.recording_folder());
+        let mut used: Vec<String> = (writing.into_iter().flatten().flatten())
+            .map(|f| PathBuf::from(f.file_name()))
+            .chain(
+                self.folder()
+                    .manifest()
+                    .assets
+                    .values()
+                    .map(|a| a.path.clone().into()),
+            )
+            .filter_map(|p| Some(p.file_stem()?.to_str()?.to_lowercase()))
+            .collect();
+        let mut out = Vec::with_capacity(tracks.len());
+        for id in tracks {
+            let n = nodes.iter().find(|(_, n)| n.id == *id);
+            let (_, n) = n.ok_or(bl_model::ModelError::NoSuchNode(*id))?;
+            if n.kind != NodeKind::AudioTrack {
+                return Err(ProjectError::Media(format!(
+                    "\"{}\" isn't an audio track, so it can't be recorded onto",
+                    n.name
+                )));
+            }
+            // As its file will have it, whatever the disk makes of capitals.
+            let prefix = format!("{} take ", safe_file_name(&n.name)).to_lowercase();
+            let numbers = used.iter().filter_map(|u| {
+                let rest = u.strip_prefix(&prefix)?;
+                rest.split(|c: char| !c.is_ascii_digit())
+                    .next()?
+                    .parse()
+                    .ok()
+            });
+            let next = numbers.max().unwrap_or(0u32).saturating_add(1);
+            let name = format!("{} take {next:02}", n.name);
+            used.push(safe_file_name(&name).to_lowercase());
+            out.push(For {
+                node: id.to_string(),
+                name,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Recordings a crash cut short, newest last. Those nobody pressed
+    /// Record for are cleared away.
+    pub fn unfinished_recordings(&self) -> Vec<Left> {
+        let (wanted, not) = bl_record::left_behind(&self.recording_folder())
+            .into_iter()
+            .partition(|l: &Left| l.wanted);
+        for l in Vec::from_iter::<Vec<Left>>(not) {
+            l.discard();
+        }
+        wanted
+    }
+
+    /// Bring a finished recording into the song, as one undo step. If this
+    /// fails its files stay where they are, to be offered again.
+    pub fn add_recording(&mut self, rec: Recording) -> Result<Brought> {
+        let mut passes = rec.passes.clone();
+        let scrap = (SCRAP_SECONDS * f64::from(rec.rate)) as i64;
+        let long = |p: &Pass| p.pieces.iter().map(|x| x.length).sum::<i64>();
+        if passes.len() > 1 && passes.last().is_some_and(|p| p.cut && long(p) < scrap) {
+            passes.pop();
+        }
+        let mut out = Brought {
+            problem: rec.problem.clone(),
+            silent: rec.lost as f64 / f64::from(rec.rate.max(1)),
+            ..Brought::default()
+        };
+        let Some(play) = to_play(&passes).filter(|_| !rec.files.is_empty()) else {
+            rec.discard();
+            return Ok(out);
+        };
+
+        let files: Vec<(&Path, &str, &str)> = (rec.files.iter())
+            .map(|f| (f.path.as_path(), f.name.as_str(), f.hash.as_str()))
+            .collect();
+        let assets = self.folder_mut().adopt_recorded(&files)?;
+
+        let project = self.project_mut();
+        let rate = project.snapshot().sample_rate;
+        let made_at = serde_json::from_str::<TempoMap>(&rec.note).ok();
+        let made_at = made_at.filter(|m| m.rate() == rate).map(Arc::new);
+        let mut tracks = Vec::with_capacity(assets.len());
+        let (mut plays, mut left_out) = (String::new(), 0);
+        project.together(|p| {
+            for (f, asset) in rec.files.iter().zip(&assets) {
+                let (track, new_track) = match still_there(p, f) {
+                    Some(t) => (t, false),
+                    None => {
+                        let name = take_of(&f.name).map_or(&*f.name, |t| t.0);
+                        (p.add_node(None, NodeKind::AudioTrack, name)?, true)
+                    }
+                };
+                let number = take_of(&f.name).map_or(1, |t| t.1);
+                let named = |pass: &Pass| NewTake {
+                    name: match passes.len() {
+                        1 => format!("Take {number}"),
+                        _ => format!("Take {number}, pass {}", pass.number),
+                    },
+                    pass: if passes.len() > 1 { pass.number } else { 0 },
+                    parts: parts(pass, &asset.id, rec.rate, rate),
+                };
+                let new = Recordings {
+                    takes: passes.iter().map(named).collect(),
+                    play,
+                    covered_name: format!("Before take {number}"),
+                    made_at: made_at.clone(),
+                };
+                left_out += p.add_recordings(track, &new)?.left_out;
+                plays.clone_from(&new.takes[play].name);
+                tracks.push(BroughtTrack {
+                    track,
+                    name: f.name.clone(),
+                    path: asset.path.clone(),
+                    new_track,
+                });
+            }
+            Ok(())
+        })?;
+        tracing::info!("recorded {} files, {} passes", tracks.len(), passes.len());
+        rec.kept();
+        (out.tracks, out.takes, out.plays) = (tracks, passes.len(), plays);
+        out.left_out = left_out;
+        Ok(out)
+    }
+}
+
+/// The track a file was recorded for, if the song still has it.
+fn still_there(p: &bl_model::Project, f: &Taken) -> Option<NodeId> {
+    let id: NodeId = f.node.parse().ok()?;
+    matches!(p.kind(id), Ok(NodeKind::AudioTrack)).then_some(id)
+}
+
+#[cfg(test)]
+mod tests;

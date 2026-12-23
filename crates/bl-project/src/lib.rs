@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 
 pub mod copies;
 pub mod media;
+pub mod recording;
 mod rf64;
 mod wav;
 

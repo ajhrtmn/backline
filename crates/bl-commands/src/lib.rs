@@ -40,6 +40,7 @@ mod song;
 pub mod start;
 mod strips;
 mod syntax;
+mod taking;
 pub mod templates;
 mod tempo;
 mod time;
@@ -55,6 +56,9 @@ pub use notes::note_ids;
 pub use registry::{all_commands, find_command, help_text, CommandSpec};
 pub use strips::stock_strips;
 pub use syntax::{quote, tokenize};
+pub use taking::{
+    plan_recording, playable_cycle, punch_window, record_onto, ruler_range, RecordPlan,
+};
 pub use time::{format_position, song_place};
 pub use window::{window_command, AudioChange, TransportAsk, WindowChange};
 

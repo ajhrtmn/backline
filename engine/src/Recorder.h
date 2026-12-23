@@ -1,4 +1,4 @@
-// Backline — recording into armed tracks.
+// Backline — recording what's played, take by take.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
@@ -7,75 +7,86 @@
 namespace bl
 {
 
-/** Records into the project's armed tracks.
+/** Hands the audio input to the recorder (bl-record, ADR-0013) and tells it
+    where the song is. Each track gets the first enabled audio input and one
+    file, however often the song goes round or is punched in and out; which
+    part of it goes where is worked out from the engine's own sample count.
+    Tracktion doesn't record: it only counts in and clicks.
 
-    Tracktion does the recording: each armed track gets the first enabled
-    audio input, and takes are written into the project's `Project/Recording`
-    folder. When recording stops, the finished takes are handed to `onTakes`,
-    and the application brings each one into the song with
-    `Project::add_recorded_take` (BWF-stamped, moved into Audio Files, placed
-    on the track) and rebinds; the CRDT stays the only source of truth.
+    While a song with something armed plays, the recorder listens, so a punch
+    by hand has everything from the moment the key went down. What nobody
+    punched into is thrown away.
 
-    The metronome and count-in come from the song's settings, applied by
-    EditBinder.
-*/
+    Finished recordings go to `onRecorded` once they're on the disk, and the
+    application brings them into the song with `Project::add_capture`.
+
+    Message thread only. */
 class Recorder : private tracktion::TransportControl::Listener
 {
 public:
     Recorder (tracktion::Edit&, EditBinder&);
     ~Recorder() override;
 
-    struct Take
-    {
-        juce::String nodeId;      // the track it was recorded on
-        juce::File file;          // where Tracktion wrote it
-        int64_t startSample = 0;  // in project samples
-        juce::String date, time;  // when recording began ("yyyy-mm-dd", "hh:mm:ss")
-    };
+    /** Record from a stop: the plan says from where, and round what. Empty
+        when it's going, else why not, in words a musician can act on. */
+    juce::String start (const Project&, const rust::Vec<rust::String>& nodes, const BridgeRecordPlan&);
 
-    /** Start recording. Returns an empty string when recording started, else
-        why it couldn't, in words a musician can act on. Message thread only. */
-    juce::String start (const Project&);
+    /** The song plays: listen, for a punch by hand onto these. A recorder
+        that can't (no folder, no input) says nothing until it's asked to. */
+    void listen (const Project&, const rust::Vec<rust::String>& nodes);
+    /** Punch in or out by hand while the song plays. */
+    juce::String punchIn (const Project&, const rust::Vec<rust::String>& nodes);
+    void punchOut (const Project&);
 
-    /** Stop recording and keep the takes (they arrive through onTakes).
-        During the count-in there is nothing to keep yet. */
-    void stop();
+    /** The recording, or the listening, ends here. The song plays on. */
+    void finish();
 
-    /** From `start` on, which is a moment before the engine's transport is. */
-    bool isRecording() const;
+    /** Call regularly: hands over what's on the disk, and gives why a
+        recording can't go on (the disk is full), or "". */
+    juce::String poll();
+    /** Hand over what's finished now, waiting for the disk: before the song
+        closes. */
+    void flush();
 
-    /** The song's nodes the running take is going into (empty: no take). The
-        engine must not lose their tracks until it has ended. */
+    bool isRecording() const   { return state == State::recording || state == State::punchedIn; }
+    bool isPunchedIn() const   { return state == State::punchedIn; }
+    Cycle& getCycle() const    { return binder.getCycle(); }
+    /** How long after a place has been played it's still being heard back:
+        a recording that ends there needs this much more. */
+    tracktion::TimeDuration getLateness() const;
+
+    /** The song's nodes being recorded (empty: none). The engine must not
+        lose their tracks until it has ended. */
     std::vector<juce::String> getRecordingNodes() const;
 
-    /** After a take: the inputs let go of the tracks, so they aren't heard
-        through them any more. Nothing while recording. */
+    /** The inputs let go of the tracks, so they aren't heard through them
+        any more. Nothing while recording. */
     void releaseInputs();
 
-    /** Called on the message thread once the takes of a recording are written. */
-    std::function<void (std::vector<Take>)> onTakes;
-
-    /** Hand over finished takes now instead of in a moment: call after
-        `stop` when the song is about to close, so they go into it. */
-    void flush();
+    std::function<void (rust::Box<Capture>)> onRecorded;
 
     /** Why recording can't start right now (empty if it can). Changes nothing. */
     juce::String whyNot (const Project&) const;
 
 private:
+    enum class State { idle, listening, recording, punchedIn };
+    struct Ear;
+
     tracktion::Edit& edit;
     EditBinder& binder;
-    std::map<tracktion::EditItemID, juce::String> nodeForTrack;
-    bool starting = false; // recording begins with the next message
-    int64_t projectRate = 48000;
-    juce::String startDate, startTime;
-    std::vector<Take> finished; // not yet handed over
-    std::shared_ptr<bool> alive = std::make_shared<bool> (true);
+    State state = State::idle;
+    std::unique_ptr<Ear> ear;                 // the one that's listening
+    std::vector<std::unique_ptr<Ear>> ending; // stopped, and not all on the disk yet
 
     tracktion::InputDeviceInstance* firstAudioInput() const;
-    void recordingStarted (tracktion::SyncPoint, std::optional<tracktion::TimeRange>) override;
-    void recordingFinished (tracktion::InputDeviceInstance&, tracktion::EditItemID,
-                            const juce::ReferenceCountedArray<tracktion::Clip>&) override;
+    juce::String listenTo (const Project&, const rust::Vec<rust::String>& nodes);
+    /** An input is heard through the tracks it's given, and it's given them
+        only while they're recorded. */
+    void hearInputs();
+    juce::String openInputs (const std::vector<juce::String>& nodes);
+    int64_t lateness() const;
+    int64_t toDevice (const Project&, int64_t songSample) const;
+    void playbackContextChanged() override;
 };
 
 } // namespace bl

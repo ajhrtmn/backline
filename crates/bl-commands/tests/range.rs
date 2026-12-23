@@ -173,7 +173,11 @@ fn transport_commands_ask_the_window_and_refuse_without_one() {
     assert_eq!(ask("play"), TransportAsk::Play);
     assert_eq!(ask("transport.stop"), TransportAsk::Stop);
     assert_eq!(ask("transport.toggle"), TransportAsk::Toggle);
-    assert_eq!(ask("transport.record"), TransportAsk::Record);
+    assert_eq!(ask("transport.record"), TransportAsk::Record(None));
+    assert_eq!(
+        ask("record Drums"),
+        TransportAsk::Record(Some("Drums".into()))
+    );
     assert_eq!(ask("transport.start"), TransportAsk::Start);
     assert_eq!(ask("transport.goto 5.1"), TransportAsk::Goto("5.1".into()));
     assert_eq!(

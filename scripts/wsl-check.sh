@@ -113,7 +113,7 @@ if [ "$mode" = app ]; then
   # C++ that includes it could stay compiled against the old one and crash.
   cmake --build build --parallel "${BL_JOBS:-$jobs}" --target cargo-build_bl_bridge
   cmake --build build --parallel "${BL_JOBS:-$jobs}"
-  build/tests/cpp/BacklineTests
+  scripts/cpp-tests.sh
   BL_BUDGET=1 BL_PERF_SLACK=${BL_PERF_SLACK:-10} build/tests/cpp/BacklineTests --only budget
   # Time limit and one retry for a stuck or killed run: scripts/smoke.sh.
   BL_SCREENSHOT_DIR=${BL_SCREENSHOT_DIR:-$ROOT/screenshots} \

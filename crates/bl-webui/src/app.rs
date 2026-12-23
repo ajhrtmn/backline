@@ -133,6 +133,8 @@ pub struct App {
     pane_over: Option<bool>,
     /// Playing and recording, and where the playhead is.
     pub transport: Transport,
+    /// Tracks selected lately, newest first: Record on a stack looks here.
+    recent_tracks: Vec<String>,
     /// Which panes are open (every pane folds away; kept between sessions).
     pub panes: Panes,
     /// Set when a window preference changed and should be saved.
@@ -326,6 +328,7 @@ impl App {
             roll_open: false,
             low_latency: false,
             low_latency_auto: false,
+            recent_tracks: Vec::new(),
             budget: crate::budget::measure(256, f64::from(song.view().sample_rate)),
             budget_set: false,
             live_load: None,
@@ -543,7 +546,10 @@ impl App {
                     }
                 }
                 Ok(bl_commands::WindowChange::Transport(ask)) => {
-                    let (said, refused) = self.transport.ask(ask, &self.grid());
+                    let (said, refused) = match self.aim(&ask) {
+                        Ok(aim) => self.transport.ask(ask, &self.grid(), aim),
+                        Err(why) => (why, true),
+                    };
                     if refused {
                         self.note = Some(said.clone());
                     }
@@ -588,18 +594,54 @@ impl App {
         }
     }
 
-    /// `range.*` typed or pressed without `--from` and `--to`: the time
-    /// selection's, if there is one.
+    /// What Record goes onto: the track or stack typed, else the stack
+    /// that's selected, else what's armed.
+    fn aim(&self, ask: &bl_commands::TransportAsk) -> Result<crate::transport::Aim, String> {
+        let nodes = &self.view.nodes;
+        let on = match ask {
+            bl_commands::TransportAsk::Record(Some(what)) => {
+                let known = |n: &&NodeView| n.id == *what || n.path == *what || n.name == *what;
+                let n = nodes.iter().find(known);
+                Some(n.ok_or_else(|| format!("there's no track \"{what}\""))?)
+            }
+            _ => {
+                let id = self.edit.selected_track.as_deref();
+                let stack = |n: &&NodeView| Some(n.id.as_str()) == id && is_stack(n);
+                nodes.iter().find(stack)
+            }
+        };
+        Ok(crate::transport::Aim {
+            on: on.map(|n| n.id.clone()),
+            recent: self.recent_tracks.clone(),
+        })
+    }
+
+    /// Keep the tracks selected lately, newest first.
+    fn note_selected(&mut self) {
+        let Some(id) = &self.edit.selected_track else {
+            return;
+        };
+        if self.recent_tracks.first() != Some(id) {
+            let id = id.clone();
+            self.recent_tracks.retain(|r| *r != id);
+            self.recent_tracks.insert(0, id);
+            self.recent_tracks.truncate(RECENT_TRACKS);
+        }
+    }
+
+    /// `range.*`, `cycle.set` and `punch.set` typed or pressed without
+    /// `--from` and `--to`: the time selection's, if there is one.
     fn fill_range(&self, line: &str) -> Option<String> {
         let words = bl_commands::tokenize(line).ok()?;
         let name = bl_commands::find_command(words.first()?)?.name;
         let said = |f: &str| words.iter().any(|w| w == f);
-        if !name.starts_with("range.") || said("--from") || said("--to") {
+        let place_only = matches!(name, "cycle.set" | "punch.set");
+        if !(place_only || name.starts_with("range.")) || said("--from") || said("--to") {
             return None;
         }
         let r = self.edit.range.as_ref()?;
         let mut full = format!("{line} --from {} --to {}", r.from, r.to);
-        if !said("--tracks") {
+        if !place_only && !said("--tracks") {
             full += &format!(" --tracks {}..{}", r.first, r.last);
         }
         Some(full)
@@ -1032,6 +1074,7 @@ impl App {
             self.theme.install(ctx);
             self.installed = true;
         }
+        self.note_selected();
         self.fader_hits.clear();
         self.width = ctx.content_rect().width();
         let mut commands: Vec<String> = std::mem::take(&mut self.menu_lines);
@@ -2618,6 +2661,8 @@ pub(crate) const MASTER: &str = "\u{0}master";
 
 /// The left pane's width.
 const LEFT: f32 = 236.0;
+/// Tracks remembered as selected lately.
+const RECENT_TRACKS: usize = 256;
 
 /// Master insert slots shown on its strip (the inspector shows them all).
 const FIRST_MASTER_SLOTS: usize = 4;
@@ -2724,6 +2769,8 @@ pub(crate) fn quote(s: &str) -> String {
 
 #[cfg(test)]
 mod play_tests;
+#[cfg(test)]
+mod range_tests;
 #[cfg(test)]
 mod tempo_tests;
 #[cfg(test)]

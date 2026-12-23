@@ -8,7 +8,7 @@
 //! Raise the case count with `PROPTEST_CASES` (the nightly job does).
 
 use bl_commands::{quote, run, CommandLog, Context};
-use bl_model::{limits, Project, ProjectSnapshot};
+use bl_model::{limits, Clip, NewTake, Project, ProjectSnapshot, Recordings, TakePart};
 use proptest::prelude::*;
 
 const CTX: Context = Context {
@@ -227,6 +227,67 @@ fn range_command() -> impl Strategy<Value = String> {
         .prop_map(|(verb, a, b, t)| format!("range.{verb} --from {} --to {}{t}", quote(&a), quote(&b)))
 }
 
+/// The cycle, the punch range, the rolls and the takes.
+fn taking_command() -> impl Strategy<Value = String> {
+    let place = || {
+        prop_oneof![
+            4 => pos(),
+            2 => (0i64..40, 0i64..6).prop_map(|(b, q)| format!("{b}.{q}")),
+        ]
+    };
+    let bars = prop::sample::select(vec!["0", "1", "2", "16", "17", "-1", "1.5", "nan", "x"]);
+    prop_oneof![
+        4 => (prop::sample::select(vec!["cycle.set", "punch.set"]), place(), place())
+            .prop_map(|(c, a, b)| format!("{c} --from {} --to {}", quote(&a), quote(&b))),
+        3 => prop::sample::select(vec!["cycle", "cycle on", "cycle off", "punch", "punch on", "punch off",
+            "cycle.clear", "punch.clear", "cycle maybe", "punch.set", "cycle.set --from 1.1"]).prop_map(String::from),
+        2 => (prop::sample::select(vec!["preroll", "postroll"]), bars).prop_map(|(c, n)| format!("{c} {n}")),
+        1 => name().prop_map(|n| format!("takes {}", quote(&n))),
+    ]
+}
+
+/// A recording on a track: which one, where, how many passes of what length,
+/// the latency before the first, and which plays.
+type Recorded = (usize, i64, usize, i64, i64, usize);
+
+fn recorded() -> impl Strategy<Value = Recorded> {
+    let place = prop_oneof![4 => 0i64..2_000_000, 1 => prop::sample::select(vec![-5, i64::MAX, 0])];
+    let length = prop_oneof![4 => 1i64..400_000, 1 => prop::sample::select(vec![0, -1, i64::MAX])];
+    (0usize..8, place, 0usize..5, length, 0i64..5_000, 0usize..6)
+}
+
+fn record(p: &mut Project, (track, at, passes, length, lead, play): &Recorded) {
+    let song = p.snapshot();
+    let all = song.walk();
+    let Some((_, n)) = all.get(track % all.len().max(1)) else {
+        return;
+    };
+    let take = |k: usize| NewTake {
+        name: format!("Take, pass {k}"),
+        pass: k as u32 + 1,
+        parts: vec![TakePart {
+            clip: Clip {
+                asset: "sha256-of-a-recording".into(),
+                start: *at,
+                length: *length,
+                offset: lead.saturating_add((k as i64).saturating_mul(*length)),
+                ..Default::default()
+            },
+            lead: (k as i64).saturating_mul(*length),
+        }],
+    };
+    let new = Recordings {
+        takes: (0..*passes).map(take).collect(),
+        play: *play,
+        covered_name: "Before".into(),
+        made_at: None,
+    };
+    // In, or refused whole.
+    if p.add_recordings(n.id, &new).is_err() {
+        assert_eq!(p.snapshot(), song);
+    }
+}
+
 fn command() -> impl Strategy<Value = String> {
     let kind = prop::sample::select(vec![
         "audio",
@@ -298,6 +359,7 @@ fn command() -> impl Strategy<Value = String> {
         8 => clip_command(),
         5 => tempo_command(),
         3 => range_command(),
+        2 => taking_command(),
         1 => prop::sample::select(vec!["transport.play", "transport.record", "transport.goto 5.1", "transport.goto x", "select.range 0 1s", "select.clear"]).prop_map(String::from),
         2 => Just("undo".to_string()),
         1 => Just("redo".to_string()),
@@ -316,6 +378,26 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
     );
     prop_assert!(st.key.is_none_or(|k| k.tonic < 12));
     prop_assert!((-60.0..=6.0).contains(&st.click_level_db) && st.count_in_bars <= 2);
+    for r in st.cycle.iter().chain(&st.punch) {
+        prop_assert!(0 <= r.from && r.from < r.to, "{r:?}");
+        let (a, b) = r.samples(&s.tempo);
+        prop_assert!(0 <= a && a <= b, "{r:?}");
+    }
+    let most = bl_model::ROLL_MAX_BARS;
+    prop_assert!(st.pre_roll_bars <= most && st.post_roll_bars <= most);
+    // Whatever's set, Record has a plan that makes sense or says why not.
+    match bl_commands::plan_recording(s, 1_000_000, 512) {
+        Ok(p) => {
+            prop_assert!(0 <= p.start && p.start <= p.from, "{p:?}");
+            prop_assert!(p.to.is_none_or(|to| to > p.from), "{p:?}");
+            prop_assert!(p.stop.is_none_or(|s| Some(s) >= p.to), "{p:?}");
+            prop_assert!(
+                p.cycle.is_none_or(|(a, b)| a <= p.from && Some(b) >= p.to),
+                "{p:?}"
+            );
+        }
+        Err(why) => prop_assert!(!why.is_empty()),
+    }
     let tempos = s.tempo.tempos();
     prop_assert!(tempos.len() <= bl_model::MAX_CHANGES && tempos[0].at == 0);
     prop_assert!(tempos.windows(2).all(|w| w[0].at < w[1].at));
@@ -386,8 +468,12 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
             n.kind.holds_clips() || n.clips.is_empty(),
             "a stack holds clips"
         );
+        prop_assert!(n.takes.len() <= bl_model::MAX_TAKES);
+        prop_assert!(n.takes.is_empty() || n.kind == bl_model::NodeKind::AudioTrack);
+        let mut takes = std::collections::HashSet::new();
+        prop_assert!(n.takes.iter().all(|t| takes.insert(t.id.clone())));
         let mut ids = std::collections::HashSet::new();
-        for c in n.clips.iter() {
+        for c in n.every_clip() {
             prop_assert!(
                 c.length > 0 && c.start >= 0 && c.offset >= 0,
                 "clip out of range: {:?}",
@@ -465,6 +551,29 @@ proptest! {
         let replayed = CommandLog::replay(&mut q, &log.to_text(), &CTX);
         prop_assert!(replayed.is_ok(), "replay failed: {:?}\nlog:\n{}", replayed, log.to_text());
         prop_assert_eq!(q.snapshot(), end);
+    }
+
+    #[test]
+    fn recordings_between_random_commands_keep_the_song_sound(
+        steps in proptest::collection::vec(prop_oneof![2 => command().prop_map(Ok), 1 => recorded().prop_map(Err)], 1..40)
+    ) {
+        let mut p = Project::new(Some(1)).unwrap();
+        for line in ["track.add stack Drums", "track.add audio Kick --in Drums", "track.add audio Vox", "track.add instrument Keys", "track.add audio Bass"] {
+            run(&mut p, line, &CTX).unwrap();
+        }
+        for s in &steps {
+            match s {
+                Ok(line) => { let _ = run(&mut p, line, &CTX); }
+                Err(r) => record(&mut p, r),
+            }
+            assert_sane(&p.snapshot())?;
+        }
+        let end = p.snapshot();
+        let mut again = Project::load(&p.save().unwrap(), Some(2)).unwrap();
+        prop_assert_eq!(again.snapshot(), end);
+        // And back to the start and here again, a step at a time.
+        while p.undo().unwrap() { assert_sane(&p.snapshot())?; }
+        let _ = again.undo();
     }
 
     #[test]

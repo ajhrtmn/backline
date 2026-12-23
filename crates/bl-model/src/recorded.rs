@@ -20,12 +20,20 @@ pub struct Recorded {
     map: Arc<TempoMap>,
     /// Where in `map` the recording starts, in grains.
     origin: i64,
+    /// Samples in its file before that: the earlier times round, in a pass
+    /// of a cycle recorded where the tempo changes (its beats start with
+    /// the pass, not with the file).
+    #[serde(default)]
+    lead: f64,
 }
 
 /// At one tempo, that's all there is to it: `map` may be the song's own,
 /// shared, with meters that mean nothing to a recording.
 impl PartialEq for Recorded {
     fn eq(&self, o: &Recorded) -> bool {
+        if self.lead != o.lead {
+            return false;
+        }
         if self.map.one_tempo() && o.map.one_tempo() {
             return self.map.start_bpm() == o.map.start_bpm() && self.map.rate() == o.map.rate();
         }
@@ -40,6 +48,9 @@ impl std::fmt::Debug for Recorded {
         if !self.map.one_tempo() {
             write!(f, "@{}{}", self.origin, self.map.changes_text())?;
         }
+        if self.lead != 0.0 {
+            write!(f, "+{}", self.lead)?;
+        }
         Ok(())
     }
 }
@@ -47,7 +58,11 @@ impl std::fmt::Debug for Recorded {
 impl Recorded {
     /// At the one tempo of `map`.
     pub(crate) fn at(map: Arc<TempoMap>) -> Recorded {
-        Recorded { map, origin: 0 }
+        Recorded {
+            map,
+            origin: 0,
+            lead: 0.0,
+        }
     }
 
     /// At one tempo throughout.
@@ -79,7 +94,14 @@ impl Recorded {
                 part.iter().map(|t| (t.at - shift, t.bpm, t.ramp)),
             )),
             origin: from - shift * GRAINS_PER_TICK,
+            lead: 0.0,
         }
+    }
+
+    /// The same, `lead` samples into its file.
+    pub(crate) fn after(self, lead: i64) -> Recorded {
+        let lead = lead.max(0) as f64;
+        Recorded { lead, ..self }
     }
 
     /// One tempo from start to end.
@@ -97,7 +119,7 @@ impl Recorded {
     pub(crate) fn frames(&self, grain: f64) -> f64 {
         let q = |g: f64| g / crate::GRAINS_PER_QUARTER as f64;
         let origin = self.origin as f64;
-        self.map.frame(q(origin + grain)) - self.map.frame(q(origin))
+        self.lead + self.map.frame(q(origin + grain)) - self.map.frame(q(origin))
     }
 
     /// Where the tempo changes between two places in the recording, in
@@ -108,6 +130,7 @@ impl Recorded {
     }
 
     fn grain(&self, frames: f64) -> i64 {
+        let frames = frames - self.lead;
         if self.map.one_tempo() {
             return self.map.grain_at(nearest(frames));
         }
@@ -117,8 +140,12 @@ impl Recorded {
 
     /// The recording itself made `k` times as long, beats and all.
     pub(crate) fn longer(&self, k: f64) -> Recorded {
+        let lead = self.lead * k;
         if self.map.one_tempo() {
-            return self.clone();
+            return Recorded {
+                lead,
+                ..self.clone()
+            };
         }
         let tempos = self.map.tempos().iter().map(|t| {
             let at = (t.at as f64 * k).round() as i64;
@@ -127,6 +154,7 @@ impl Recorded {
         Recorded {
             map: Arc::new(on_its_own(self.map.rate(), tempos)),
             origin: (self.origin as f64 * k).round() as i64,
+            lead,
         }
     }
 
@@ -143,12 +171,14 @@ impl Recorded {
     }
 
     /// As it's stored: a tempo, or where the recording starts in quarter
-    /// notes and the changes from there on.
+    /// notes and the changes from there on, with the samples before it
+    /// between them if there are any.
     pub(crate) fn stored(&self) -> LoroValue {
-        if let Some(bpm) = self.one_tempo() {
+        if let Some(bpm) = self.one_tempo().filter(|_| self.lead == 0.0) {
             return LoroValue::Double(bpm);
         }
         let mut out = vec![LoroValue::Double(grain_quarters(self.origin))];
+        out.extend((self.lead != 0.0).then_some(LoroValue::Double(self.lead)));
         out.extend(self.map.tempos().iter().map(|t| {
             LoroValue::List(
                 vec![
@@ -191,9 +221,11 @@ impl Recorded {
             ))
         });
         let map = on_its_own(near.rate(), changes);
+        let lead = f.get(1).and_then(number).unwrap_or(0.0);
         Some(Recorded {
             origin: if map.one_tempo() { 0 } else { origin },
             map: Arc::new(map),
+            lead: lead.clamp(0.0, (1i64 << 52) as f64),
         })
     }
 }

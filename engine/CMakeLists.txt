@@ -33,6 +33,8 @@ add_library(backline_engine STATIC
     src/MatchPlugin.cpp
     src/BuiltInPlugins.h
     src/BuiltInPlugins.cpp
+    src/Cycle.h
+    src/Cycle.cpp
     src/Recorder.h
     src/Recorder.cpp
     src/Transport.h

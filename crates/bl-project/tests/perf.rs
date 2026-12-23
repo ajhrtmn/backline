@@ -12,6 +12,7 @@
 use bl_model::{courses, Clip, NodeKind, Project};
 use bl_project::copies::{copy_id, Settings, Use, Want};
 use bl_project::ProjectBundle;
+use bl_record::{Pass, Piece, Recording, Taken};
 use std::fs;
 use std::time::{Duration, Instant};
 
@@ -196,20 +197,84 @@ fn importing_and_converting_a_long_take_is_in_budget() {
 
 #[test]
 #[ignore = "performance budget: run in release"]
-fn stamping_a_recorded_take_streams() {
+fn a_hundred_takes_are_placed_at_once() {
     let d = tempfile::tempdir().unwrap();
-    let rec = d.path().join("rec.wav");
-    write_wav(&rec, 48_000, 300); // 5 minutes (~86 MB)
     let mut b = ProjectBundle::create(d.path().join("P.backline"), "P", Some(1)).unwrap();
     let t = b
         .project_mut()
         .add_node(None, NodeKind::AudioTrack, "Gtr")
         .unwrap();
-    timed("stamp + move + place a 5 min take", 1_000, || {
-        b.add_recorded_take(&rec, t, 48_000, "2026-12-19", "21:00:00")
-            .unwrap()
-    });
-    assert!(!rec.exists());
+    // 100 times round four bars, on eight tracks: 13 minutes in one file each,
+    // which the recorder has already written and hashed.
+    let mut tracks = vec![t];
+    for i in 1..8 {
+        let p = b.project_mut();
+        tracks.push(
+            p.add_node(None, NodeKind::AudioTrack, &format!("T{i}"))
+                .unwrap(),
+        );
+    }
+    // Songs aren't empty when they're recorded into.
+    for t in &tracks {
+        for c in 0..50 {
+            let c = Clip {
+                asset: "sha256-of-something".into(),
+                start: c * 96_000,
+                length: 96_000,
+                ..Default::default()
+            };
+            b.project_mut().add_clip(*t, &c).unwrap();
+        }
+    }
+    let folder = b.recording_folder();
+    for turn in 0..3 {
+        fs::create_dir_all(&folder).unwrap();
+        let journal = folder.join("x.recording");
+        fs::write(&journal, "x").unwrap();
+        let files = b.name_takes(&tracks).unwrap().into_iter().map(|f| {
+            let path = folder.join(&f.name).with_extension("wav");
+            fs::write(&path, &f.name).unwrap();
+            Taken {
+                hash: bl_assets::hash_file(&path).unwrap(),
+                path,
+                node: f.node,
+                name: f.name,
+                frames: 100 * 384_000,
+            }
+        });
+        let pass = |k: i64| Pass {
+            number: k as u32 + 1,
+            pieces: vec![Piece {
+                pos: 384_000,
+                offset: k * 384_000,
+                length: 384_000,
+                since: 0,
+            }],
+            cut: false,
+        };
+        let rec = Recording {
+            rate: 48_000,
+            channels: 1,
+            date: "2026-12-22".into(),
+            time: "21:00:00".into(),
+            note: String::new(),
+            files: files.collect(),
+            passes: (0..100).map(pass).collect(),
+            lost: 0,
+            problem: None,
+            journal,
+        };
+        timed(
+            &format!("100 takes on each of 8 tracks, turn {turn}"),
+            100,
+            || {
+                b.add_recording(rec).unwrap();
+                std::hint::black_box(b.project().snapshot());
+            },
+        );
+        // Undone, so that every turn is alike.
+        b.project_mut().undo().unwrap();
+    }
 }
 
 #[test]

@@ -375,6 +375,35 @@ void SmokeTest::addCanvasSteps()
         app.openProjectAt (songFolder);
         expect (app.project->clips().size() == 3, "the take was lost when another song opened");
     }, [this, playing] { return ! playing() && app.binder->getNumBoundClips() == 3; });
+
+    // Round a cycle: a take each time.
+    type ("cycle.set --from 20.1 --to 20.3");
+    type ("preroll 1");
+    step ("R records into the cycle and round it", key (KP ('r', {}, 'r')), [this, position]
+    {
+        const auto at = position();
+        rounds += app.recorder->isRecording() && at < lastPlace && at >= 38 * 48000 ? 1 : 0;
+        lastPlace = at;
+        return rounds >= 2 && app.binder->getCycle().isSet();
+    });
+    picture ("4-cycle");
+    step ("each time round is a take", key (KP ('r', {}, 'r')), [this]
+    {
+        const auto takes = toJuce (app.project->run_command ("takes Kick", app.nowMs()));
+        return ! app.recorder->isRecording() && takes.contains ("pass 2") && app.binder->getNumBoundClips() == 4;
+    });
+    type ("cycle.clear");
+
+    // Punched in and out while it plays.
+    type ("transport.goto 30.1");
+    step ("playing again", key (KP (KP::spaceKey, {}, ' ')), [playing, position] { return playing() && position() > 58 * 48000 + 12000; });
+    step ("R punches in", key (KP ('r', {}, 'r')), [this, playing] { return app.recorder->isPunchedIn() && playing(); });
+    step ("a little is played", {}, [position] { return position() > 59 * 48000; });
+    step ("R punches out, and the song plays on", key (KP ('r', {}, 'r')), [this, playing]
+    {
+        return ! app.recorder->isRecording() && playing() && app.binder->getNumBoundClips() == 5;
+    });
+    step ("Space stops it", key (KP (KP::spaceKey, {}, ' ')), [playing] { return ! playing(); });
     type ("arm Kick off");
 
     type ("select.range 2.1 4.1 --tracks all", false); // Escape would drop it again
@@ -570,7 +599,8 @@ void SmokeTest::checkClassic()
         {
             for (auto& n : app.project->nodes())
                 if (n.armed) app.project->run_command (toRust ("arm " + toJuce (n.id) + " off"), app.nowMs());
-            auto why = app.recorder->whyNot (*app.project);
+            juce::String why;
+            app.onto ({}, {}, &why);
             expect (why.isNotEmpty(), "recording with nothing armed wasn't refused");
             expect (! app.recorder->isRecording(), "recorder says it's recording with nothing armed");
             auto& bar = app.mainComponent->getCommandBar();

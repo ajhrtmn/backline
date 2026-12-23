@@ -19,7 +19,7 @@ use crate::notes::{self, MAX_NOTES_PER_CLIP};
 use crate::place::grains_from;
 use crate::tempo::grain_quarters;
 use crate::{
-    get_str, limits, Clip, ModelError, NodeId, NodeKind, Project, Recorded, Repeat, Result,
+    get_str, limits, Clip, ModelError, NodeId, NodeKind, Project, Recorded, Repeat, Result, TakeId,
 };
 use loro::{ContainerID, ContainerTrait, LoroList, LoroMap, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
@@ -405,7 +405,7 @@ pub fn db_to_gain(db: f64) -> f64 {
 
 // ---------------------------------------------------------------- storage
 
-fn container_clip_id(m: &LoroMap) -> ClipId {
+pub(crate) fn container_clip_id(m: &LoroMap) -> ClipId {
     match m.id() {
         ContainerID::Normal { peer, counter, .. } => ClipId(format!("{counter}@{peer}")),
         ContainerID::Root { name, .. } => ClipId(name.to_string()),
@@ -694,6 +694,7 @@ fn clip_from_fields(
         shape: None,
         recorded: None,
         own_time: num(v, "own_time").map(limits::tempo),
+        from_take: text(v, "from_take").and_then(TakeId::stored),
     };
     // A loop that makes no sense (a damaged song): the clip plays once.
     if !c.loop_ok() {
@@ -732,7 +733,7 @@ pub(crate) fn read_clips(list: &LoroList, time: &SongTime) -> Vec<Clip> {
         .collect()
 }
 
-fn check(c: &Clip) -> Result<()> {
+pub(crate) fn check(c: &Clip) -> Result<()> {
     if c.length <= 0
         || c.start < 0
         || c.offset < 0
@@ -830,7 +831,7 @@ fn write_repeat(m: &LoroMap, c: &Clip) -> Result<()> {
 }
 
 /// Write every field of `c` into `m` (the id is written once, on creation).
-fn write_clip(m: &LoroMap, c: &Clip) -> Result<()> {
+pub(crate) fn write_clip(m: &LoroMap, c: &Clip) -> Result<()> {
     m.insert("asset", c.asset.as_str())?;
     write_geometry(m, c)?;
     m.insert("gain_db", limits::clip_gain_db(c.gain_db))?;
@@ -873,6 +874,10 @@ fn write_clip(m: &LoroMap, c: &Clip) -> Result<()> {
         None if m.get("own_time").is_some() => m.delete("own_time")?,
         None => {}
     }
+    match &c.from_take {
+        Some(t) => m.insert("from_take", t.0.as_str())?,
+        None => take_out(m, "from_take")?,
+    }
     Ok(())
 }
 
@@ -884,7 +889,7 @@ impl Project {
     /// A counter kept with the track, so placing a clip doesn't read the
     /// others (two people placing at once may share one; the later start
     /// then wins).
-    fn next_layer(&self, track: NodeId) -> Result<i64> {
+    pub(crate) fn next_layer(&self, track: NodeId) -> Result<i64> {
         let m = self.meta(track)?;
         let top = match m.get("clip_layer") {
             Some(ValueOrContainer::Value(LoroValue::I64(v))) => v.clamp(0, MAX_LAYER),
@@ -958,7 +963,7 @@ struct Found {
 }
 
 impl Project {
-    fn clip_list(&self, track: NodeId, create: bool) -> Result<LoroList> {
+    pub(crate) fn clip_list(&self, track: NodeId, create: bool) -> Result<LoroList> {
         let k = self.kind(track)?;
         if !k.holds_clips() {
             return Err(ModelError::NotATrack(track, k));
@@ -1188,7 +1193,7 @@ impl Project {
         })
     }
 
-    /// Every clip in the song, as its map.
+    /// Every clip in the song, as its map: those of takes too.
     pub(crate) fn each_clip(&self, mut f: impl FnMut(&LoroMap) -> Result<()>) -> Result<()> {
         let tree = self.tree();
         for tid in tree.nodes() {
@@ -1200,13 +1205,18 @@ impl Project {
             let Ok(meta) = tree.get_meta(tid) else {
                 continue;
             };
-            let Some(ValueOrContainer::Container(loro::Container::List(list))) = meta.get("clips")
-            else {
-                continue;
-            };
-            for i in 0..list.len() {
-                if let Some(ValueOrContainer::Container(loro::Container::Map(m))) = list.get(i) {
-                    f(&m)?;
+            let takes = crate::takes::take_maps(&meta).into_iter().map(|(_, m)| m);
+            for holder in std::iter::once(meta).chain(takes) {
+                let Some(ValueOrContainer::Container(loro::Container::List(list))) =
+                    holder.get("clips")
+                else {
+                    continue;
+                };
+                for i in 0..list.len() {
+                    if let Some(ValueOrContainer::Container(loro::Container::Map(m))) = list.get(i)
+                    {
+                        f(&m)?;
+                    }
                 }
             }
         }

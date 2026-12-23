@@ -38,6 +38,7 @@ fn state(position: i64, playing: bool) -> Option<TransportState> {
         position,
         playing,
         recording: false,
+        by_hand: false,
     })
 }
 

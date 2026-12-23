@@ -218,6 +218,21 @@ impl Clip {
         self.set_lane(&lane, map);
     }
 
+    /// As [`Clip::settle_in`], for a part of a recording just made here
+    /// whose file has `lead` samples from before this part began: other
+    /// passes of the cycle.
+    pub(crate) fn settle_recorded(&mut self, lead: i64, map: &Arc<TempoMap>, follows: bool) {
+        let lead = lead.clamp(0, self.offset);
+        if !follows || map.one_tempo() || lead == 0 {
+            return self.settle_in(map, follows);
+        }
+        self.offset -= lead;
+        let lane = self.lane_from_samples(map);
+        let made = Recorded::along(map, lane.start - lane.offset, lane.end());
+        self.recorded = Some(made.after(lead));
+        self.set_lane(&lane, map);
+    }
+
     /// A recording that doesn't know its tempo was made where it lies.
     pub(crate) fn know_tempo(&mut self, lane: &Clip, map: &Arc<TempoMap>) {
         if self.is_midi() || self.recorded.is_some() {

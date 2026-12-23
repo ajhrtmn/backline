@@ -67,6 +67,10 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Record", Do::Key(Action::Record))),
         Some(("Return to Start", Do::Key(Action::ReturnToStart))),
         None,
+        Some(("Cycle", Do::Key(Action::Cycle))),
+        Some(("Punch In and Out", Do::Line("punch"))),
+        Some(("Set the Punch Range…", Do::Type("punch.set --from "))),
+        None,
         Some(("Tempo and Meter Row", Do::Line("tempo.row"))),
         Some(("Follow the Playhead", Do::Line("transport.follow"))),
         Some(("Low Latency Mode", Do::Key(Action::LowLatency))),
@@ -196,6 +200,8 @@ impl App {
             Do::Line("start") => self.saved.open,
             Do::Line("roll") => self.roll_open,
             Do::Key(Action::LowLatency) => self.low_latency_now(),
+            Do::Key(Action::Cycle) => self.view.cycle.is_some_and(|c| c.2),
+            Do::Line("punch") => self.view.punch.is_some_and(|p| p.2),
             _ => false,
         }
     }
@@ -217,6 +223,9 @@ impl App {
             || matches!(what, Do::Track(_) | Do::DeleteTrack | Do::FitRows);
         if covered && self.saved.open {
             return Some("Close the start page first");
+        }
+        if what == Do::Line("punch") && self.view.punch.is_none() {
+            return Some("Set the punch range first");
         }
         if what == Do::DeleteTrack && self.selected_path().is_none() {
             return Some("Select a track first");

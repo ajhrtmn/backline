@@ -114,7 +114,7 @@ pub(crate) fn check(root: &Path, clear_cache: bool, out: &mut dyn Write) -> i32 
     }
     let orphans: Vec<&str> = all
         .iter()
-        .flat_map(|(_, n)| n.clips.iter())
+        .flat_map(|(_, n)| n.every_clip())
         .filter(|c| folder.get(&c.asset).is_none())
         .map(|c| c.asset.as_str())
         .collect();

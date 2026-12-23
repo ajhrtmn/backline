@@ -12,7 +12,7 @@
 //! cached snapshot with a fresh load, so a stale entry would fail it.
 
 use crate::changes::{read_time, SongTime};
-use crate::{Clip, NodeSnapshot, NodeSource};
+use crate::{Clip, NodeSnapshot, NodeSource, Take};
 use loro::{
     ContainerID, ContainerTrait, EventTriggerKind, LoroDoc, LoroList, LoroMap, Subscription, TreeID,
 };
@@ -25,6 +25,8 @@ struct Stale {
     /// The song's settings, its tempo map among them, may have changed.
     time: bool,
     containers: HashSet<ContainerID>,
+    /// Node maps where only something other than a take changed.
+    besides_takes: HashSet<ContainerID>,
 }
 
 /// Something kept, and the last snapshot that used it.
@@ -54,6 +56,9 @@ struct Shelves {
     strips: Shelf<NodeSnapshot>,
     /// Each track's clips, by their list. Shared with the snapshots.
     lists: Shelf<Placed>,
+    /// Each track's takes, by its map; and each take, by its own.
+    takes: Shelf<(Arc<[Take]>, SongTime)>,
+    take: Shelf<(Take, SongTime)>,
     /// The song's tempo map, as last read.
     time: Option<SongTime>,
 }
@@ -109,8 +114,17 @@ impl SnapshotCache {
                     s.time = true;
                 }
                 s.time |= d.target == &song;
-                s.containers.insert(d.target.clone());
-                s.containers.extend(d.path.iter().map(|(c, _)| c.clone()));
+                let within = d.path.iter().map(|(c, _)| c);
+                s.containers
+                    .extend(within.filter(|c| *c != d.target).cloned());
+                // A fader isn't a reason to look at a track's takes again.
+                let takes = !matches!(&d.diff, loro::event::Diff::Map(m)
+                    if !m.updated.keys().any(|k| crate::takes::is_take(k)));
+                if takes {
+                    s.containers.insert(d.target.clone());
+                } else {
+                    s.besides_takes.insert(d.target.clone());
+                }
             }
         }));
         SnapshotCache {
@@ -119,6 +133,8 @@ impl SnapshotCache {
                 now: 0,
                 strips: Shelf(HashMap::new()),
                 lists: Shelf(HashMap::new()),
+                takes: Shelf(HashMap::new()),
+                take: Shelf(HashMap::new()),
                 time: None,
             }),
             _subscription: sub,
@@ -134,10 +150,16 @@ impl SnapshotCache {
         if s.everything {
             kept.strips.0.clear();
             kept.lists.0.clear();
+            kept.takes.0.clear();
+            kept.take.0.clear();
         } else {
-            for c in &s.containers {
+            for c in s.containers.iter().chain(&s.besides_takes) {
                 kept.strips.0.remove(c);
                 kept.lists.0.remove(c);
+                kept.take.0.remove(c);
+            }
+            for c in &s.containers {
+                kept.takes.0.remove(c);
             }
         }
         *s = Stale {
@@ -174,6 +196,13 @@ impl SnapshotCache {
         let now = kept.now;
         kept.strips.0.retain(|_, k| k.used == now);
         kept.lists.0.retain(|_, k| k.used == now);
+        kept.takes.0.retain(|_, k| k.used == now);
+        // A take's own entry is only looked at when its track changes.
+        let kept = &mut *kept;
+        let (takes, one) = (&kept.takes.0, &mut kept.take.0);
+        if one.len() > takes.values().map(|t| t.value.0.len()).sum() {
+            one.retain(|_, k| k.used == now);
+        }
     }
 
     /// How many strips and clip lists are kept.
@@ -217,6 +246,37 @@ impl NodeSource for SnapshotCache {
         };
         kept.lists.keep(key, placed, now);
         clips
+    }
+
+    fn takes(&self, meta: &LoroMap, time: &SongTime) -> Arc<[Take]> {
+        let key = meta.id();
+        let mut kept = lock(&self.kept);
+        let now = kept.now;
+        if let Some((takes, by)) = kept.takes.take(&key, now) {
+            if takes.is_empty() || by.places_alike(time) {
+                return takes;
+            }
+        }
+        let read = |(id, m): (crate::TakeId, LoroMap)| {
+            let key = m.id();
+            let take = match kept.take.take(&key, now) {
+                Some((t, by)) if by.places_alike(time) => t,
+                Some((t, by)) if by.reads_alike(time) => Take {
+                    clips: crate::clips::placed_again(&t.clips, time),
+                    ..t
+                },
+                _ => crate::takes::read_take(id, &m, time)?,
+            };
+            kept.take.keep(key, (take.clone(), time.clone()), now);
+            Some(take)
+        };
+        let takes: Vec<Take> = crate::takes::take_maps(meta)
+            .into_iter()
+            .filter_map(read)
+            .collect();
+        let takes: Arc<[Take]> = crate::takes::in_order(takes).into();
+        kept.takes.keep(key, (takes.clone(), time.clone()), now);
+        takes
     }
 
     fn time(&self, doc: &LoroDoc) -> SongTime {

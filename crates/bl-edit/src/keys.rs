@@ -15,6 +15,8 @@ use crate::zones::Tool;
 pub enum Action {
     PlayStop,
     Record,
+    /// Play round and round, or don't.
+    Cycle,
     /// The playhead back to the start of the song.
     ReturnToStart,
     Undo,
@@ -57,7 +59,8 @@ impl Action {
     pub fn describe(self) -> String {
         match self {
             Action::PlayStop => "Play / stop".into(),
-            Action::Record => "Record".into(),
+            Action::Record => "Record, or punch in and out while playing".into(),
+            Action::Cycle => "Cycle on / off".into(),
             Action::ReturnToStart => "Return to the start".into(),
             Action::Undo => "Undo".into(),
             Action::Redo => "Redo".into(),
@@ -252,6 +255,7 @@ const COMMON: &[(Chord, Action)] = &[
 
 /// The DAW spec's table.
 const BACKLINE: &[(Chord, Action)] = &[
+    (Chord::key("C"), Action::Cycle),
     (Chord::key("R"), Action::Record),
     (Chord::key("D"), Action::Duplicate),
     (Chord::key("S"), Action::Solo),
@@ -271,6 +275,7 @@ const BACKLINE: &[(Chord, Action)] = &[
 
 /// Editor-first: function keys pick modes and tools; letters edit at the cursor.
 const EDITOR_FIRST: &[(Chord, Action)] = &[
+    (Chord::cmd_shift("L"), Action::Cycle),
     (Chord::key("F1"), Action::SetMode(EditMode::Shuffle)),
     (Chord::key("F2"), Action::SetMode(EditMode::Slip)),
     (Chord::key("F3"), Action::SetMode(EditMode::Spot)),
@@ -298,6 +303,7 @@ const EDITOR_FIRST: &[(Chord, Action)] = &[
 
 /// Arranger-first: Cmd shortcuts for edits, letters for views and the transport.
 const ARRANGER_FIRST: &[(Chord, Action)] = &[
+    (Chord::key("C"), Action::Cycle),
     (Chord::key("R"), Action::Record),
     (Chord::cmd("T"), Action::Split),
     (Chord::cmd("J"), Action::Join),

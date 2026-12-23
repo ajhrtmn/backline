@@ -13,15 +13,16 @@ the project folder, the asset list, file formats and metrics. The C++ app
  (help texts)  |
            bl-project
             /      \
-      bl-model    bl-assets
-     (the song)  (files, hashes, BWF)
+      bl-model    bl-assets ── bl-record
+     (the song)  (files, hashes, BWF)  (input to files and passes)
 ```
 
 | Crate | What it owns | Start with |
 |---|---|---|
 | [`bl-model`](bl-model) | The song as a Loro CRDT: tracks and stacks, clips, undo, Versions, limits | `src/lib.rs` (`Project`, `ProjectSnapshot`), `src/versions.rs` |
 | [`bl-assets`](bl-assets) | The readable project folder, content-hashed asset list, safe file names, BWF `bext` | `src/lib.rs` (`ProjectFolder`), `src/bwf.rs` |
-| [`bl-project`](bl-project) | A song on disk: save/open, session lock, autosave and recovery, audio import, rate conversion cache, recorded takes | `src/lib.rs` (`ProjectBundle`), `src/media.rs` |
+| [`bl-project`](bl-project) | A song on disk: save/open, session lock, autosave and recovery, audio import, rate conversion cache, recordings | `src/lib.rs` (`ProjectBundle`), `src/media.rs`, `src/recording.rs` |
+| [`bl-record`](bl-record) | Recording: input blocks to files on a thread of its own, and which part of them each pass and punch is | `README.md`, `src/passes.rs`, `src/tape.rs` |
 | [`bl-commands`](bl-commands) | Every user action as a named command (ADR-0004): parser, lookup by name, help, log and replay | `src/lib.rs`, then a family like `src/mixer.rs` |
 | [`bl-explain`](bl-explain) | The "What is this doing?" explainers: reads `content/explainers`, finds a topic, draws nothing | `src/lib.rs`, then `content/explainers/README.md` |
 | [`bl-privacy`](bl-privacy) | Stream-safe display: home as ~, and in stream-safe mode short paths and no names or emails | `src/lib.rs` |

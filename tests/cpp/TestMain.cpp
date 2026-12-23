@@ -9,6 +9,7 @@
 void keepsPlayingTests();
 void tempoMapTests();
 void followingTests();
+void takingTests();
 
 int main (int argc, char** argv)
 {
@@ -18,6 +19,12 @@ int main (int argc, char** argv)
             updateGolden = true;
         if (juce::String (argv[i]) == "--only" && i + 1 < argc)
             only = argv[++i];
+        if (juce::String (argv[i]) == "--part" && i + 1 < argc)
+        {
+            const juce::String which (argv[++i]);
+            parts = juce::jmax (1, which.fromFirstOccurrenceOf ("/", false, false).getIntValue());
+            part = juce::jlimit (1, parts, which.getIntValue());
+        }
     }
 
     juce::ScopedJuceInitialiser_GUI juceInit;
@@ -1801,10 +1808,16 @@ int main (int argc, char** argv)
 
         // No device: said, not silently ignored.
         dm.deviceManager.closeAudioDevice();
-        CHECK (t.play().contains ("audio device"));
+        CHECK (t.play (*p).contains ("audio device"));
         CHECK (! t.poll (rate).playing);
         // Nothing armed comes before the missing device.
-        CHECK (t.record (*p).contains ("Arm a track"));
+        const auto refusal = [&]
+        {
+            try { p->record_onto ("", {}); }
+            catch (const std::exception& e) { return juce::String (e.what()); }
+            return juce::String();
+        };
+        CHECK (refusal().contains ("Arm a track"));
 
         // Any place at all is somewhere in the song.
         const auto longest = (int64_t) (te::Edit::getMaximumEditEnd().inSeconds() * rate);
@@ -1843,7 +1856,7 @@ int main (int argc, char** argv)
             }
         };
 
-        CHECK (t.play().isEmpty());
+        CHECK (t.play (*p).isEmpty());
         // With no settings saved yet, as on a first launch, the engine finds
         // its MIDI devices about now and stops for them.
         for (int i = 0; i < 100; ++i)
@@ -1854,7 +1867,7 @@ int main (int argc, char** argv)
         auto s = t.poll (rate);
         std::cout << "  after 100 blocks from 96000: " << s.position << "\n";
         CHECK (s.playing && ! s.recording && s.position > 96000 && s.position <= 96000 + 101 * 256);
-        CHECK (t.play().isEmpty()); // again: still playing
+        CHECK (t.play (*p).isEmpty()); // again: still playing
 
         // The list of devices changes while playing (a keyboard plugged in):
         // the engine stops for it, and the song carries on from there.
@@ -1886,7 +1899,7 @@ int main (int argc, char** argv)
             t.poll (rate);
         }
         CHECK (! t.poll (rate).playing && ! e->getTransport().isPlaying() && lost.isEmpty());
-        CHECK (t.play().isEmpty());
+        CHECK (t.play (*p).isEmpty());
         t.stop();
         CHECK (! t.poll (rate).playing);
         t.stop();
@@ -1894,8 +1907,8 @@ int main (int argc, char** argv)
         // A take, handed over at once when the song is about to close.
         p->run_command ("arm Vox", 0);
         b.rebuild (*p, [] (const juce::String&) { return juce::File(); });
-        std::vector<bl::Recorder::Take> takes;
-        rec.onTakes = [&] (std::vector<bl::Recorder::Take> got) { for (auto& x : got) takes.push_back (x); };
+        std::vector<rust::Box<bl::Capture>> takes;
+        rec.onRecorded = [&] (rust::Box<bl::Capture> got) { takes.push_back (std::move (got)); };
         t.moveTo (48000, rate);
         std::atomic<bool> running { true };
         // Recording waits for the device's next block, so the device needs a
@@ -1923,36 +1936,38 @@ int main (int argc, char** argv)
         };
         // A new song counts in for a bar. Stopped before it's over, nothing
         // was played: no take, and the playhead is back where it was.
-        CHECK (t.record (*p).isEmpty());
+        CHECK (t.record (*p, p->record_onto ("", {}).nodes).isEmpty());
         wait (200);
         CHECK (t.poll (rate).recording && t.poll (rate).position < 48000);
         t.stop();
         rec.flush();
-        CHECK (takes.empty() && ! t.poll (rate).recording);
+        CHECK (takes.size() == 1 && ! t.poll (rate).recording);
+        const auto songClips = [&] { return p->clips(); };
+        if (takes.size() == 1)
+            CHECK (bl::toJuce (p->add_capture (std::move (takes[0]))).isNotEmpty() && songClips().empty());
+        takes.clear();
         wait (100);
         CHECK (std::abs (t.poll (rate).position - 48000) < 480);
 
         p->run_command ("countin 0", 0);
         b.rebuild (*p, [] (const juce::String&) { return juce::File(); });
         t.moveTo (48000, rate);
-        CHECK (t.record (*p).isEmpty());
+        CHECK (t.record (*p, p->record_onto ("", {}).nodes).isEmpty());
         wait (400);
         CHECK (t.poll (rate).recording);
         CHECK (t.moveTo (0, rate).contains ("Stop recording"));
         CHECK (t.poll (rate).recording);
         t.stop();
-        CHECK (takes.empty()); // not in the middle of the engine's own stop
         rec.flush();
         CHECK (takes.size() == 1);
         rec.flush();
         CHECK (takes.size() == 1);
         if (takes.size() == 1)
         {
-            std::cout << "  take at " << takes[0].startSample << "\n";
-            CHECK (takes[0].file.existsAsFile());
-            CHECK (std::abs (takes[0].startSample - 48000) < 4800);
-            CHECK (p->add_recorded_take (bl::toRust (takes[0].nodeId), bl::toRust (takes[0].file.getFullPathName()),
-                                         takes[0].startSample, "2026-12-22", "10:00:00").length > 0);
+            const auto said = bl::toJuce (p->add_capture (std::move (takes[0])));
+            const auto clips = songClips();
+            CHECK (clips.size() == 1 && clips[0].start == 48000 && clips[0].length > 4800);
+            std::cout << "  " << said << "\n";
         }
         // The rest of the takes' handover finds nothing left.
         juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
@@ -1964,7 +1979,7 @@ int main (int argc, char** argv)
         CHECK (usualScan > 0);
         takes.clear();
         t.moveTo (48000, rate);
-        CHECK (t.record (*p).isEmpty());
+        CHECK (t.record (*p, p->record_onto ("", {}).nodes).isEmpty());
         wait (400);
         CHECK (t.poll (rate).recording);
         CHECK (dm.getMidiDeviceScanIntervalSeconds() == 0); // no rescan now
@@ -1974,7 +1989,15 @@ int main (int argc, char** argv)
         wait (100);
         CHECK (! t.poll (rate).recording);
         CHECK (dm.getMidiDeviceScanIntervalSeconds() == usualScan);
-        CHECK (takes.size() == 1 && takes[0].file.existsAsFile() && takes[0].file.getSize() > 10000);
+        rec.flush();
+        CHECK (takes.size() == 1);
+        if (takes.size() == 1)
+        {
+            CHECK (bl::toJuce (p->add_capture (std::move (takes[0]))).contains ("take 02"));
+            // On top of the first, whose end shows if it was longer.
+            const auto clips = songClips();
+            CHECK (! clips.empty() && clips[0].start == 48000 && clips[0].length > 4800);
+        }
         CHECK (lost.size() == 1 && lost[0].contains ("restarted") && lost[0].contains ("kept"));
         lost.clear();
         io.prepareToPlay (rate, params.blockSize);
@@ -1983,7 +2006,7 @@ int main (int argc, char** argv)
         device = std::thread (feed);
 
         // The device goes away while playing: stopped, and said once.
-        CHECK (t.play().isEmpty());
+        CHECK (t.play (*p).isEmpty());
         juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
         CHECK (t.poll (rate).playing);
         running = false;
@@ -1993,7 +2016,7 @@ int main (int argc, char** argv)
         t.poll (rate);
         CHECK (lost.size() == 1 && lost[0].contains ("went away"));
         CHECK (! e->getTransport().isPlaying());
-        CHECK (t.play().contains ("audio device"));
+        CHECK (t.play (*p).contains ("audio device"));
 
         p->close_session();
         dm.removeHostedAudioDeviceInterface();
@@ -2126,6 +2149,7 @@ int main (int argc, char** argv)
     keepsPlayingTests();
     tempoMapTests();
     followingTests();
+    takingTests();
 
     std::cout << "\n" << checks << " checks, " << failures << " failed\n";
     return failures == 0 ? 0 : 1;

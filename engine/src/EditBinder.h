@@ -3,6 +3,7 @@
 #pragma once
 
 #include "BacklineEngine.h"
+#include "Cycle.h"
 #include "MatchPlugin.h"
 #include "MeterPlugin.h"
 #include "PreviewPlugin.h"
@@ -62,6 +63,9 @@ public:
     const EngineSong& getSong() const noexcept  { return *song; }
 
     size_t getNumBoundClips() const noexcept;
+
+    /** What the song cycles over, on the playhead. */
+    Cycle& getCycle() noexcept  { return cycle; }
 
     /** The Tracktion track for row `index` of getSong().nodes(), or nullptr. */
     tracktion::Track* trackForNode (size_t index) const;
@@ -194,6 +198,7 @@ private:
     };
 
     tracktion::Edit& edit;
+    Cycle cycle { edit };
     /** The song the edit is now, and what was made for each of its rows. */
     rust::Box<EngineSong> song { engine_song_blank() };
     std::vector<Row> rows;

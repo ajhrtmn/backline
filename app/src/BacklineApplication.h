@@ -129,6 +129,10 @@ public:
         engine = smokeTest ? std::make_unique<te::Engine> (std::make_unique<bl::EngineSettings> ("Backline"), std::make_unique<BacklineUI>(), std::make_unique<HeadlessBehaviour>())
                            : std::make_unique<te::Engine> (std::make_unique<bl::EngineSettings> ("Backline"), std::make_unique<BacklineUI>(), std::make_unique<BacklineBehaviour>());
         registerBuiltInPlugins (*engine);
+        // Tracktion plays silence for a block when the last one took too
+        // long, and loses that block of the input too. A late block is heard
+        // as a click at worst; a take with a hole in it is lost.
+        engine->getDeviceManager().setCpuLimitBeforeMuting (std::numeric_limits<double>::max());
 
         edit = createBindableEdit (*engine);
         binder = std::make_unique<EditBinder> (*edit);
@@ -150,7 +154,7 @@ public:
         useLibrary();
         binder->rebuild (*project);
         recorder = std::make_unique<Recorder> (*edit, *binder);
-        recorder->onTakes = [this] (std::vector<Recorder::Take> takes) { bringInTakes (std::move (takes)); };
+        recorder->onRecorded = [this] (rust::Box<Capture> recorded) { bringIn (std::move (recorded)); };
         log_info (toRust ("demo project bound: " + juce::String ((int) binder->getNumBoundTracks()) + " tracks"));
 
         transport = std::make_unique<Transport> (*edit, *recorder);
@@ -389,6 +393,8 @@ private:
     juce::String listeningNode;
     int installedPluginsSent = -1;
     std::unique_ptr<Recorder> recorder;
+    /** Recordings a crash cut short, being put right on a thread. */
+    std::optional<rust::Box<Capture>> recovering;
     std::unique_ptr<Transport> transport;
     Transport::State transportState;
     double songRate = 48000.0;
@@ -594,6 +600,8 @@ private:
             transport->stop();
             recorder->flush();
         }
+        if (auto r = std::exchange (recovering, {}))
+            bringIn (std::move (*r));
         keepPluginStates(); // what was turned since the last autosave
         project->note_recent (nowMs());
         try { project->close_session(); }
@@ -757,6 +765,12 @@ private:
         if (transport == nullptr)
             return;
         const auto now = transport->poll (songRate);
+        if (recovering && (*recovering)->is_done())
+        {
+            auto r = std::move (*recovering);
+            recovering.reset();
+            bringIn (std::move (r));
+        }
         if (now != transportState)
             project->copies_playhead (now.position, now.playing);
         followCopies (now);
@@ -824,10 +838,36 @@ private:
         const bool busy = transport->isBusy();
         showAction (busy ? "stop" : "play", "Space");
         if (busy)
-            transport->stop(); // takes arrive in bringInTakes
+            transport->stop(); // what was recorded arrives in bringIn
         else
-            refused ("Can't play", transport->play());
+            refused ("Can't play", transport->play (*project, onto().nodes));
         tickTransport();
+    }
+
+    /** What Record goes onto (`Project::record_onto`); nothing, and why in
+        `why`, when it can't. */
+    BridgeOnto onto (const rust::String& on = {}, const rust::Vec<rust::String>& recent = {}, juce::String* why = nullptr) const
+    {
+        try { return project->record_onto (on, recent); }
+        catch (const std::exception& e)
+        {
+            if (why != nullptr)
+                *why = juce::String::fromUTF8 (e.what());
+        }
+        return {};
+    }
+
+    /** Record from the playhead, or punch in or out while it plays. Why
+        not, in words, if it can't. */
+    juce::String record (const rust::String& on = {}, const rust::Vec<rust::String>& recent = {})
+    {
+        juce::String why;
+        const auto to = onto (on, recent, &why);
+        if (why.isEmpty())
+            why = transport->record (*project, to.nodes);
+        if (why.isEmpty() && recorder->isRecording())
+            say (toJuce (to.said));
+        return why;
     }
 
     /** Record into the armed tracks, or stop and keep the takes. */
@@ -835,10 +875,10 @@ private:
     {
         const bool recording = recorder->isRecording();
         showAction (recording ? "stop recording" : "record", "R");
-        if (recording)
+        if (recording && ! recorder->isPunchedIn())
             transport->stop();
         else
-            refused ("Can't record yet", transport->record (*project));
+            refused ("Can't record yet", record());
         tickTransport();
     }
 
@@ -850,14 +890,14 @@ private:
             juce::String why;
             switch (r.what)
             {
-                case TransportAsk::Play:   why = transport->play(); break;
+                case TransportAsk::Play:   why = transport->play (*project, onto (r.on, r.recent).nodes); break;
                 case TransportAsk::Stop:   transport->stop(); break;
                 case TransportAsk::Goto:   why = transport->moveTo (r.position, songRate); break;
                 case TransportAsk::Record:
                     // A track armed or added in this same frame.
                     if (f.song_changed)
                         rebind();
-                    why = transport->record (*project);
+                    why = record (r.on, r.recent);
                     break;
                 default: break;
             }
@@ -875,26 +915,23 @@ private:
         }
     }
 
-    /** Each finished take becomes a clip on its track (stamped, moved into
-        Audio Files), as one undoable step per take. */
-    void bringInTakes (std::vector<Recorder::Take> takes)
+    /** A finished recording comes into the song: a take for each time round,
+        one undo step for all of it. */
+    void bringIn (rust::Box<Capture> recorded)
     {
-        int kept = 0;
-        for (auto& t : takes)
+        try
         {
-            try
-            {
-                project->add_recorded_take (toRust (t.nodeId), toRust (t.file.getFullPathName()), t.startSample,
-                                            toRust (t.date), toRust (t.time));
-                ++kept;
-            }
-            catch (const std::exception& e) { showError ("Couldn't keep a take", e); }
+            const auto said = toJuce (project->add_capture (std::move (recorded)));
+            if (said.isEmpty())
+                return; // nobody punched in
+            log_info (toRust (said));
+            say (said);
         }
-        rebind(); // also when none was kept: the engine still has its own clips of them
-        if (kept > 0)
-        {
-            log_info (toRust ("kept " + juce::String (kept) + " take(s)"));
-        }
+        catch (const std::exception& e) { showError ("Couldn't keep the recording", e); }
+        rebind();
+        // The files are the song's now, so the song has to know them, even
+        // if Backline is closed the next moment.
+        autosaveNow();
     }
 
     /** The arm button on a track header: the same as the `arm` command. */
@@ -1097,7 +1134,7 @@ private:
 
     bool feedCanvas (Canvas& c)
     {
-        c.set_transport (transportState.position, transportState.playing, transportState.recording);
+        c.set_transport (transportState.position, transportState.playing, transportState.recording, transportState.byHand);
         // Meters keep their own pace (about 30 Hz) while the playhead runs
         // at the screen's.
         const auto now = juce::Time::getMillisecondCounterHiRes();
@@ -1702,7 +1739,7 @@ private:
             if (version.isNotEmpty())
                 restoreVersion (version, versionName (version));
             if (! here)
-                offerRecovery();
+                offerRecovery(); // then offerRecordings
         }
         catch (const std::exception& e) { showError ("Couldn't open " + folder.getFileName(), e); }
     }
@@ -1776,14 +1813,42 @@ private:
         catch (const std::exception& e) { log_warn (toRust (juce::String ("autosave failed: ") + e.what())); }
     }
 
+    /** After opening: a recording Backline was closed in the middle of. */
+    void offerRecordings()
+    {
+        const auto left = toJuce (project->unfinished_recordings());
+        if (left.isEmpty())
+            return;
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                          .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                                          .withTitle ("Keep the unfinished recording?")
+                                          .withMessage ("Backline closed in the middle of recording " + left
+                                                        + ". What was recorded up to then is still there. "
+                                                          "Keeping it puts it on its track, as if you had pressed Stop.")
+                                          .withButton ("Keep it")
+                                          .withButton ("Ask me next time"),
+                                      [this, song = project->root_path()] (int result)
+                                      {
+                                          // Another song may be open by now.
+                                          if (result != 1 || ! project->is_on_disk() || project->root_path() != song)
+                                              return;
+                                          try { recovering.emplace (project->recover_recordings()); }
+                                          catch (const std::exception& e) { showError ("Couldn't recover the recording", e); }
+                                      });
+    }
+
     /** After opening: if the last session crashed and left newer work in an
         autosave, offer to bring it back. Recovery merges, so nothing is lost
-        either way. */
+        either way. An unfinished recording comes after it: its tracks may be
+        in what's recovered. */
     void offerRecovery()
     {
         auto autosave = toJuce (project->newer_autosave());
         if (autosave.isEmpty())
+        {
+            offerRecordings();
             return;
+        }
 
         auto message = juce::String (project->previous_session_unclean()
                                          ? "Backline didn't close properly last time. "
@@ -1797,16 +1862,21 @@ private:
                                           .withMessage (message)
                                           .withButton ("Recover")
                                           .withButton ("Not now"),
-                                      [this, autosave] (int result)
+                                      [this, autosave, song = project->root_path()] (int result)
                                       {
-                                          if (result != 1)
+                                          // Another song may be open by now.
+                                          if (! project->is_on_disk() || project->root_path() != song)
                                               return;
-                                          try
+                                          if (result == 1)
                                           {
-                                              project->recover_autosave (toRust (autosave));
-                                              rebind();
+                                              try
+                                              {
+                                                  project->recover_autosave (toRust (autosave));
+                                                  rebind();
+                                              }
+                                              catch (const std::exception& e) { showError ("Couldn't recover the autosave", e); }
                                           }
-                                          catch (const std::exception& e) { showError ("Couldn't recover the autosave", e); }
+                                          offerRecordings();
                                       });
     }
 

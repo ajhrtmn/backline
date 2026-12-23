@@ -21,6 +21,12 @@ pub struct SongView {
     pub click: &'static str,
     pub click_level_db: f64,
     pub count_in_bars: u8,
+    /// What plays round and round, and where recording punches in and out:
+    /// from and to in samples, and whether it's on.
+    pub cycle: Option<(i64, i64, bool)>,
+    pub punch: Option<(i64, i64, bool)>,
+    pub pre_roll_bars: u8,
+    pub post_roll_bars: u8,
     pub master_mono: bool,
     pub master_fader_db: f64,
     /// The master's inserts, before its fader.
@@ -460,6 +466,16 @@ impl SongView {
             click: snap.settings.click.as_str(),
             click_level_db: snap.settings.click_level_db,
             count_in_bars: snap.settings.count_in_bars,
+            cycle: snap
+                .settings
+                .cycle
+                .map(|r| bl_commands::ruler_range(&r, &snap.tempo)),
+            punch: snap
+                .settings
+                .punch
+                .map(|r| bl_commands::ruler_range(&r, &snap.tempo)),
+            pre_roll_bars: snap.settings.pre_roll_bars,
+            post_roll_bars: snap.settings.post_roll_bars,
             master_mono: snap.settings.master_mono,
             master_fader_db: snap.settings.master_fader_db,
             master_inserts: p.master_inserts().iter().map(InsertView::of).collect(),

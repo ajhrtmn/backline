@@ -49,7 +49,7 @@ struct Transport::DeviceWatch : juce::AudioIODeviceCallback, std::enable_shared_
     Transport* owner; // message thread
 };
 
-Transport::Transport (te::Edit& e, Recorder& r) : edit (e), recorder (r)
+Transport::Transport (te::Edit& e, Recorder& r) : edit (e), recorder (r), cycle (r.getCycle())
 {
     auto& dm = edit.engine.getDeviceManager();
     dm.addChangeListener (this);
@@ -131,9 +131,21 @@ bool Transport::carryOn (double now)
     ++resumes;
     stoppedAt = 0;
     movedAt = now;
-    edit.getTransport().setPosition (te::TimePosition::fromSeconds (lastSeconds));
-    edit.getTransport().play (false);
+    goFrom (te::TimePosition::fromSeconds (lastSeconds));
     return true;
+}
+
+/** Playing from here, into the cycle or round it. */
+void Transport::goFrom (te::TimePosition at)
+{
+    auto& t = edit.getTransport();
+    cycle.leave();
+    at = cycle.startFor (at);
+    if (t.getPosition() != at)
+        t.setPosition (at);
+    t.play (false);
+    if (t.isPlaying())
+        cycle.enter (at);
 }
 
 bool Transport::hasDevice() const
@@ -147,7 +159,7 @@ bool Transport::isBusy() const
     return wanted || edit.getTransport().isPlaying() || recorder.isRecording();
 }
 
-juce::String Transport::play()
+juce::String Transport::play (const Project& project, const rust::Vec<rust::String>& onto)
 {
     if (isBusy())
         return {};
@@ -158,28 +170,80 @@ juce::String Transport::play()
     wanted = true;
     resumes = 0;
     stoppedAt = 0;
-    edit.getTransport().play (false);
+    recorder.listen (project, onto);
+    goFrom (edit.getTransport().getPosition());
     return {};
 }
 
-juce::String Transport::record (const Project& project)
+juce::String Transport::record (const Project& project, const rust::Vec<rust::String>& onto)
 {
     if (recorder.isRecording())
+    {
+        if (recorder.isPunchedIn())
+            punchOut (project);
         return {};
+    }
     // What the song is missing first: it's quicker to put right.
     if (auto why = recorder.whyNot (project); why.isNotEmpty())
         return why;
     if (! hasDevice())
         return "There's no audio device to record from. Pick one in Settings.";
     movedAt = juce::Time::getMillisecondCounterHiRes();
+    if (edit.getTransport().isPlaying())
+    {
+        // Now, before anything else.
+        auto why = recorder.punchIn (project, onto);
+        if (why.isEmpty())
+            guardTake();
+        return why;
+    }
+    BridgeRecordPlan plan;
+    const auto songRate = (double) project.sample_rate();
+    const auto rates = songRate / juce::jmax (1.0, edit.engine.getDeviceManager().getSampleRate());
+    try
+    {
+        const auto at = std::llround (edit.getTransport().getPosition().inSeconds() * songRate);
+        plan = project.plan_recording (at, (int64_t) std::ceil (edit.engine.getDeviceManager().getBlockSize() * rates));
+    }
+    catch (const std::exception& e) { return juce::String::fromUTF8 (e.what()); }
     // Before it starts: adding the watch takes the device's lock.
     guardTake();
-    auto why = recorder.start (project);
+    auto why = recorder.start (project, onto, plan);
     if (why.isNotEmpty())
+    {
         releaseTake();
-    else
-        wanted = false; // a take that ends isn't playing on
-    return why;
+        return why;
+    }
+    wanted = false; // a recording that ends isn't playing on
+    recordTo.reset();
+    stopAt.reset();
+    countedTo.reset();
+    if (plan.count_in)
+        countedTo = (double) plan.start / songRate;
+    // Round a cycle it goes on until it's stopped.
+    if (plan.to >= 0 && plan.cycle_to <= plan.cycle_from)
+        recordTo = (double) plan.to / songRate;
+    if (plan.stop >= 0)
+        stopAt = (double) plan.stop / songRate;
+    return {};
+}
+
+/** The recording ends and the song plays on, as if Play had been pressed. */
+void Transport::endRecording()
+{
+    recordTo.reset();
+    stopAt.reset();
+    recorder.finish();
+    releaseTake();
+    wanted = edit.getTransport().isPlaying();
+    // Only Tracktion's flag: it recorded nothing.
+    edit.getTransport().stopRecording (false);
+}
+
+void Transport::punchOut (const Project& project)
+{
+    recorder.punchOut (project);
+    releaseTake();
 }
 
 juce::String Transport::moveTo (int64_t sample, double songRate)
@@ -190,7 +254,12 @@ juce::String Transport::moveTo (int64_t sample, double songRate)
         return {};
     const auto end = te::Edit::getMaximumEditEnd().inSeconds();
     const auto to = juce::jlimit (0.0, end, (double) sample / songRate);
-    edit.getTransport().setPosition (te::TimePosition::fromSeconds (to));
+    const auto at = te::TimePosition::fromSeconds (to);
+    // A place outside the cycle is one, too: into it from before, and past it.
+    cycle.leave();
+    edit.getTransport().setPosition (at);
+    if (edit.getTransport().isPlaying())
+        cycle.enter (at);
     lastSeconds = to;
     movedAt = juce::Time::getMillisecondCounterHiRes();
     return {};
@@ -200,18 +269,38 @@ void Transport::stop()
 {
     const bool busy = isBusy();
     wanted = false;
+    recordTo.reset();
+    stopAt.reset();
+    const auto start = std::exchange (countedTo, {});
+    recorder.finish();
     if (busy)
-        recorder.stop(); // the same for playing: it stops the engine's transport
-    releaseTake(); // after: the engine is done with the take's file
+        edit.getTransport().stop (false, false);
+    cycle.leave();
+    if (const auto t = te::TimePosition::fromSeconds (start.value_or (0.0)); start && edit.getTransport().getPosition() < t)
+        edit.getTransport().setPosition (t);
+    releaseTake();
 }
 
 Transport::State Transport::poll (double songRate)
 {
     State s;
+    const auto trouble = recorder.poll();
+    if (trouble.isNotEmpty())
+    {
+        stop();
+        if (onLost)
+            onLost (trouble + ", so recording stopped. What was recorded is kept.");
+    }
     s.recording = recorder.isRecording();
     s.playing = s.recording || edit.getTransport().isPlaying();
     auto seconds = edit.getTransport().getPosition().inSeconds();
     const auto now = juce::Time::getMillisecondCounterHiRes();
+    if (s.recording && ! edit.getTransport().isPlaying())
+    {
+        // Stopped by something else: a control surface, the song's far end.
+        stop();
+        s.recording = s.playing = false;
+    }
     if (! s.recording)
         releaseTake();
     if (s.playing)
@@ -244,6 +333,18 @@ Transport::State Transport::poll (double songRate)
                         + " Pick a device in Settings.");
         }
     }
+    if (s.playing && stopAt && seconds >= *stopAt)
+    {
+        stop();
+        s.playing = s.recording = false;
+    }
+    // Played to the end of the punch range, and heard back.
+    else if (s.playing && recordTo && ! stopAt && seconds >= *recordTo + recorder.getLateness().inSeconds())
+    {
+        endRecording();
+        s.recording = false;
+    }
+    s.byHand = recorder.isPunchedIn();
     lastPoll = now;
     lastSeconds = seconds;
     // Before the start (a count-in) shows as the start.

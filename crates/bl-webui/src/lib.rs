@@ -18,6 +18,7 @@ pub mod live;
 pub mod meter;
 pub mod midi;
 pub mod pads;
+mod ranges;
 pub mod roll;
 pub mod taper;
 mod tempo_row;

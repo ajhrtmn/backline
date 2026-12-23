@@ -17,6 +17,7 @@ const GROUPS: &[(Group, u8)] = &[
     (Group::Live, 4),
     (Group::Views, 10),
     (Group::Transport, 11),
+    (Group::Cycle, 8),
     (Group::Bar, 11),
     (Group::Time, 6),
     (Group::Cursor, 5),
@@ -38,6 +39,7 @@ enum Group {
     Live,
     Views,
     Transport,
+    Cycle,
     Bar,
     Time,
     Cursor,
@@ -216,6 +218,7 @@ impl App {
             Group::Live => self.live_status(ui, t, out),
             Group::Views => self.views(ui, out),
             Group::Transport => self.transport_buttons(ui, t, out),
+            Group::Cycle => self.cycle_button(ui, t, out),
             Group::Bar => {
                 if self.transport.state().is_some() {
                     let at = grid.bar_beat(self.transport.position());
@@ -356,6 +359,22 @@ impl App {
             {
                 out.push(line.into());
             }
+        }
+    }
+
+    /// Round and round, or not. Its menu is the ruler's.
+    fn cycle_button(&mut self, ui: &mut egui::Ui, t: &Theme, out: &mut Vec<String>) {
+        if self.transport.state().is_none() {
+            return;
+        }
+        let on = self.view.cycle.is_some_and(|c| c.2);
+        if icon_button(ui, t, Icon::Cycle, on, "Cycle")
+            .on_hover_text("Cycle (C)")
+            .explains("song.cycle")
+            .clicked()
+        {
+            let range = self.edit.range.as_ref();
+            out.push(crate::ranges::toggle(&self.view, range, self.edit.cursor));
         }
     }
 
@@ -577,6 +596,7 @@ enum Icon {
     Play,
     Stop,
     Record,
+    Cycle,
     Follow,
 }
 
@@ -594,7 +614,7 @@ fn icon_button(ui: &mut egui::Ui, t: &Theme, icon: Icon, on: bool, name: &str) -
     };
     // Following is a setting, lit like the other switches; playing and
     // recording are happening now, and stand out.
-    let setting = icon == Icon::Follow;
+    let setting = matches!(icon, Icon::Follow | Icon::Cycle);
     let lit = if setting { t.accent_deep } else { lit };
     let ink = match (on, r.hovered()) {
         (true, _) if setting => t.text,
@@ -631,6 +651,25 @@ fn icon_button(ui: &mut egui::Ui, t: &Theme, icon: Icon, on: bool, name: &str) -
         }
         Icon::Record => {
             g.circle_stroke(c, 5.0, Stroke::new(2.0, ink));
+        }
+        Icon::Cycle => {
+            // Along the top, and round again underneath.
+            let (l, r) = (c.x - 6.0, c.x + 6.0);
+            let line = Stroke::new(2.0, ink);
+            let round = vec![
+                pos2(l, c.y),
+                pos2(l, c.y - 4.0),
+                pos2(r, c.y - 4.0),
+                pos2(r, c.y + 4.0),
+                pos2(l + 3.0, c.y + 4.0),
+            ];
+            g.add(egui::Shape::line(round, line));
+            let head = vec![
+                pos2(l + 3.0, c.y),
+                pos2(l - 1.0, c.y + 4.0),
+                pos2(l + 3.0, c.y + 8.0),
+            ];
+            g.add(egui::Shape::convex_polygon(head, ink, Stroke::NONE));
         }
         Icon::Follow => {
             // The playhead, and the page moving on under it.

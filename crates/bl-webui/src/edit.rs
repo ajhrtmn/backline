@@ -176,6 +176,8 @@ pub struct EditState {
     /// The tempo and meter row, and the ruler's height with it.
     pub tempo_row: crate::tempo_row::TempoRow,
     pub ruler: f32,
+    /// The cycle and punch range in the ruler.
+    pub ranges: crate::ranges::Ranges,
     /// A note drag in an in-place piano roll.
     pub roll: crate::roll::RollState,
     drag: Option<Drag>,
@@ -197,6 +199,7 @@ impl Default for EditState {
             scroll_y: 0.0,
             tempo_row: Default::default(),
             ruler: RULER,
+            ranges: Default::default(),
             selected_clip: None,
             selected_track: None,
             range: None,
@@ -252,6 +255,7 @@ pub fn model(c: &ClipView) -> Clip {
         shape: c.shape.clone(),
         recorded: c.recorded.clone(),
         own_time: c.own_time,
+        from_take: None,
     }
 }
 
@@ -436,6 +440,10 @@ impl EditState {
         match action {
             Action::PlayStop => out.push("transport.toggle".into()),
             Action::Record => out.push("transport.record".into()),
+            Action::Cycle => {
+                let line = crate::ranges::toggle(view, self.range.as_ref(), self.cursor);
+                out.push(line);
+            }
             Action::ReturnToStart => out.push("transport.start".into()),
             // The time selection first, while there is one.
             Action::Split if self.range.is_some() => out.push("range.split".into()),
@@ -746,6 +754,7 @@ pub fn lanes(
     let whole = Rect::from_min_size(area.min, vec2(area.width(), st.ruler));
     let (tempo_row, ruler) = whole.split_top_bottom_at_y(area.top() + st.ruler - RULER);
     painter.rect_filled(ruler, CornerRadius::ZERO, t.raise);
+    st.ranges.show(ui, t, view, &tl, ruler, resp.hover_pos());
     for line in lines {
         let x = area.left() + tl.x_of(line.at) as f32;
         let (is_bar, bar_no) = (line.bar.is_some(), line.bar.unwrap_or(1) - 1);
@@ -781,6 +790,7 @@ pub fn lanes(
         st.tempo_row.show(ui, t, &g, &tl, tempo_row, out);
     }
 
+    let on_top = painter.clone();
     // Clips, below the ruler.
     let below_ruler = Rect::from_min_max(pos2(area.left(), area.top() + st.ruler), area.max);
     let painter = painter.with_clip_rect(below_ruler);
@@ -1052,6 +1062,9 @@ pub fn lanes(
         ) {
             let at = sample_at(&tl, area.left(), p.x);
             st.selecting = Some((at, view.nodes[i].id.clone()));
+        } else if let Some(press) = press.filter(|p| ruler.contains(*p)) {
+            let g = grid(view, st.division);
+            st.ranges.grab(view, &g, &tl, ruler, press);
         } else if let Some(press) = press.filter(|p| below_ruler.contains(*p)) {
             st.range = None;
             st.drag = hit_at(st, press).map(|(hit, zone)| Drag {
@@ -1066,7 +1079,13 @@ pub fn lanes(
             }
         }
     }
-    if st.selecting.is_some() {
+    if st.ranges.busy() {
+        let done = resp.drag_stopped() || !ui.input(|i| i.pointer.any_down());
+        let at = resp.interact_pointer_pos().or(hover);
+        let g = grid(view, st.division);
+        let how = (fine, done);
+        st.ranges.drag(&on_top, t, &g, &tl, ruler, at, how, out);
+    } else if st.selecting.is_some() {
         if let Some(p) = resp.interact_pointer_pos().or(hover) {
             st.select_to(view, rows, p, fine);
         }
@@ -1168,7 +1187,10 @@ pub fn lanes(
         });
     if st.tempo_row.asked() {
         let g = grid(view, st.division);
-        resp.context_menu(|ui| st.tempo_row.menu(ui, &g, out));
+        resp.context_menu(|ui| {
+            st.tempo_row.menu(ui, &g, out);
+            crate::ranges::menu(ui, view, st.range.as_ref(), out);
+        });
     } else if let Some(((id, muted, colour), (audio, looped, follows, at_speed))) = menu_clip {
         resp.context_menu(|ui| {
             if audio

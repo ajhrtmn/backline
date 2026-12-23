@@ -5,6 +5,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
+// `&Vec` is what C++ hands a rust::Vec over as.
+#[allow(clippy::ptr_arg)]
 #[cxx::bridge(namespace = "bl")]
 mod ffi {
     /// One track or stack, depth-first. `parent` is the index of the parent
@@ -131,6 +133,55 @@ mod ffi {
         master_fader_db: f64,
         /// The master's inserts, before its fader.
         master_inserts: Vec<BridgeInsert>,
+        /// What the song cycles over, in samples (both 0: it doesn't).
+        cycle_from: i64,
+        cycle_to: i64,
+    }
+
+    /// How the engine hears, for a recording (bl-project recording.rs).
+    #[derive(Debug, Clone, Default)]
+    struct BridgeListening {
+        rate: u32,
+        channels: u32,
+        /// How late what's played to is heard back, and the part of that
+        /// which is the input's own, in samples.
+        latency: i64,
+        input_latency: i64,
+        /// Now ("yyyy-mm-dd", "hh:mm:ss").
+        date: String,
+        time: String,
+    }
+
+    /// Where the engine was when it had played its last block (audio
+    /// thread): the device's sample count, the song's sample and its beats
+    /// without the cycle, and the cycle if the playhead goes round one.
+    #[derive(Debug, Clone, Copy)]
+    struct EnginePlace {
+        clock: i64,
+        position: i64,
+        beats: f64,
+        cycle_from: i64,
+        cycle_to: i64,
+    }
+
+    /// What pressing Record at a stop does (bl-commands taking.rs), in song
+    /// samples. `to` and `stop` are -1 for never.
+    #[derive(Debug, Clone, Copy)]
+    struct BridgeRecordPlan {
+        start: i64,
+        count_in: bool,
+        from: i64,
+        to: i64,
+        stop: i64,
+        cycle_from: i64,
+        cycle_to: i64,
+    }
+
+    /// The tracks a recording goes onto, and how to say it.
+    #[derive(Debug, Clone)]
+    struct BridgeOnto {
+        nodes: Vec<String>,
+        said: String,
     }
 
     /// A clip; `node` is the index of its track in `nodes()`.
@@ -197,6 +248,8 @@ mod ffi {
         Click,
         ClickLevel,
         CountIn,
+        /// What the song cycles over.
+        Cycle,
         /// Look again at which plugins are on (bypass, low latency mode).
         PluginsOn,
     }
@@ -292,6 +345,11 @@ mod ffi {
     struct BridgeTransportRequest {
         what: TransportAsk,
         position: i64,
+        /// Record: the track or stack asked for (its id, or empty); Play too,
+        /// for a punch by hand.
+        on: String,
+        /// The tracks selected lately, newest first.
+        recent: Vec<String>,
     }
 
     /// One menu item of the canvas's, for the system's menu bar. An empty
@@ -579,17 +637,51 @@ mod ffi {
         /// converted copy when its sample rate differs from the project's
         /// (built now if missing, so this can take a moment).
         fn playable_path(self: &Project, asset_id: &str) -> Result<String>;
-        /// A finished recording: name it "<track> take NN", stamp its position
-        /// (BWF), move it into Audio Files and place it at `start`. `date` and
-        /// `time` are when recording began ("yyyy-mm-dd", "hh:mm:ss").
-        fn add_recorded_take(
-            self: &mut Project,
-            track_id: &str,
-            path: &str,
-            start: i64,
-            date: &str,
-            time: &str,
-        ) -> Result<BridgeClip>;
+
+        // Recording (ADR-0013; capture.rs).
+        type Capture;
+        /// What pressing Record does with the playhead here; `block` is the
+        /// most the engine plays at a time.
+        fn plan_recording(self: &Project, playhead: i64, block: i64) -> Result<BridgeRecordPlan>;
+        /// Where a punch by hand may record: from, and to (-1: no end).
+        fn punch_window(self: &Project) -> [i64; 2];
+        /// Which tracks Record records: see [`BridgeTransportRequest`].
+        fn record_onto(self: &Project, on: &str, recent: &Vec<String>) -> Result<BridgeOnto>;
+        /// Listen for these tracks. Makes the files; nothing in it is wanted
+        /// until it records or punches in.
+        fn start_capture(
+            self: &Project,
+            tracks: &Vec<String>,
+            how: BridgeListening,
+        ) -> Result<Box<Capture>>;
+        /// Bring what it recorded into the song: one undo step. Gives what
+        /// to say. Waits for the disk unless `is_done`.
+        fn add_capture(self: &mut Project, c: Box<Capture>) -> Result<String>;
+        /// What a crash cut short in this song, in words; "" if nothing.
+        fn unfinished_recordings(self: &Project) -> String;
+        /// Start putting them right, on a thread of their own.
+        fn recover_recordings(self: &Project) -> Result<Box<Capture>>;
+        /// Delete them. Gives how many.
+        fn discard_recordings(self: &Project) -> Result<usize>;
+        fn nodes(self: &Capture) -> Vec<String>;
+        /// Record from its first frame on, between two places in the song.
+        fn record(self: &Capture, from: i64, to: i64);
+        fn punch_in(self: &Capture, from: i64, to: i64);
+        fn punch_out(self: &Capture);
+        fn is_wanted(self: &Capture) -> bool;
+        /// Why it can't go on, or "".
+        fn problem(self: &Capture) -> String;
+        fn stop(self: &Capture);
+        /// Everything is on the disk.
+        fn is_done(self: &Capture) -> bool;
+        /// Audio thread: a block of input, and where the engine was before it.
+        unsafe fn rt_capture(
+            self: &Capture,
+            input: *const *const f32,
+            channels: u32,
+            frames: u32,
+            was: EnginePlace,
+        );
 
         /// Run a command line (ADR-0004), e.g. `fader.set "Lead Vox" -3`.
         /// Returns its message; a mistake throws with a readable message.
@@ -709,7 +801,14 @@ mod ffi {
         fn show_start(self: &mut Canvas, on: bool);
         fn clear_meters(self: &mut Canvas);
         /// The playhead and what the engine is doing, before each frame.
-        fn set_transport(self: &mut Canvas, position: i64, playing: bool, recording: bool);
+        /// `by_hand`: recording was punched in while playing.
+        fn set_transport(
+            self: &mut Canvas,
+            position: i64,
+            playing: bool,
+            recording: bool,
+            by_hand: bool,
+        );
         /// The canvas's menus, in order, and choosing one by its place in
         /// that list (true when it was Close).
         fn menu_items(self: &Canvas, mac: bool) -> Vec<BridgeMenuItem>;
@@ -881,6 +980,7 @@ mod ffi {
 }
 
 mod canvas;
+mod capture;
 mod clock;
 
 mod dress;
@@ -899,6 +999,7 @@ mod xfade;
 
 use bl_project::copies::Want;
 use canvas::{canvas_new, Canvas, CanvasPainter};
+use capture::Capture;
 use clock::{song_clock_new, SongClock};
 use dsp::{dsp_new, Dsp};
 use ffi::{
@@ -1455,6 +1556,7 @@ impl Project {
     }
     fn settings(&self) -> BridgeSettings {
         let s = self.model().snapshot();
+        let cycle = bl_commands::playable_cycle(&s, 0).unwrap_or_default();
         let st = s.settings;
         BridgeSettings {
             key: st.key.map(|k| k.to_string()).unwrap_or_default(),
@@ -1473,6 +1575,8 @@ impl Project {
                 .collect(),
             master_mono: st.master_mono,
             master_fader_db: st.master_fader_db,
+            cycle_from: cycle.0,
+            cycle_to: cycle.1,
         }
     }
 
@@ -1659,27 +1763,6 @@ impl Project {
         };
         let imported = b.import_audio(path, track, start)?;
         let c = imported.clip;
-        Ok(bridge_clip(index, &c))
-    }
-
-    fn add_recorded_take(
-        &mut self,
-        track_id: &str,
-        path: &str,
-        start: i64,
-        date: &str,
-        time: &str,
-    ) -> BridgeResult<BridgeClip> {
-        let track = self.find(track_id)?;
-        let index = self
-            .nodes()
-            .iter()
-            .position(|n| n.id == track_id)
-            .ok_or("track vanished")? as u32;
-        let Session::Disk(b) = &mut self.session else {
-            return Err("save the project to a folder before recording".into());
-        };
-        let c = b.add_recorded_take(path, track, start, date, time)?.clip;
         Ok(bridge_clip(index, &c))
     }
 
@@ -2060,31 +2143,72 @@ mod tests {
     }
 
     #[test]
-    fn recorded_take_through_the_bridge() {
+    fn a_recording_through_the_bridge() {
         let d = tempfile::tempdir().unwrap();
-        let rec = d.path().join("rec.wav");
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: 48_000,
-            bits_per_sample: 32,
-            sample_format: hound::SampleFormat::Float,
-        };
-        let mut w = hound::WavWriter::create(&rec, spec).unwrap();
-        for _ in 0..4_800 {
-            w.write_sample(0.1f32).unwrap();
-        }
-        w.finalize().unwrap();
-
         let root = d.path().join("R.backline");
         let mut p = project_create_at(root.to_str().unwrap(), "R").unwrap();
-        let t = p.add_node("", "audio_track", "Vox").unwrap();
-        let c = p
-            .add_recorded_take(&t, rec.to_str().unwrap(), 1_000, "2026-12-19", "21:00:00")
-            .unwrap();
-        assert_eq!((c.node, c.start, c.length), (0, 1_000, 4_800));
+        for l in ["track.add audio Vox", "countin 0", "arm Vox"] {
+            p.run_command(l, 0).unwrap();
+        }
+        let onto = p.record_onto("", &Vec::new()).unwrap();
+        assert_eq!(onto.nodes.len(), 1);
+        let plan = p.plan_recording(1_000, 256).unwrap();
+        assert_eq!(
+            (plan.start, plan.from, plan.to, plan.stop),
+            (1_000, 1_000, -1, -1)
+        );
+        let how = || ffi::BridgeListening {
+            rate: 48_000,
+            channels: 1,
+            date: "2026-12-19".into(),
+            time: "21:00:00".into(),
+            ..Default::default()
+        };
+        let feed = |c: &Capture| {
+            let sound = [0.1f32; 480];
+            let ch = [sound.as_ptr()];
+            for i in 0..20i64 {
+                let was = ffi::EnginePlace {
+                    clock: i * 480,
+                    position: 1_000 + i * 480,
+                    beats: (1_000 + i * 480) as f64 / 24_000.0,
+                    cycle_from: 0,
+                    cycle_to: 0,
+                };
+                // SAFETY: one channel of 480 samples.
+                unsafe { c.rt_capture(ch.as_ptr(), 1, 480, was) }
+            }
+        };
+        let c = p.start_capture(&onto.nodes, how()).unwrap();
+        assert_eq!(c.nodes(), onto.nodes);
+        c.record(plan.from, plan.to);
+        feed(&c);
+        assert_eq!((c.is_wanted(), c.problem()), (true, String::new()));
+        c.stop();
+        let said = p.add_capture(c).unwrap();
+        assert!(said.contains("Vox"), "{said}");
+        let clips = p.clips();
+        assert_eq!(clips.len(), 1);
+        assert_eq!((clips[0].start, clips[0].length), (1_000, 9_600));
         assert!(root.join("Audio Files").join("Vox take 01.wav").exists());
-        assert!(p.undo().unwrap(), "a take is one undo step");
+        assert!(p.undo().unwrap(), "a recording is one undo step");
         assert!(p.clips().is_empty());
+
+        // Listened to, and never punched in: nothing's left of it.
+        let c = p.start_capture(&onto.nodes, how()).unwrap();
+        feed(&c);
+        assert!(!c.is_wanted());
+        c.stop();
+        assert_eq!(p.add_capture(c).unwrap(), "");
+        assert!(p.clips().is_empty() && p.unfinished_recordings().is_empty());
+        let c = p.recover_recordings().unwrap();
+        assert_eq!(p.add_capture(c).unwrap(), "");
+        assert_eq!(p.discard_recordings().unwrap(), 0);
+        // Not in a folder: said.
+        assert!(project_new()
+            .unwrap()
+            .start_capture(&onto.nodes, how())
+            .is_err());
     }
 
     #[test]

@@ -114,6 +114,9 @@ fn blank_settings() -> BridgeSettings {
         master_mono: false,
         master_fader_db: 0.0,
         master_inserts: Vec::new(),
+        // No song's: the one before may have left its cycle in the engine.
+        cycle_from: -1,
+        cycle_to: -1,
     }
 }
 
@@ -1127,6 +1130,8 @@ fn master_steps(old: &EngineSong, new: &EngineSong, steps: &mut Vec<BridgeStep>)
         master_mono,
         master_fader_db,
         master_inserts,
+        cycle_from,
+        cycle_to,
     } = &new.settings;
     let a = &old.settings;
     let fresh = old.blank;
@@ -1138,6 +1143,9 @@ fn master_steps(old: &EngineSong, new: &EngineSong, steps: &mut Vec<BridgeStep>)
     }
     if fresh || a.count_in_bars != *count_in_bars {
         steps.push(step(StepKind::CountIn, MASTER));
+    }
+    if (a.cycle_from, a.cycle_to) != (*cycle_from, *cycle_to) {
+        steps.push(step(StepKind::Cycle, MASTER));
     }
     let keep = keep_inserts(&a.master_inserts, master_inserts);
     let chain = fresh

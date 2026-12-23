@@ -1,9 +1,13 @@
 //! M6 piece 3's budgets: a position lookup in a map with 1,000 changes, and
-//! what a change to the tempo costs. Run in release:
+//! what a change to the tempo costs; and piece 6's snapshot with many takes.
+//! Run in release:
 //! `cargo test --release -p bl-model --test perf -- --ignored --nocapture`.
 //! `BL_PERF_SLACK` multiplies the budgets on slow machines (CI).
 
-use bl_model::{Clip, Meter, MeterChange, NodeKind, Project, TempoChange, TempoId, TempoMap};
+use bl_model::{
+    Clip, Meter, MeterChange, NewTake, NodeKind, Project, Recordings, TakePart, TempoChange,
+    TempoId, TempoMap,
+};
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -150,6 +154,54 @@ fn a_tempo_change_on_a_big_song_is_quick() {
     middle("the snapshot after one clip moves", "ms", 8.0, |i| {
         let clip = p.snapshot().roots[700].clips[3].id.clone();
         p.move_clip(&clip, 5_000_000 + i as i64, None).unwrap();
+        let t = Instant::now();
+        black_box(p.snapshot());
+        ms_since(t)
+    });
+}
+
+#[test]
+#[ignore = "performance budget: run in release"]
+fn a_snapshot_with_twenty_takes_on_each_of_64_tracks_is_quick() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let takes = |t: usize| Recordings {
+        takes: (0..20)
+            .map(|i| NewTake {
+                name: format!("Take 1, pass {}", i + 1),
+                pass: i + 1,
+                parts: vec![TakePart {
+                    clip: Clip {
+                        asset: format!("a{t}"),
+                        start: 96_000,
+                        length: 192_000,
+                        offset: i64::from(i) * 192_000,
+                        ..Default::default()
+                    },
+                    lead: 0,
+                }],
+            })
+            .collect(),
+        play: 19,
+        ..Default::default()
+    };
+    let tracks: Vec<_> = (0..64)
+        .map(|t| {
+            let n = p.add_node(None, NodeKind::AudioTrack, &format!("T{t}"));
+            let n = n.unwrap();
+            assert_eq!(p.add_recordings(n, &takes(t)).unwrap().takes.len(), 20);
+            n
+        })
+        .collect();
+    let s = p.snapshot();
+    assert!(s.roots.iter().all(|n| n.takes.len() == 20));
+    middle("a snapshot after one track of 64 changed", "ms", 8.0, |i| {
+        p.rename(tracks[i * 7], &format!("Now {i}")).unwrap();
+        let t = Instant::now();
+        black_box(p.snapshot());
+        ms_since(t)
+    });
+    middle("a snapshot after the tempo changed", "ms", 8.0, |i| {
+        p.set_tempo(90.0 + i as f64).unwrap();
         let t = Instant::now();
         black_box(p.snapshot());
         ms_since(t)

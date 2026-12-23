@@ -248,13 +248,14 @@ impl Canvas {
         self.0.app_mut().midi.set_devices(devices);
     }
 
-    pub fn set_transport(&mut self, position: i64, playing: bool, recording: bool) {
+    pub fn set_transport(&mut self, position: i64, playing: bool, recording: bool, by_hand: bool) {
         self.0
             .app_mut()
             .set_transport(Some(bl_canvas::TransportState {
                 position,
                 playing,
                 recording,
+                by_hand,
             }));
     }
 
@@ -374,13 +375,18 @@ impl Canvas {
                     .map(|r| {
                         use crate::ffi::TransportAsk as Ask;
                         use bl_canvas::TransportRequest::*;
-                        let (what, position) = match r {
-                            Play => (Ask::Play, 0),
-                            Stop => (Ask::Stop, 0),
-                            Record => (Ask::Record, 0),
-                            Goto(at) => (Ask::Goto, at),
+                        let (what, position, aim) = match r {
+                            Play(aim) => (Ask::Play, 0, aim),
+                            Stop => (Ask::Stop, 0, Default::default()),
+                            Record(aim) => (Ask::Record, 0, aim),
+                            Goto(at) => (Ask::Goto, at, Default::default()),
                         };
-                        crate::ffi::BridgeTransportRequest { what, position }
+                        crate::ffi::BridgeTransportRequest {
+                            what,
+                            position,
+                            on: aim.on.unwrap_or_default(),
+                            recent: aim.recent,
+                        }
                     })
                     .collect(),
                 audio_requests: f

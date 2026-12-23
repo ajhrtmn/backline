@@ -102,7 +102,9 @@ pub enum TransportAsk {
     Play,
     Stop,
     Toggle,
-    Record,
+    /// Record: the armed tracks, or a track or stack as typed. While playing
+    /// it punches in, and out again.
+    Record(Option<String>),
     /// Back to the start of the song.
     Start,
     /// Move the playhead to a place, as typed (see [`crate::song_place`]).
@@ -300,7 +302,9 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
             "transport.play" => Ok(WindowChange::Transport(TransportAsk::Play)),
             "transport.stop" => Ok(WindowChange::Transport(TransportAsk::Stop)),
             "transport.toggle" => Ok(WindowChange::Transport(TransportAsk::Toggle)),
-            "transport.record" => Ok(WindowChange::Transport(TransportAsk::Record)),
+            "transport.record" => Ok(WindowChange::Transport(TransportAsk::Record(
+                a.get(0).map(str::to_owned),
+            ))),
             "transport.start" => Ok(WindowChange::Transport(TransportAsk::Start)),
             "transport.goto" => Ok(WindowChange::Transport(TransportAsk::Goto(place(&a, 0)?))),
             "transport.follow" => Ok(WindowChange::Transport(TransportAsk::Follow(
@@ -493,9 +497,9 @@ CommandSpec {
 CommandSpec {
     name: "transport.record",
     aliases: &["record"],
-    usage: "transport.record",
-    summary: "Record on the armed tracks from the playhead, or stop and keep the take (R).",
-    positional: (0, 0),
+    usage: "transport.record [track or stack]",
+    summary: "Record the armed tracks from the playhead, or stop and keep the takes (R). On a stack: the armed tracks in it, or the one last selected there. While playing: punch in, and out again.",
+    positional: (0, 1),
     flags: &[],
     run: |_, _, _| Err(no_engine()),
 },

@@ -2,8 +2,10 @@
 //! Stored in the `song` map; every value is refused when bad and clamped
 //! when read, like the rest of the model (see `limits`).
 
-use crate::{get_f64, get_str, ModelError, Project, Result};
-use loro::LoroMap;
+use crate::place::grains_from;
+use crate::tempo::grain_quarters;
+use crate::{get_f64, get_str, ModelError, Project, Result, TempoMap};
+use loro::{LoroMap, LoroValue};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::str::FromStr;
@@ -199,6 +201,42 @@ pub const CLICK_LEVEL_MAX_DB: f64 = 6.0;
 /// Tracktion counts in at most two bars.
 pub const COUNT_IN_MAX_BARS: u8 = 2;
 
+/// Most bars of pre-roll or post-roll.
+pub const ROLL_MAX_BARS: u8 = 16;
+
+/// A stretch of the song set in the ruler, to cycle or to punch in. It's
+/// kept in quarter notes, so it stays on its bars when the tempo changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SongRange {
+    /// Where it starts and ends, in grains (see [`crate::GRAINS_PER_TICK`]).
+    pub from: i64,
+    pub to: i64,
+    /// Switched off, it's still there to switch on again.
+    pub on: bool,
+}
+
+impl SongRange {
+    /// Between two samples of the song, in either order.
+    pub fn between(a: i64, b: i64, map: &TempoMap) -> SongRange {
+        SongRange {
+            from: map.grain_at(a.min(b).max(0)),
+            to: map.grain_at(a.max(b).max(0)),
+            on: true,
+        }
+    }
+
+    /// Where it is now, in samples.
+    pub fn samples(&self, map: &TempoMap) -> (i64, i64) {
+        let from = map.grain_sample(self.from);
+        (from, map.grain_sample(self.to).max(from + 1))
+    }
+
+    /// As [`SongRange::samples`], if it's switched on.
+    pub fn active(&self, map: &TempoMap) -> Option<(i64, i64)> {
+        self.on.then(|| self.samples(map))
+    }
+}
+
 /// Everything in this file, as plain data for snapshots.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct SongSettings {
@@ -216,6 +254,17 @@ pub struct SongSettings {
     /// Scale lock: new and typed notes snap to this scale (M4).
     #[serde(default)]
     pub scale_lock: Option<crate::ScaleLock>,
+    /// What plays round and round while it's on.
+    #[serde(default)]
+    pub cycle: Option<SongRange>,
+    /// Where recording punches in and out by itself while it's on.
+    #[serde(default)]
+    pub punch: Option<SongRange>,
+    /// Bars played before a recording, and after it. 0 is none.
+    #[serde(default)]
+    pub pre_roll_bars: u8,
+    #[serde(default)]
+    pub post_roll_bars: u8,
 }
 
 /// The loudness target's range, LUFS.
@@ -234,6 +283,10 @@ impl Default for SongSettings {
             master_fader_db: 0.0,
             loudness_target: -14.0,
             scale_lock: None,
+            cycle: None,
+            punch: None,
+            pre_roll_bars: 0,
+            post_roll_bars: 0,
         }
     }
 }
@@ -279,10 +332,89 @@ pub(crate) fn read(song: &LoroMap) -> SongSettings {
             .map(|v| v.clamp(LOUDNESS_TARGET_MIN, LOUDNESS_TARGET_MAX))
             .unwrap_or(d.loudness_target),
         scale_lock: crate::scale::read(song),
+        cycle: read_range(song, "cycle"),
+        punch: read_range(song, "punch"),
+        pre_roll_bars: read_roll(song, "pre_roll_bars"),
+        post_roll_bars: read_roll(song, "post_roll_bars"),
     }
 }
 
+/// `[from, to, on]`, in quarter notes.
+fn read_range(song: &LoroMap, key: &str) -> Option<SongRange> {
+    let Some(LoroValue::List(f)) = crate::value(song, key) else {
+        return None;
+    };
+    let grain = |i: usize| match f.get(i)? {
+        LoroValue::Double(x) => grains_from(*x),
+        LoroValue::I64(x) => grains_from(*x as f64),
+        _ => None,
+    };
+    let (from, to) = (grain(0)?.max(0), grain(1)?);
+    (to > from).then_some(SongRange {
+        from,
+        to,
+        on: matches!(f.get(2), Some(LoroValue::Bool(true))),
+    })
+}
+
+fn read_roll(song: &LoroMap, key: &str) -> u8 {
+    let bars = get_f64(song, key).unwrap_or(0.0);
+    bars.clamp(0.0, ROLL_MAX_BARS as f64) as u8 // NaN reads as 0
+}
+
 impl Project {
+    /// Set what the song cycles over, or clear it. Like the click, a way of
+    /// working: Undo passes over it.
+    pub fn set_cycle(&mut self, range: Option<SongRange>) -> Result<()> {
+        self.set_range("cycle", range)
+    }
+
+    /// Set where recording punches in and out, or clear it. Undo passes
+    /// over it.
+    pub fn set_punch(&mut self, range: Option<SongRange>) -> Result<()> {
+        self.set_range("punch", range)
+    }
+
+    fn set_range(&mut self, key: &str, range: Option<SongRange>) -> Result<()> {
+        let song = self.doc().get_map("song");
+        match range {
+            Some(r) if r.from < 0 || r.to <= r.from => {
+                return Err(ModelError::Invalid(
+                    "a range starts in the song and ends after it starts".into(),
+                ))
+            }
+            Some(r) => {
+                let v = vec![
+                    LoroValue::Double(grain_quarters(r.from)),
+                    LoroValue::Double(grain_quarters(r.to)),
+                    LoroValue::Bool(r.on),
+                ];
+                song.insert(key, LoroValue::List(v.into()))?;
+            }
+            None if song.get(key).is_some() => song.delete(key)?,
+            None => return Ok(()),
+        }
+        self.next_edit_is_setup();
+        self.doc().commit();
+        Ok(())
+    }
+
+    /// Bars to play before a recording, and after it (0 is none). Undo
+    /// passes over it.
+    pub fn set_rolls(&mut self, pre: u8, post: u8) -> Result<()> {
+        if pre > ROLL_MAX_BARS || post > ROLL_MAX_BARS {
+            return Err(ModelError::Invalid(format!(
+                "pre-roll and post-roll are 0 to {ROLL_MAX_BARS} bars"
+            )));
+        }
+        let song = self.doc().get_map("song");
+        song.insert("pre_roll_bars", i64::from(pre))?;
+        song.insert("post_roll_bars", i64::from(post))?;
+        self.next_edit_is_setup();
+        self.doc().commit();
+        Ok(())
+    }
+
     pub fn settings(&self) -> SongSettings {
         read(&self.doc().get_map("song"))
     }
@@ -483,6 +615,38 @@ mod tests {
     }
 
     #[test]
+    fn a_cycle_stays_on_its_bars_and_undo_passes_over_it() {
+        let mut p = Project::new(Some(1)).unwrap();
+        p.set_title("Before").unwrap();
+        let map = p.tempo_map();
+        let two_bars = SongRange::between(192_000, 96_000, &map);
+        assert_eq!(two_bars.samples(&map), (96_000, 192_000));
+        p.set_cycle(Some(two_bars)).unwrap();
+        p.set_punch(Some(SongRange {
+            on: false,
+            ..two_bars
+        }))
+        .unwrap();
+        p.set_rolls(2, 1).unwrap();
+        assert!(p.set_rolls(17, 0).is_err());
+        assert!(p.set_cycle(Some(SongRange { to: 0, ..two_bars })).is_err());
+        p.set_tempo(60.0).unwrap();
+        let s = Project::load(&p.save().unwrap(), Some(2))
+            .unwrap()
+            .settings();
+        let map = p.tempo_map();
+        assert_eq!(s.cycle.unwrap().active(&map), Some((192_000, 384_000)));
+        assert_eq!(s.punch.unwrap().active(&map), None);
+        assert_eq!((s.pre_roll_bars, s.post_roll_bars), (2, 1));
+        p.undo().unwrap(); // the tempo
+        p.undo().unwrap(); // the title
+        assert_eq!(p.snapshot().title, "Untitled");
+        assert_eq!(p.settings().cycle, Some(two_bars));
+        p.set_cycle(None).unwrap();
+        assert_eq!(p.settings().cycle, None);
+    }
+
+    #[test]
     fn hostile_values_in_the_file_read_as_sane() {
         let p = Project::new(Some(1)).unwrap();
         let s = p.doc().get_map("song");
@@ -493,11 +657,24 @@ mod tests {
         s.insert("click", "loud").unwrap();
         s.insert("click_level_db", f64::INFINITY).unwrap();
         s.insert("count_in_bars", -5i64).unwrap();
+        s.insert("pre_roll_bars", f64::NAN).unwrap();
+        s.insert("post_roll_bars", 1e300).unwrap();
+        for bad in [
+            vec![],
+            vec![LoroValue::Double(4.0)],
+            vec![LoroValue::Double(4.0), LoroValue::Double(4.0)],
+            vec![LoroValue::Double(f64::NAN), LoroValue::Double(1e300)],
+            vec![LoroValue::Bool(true), LoroValue::Null, LoroValue::Null],
+        ] {
+            s.insert("cycle", LoroValue::List(bad.into())).unwrap();
+            assert_eq!(p.settings().cycle, None);
+        }
         let r = p.settings();
         assert_eq!(r.meter, Meter { beats: 32, unit: 4 });
         assert_eq!(r.key, None);
         assert_eq!(r.click, ClickMode::Recording);
         assert_eq!(r.click_level_db, -6.0);
         assert_eq!(r.count_in_bars, 0);
+        assert_eq!((r.pre_roll_bars, r.post_roll_bars), (0, ROLL_MAX_BARS));
     }
 }
