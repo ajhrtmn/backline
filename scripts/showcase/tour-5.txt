@@ -1,0 +1,14 @@
+# Fades and crossfades close up: a fade, and a join opened into a crossfade.
+scale 2
+window 1200 700
+open @/Northern Lights.backline
+wait 1000
+say clip.fade "Gtr Left#1" in 0.25s
+say clip.split "Gtr Left#1" 0.6s
+say clip.crossfade "Gtr Left#2" start 0.2s
+click 700 520
+prefs zoom=120
+prefs origin=0
+prefs command=false
+wait 1500
+picture 10-fades

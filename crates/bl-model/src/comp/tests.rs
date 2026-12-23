@@ -51,6 +51,18 @@ fn heard(n: &NodeSnapshot, at: i64) -> Option<(String, i64)> {
     Some((c.asset.clone(), c.offset + at - c.start))
 }
 
+/// The two files of the crossfade a place is in.
+fn crossing(n: &NodeSnapshot, at: i64) -> Vec<String> {
+    let l = layout(&n.clips, 48_000);
+    let file = |id: &ClipId| n.clips.iter().find(|c| c.id == *id).unwrap().asset.clone();
+    let inside = |k: usize| {
+        let x = l.crossfades.get(k)?.as_ref()?;
+        (x.start <= at && at <= x.start + x.length)
+            .then(|| [file(&l.pieces[k].clip), file(&l.pieces[k + 1].clip)])
+    };
+    (0..l.pieces.len()).filter_map(inside).flatten().collect()
+}
+
 /// What plays, as `file from-to`, in samples from the takes' start.
 fn plays(n: &NodeSnapshot) -> Vec<(String, i64, i64)> {
     let l = layout(&n.clips, 48_000);
@@ -267,6 +279,23 @@ fn a_full_track_still_comps_and_refuses_to_drop_a_playlist() {
     assert_eq!(track(&p), was);
 }
 
+/// Found by the fuzz test below. A promoted speck is hardly longer than its
+/// two joins, and the next part ends right beside it.
+#[test]
+fn a_part_that_ends_beside_a_speck_keeps_the_specks_crossfade() {
+    let (mut p, t, k) = song(8);
+    let own = p.keep_playlist(t, None).unwrap();
+    for at in [123_747, 123_735] {
+        let speck = Some((ROUND + at, ROUND + at + 1));
+        p.promote(t, &k[0], speck).unwrap();
+    }
+    let at = ROUND + 123_507;
+    assert_eq!(crossing(&track(&p), at), ["t8", "t1"]);
+    p.promote(t, &own, Some((ROUND + 65_223, ROUND + 123_027)))
+        .unwrap();
+    assert_eq!(crossing(&track(&p), at), ["t8", "t1"]);
+}
+
 /// One step of comping, trimming and going back.
 #[derive(Debug, Clone)]
 enum Step {
@@ -351,11 +380,15 @@ proptest! {
                                 }
                             }
                         }
-                        for x in [a - 40_000, a - JOIN, b + JOIN, b + 40_000] {
-                            let (x, y) = (heard(&was, x), heard(&now, x));
+                        for at in [a - 40_000, a - JOIN, b + JOIN, b + 40_000] {
+                            let (x, y) = (heard(&was, at), heard(&now, at));
                             match (x, y) {
+                                // In a crossfade both of its sounds are heard.
+                                (Some(x), Some(y)) if x.0 != y.0 => prop_assert!(
+                                    crossing(&was, at).contains(&y.0) || crossing(&now, at).contains(&x.0),
+                                    "{:?} was {:?} at {}", y, x, at
+                                ),
                                 (Some(x), Some(y)) => {
-                                    prop_assert_eq!(&x.0, &y.0);
                                     prop_assert!(x.1.abs_diff(y.1) <= 2);
                                 }
                                 (x, y) => prop_assert_eq!(x, y),

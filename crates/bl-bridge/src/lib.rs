@@ -1427,6 +1427,7 @@ impl Project {
     /// Every node as the engine needs it, depth first, and where its clips
     /// come from.
     fn flatten(&self, listening: &Listening) -> (Vec<BridgeNode>, Vec<ClipSource>) {
+        #[allow(clippy::too_many_arguments)] // it calls itself, and nothing else does
         fn go(
             listening: &Listening,
             snap: &bl_model::ProjectSnapshot,

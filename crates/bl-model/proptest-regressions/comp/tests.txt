@@ -5,3 +5,4 @@
 # It is recommended to check this file in to source control so that
 # everyone who runs the test benefits from these saved cases.
 cc 30051b3c8edba62bf82bd709ee02a0129d73e35f7c8463d8cc80fa39a4d3edbc # shrinks to steps = [Undo]
+cc de3ce52836c39cf53cfab9e4ed985abb1276b672c4871c52c2b261c829a8f37c # shrinks to steps = [Keep, Promote(0, 123747, 123748), Promote(0, 123747, 123748), Promote(0, 123735, 123736), Promote(0, 123735, 123736), Promote(0, 0, 1), Promote(8, 65223, 123027)]

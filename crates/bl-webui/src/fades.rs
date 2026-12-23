@@ -59,7 +59,7 @@ pub(crate) fn join<'a>(n: &'a NodeView, clip: &str, out: bool) -> Option<&'a Cro
 fn curve(shape: FadeShape, out: bool, r: Rect, seen: Rect) -> Vec<Pos2> {
     let from = r.left().max(seen.left() - STEP);
     let to = r.right().min(seen.right() + STEP);
-    if !(to > from) {
+    if to <= from || !(to - from).is_finite() {
         return Vec::new();
     }
     let steps = ((to - from) / STEP).clamp(4.0, 1_000.0) as usize;
@@ -135,6 +135,20 @@ pub(crate) fn say(p: &egui::Painter, t: &Theme, at: Pos2, align: Align2, text: S
     plate = plate.translate(vec2(-over, 0.0));
     p.rect_filled(plate, CornerRadius::same(3), t.raise);
     p.galley(plate.min + vec2(5.0, 2.0), text, t.text);
+}
+
+/// The same under a clip's row, over the next one, so the curves stay in
+/// sight; over the clip where there's no room below.
+pub(crate) fn say_by(ctx: &egui::Context, t: &Theme, seen: Rect, row: Rect, x: f32, text: String) {
+    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("crossfade said"));
+    let p = ctx.layer_painter(layer).with_clip_rect(seen);
+    let room = seen.bottom() - row.bottom() >= t.size(1) + 12.0;
+    let (y, align) = if room {
+        (row.bottom() + 4.0, Align2::CENTER_TOP)
+    } else {
+        (row.top() - 4.0, Align2::CENTER_BOTTOM)
+    };
+    say(&p, t, pos2(x, y), align, text);
 }
 
 /// The two curves crossing: the sign on a handle that sets a crossfade.

@@ -1042,11 +1042,11 @@ pub fn lanes(
         // Crossfades at the joins: both curves, named on hover (§2p).
         for x in &n.crossfades {
             let pulled = [(&x.in_clip, false), (&x.out_clip, true)].into_iter();
-            let pulled = pulled.filter_map(|(c, end)| match pulled_on(st, c)? {
+            let mut pulled = pulled.filter_map(|(c, end)| match pulled_on(st, c)? {
                 Gesture::Crossfade { out, from, len } if *out == end => Some((*from, *len)),
                 _ => None,
             });
-            let (from, length) = pulled.last().unwrap_or((x.start, x.length));
+            let (from, length) = pulled.next_back().unwrap_or((x.start, x.length));
             let r = lane.shrink2(vec2(0.0, 2.0));
             let r = fades::cross_rect(from, length, &tl, area.left(), r);
             let shape = FadeShape::parse(x.shape).unwrap_or_default();
@@ -1054,8 +1054,7 @@ pub fn lanes(
             if st.drag.is_none() && r.width() > 6.0 && hover.is_some_and(|h| r.contains(h)) {
                 let long = fades::long(length, view.sample_rate);
                 let text = format!("Crossfade {long} · {}", fades::name(shape, true));
-                let at = pos2(r.center().x, r.bottom() - 4.0);
-                fades::say(&painter, t, at, Align2::CENTER_BOTTOM, text);
+                fades::say_by(ui.ctx(), t, area, lane, r.center().x, text);
             }
         }
         if st.folded.contains(&n.id) {

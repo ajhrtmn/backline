@@ -1453,7 +1453,9 @@ impl App {
             let lane = Rect::from_x_y_ranges(lanes.x_range(), r.y_range()).intersect(body);
             crate::take_lanes::listening(ui, &t, &view.nodes[*i], lane, out);
         }
-        crate::take_lanes::show(ui, &t, &view, &mut self.edit, takes, body, lanes_left, out);
+        let heads = Rect::from_min_max(body.min, egui::pos2(lanes_left - 1.0, body.bottom()));
+        let panes = [heads, body.with_min_x(lanes_left)];
+        crate::take_lanes::show(ui, &t, &view, &mut self.edit, takes, panes, out);
         edit::marks(ui, &t, &view, &self.edit, &rows, lanes);
         self.edit.rows = rows
             .iter()

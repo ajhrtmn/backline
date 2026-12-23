@@ -207,20 +207,18 @@ pub(crate) fn place(
     out
 }
 
-/// Draw the lanes, their headers left of `split`, and turn what's done in
-/// them into commands.
+/// Draw the lanes, their headers in the first of the two panes, and turn
+/// what's done in them into commands.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     t: &Theme,
     view: &SongView,
     st: &mut EditState,
     lanes: Vec<Lane>,
-    body: Rect,
-    split: f32,
+    [heads, song]: [Rect; 2],
     out: &mut Vec<String>,
 ) {
-    let song = Rect::from_min_max(pos2(split, body.top()), body.max);
-    let heads = Rect::from_min_max(body.min, pos2(split - 1.0, body.bottom()));
+    let split = song.left();
     for l in &lanes {
         let (n, t_) = (&view.nodes[l.node], &view.nodes[l.node].takes[l.take]);
         let lane = Rect::from_min_max(pos2(split, l.rect.top()), l.rect.max);

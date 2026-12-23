@@ -1,0 +1,25 @@
+# Takes sung round a cycle, their lanes, and a comp made from them.
+scale 2
+window 1600 1000
+open @/Northern Lights.backline
+say library.add @/loops
+wait 1000
+click 300 795
+say arm "Lead Vox" on
+hear @/input.wav
+say cycle.set --from 13.1 --to 14.1
+say transport.goto 13.1
+prefs zoom=700
+prefs origin=1300000
+say transport.record
+wait 9000
+wait 2500
+say transport.stop
+wait 1500
+say arm "Lead Vox" off
+say take.lanes "Lead Vox" on
+say comp.promote "Lead Vox" #2 --from 13.1.3 --to 13.3
+say comp.promote "Lead Vox" #1 --from 13.4 --to 14.1
+prefs command=false
+wait 1500
+picture 9-takes
