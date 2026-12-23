@@ -350,7 +350,9 @@ proptest! {
         }
     }
 
-    /// Clips that touch go on touching, whatever happens to the tempo.
+    /// Clips that touch go on touching, whatever happens to the tempo. One
+    /// that would be less than a sample long now is still one, so it lies
+    /// over the start of the next.
     #[test]
     fn touching_clips_touch_at_any_tempo(
         cuts in prop::collection::vec(1i64..400_000, 1..6), bpm in 20.0f64..999.0,
@@ -369,9 +371,10 @@ proptest! {
         let _ = id;
         let s = p.snapshot();
         let mut all = s.find(a).unwrap().clips.to_vec();
-        all.sort_by_key(|c| c.start);
+        all.sort_by_key(|c| c.place.unwrap().at);
         for w in all.windows(2) {
-            prop_assert_eq!(w[0].end(), w[1].start);
+            let speck = w[0].length == 1 && w[0].start == w[1].start;
+            prop_assert!(speck || w[0].end() == w[1].start, "{:?}", w);
         }
     }
 }

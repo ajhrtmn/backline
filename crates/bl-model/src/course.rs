@@ -216,7 +216,7 @@ impl<'a> Reading<'a> {
     /// How fast it plays just after a place.
     fn speed_at(&self, u: i64) -> f64 {
         let (_, content) = self.content(u);
-        let song = self.map.bpm_at(grain_quarters(self.base + u));
+        let song = self.map.bpm_from(self.base + u);
         self.speed * (song / self.recorded.bpm_at(content))
     }
 

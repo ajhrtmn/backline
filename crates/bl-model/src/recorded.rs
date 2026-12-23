@@ -111,7 +111,7 @@ impl Recorded {
 
     /// The tempo the recording has at a place in it (grains).
     pub(crate) fn bpm_at(&self, grain: i64) -> f64 {
-        self.map.bpm_at(grain_quarters(self.origin + grain))
+        self.map.bpm_from(self.origin + grain)
     }
 
     /// Where a place in the recording is, in samples from its start as it

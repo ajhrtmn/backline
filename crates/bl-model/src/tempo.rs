@@ -411,6 +411,15 @@ impl TempoMap {
         self.bpm[self.step_at(quarter)]
     }
 
+    /// The tempo from a grain on. A step's own grain, as `changes_between`
+    /// has it, may be a hair before the step: that is the new tempo too.
+    pub(crate) fn bpm_from(&self, grain: i64) -> f64 {
+        let i = self.step_at(grain_quarters(grain));
+        let next = self.from.get(i + 1);
+        let there = next.is_some_and(|&q| to_grain(q) <= grain);
+        self.bpm[i + usize::from(there)]
+    }
+
     /// The fewest samples a quarter note lasts anywhere between two places
     /// in quarter notes.
     pub fn fastest(&self, from: f64, to: f64) -> f64 {

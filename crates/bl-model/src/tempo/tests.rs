@@ -173,6 +173,16 @@ proptest! {
     }
 
     #[test]
+    fn from_the_grain_of_a_change_on_its_the_new_tempo(map in any_map()) {
+        let end = to_grain(map.from[map.from.len() - 1]) + 1;
+        let changes: Vec<i64> = map.changes_between(0, end).collect();
+        prop_assert_eq!(changes.len(), map.bpm.len() - 1);
+        for (g, two) in changes.iter().zip(map.bpm.windows(2)) {
+            prop_assert_eq!((map.bpm_from(g - 1), map.bpm_from(*g)), (two[0], two[1]));
+        }
+    }
+
+    #[test]
     fn later_in_the_music_is_never_earlier_in_the_song(
         map in any_map(), a in 0.0f64..500.0, more in 0.0f64..5.0,
     ) {

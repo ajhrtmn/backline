@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc ce19663fd80172fb7be2cdb23240b4b91fbf403e8e8eeb3bf6c347b0e294ccf3 # shrinks to map = TempoMap { rate: 44100, tempos: [TempoChange { id: TempoId("start"), at: 0, bpm: 120.0, ramp: false }, TempoChange ...

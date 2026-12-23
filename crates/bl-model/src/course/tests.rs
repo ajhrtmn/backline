@@ -416,6 +416,43 @@ fn grows(points: &[(u64, u64)]) -> bool {
             .all(|w| w[0].0 < w[1].0 && w[0].1 < w[1].1)
 }
 
+/// Found by the test below: the end of a loop with one step of a ramp in
+/// it, whose grain is just before the step. It played at the speed from
+/// before the step all through.
+#[test]
+fn a_piece_with_one_step_of_a_ramp_in_it_changes_speed_there() {
+    let tempo = |at, bpm, ramp| crate::TempoChange {
+        id: crate::TempoId(format!("{at}")),
+        at,
+        bpm,
+        ramp,
+    };
+    let changes = vec![
+        tempo(141_580, 181.0203399389307, true),
+        tempo(158_096, 25.581879204290566, false),
+    ];
+    let song = Arc::new(TempoMap::new(48_000, changes, vec![]));
+    let at = song.changes_between(0, i64::MAX / 4);
+    let early = at.filter(|&g| song.bpm_at(grain_quarters(g)) != song.bpm_from(g));
+    let mut some = 0;
+    for step in early.take(20) {
+        let sample = song.frame(grain_quarters(step)) as i64;
+        let mut c = audio(0, 5_000);
+        c.settle_in(&Arc::new(TempoMap::new(48_000, vec![], vec![])), true);
+        c.move_to(sample - 1_000, &song);
+        let (slow, fast) = c.speeds(&song);
+        assert!(slow < fast);
+        let course = &courses(std::slice::from_ref(&c), &song)[0];
+        for k in 0..20 {
+            let at = c.length * k / 20;
+            let want = c.recording_frame((c.start + at) as f64, &song);
+            assert!((heard(course, at) - want).abs() <= 3.0, "{step} at {at}");
+        }
+        some += 1;
+    }
+    assert!(some > 0);
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
 
@@ -453,6 +490,7 @@ proptest! {
             let (_, fastest) = c.speeds(&song);
             let round = c.recording_window(&song);
             let round = (round.1 - round.0) as f64;
+            let drift = DRIFT * f64::from(song.rate());
             for k in 0..20 {
                 let at = c.length * k / 20;
                 let want = c.recording_frame((c.start + at) as f64, &song);
@@ -463,7 +501,7 @@ proptest! {
                     off = off.min(round.max(1.0) - off);
                 }
                 // A sample or so of the song, and the drift a loop may have.
-                let most = fastest * 3.0 + if c.is_looped() { fastest * 26.0 } else { 0.0 } + 3.0;
+                let most = fastest * (3.0 + if c.is_looped() { drift + 2.0 } else { 0.0 }) + 3.0;
                 prop_assert!(off <= most, "{at}: {got} for {want}, at most {most}");
             }
         }
