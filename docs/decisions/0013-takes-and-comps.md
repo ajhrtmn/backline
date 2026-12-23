@@ -35,6 +35,12 @@ cycle and punch can't be on at once there.
 7. **Takes are song data like any other:** they follow the tempo map, move
    with sections, count as used by Clean up, and are compared.
 
+*Added when it was built (Dec 22, 2026):* the recording itself is ours too
+(`bl-record`), not only the ranges. Tracktion's recorder starts and stops
+with the transport, wants a cycle of two seconds or more, and allocates on
+the audio thread. It still counts in and clicks. A pass that Stop cuts short
+is a take, but the last whole one plays.
+
 ## Consequences
 
 - Almost no new engine work: the engine plays the playlist and never sees

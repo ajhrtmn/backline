@@ -194,3 +194,11 @@
 - Stretched copies are kept in the song's cache, up to 10 GB; the longest unused go first. Deleting the cache is safe.
 - Stretched clips from earlier versions keep their places and sound better: they are made again with the new stretcher.
 - Fixed: a clip that started or changed under the playhead could be silent for a moment, and a recording clicked when the tempo changed where you were playing.
+- **Cycle, punch and takes** (ADR-0013). Drag in the top of the ruler for a cycle, or press C; the punch range is under it. Every time round is a take of its own, and all of it is one file and one undo step. The last whole pass plays; `takes <track>` lists them. Pre-roll and post-roll in bars, in the ruler's menu.
+- **Punch in while it plays:** R punches in, R again punches out, and the song plays on. Nothing you played at either end is missing, and the rest of the pass is kept, so a late punch can be pulled open.
+- **R on a stack** records the armed tracks in it, or the one you selected last in it, and says which.
+- Takes line up with the song to the sample, also through delays in the device and the plugins.
+- **A recording survives a crash.** The next start offers it, up to the last second.
+- A full disk stops the recording, says so, and keeps what was written.
+- A moment of overload no longer puts a hole in a take: the engine used to skip the next block, input included.
+- Recordings over 4 GB come in as takes.

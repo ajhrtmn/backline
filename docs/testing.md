@@ -107,6 +107,22 @@ to CI.
   freeze that refuses quick copies. That last file plays in real time and
   makes real copies, so it takes about a minute.
 
+- **Recording, cycle and punch (M6 piece 5):** `tests/cpp/Taking.cpp` feeds
+  the engine's output back into its input, 356 samples late, from a file in
+  which every sample says where it belongs; so each take is checked sample
+  by sample against the song. Eight passes, a tone and a hit across the
+  cycle's end, a punch by hand, the punch range alone and in a cycle, two
+  dozen random punches and jumps, a cycle shorter than a block, a tempo
+  change inside the cycle and one made meanwhile, a full disk, a folder as a
+  crash leaves it, blocks that take too long, a device that stops, and eight
+  tracks at 64 samples with every allocation on the audio thread counted.
+  Below it: `bl-record` (random songs and punches against a slow, obvious
+  version, a slow and a full disk, a journal cut anywhere),
+  `bl-model/src/takes/tests.rs`, `bl-project/src/recording/` and
+  `bl-commands/tests/sequences.rs`, which records between random commands.
+- **The C++ tests in parts:** `scripts/cpp-tests.sh` runs four at once, each
+  with an empty HOME. `--part 2/4` runs one of them, `--only` some by name.
+
 ## When a fuzz test fails
 
 proptest prints the smallest failing input and saves it under
@@ -138,9 +154,9 @@ The nightly job uploads those files as an artifact and opens an issue.
   2026); its transport, record, open/save dialogs and diagnostics buttons are
   shell actions, not song edits. The canvas GUI runs every edit as a command.
 - (Closed Dec 21, 2026) The metronome plays its whole level, -60 to +6 dB: past the -14..0 dB Tracktion's click volume plays, its own click sounds are written quieter or louder (`EditBinder::setClickSounds`).
-- Recording is tested with a device that has no hardware (the smoke test, and
-  "M6: the transport" in the C++ tests): takes, the count-in, a device that
-  goes away. A real interface, its latency and its drivers still need a
+- Recording is tested with a device that has no hardware (the smoke test,
+  `tests/cpp/Taking.cpp`, and "M6: the transport" in the C++ tests). A real
+  interface, its latency and its drivers still need a
   person (M1's device exit tests).
 - On runners with no usable OpenGL (`BL_SMOKE_NO_GL=skip`) the smoke test
   skips painting and pictures, out loud; everything else runs, since frames

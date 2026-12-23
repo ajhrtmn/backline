@@ -11,9 +11,9 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nobody. M6 pieces 1 to 4 are built (Dec 22, 2026; reports in
-  `docs/milestones/M6.md`). Next is piece 5, cycle, punch and recording
-  takes (ADR-0013). One piece per chat, in order; read M6.md's piece and
+- Nobody. M6 pieces 1 to 5 are built (Dec 22, 2026; reports in
+  `docs/milestones/M6.md`). Next is piece 6, the takes view and comping
+  (ADR-0013). One piece per chat, in order; read M6.md's piece and
   its ADR first.
   Still waiting for AJ: the Logic loops licence, and fonts for Chinese and
   Arabic names.
@@ -58,10 +58,10 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   decide which step carries it. Add it to `EditBinder::describeAll` and the
   edit to `AnyEdit::next` in `tests/cpp/KeepsPlaying.cpp`, or the fuzz test
   can't see it.
-- Tracktion, learnt in piece 2: arming an input queues a check that *ends
-  whatever is being recorded* when it runs, so `Recorder::start` begins with
-  the next message. A bypassed plugin keeps its delay in the graph. Takes are
-  shifted by the graph's delay. An output is kept as the bus's *number*, and
+- Tracktion, learnt in piece 2: giving an input to a track queues a check
+  that *restarts playback* when it runs; `Recorder::start` has it run first.
+  A bypassed plugin keeps its delay in the graph. Takes are shifted by the
+  graph's delay. An output is kept as the bus's *number*, and
   a folder's output is its first audio track's: `settleOutputs` after any
   track is added, moved or removed. A new order of tracks needs
   `restartPlayback`.
@@ -73,26 +73,39 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   a new list isn't noticed by playback: `restartPlayback`.
 - Tracktion's resampler plays every file two samples late, and closes that
   gap over the block a clip starts in, even at the file's own rate. Notes and
-  click have no such delay. Measured in `tests/cpp/TempoMap.cpp`; piece 4
-  left it as it is.
+  click have no such delay. Measured in `tests/cpp/TempoMap.cpp`. The
+  recorder allows for it (`Recorder::lateness`), so a take lies where the
+  song's own recordings do.
 - Tracktion doesn't smooth anything when a playing clip gets another file or
   the playhead moves (`WaveNode`; its own fades only cover a failed read), and
   it opens a new file late, silent until then. `EditBinder::openIfSoon` and
-  `SeamPlugin` see to both; the place to look when a cycle's seam clicks
-  (piece 5).
+  `SeamPlugin` see to both. A cycle's seam needs nothing more: a tone that
+  fits it and a hit on its first beat both come out within -100 dB.
 - In a test, the transport's position only moves with the message loop. For
   what's really heard: `edit.getCurrentPlaybackContext()->getPosition()`.
 - Copies of stretched clips are made on threads: a test that applies once and
   looks sees whatever was ready, and one that compares two engines can get a
   copy more in the second. Wait as `Followed::finish` does. To find such
   races here: `taskset -c 0` on a few runs at once.
-- A take over 4 GiB (RF64) can't be stamped, so it can't be added to a song:
-  `bl_assets::bwf::write_bext` refuses it. Piece 5's to fix.
 - Tracktion mutes one whole block, and the song waits that long, when the
-  last block took over 98% of its time (`setCpuLimitBeforeMuting`). It made
-  the steady-tone test fail on busy machines, with or without edits; `Stage`
-  turns it off. The app still has it: look at it with recording (piece 5),
-  where that block of input isn't recorded either.
+  last block took over 98% of its time (`setCpuLimitBeforeMuting`), and that
+  block of input is gone. The app and `Stage` both turn it off.
+- Tracktion's playhead, learnt in piece 5 (`engine/src/Cycle.cpp`): the
+  `looping` property and the playhead must agree, or a timer sets the
+  playhead from the property; changing `looping` ends a recording; with it on,
+  every place is clamped into the loop; `setRollInToLoop` also *moves* the
+  playhead, and a block first looks whether the loop has begun, then goes to
+  a place posted before it.
+- `transport.isRecording()` is Tracktion's and true for a count-in; ours is
+  `Recorder::isRecording()`. A punch by hand never sets Tracktion's.
+- `InputDeviceInstance::addConsumer` is how to get at the input: every block,
+  after its gain, playing or not. It dies with the playback context
+  (`playbackContextChanged`).
+- `scripts/cpp-tests.sh` runs the C++ tests in four parts at once, each with
+  an empty HOME. After changing them, build first: it runs what's there.
+- `tests/cpp/Taking.cpp` sends the engine's output back into its input, with
+  a file that says where each sample belongs. Use it (`Loop`) for anything
+  that records.
 - `TempoMap` takes no rate under 8,000 Hz. Tests with a tiny rate need 8,000.
 - Never take a BPM as a parameter: take the `TempoMap` and a place.
 - A C++ test that plays: Tracktion's first look for MIDI devices, seconds in,

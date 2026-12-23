@@ -66,7 +66,7 @@ A feature isn't done until it passes all of these. AJ asked for this on every pi
 - `app/src/Main.cpp` (~900 lines) holds the application, menus, timers, file actions, Versions wiring and the smoke test. Split into `BacklineApplication`, `AppMenus`, `ProjectActions` and `SmokeTest` before adding more. Needs CI to verify (can't build C++ locally), so do it as its own commit with screenshots compared.
 - `crates/bl-bridge/src/lib.rs` (~800 lines): move the bridge tests to `tests.rs` and group functions by area (`project`, `media`, `versions`, `metrics`) once the command layer replaces per-action functions.
 - `crates/bl-model/src/lib.rs`: move snapshot reading (`snapshot_of`, `node_snapshot`, `clip_from_value`) to `snapshot.rs`. (`limits` already moved to `limits.rs`.)
-- `crates/bl-project/src/media.rs`: split conversion (`probe`, `resample_file`, the cache) from placing audio in the song (`import_audio`, `add_recorded_take`).
+- `crates/bl-project/src/media.rs`: split conversion (`probe`, `resample_file`, the cache) from placing audio in the song (`import_audio`). Recordings are in `recording.rs` already.
 - `bl-commands` depends on `bl-project` (files), so the core reaches an adapter. Give the core a storage port (a trait in `bl-commands` for what commands need: import, save, the media cache) that `bl-project` implements, inject it where commands run, and drop the dependency; an in-memory fake makes the command tests independent of the file system. Do it test-first, with the existing command tests passing unchanged.
 
 ## Build
