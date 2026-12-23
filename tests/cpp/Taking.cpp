@@ -138,6 +138,7 @@ struct Loop : Stage
         for (int i = 0; i < 100 && ! hears(); ++i) {}
         CHECK (transport->moveTo (0, rate).isEmpty());
         wait (40);
+        rest();
     }
 
     ~Loop()
@@ -221,6 +222,7 @@ struct Loop : Stage
         transport->stop();
         keep = false;
         wait (10);
+        rest();
         return std::any_of (out.begin(), out.end(), [] (float x) { return x != 0.0f; });
     }
 
@@ -262,6 +264,9 @@ struct Loop : Stage
         const auto from = engine.getDeviceManager().getCurrentStreamTime();
         return until ([&] { return engine.getDeviceManager().getCurrentStreamTime() - from >= seconds; });
     }
+    /** Until the device has been silent for a few blocks: on a busy machine
+        the fade of a stop can come long after it. */
+    void rest()  { CHECK (heardFor (4.0 * with.size / rate)); }
     void stop()
     {
         transport->stop();
@@ -364,9 +369,11 @@ static void eightPasses()
         Loop s;
         // Neither end is on a beat, or on a block.
         s.run ("cycle.set --from 1.5s --to 2.73s");
+        auto& cache = s.engine.getAudioFileManager().cache;
         s.bring();
         const int64_t from = 72000, to = 131040;
         s.out.clear();
+        (void) cache.hasCacheMissed (true);
         s.keep = true;
         CHECK (s.record().isEmpty());
         CHECK (s.rec->isRecording() && s.poll().recording);
@@ -374,6 +381,7 @@ static void eightPasses()
         CHECK (s.heardFor (8.4 * (double) (to - from) / rate));
         s.stop();
         s.keep = false;
+        const bool late = cache.hasCacheMissed (true);
         CHECK (s.said.size() == 1);
         for (const auto& x : s.said)
             std::cout << "  " << x << "\n";
@@ -403,9 +411,10 @@ static void eightPasses()
         size_t i = 0;
         while (i < s.out.size() && s.out[i] == 0.0f)
             ++i;
-        // Up to where it was stopped, which fades.
+        // Up to where it was stopped, which fades. The block before that can
+        // be smoothed too: a stop tells the play head twice.
         const auto end = s.out.size() > 0 ? (size_t) std::distance (s.out.begin(), std::find_if (s.out.rbegin(), s.out.rend(), [] (float x) { return x != 0.0f; }).base()) : 0;
-        for (++i; i + block < end; ++i, ++near)
+        for (++i; i + 2 * block < end; ++i, ++near)
         {
             const int a = placeOf (s.out[i - 1]), b = placeOf (s.out[i]);
             if (b == (a + 1) % period)
@@ -416,9 +425,9 @@ static void eightPasses()
                 near = 0;
             }
             else if (near > smoothing && ++gaps < 12)
-                std::cerr << "  a gap, " << near << " after the seam: " << a << " then " << b << "\n";
+                std::cerr << "  a gap, " << near << " after the seam: " << a << " then " << b << ", " << end - i << " before the end\n";
         }
-        std::cout << "  heard: " << rounds << " times round, " << gaps << " gaps\n";
+        std::cout << "  heard: " << rounds << " times round, " << gaps << " gaps" << (late ? ", a file read too late" : "") << "\n";
         CHECK (rounds >= 8 && gaps == 0);
     });
 }
