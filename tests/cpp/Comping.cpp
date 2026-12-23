@@ -279,8 +279,12 @@ static void howFast()
             const auto n = "T" + juce::String (t);
             s.run ("track.add audio " + n);
             s.run ("clip.add " + n + " tone 0s 40s");
+            // Each its own level, or two side by side would be one clip.
             for (int k = 0; k < 20; ++k)
+            {
+                s.run ("clip.gain " + n + "#1 -" + juce::String (k));
                 s.run ("comp.keep " + n);
+            }
         }
         s.bind();
         s.settle();
@@ -293,6 +297,7 @@ static void howFast()
             s.apply();
             ms.push_back (nowMs() - t0);
         }
+        CHECK (s.binder->getNumBoundClips() > 64 + 30);
         std::sort (ms.begin(), ms.end());
         const auto v = juce::SystemStats::getEnvironmentVariable ("BL_PERF_SLACK", {});
         std::cout << "  " << ms[20] << " ms typical, " << ms[39] << " at worst\n";

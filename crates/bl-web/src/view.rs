@@ -3,6 +3,8 @@
 
 use bl_model::Project;
 use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SongView {
@@ -133,6 +135,25 @@ fn joins(playing: &bl_model::Layout) -> Vec<CrossfadeView> {
         shape: x.as_ref().map_or("convex", |x| x.shape.as_str()),
     };
     meet.map(join).collect()
+}
+
+/// Its clips, each with the joins at its ends.
+fn joined(n: &bl_model::NodeSnapshot, crossfades: &[CrossfadeView]) -> Vec<ClipView> {
+    let mut clips: Vec<ClipView> = n.clips.iter().map(ClipView::of).collect();
+    if crossfades.is_empty() {
+        return clips;
+    }
+    let ids = n.clips.iter().map(|c| c.id.0.as_str());
+    let at: HashMap<&str, usize> = ids.zip(0..).collect();
+    for x in crossfades {
+        let x = Arc::new(x.clone());
+        for (end, id) in [&x.in_clip, &x.out_clip].into_iter().enumerate() {
+            if let Some(c) = at.get(id.as_str()).and_then(|k| clips.get_mut(*k)) {
+                c.joins[end].get_or_insert_with(|| x.clone());
+            }
+        }
+    }
+    clips
 }
 
 /// How a track's clips play: a muted one hides nothing.
@@ -383,6 +404,10 @@ pub struct ClipView {
     /// is; a length of 0 plays once (§2m).
     pub repeat_from: i64,
     pub repeat_length: i64,
+    /// Where another clip meets its start and its end: the track's own
+    /// joins, found once and shared, so that no frame looks for them.
+    #[serde(skip)]
+    pub joins: [Option<Arc<CrossfadeView>>; 2],
 }
 
 /// A join between two clips on a track, and the crossfade over it (§2p):
@@ -429,6 +454,7 @@ impl ClipView {
             shape: c.shape.clone(),
             recorded: c.recorded.clone(),
             own_time: c.own_time,
+            joins: [None, None],
         }
     }
 
@@ -488,6 +514,7 @@ impl SongView {
             let on = n.on(on_at.last().copied().unwrap_or(true));
             on_at.push(on);
             let plays = playing(n, snap.sample_rate);
+            let crossfades = joins(&plays);
             nodes.push(NodeView {
                 id: n.id.to_string(),
                 kind: n.kind.as_str(),
@@ -537,11 +564,11 @@ impl SongView {
                 inserts: n.inserts.iter().map(InsertView::of).collect(),
                 instrument: n.instrument.as_ref().map(InsertView::of),
                 midi_fx: n.midi_fx.iter().map(InsertView::of).collect(),
-                clips: n.clips.iter().map(ClipView::of).collect(),
+                clips: joined(n, &crossfades),
                 takes: n.takes.clone(),
                 comp: comp(n, &plays),
                 listening: None,
-                crossfades: joins(&plays),
+                crossfades,
             });
         }
         SongView {

@@ -19,6 +19,11 @@ fn slack() -> f64 {
 
 /// 20 tracks of 50 clips, all in view.
 fn big_song() -> Session {
+    big_song_of("0.9s")
+}
+
+/// The same with clips so long; over a second and each meets the next.
+fn big_song_of(long: &str) -> Session {
     let mut s = Session::demo().unwrap();
     let names: Vec<String> = s.view().nodes.iter().map(|n| n.name.clone()).collect();
     for n in names {
@@ -27,7 +32,7 @@ fn big_song() -> Session {
     for t in 0..20 {
         s.run(&format!("track.add audio T{t}"), 0).unwrap();
         for c in 0..50 {
-            s.run(&format!("clip.add T{t} take.wav {c}s 0.9s"), 0)
+            s.run(&format!("clip.add T{t} take.wav {c}s {long}"), 0)
                 .unwrap();
         }
     }
@@ -113,6 +118,18 @@ fn a_frame_while_playing_with_1000_clips_in_view_is_under_4_ms() {
     assert!(typical < 4.0 * slack(), "{typical:.2} ms");
 }
 
+/// Comped from end to end: every clip meets the next in a crossfade.
+#[test]
+#[ignore = "timing: run by the budget step"]
+fn a_frame_while_playing_with_1000_joined_clips_in_view_is_under_4_ms() {
+    let mut song = big_song_of("1.1s");
+    let joins: usize = song.view().nodes.iter().map(|n| n.crossfades.len()).sum();
+    assert!(joins >= 20 * 49, "{joins} joins");
+    let (typical, slow) = while_playing(&mut song, 1000);
+    println!("frame while playing, 1,000 clips and their joins: {typical:.2} ms typical, {slow:.2} ms at the 90th percentile");
+    assert!(typical < 4.0 * slack(), "{typical:.2} ms");
+}
+
 /// Every waveform in view is worked out again in every one of these.
 #[test]
 #[ignore = "timing: run by the budget step"]
@@ -166,7 +183,9 @@ fn a_promoted_stretch_is_on_screen_in_under_8_ms_with_20_takes_on_64_tracks() {
     for t in 0..64 {
         s.run(&format!("track.add audio T{t}"), 0).unwrap();
         s.run(&format!("clip.add T{t} take.wav 0s 40s"), 0).unwrap();
-        for _ in 0..20 {
+        // Each its own level, or two of them side by side would be one clip.
+        for k in 0..20 {
+            s.run(&format!("clip.gain T{t}#1 -{k}"), 0).unwrap();
             s.run(&format!("comp.keep T{t}"), 0).unwrap();
         }
     }

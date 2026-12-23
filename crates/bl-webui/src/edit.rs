@@ -44,15 +44,15 @@ pub struct ClipHit {
     pub rolled: bool,
     /// Where another clip meets its start and its end: the fades there are
     /// a crossfade.
-    pub joins: [Option<CrossfadeView>; 2],
+    pub joins: [Option<std::sync::Arc<CrossfadeView>>; 2],
 }
 
 impl ClipHit {
     /// The join a fade's handle is at, if another clip is there.
     fn join(&self, zone: Zone) -> Option<&CrossfadeView> {
         match zone {
-            Zone::FadeIn => self.joins[0].as_ref(),
-            Zone::FadeOut => self.joins[1].as_ref(),
+            Zone::FadeIn => self.joins[0].as_deref(),
+            Zone::FadeOut => self.joins[1].as_deref(),
             _ => None,
         }
     }
@@ -936,7 +936,7 @@ pub fn lanes(
                 rolled: n.kind == "instrument_track"
                     && row.height() >= ROLL_IN_PLACE
                     && r.width() > ROLL_EDGE + zones::EDGE + 24.0,
-                joins: [false, true].map(|out| fades::join(n, &c.id, out).cloned()),
+                joins: c.joins.clone(),
             };
             let mut m = model(c);
             if let Some(Gesture::Fade { out, len }) = pulled_on(st, &c.id) {
