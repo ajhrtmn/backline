@@ -126,7 +126,14 @@ impl TimeMap {
             let room = |most: u64, a: (u64, u64), b: (u64, u64)| {
                 let fits = ((b.1 - a.1) / 4) as f64 / slope;
                 let x = most.min((b.0 - a.0) / 4).min(fits as u64);
-                (x, (x as f64 * slope).round() as u64)
+                let y = (x as f64 * slope).round() as u64;
+                // So short that it's no time at all: the moment itself would
+                // be left out for the point before it.
+                if y == 0 {
+                    (0, 0)
+                } else {
+                    (x, y)
+                }
             };
             let last = if i == 0 { (0, 0) } else { at[i - 1] };
             let next = at.get(i + 1).copied().unwrap_or(end);
@@ -206,6 +213,17 @@ mod tests {
         assert!(TimeMap::even(10, 0).is_none());
         assert!(TimeMap::even(u64::MAX, 4).is_none());
         assert!(TimeMap::even(10, 10).unwrap().is_plain());
+    }
+
+    /// Found by the test below: the room before the first moment was one
+    /// frame of the recording and none of the result.
+    #[test]
+    fn a_moment_with_next_to_no_room_before_it_stays_where_it_was() {
+        let m = TimeMap::new(vec![(0, 0), (46, 60)]).unwrap();
+        let held = TimeMap::new(m.held(&[4, 5, 23, 41], (700, 1_400), 0.25)).unwrap();
+        for x in [4.0, 5.0, 23.0, 41.0] {
+            assert!((m.out_of(x) - held.out_of(x)).abs() <= 0.501, "{x}");
+        }
     }
 
     proptest! {
