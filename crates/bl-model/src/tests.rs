@@ -265,6 +265,7 @@ fn cached_strips_match_a_fresh_read_after_every_setting() {
         ("mono", |p, t, _, _| p.set_mono(t, true)),
         ("off", |p, t, _, _| p.set_active(t, false)),
         ("meter", |p, t, _, _| p.set_meter_pre(t, true)),
+        ("monitor", |p, t, _, _| p.set_monitor(t, false)),
         ("armed", |p, t, _, _| p.set_armed(t, true)),
         ("input", |p, t, _, _| p.set_input(t, Input::Mono(3))),
         ("output", |p, t, bus, _| p.set_output(t, Output::Bus(bus))),
@@ -418,4 +419,42 @@ fn a_song_stops_at_the_track_ceiling() {
     let e = p.add_node(None, NodeKind::AudioTrack, "one too many");
     assert!(e.is_err(), "the ceiling holds");
     assert_eq!(p.snapshot().roots.len(), limits::MAX_NODES);
+}
+
+#[test]
+fn a_track_is_heard_while_it_records_if_its_stacks_are_on_too() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let outer = p.add_node(None, NodeKind::FolderStack, "Outer").unwrap();
+    let inner = p.add_node(Some(outer), NodeKind::SummingStack, "Inner");
+    let inner = inner.unwrap();
+    let a = p.add_node(Some(inner), NodeKind::AudioTrack, "A").unwrap();
+    let b = p.add_node(None, NodeKind::AudioTrack, "B").unwrap();
+    let gone = p.add_node(None, NodeKind::AudioTrack, "Gone").unwrap();
+    p.delete_node(gone).unwrap();
+    let heard = |p: &Project| p.snapshot().monitored(&[a, b, gone, a]);
+    // As in every song made before there was a switch.
+    assert_eq!(heard(&p), [true, true, false, true]);
+    for stack in [outer, inner] {
+        p.set_monitor(stack, false).unwrap();
+        assert_eq!(heard(&p), [false, true, false, false]);
+        assert!(
+            p.snapshot().find(a).unwrap().monitor,
+            "its own is untouched"
+        );
+        p.set_monitor(stack, true).unwrap();
+    }
+    p.set_monitor(a, false).unwrap();
+    p.move_node(a, None, None).unwrap();
+    assert_eq!(heard(&p), [false, true, false, false]);
+    let q = Project::load(&p.save().unwrap(), None).unwrap();
+    assert_eq!(heard(&q), [false, true, false, false], "kept with the song");
+    for k in [
+        NodeKind::InstrumentTrack,
+        NodeKind::AuxTrack,
+        NodeKind::VcaTrack,
+    ] {
+        let n = p.add_node(None, k, "X").unwrap();
+        assert!(p.set_monitor(n, false).is_err(), "{k:?}");
+    }
+    assert!(p.set_monitor(gone, false).is_err());
 }

@@ -13,6 +13,11 @@ pub enum Kind {
     Solo,
     /// On/off (§2m): lit when the track is on.
     Power,
+    /// Heard while it records. `off_above`: its stack's switch is off, so
+    /// it isn't, whatever its own says.
+    Monitor {
+        off_above: bool,
+    },
 }
 
 /// Returns true when clicked.
@@ -24,17 +29,24 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, kind: Kind, on: bool, what: &str) -> b
         Kind::Mute => ("M", theme.frozen, "mute"),
         Kind::Solo => ("S", theme.solo, "solo"),
         Kind::Power => ("", theme.accent, "power"),
+        Kind::Monitor { .. } => ("", theme.accent, "monitor while recording"),
     };
     response.widget_info(|| {
         egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, format!("{what} {name}"))
     });
     let response = response
-        .on_hover_text(format!("{name} {}", if on { "on" } else { "off" }))
+        .on_hover_text(match (kind, on) {
+            (Kind::Monitor { off_above: true }, true) => {
+                format!("{name} on, but its stack's is off")
+            }
+            _ => format!("{name} {}", if on { "on" } else { "off" }),
+        })
         .explains(match kind {
             Kind::Arm => "mixer.arm",
             Kind::Mute => "mixer.mute",
             Kind::Solo => "mixer.solo",
             Kind::Power => "mixer.power",
+            Kind::Monitor { .. } => "mixer.monitor",
         });
     if ui.is_rect_visible(rect) {
         let g = ui.painter();
@@ -76,6 +88,16 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, kind: Kind, on: bool, what: &str) -> b
                     Stroke::new(1.6, ink),
                 );
             }
+            Kind::Monitor { off_above } => {
+                let ink = if on && !off_above { colour } else { edge };
+                headphones(g, rect.center(), if off_above { theme.muted } else { ink });
+                if !on {
+                    // Struck through: off shows without its colour.
+                    let d = size / 2.0 - 4.0;
+                    let c = rect.center();
+                    g.line_segment([c + vec2(-d, d), c + vec2(d, -d)], Stroke::new(1.6, ink));
+                }
+            }
             Kind::Arm => {
                 let r = size / 2.0 - 1.0;
                 if on {
@@ -109,4 +131,20 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, kind: Kind, on: bool, what: &str) -> b
         }
     }
     response.clicked()
+}
+
+/// A band over the head and a cup at each end of it.
+fn headphones(g: &egui::Painter, c: egui::Pos2, ink: Color32) {
+    let r = 6.0;
+    let band: Vec<egui::Pos2> = (0..=16)
+        .map(|k| {
+            let a = std::f32::consts::PI * (1.0 + k as f32 / 16.0);
+            egui::pos2(c.x + r * a.cos(), c.y + 1.0 + r * a.sin())
+        })
+        .collect();
+    g.add(egui::Shape::line(band, Stroke::new(1.6, ink)));
+    for x in [c.x - r, c.x + r] {
+        let cup = egui::Rect::from_center_size(egui::pos2(x, c.y + 3.0), vec2(3.5, 6.0));
+        g.rect_filled(cup, CornerRadius::same(1), ink);
+    }
 }

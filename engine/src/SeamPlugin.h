@@ -35,6 +35,12 @@ public:
         expecting.store (true, std::memory_order_release);
     }
 
+    /** Whether the track is part of what's played though nothing on it can
+        sound: its plugins' delay counts for the whole song then. True if
+        that's a change. Message thread. */
+    bool stay (bool shouldStay) noexcept             { return std::exchange (stays, shouldStay) != shouldStay; }
+    bool producesAudioWhenNoAudioInput() override    { return stays; }
+
     juce::String getName() const override           { return getPluginName(); }
     juce::String getPluginType() override            { return xmlTypeName; }
     juce::String getSelectableDescription() override { return getName(); }
@@ -54,6 +60,7 @@ private:
         int left = 0;             // for so many samples more
     };
     std::atomic<bool> expecting { false }, comesIn { false };
+    bool stays = false;
     // The audio thread's.
     std::array<Channel, most> heard {};
     double rate = 48000.0, next = -1.0;

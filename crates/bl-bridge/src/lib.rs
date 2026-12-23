@@ -660,6 +660,8 @@ mod ffi {
         /// The audio device's channels each of these tracks listens to. An
         /// error names one that has no input.
         fn inputs_of(self: &Project, nodes: &Vec<String>) -> Result<Vec<BridgeHears>>;
+        /// Whether each of these tracks is heard while it records.
+        fn monitored(self: &Project, nodes: &Vec<String>) -> Vec<bool>;
         /// Listen for these tracks. Makes the files; nothing in it is wanted
         /// until it records or punches in.
         fn start_capture(
@@ -2165,6 +2167,12 @@ mod tests {
         }
         let onto = p.record_onto("", &Vec::new()).unwrap();
         assert_eq!(onto.nodes.len(), 1);
+        // Ones that are gone, or never were, aren't heard.
+        let some = ["7@7".to_string(), onto.nodes[0].clone(), "?".into()];
+        assert_eq!(p.monitored(&some), [false, true, false]);
+        p.run_command("monitor Vox off", 0).unwrap();
+        assert_eq!(p.monitored(&some), [false; 3]);
+        p.run_command("monitor Vox on", 0).unwrap();
         let plan = p.plan_recording(1_000, 256).unwrap();
         assert_eq!(
             (plan.start, plan.from, plan.to, plan.stop),

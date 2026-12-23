@@ -71,6 +71,9 @@ public:
     tracktion::Track* trackForNode (size_t index) const;
     /** The Tracktion track for the node with this id, or nullptr. */
     tracktion::Track* trackForNodeId (const juce::String& nodeId) const;
+    /** These are recorded: they stay part of what's played, heard or not, so
+        that nothing else is heard sooner or later when that changes. */
+    void keepRecorded (const std::vector<juce::String>& nodeIds);
 
     /** The Tracktion fade curve for a model fade shape name (convex when unknown). */
     static tracktion::AudioFadeCurve::Type fadeCurve (const rust::String& shape);

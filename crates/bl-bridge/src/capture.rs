@@ -177,6 +177,14 @@ impl super::Project {
         nodes.iter().map(of).collect()
     }
 
+    pub(super) fn monitored(&self, nodes: &[String]) -> Vec<bool> {
+        let ids: Vec<_> = nodes.iter().map(|n| self.find(n).ok()).collect();
+        let found: Vec<_> = ids.iter().flatten().copied().collect();
+        let mut heard = self.model().snapshot().monitored(&found).into_iter();
+        let of = |id: Option<_>| id.is_some() && heard.next().unwrap_or(false);
+        ids.into_iter().map(of).collect()
+    }
+
     pub(super) fn start_capture(
         &self,
         tracks: &[String],

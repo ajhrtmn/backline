@@ -1401,6 +1401,21 @@ te::Track* EditBinder::trackForNodeId (const juce::String& nodeId) const
     return nullptr;
 }
 
+void EditBinder::keepRecorded (const std::vector<juce::String>& nodeIds)
+{
+    bool again = false;
+    for (auto& r : rows)
+        if (auto* seam = dynamic_cast<SeamPlugin*> (r.seam.get()))
+        {
+            const bool stays = std::find (nodeIds.begin(), nodeIds.end(), r.id) != nodeIds.end();
+            const auto* t = dynamic_cast<te::AudioTrack*> (r.track.get());
+            // With clips it's there anyway.
+            again |= seam->stay (stays) && stays && t != nullptr && t->getClips().isEmpty();
+        }
+    if (again)
+        edit.restartPlayback();
+}
+
 //==============================================================================
 /** A slot's key for keeping state (ADR-0006): the insert's own id, which it
     keeps as it moves; in songs from before ids, its kind and which of that

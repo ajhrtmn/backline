@@ -53,6 +53,10 @@ pub struct NodeView {
     pub solo: bool,
     pub mono: bool,
     pub armed: bool,
+    /// Its own monitor switch, and whether that of every stack above it is
+    /// on too: only then is it heard while it records.
+    pub monitor: bool,
+    pub monitored: bool,
     /// Its own on/off switch, and whether it plays (it and every stack
     /// above it on); off tracks are dimmed (§2m).
     pub active: bool,
@@ -394,10 +398,14 @@ impl SongView {
         let mut stack: Vec<String> = Vec::new();
         // Whether each depth's stack is on, down to this node's parent.
         let mut on_at: Vec<bool> = Vec::new();
+        let mut heard_at: Vec<bool> = Vec::new();
         for (depth, n) in snap.walk() {
             stack.truncate(depth);
             stack.push(n.name.clone());
             on_at.truncate(depth);
+            heard_at.truncate(depth);
+            let monitored = n.monitor && heard_at.last().copied().unwrap_or(true);
+            heard_at.push(monitored);
             let on = n.on(on_at.last().copied().unwrap_or(true));
             on_at.push(on);
             nodes.push(NodeView {
@@ -412,6 +420,8 @@ impl SongView {
                 solo: n.solo,
                 mono: n.mono,
                 armed: n.armed,
+                monitor: n.monitor,
+                monitored,
                 active: n.active,
                 meter_pre: n.meter_pre,
                 on,

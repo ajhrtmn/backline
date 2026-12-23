@@ -72,6 +72,8 @@ impl App {
             solo: false,
             mono: self.view.master_mono,
             armed: false,
+            monitor: true,
+            monitored: true,
             active: true,
             meter_pre: false,
             on: true,

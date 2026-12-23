@@ -265,7 +265,52 @@ juce::String Recorder::listenTo (const Project& project, const rust::Vec<rust::S
     return {};
 }
 
-juce::String Recorder::openInputs (const Who& who)
+juce::String Recorder::openInput (const Who& who, size_t i)
+{
+    auto* track = dynamic_cast<te::AudioTrack*> (binder.trackForNodeId (who.nodes[i]));
+    if (track == nullptr)
+        return {};
+    auto* input = inputFor (who.hears[i]);
+    if (input == nullptr)
+        return "The audio inputs are changing. Try again in a moment.";
+    if (auto res = input->setTarget (track->itemID, false, nullptr); ! res)
+        return "Couldn't route the input to \"" + track->getName() + "\": " + res.error();
+    return {};
+}
+
+static std::vector<bool> monitoredOf (const Project& project, const std::vector<juce::String>& nodes)
+{
+    rust::Vec<rust::String> ids;
+    for (const auto& n : nodes)
+        ids.push_back (rust::String (n.toStdString()));
+    const auto on = project.monitored (ids);
+    return { on.begin(), on.end() };
+}
+
+void Recorder::followMonitors (const Project& project)
+{
+    if (! isRecording() || ear == nullptr)
+        return;
+    const auto& who = ear->who;
+    const auto wanted = monitoredOf (project, who.nodes);
+    for (size_t i = 0; i < who.nodes.size() && i < wanted.size() && i < heard.size(); ++i)
+    {
+        if (wanted[i] == heard[i])
+            continue;
+        heard[i] = wanted[i];
+        if (wanted[i])
+            (void) openInput (who, i);
+        else if (auto* track = binder.trackForNodeId (who.nodes[i]))
+            if (auto* input = inputFor (who.hears[i]))
+            {
+                (void) input->removeTarget (track->itemID, nullptr);
+                // Tracktion does so by itself only for an input's last track.
+                edit.restartPlayback();
+            }
+    }
+}
+
+juce::String Recorder::openInputs (const Project& project, const Who& who)
 {
     auto* ctx = edit.getCurrentPlaybackContext();
     if (ctx == nullptr)
@@ -275,15 +320,11 @@ juce::String Recorder::openInputs (const Who& who)
         if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice)
             for (auto target : in->getTargets())
                 (void) in->removeTarget (target, nullptr);
-    for (size_t i = 0; i < who.nodes.size(); ++i)
-        if (auto* track = dynamic_cast<te::AudioTrack*> (binder.trackForNodeId (who.nodes[i])))
-        {
-            auto* input = inputFor (who.hears[i]);
-            if (input == nullptr)
-                return "The audio inputs are changing. Try again in a moment.";
-            if (auto res = input->setTarget (track->itemID, false, nullptr); ! res)
-                return "Couldn't route the input to \"" + track->getName() + "\": " + res.error();
-        }
+    heard = monitoredOf (project, who.nodes);
+    for (size_t i = 0; i < who.nodes.size() && i < heard.size(); ++i)
+        if (heard[i])
+            if (auto why = openInput (who, i); why.isNotEmpty())
+                return why;
     return {};
 }
 
@@ -296,7 +337,9 @@ juce::String Recorder::start (const Project& project, const rust::Vec<rust::Stri
         return why;
     hearInputs();
     edit.getTransport().ensureContextAllocated();
-    if (auto why = openInputs (whoIs (project, nodes)); why.isNotEmpty())
+    const auto who = whoIs (project, nodes);
+    binder.keepRecorded (who.nodes);
+    if (auto why = openInputs (project, who); why.isNotEmpty())
         return why;
     // The graph with the inputs in it, now: its delay is part of the plan.
     edit.dispatchPendingUpdatesSynchronously();
@@ -335,6 +378,10 @@ void Recorder::listen (const Project& project, const rust::Vec<rust::String>& no
 {
     if (state != State::idle || nodes.empty())
         return;
+    std::vector<juce::String> ids;
+    for (const auto& n : nodes)
+        ids.push_back (toJuce (n));
+    binder.keepRecorded (ids);
     if (listenTo (project, nodes).isEmpty())
         state = State::listening;
 }
@@ -358,7 +405,7 @@ juce::String Recorder::punchIn (const Project& project, const rust::Vec<rust::St
     const auto window = project.punch_window();
     (*ear->capture)->punch_in (toDevice (project, window[0]), toDevice (project, window[1]));
     state = State::punchedIn;
-    if (auto why = openInputs (who); why.isNotEmpty())
+    if (auto why = openInputs (project, who); why.isNotEmpty())
     {
         finish();
         return why;

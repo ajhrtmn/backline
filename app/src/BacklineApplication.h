@@ -1236,6 +1236,8 @@ private:
             }
         };
         const auto recording = recorder != nullptr ? recorder->getRecordingNodes() : std::vector<juce::String>();
+        if (recorder != nullptr && ! anotherSong)
+            recorder->followMonitors (*project);
         if (recorder != nullptr && recorder->isRecording() && (anotherSong || recording.empty()))
         {
             rebindWanted = true; // never: a take always has a track

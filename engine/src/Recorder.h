@@ -38,6 +38,10 @@ public:
     juce::String punchIn (const Project&, const rust::Vec<rust::String>& nodes);
     void punchOut (const Project&);
 
+    /** The song has changed: whether each track is heard while it records
+        may have, too. Changes only the inputs that differ. */
+    void followMonitors (const Project&);
+
     /** The recording, or the listening, ends here. The song plays on. */
     void finish();
 
@@ -84,15 +88,17 @@ private:
     State state = State::idle;
     std::unique_ptr<Ear> ear;                 // the one that's listening
     std::vector<std::unique_ptr<Ear>> ending; // stopped, and not all on the disk yet
+    std::vector<bool> heard;                  // which of the ear's tracks are, through their inputs
 
     tracktion::InputDeviceInstance* inputFor (const BridgeHears&) const;
     /** Throws, in words, if one of them has no input. */
     static Who whoIs (const Project&, const rust::Vec<rust::String>& nodes);
     juce::String listenTo (const Project&, const rust::Vec<rust::String>& nodes);
-    /** An input is heard through the tracks it's given, and it's given them
-        only while they're recorded. */
+    /** An input is heard through the tracks it's given. It's given them only
+        while they're recorded, and only those whose monitor is on. */
     void hearInputs();
-    juce::String openInputs (const Who&);
+    juce::String openInputs (const Project&, const Who&);
+    juce::String openInput (const Who&, size_t which);
     int64_t lateness() const;
     int64_t toDevice (const Project&, int64_t songSample) const;
     void playbackContextChanged() override;

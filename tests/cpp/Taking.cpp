@@ -61,6 +61,8 @@ struct Loop : Stage
     std::vector<float> out;
     std::atomic<bool> keep { false }, running { true };
     std::atomic<int> pauseUs { 700 }, allocated { 0 };
+    /** When it isn't 0, every input has this instead of what goes round. */
+    std::atomic<float> hum { 0.0f };
     /** Samples kept that weren't the same on the left and the right. */
     std::atomic<int> lopsided { 0 };
     std::thread device;
@@ -162,6 +164,16 @@ struct Loop : Stage
         return [this] (const juce::String& id) { return juce::File (bl::toJuce (song->playable_path (bl::toRust (id)))); };
     }
     void rebuild()  { binder->rebuild (*song, sounds()); }
+    /** As the app does when the song has changed. */
+    void change (const juce::String& line)
+    {
+        if (line == "undo")
+            CHECK (song->undo());
+        else
+            run (line);
+        rec->followMonitors (*song);
+        bring();
+    }
     void bring()    { binder->apply (*song, sounds(), rec->getRecordingNodes()); settle(); }
 
     /** The device's own thread. */
@@ -175,7 +187,7 @@ struct Loop : Stage
         {
             for (int i = 0; i < n; ++i)
                 for (int c = 0; c < b.getNumChannels(); ++c)
-                    b.setSample (c, i, onInput (c, wire[(size_t) i]));
+                    b.setSample (c, i, hum != 0.0f ? hum.load() : onInput (c, wire[(size_t) i]));
             if (with.guarded)
             {
                 const auto before = bl::rt::getViolationCount();
@@ -1085,9 +1097,120 @@ static void inputs()
     });
 }
 
+/** An input is heard through these many tracks. */
+static int openInputs (Loop& s)
+{
+    int n = 0;
+    if (auto* ctx = s.edit->getCurrentPlaybackContext())
+        for (auto* in : ctx->getAllInputs())
+            n += in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice ? (int) in->getTargets().size() : 0;
+    return n;
+}
+
+static void monitored()
+{
+    run ("a track's monitor switch and its stack's decide what's heard, at once, and never what's recorded", []
+    {
+        Loop s ({ 2 });
+        s.hum = 0.25f;
+        for (const char* l : { "mute Guide", "mute Vox1 off", "mute Vox2 off", "track.add stack Band", "track.move Vox1 --in Band" })
+            s.run (l);
+        s.bring();
+        CHECK (s.record().isEmpty());
+        const auto level = [&]
+        {
+            s.out.clear();
+            s.keep = true;
+            CHECK (s.heardFor (0.1));
+            s.keep = false;
+            s.wait (4);
+            return s.out.empty() ? -1.0f : s.out.back();
+        };
+        CHECK (std::abs (level() - 0.5f) < 0.001f); // both, by default
+        for (const auto& [line, heard] : { std::pair { "monitor Vox2 off", 0.25f }, { "monitor Vox1 off", 0.0f }, { "monitor Vox1 on", 0.25f },
+                                           { "monitor Band off", 0.0f }, { "monitor Vox2 on", 0.25f }, { "monitor Band on", 0.5f },
+                                           { "monitor Band off", 0.25f }, { "undo", 0.5f }, { "monitor Band off", 0.25f }, { "track.move Vox1 --top", 0.5f } })
+        {
+            s.change (line);
+            const auto now = level();
+            std::cout << "  " << line << ": " << now << "\n";
+            CHECK (std::abs (now - heard) < 0.001f && s.rec->isRecording());
+        }
+        s.stop();
+        for (const char* track : { "Vox1", "Vox2" })
+        {
+            const auto takes = s.takes (track);
+            CHECK (takes.size() == 1 && takes[0].parts.size() == 1);
+            if (takes.size() != 1 || takes[0].parts.size() != 1)
+                continue;
+            const auto& p = takes[0].parts[0];
+            const auto file = Loop::read (p.file);
+            int missing = 0;
+            for (int64_t i = 0; i < p.length; ++i)
+                missing += std::abs (file.getSample (0, (int) (p.offset + i)) - 0.25f) > 0.0001f ? 1 : 0;
+            CHECK (p.length > (int64_t) rate && missing == 0);
+        }
+    });
+
+    run ("switching it moves nothing in time, on an empty track whose plugin adds delay", []
+    {
+        for (const bool first : { true, false })
+        {
+            Loop s;
+            s.run ("insert.add Vox1 limiter");
+            s.run (juce::String ("monitor Vox1 ") + (first ? "on" : "off"));
+            s.bring();
+            s.run ("cycle.set --from 1s --to 1.7s");
+            CHECK (s.record().isEmpty());
+            const auto late = s.edit->getCurrentPlaybackContext()->getLatencySamples();
+            CHECK (late > 0);
+            std::mt19937 random (7);
+            int moved = 0;
+            for (int i = 0; i < 40; ++i)
+            {
+                s.wait ((int) (random() % 30));
+                s.change ("monitor Vox1");
+                CHECK (openInputs (s) == ((i % 2 == 0) == first ? 0 : 1));
+                s.settle();
+                moved += s.edit->getCurrentPlaybackContext()->getLatencySamples() != late ? 1 : 0;
+            }
+            CHECK (s.heardFor (1.5));
+            s.stop();
+            int off = 0, soft = 0;
+            const auto takes = s.takes ("Vox1");
+            for (const auto& take : takes)
+                for (const auto& p : take.parts)
+                    off += Loop::wrong (Loop::read (p.file), p, &soft, { 48000 }, true);
+            std::cout << "  " << late << " samples late; 40 switches, " << takes.size() << " takes\n";
+            CHECK (moved == 0 && off == 0 && takes.size() >= 2);
+        }
+    });
+
+    run ("a punch by hand with the monitor off records in silence", []
+    {
+        Loop s;
+        s.run ("monitor Vox1 off");
+        s.bring();
+        CHECK (s.play().isEmpty());
+        CHECK (s.heardFor (0.4));
+        CHECK (s.record().isEmpty());
+        CHECK (s.rec->isPunchedIn() && openInputs (s) == 0);
+        CHECK (s.heardFor (0.5));
+        CHECK (s.record().isEmpty());
+        CHECK (s.until ([&] { return ! s.said.empty(); }));
+        s.stop();
+        const auto takes = s.takes ("Vox1");
+        CHECK (takes.size() == 1 && takes[0].parts.size() == 1);
+        for (const auto& take : takes)
+            for (const auto& p : take.parts)
+                CHECK (Loop::wrong (Loop::read (p.file), p) == 0);
+    });
+}
+
 void takingTests()
 {
     inputs();
+    monitored();
     noHoles();
     eightPasses();
     theSeam();

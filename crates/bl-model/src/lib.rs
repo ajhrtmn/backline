@@ -356,6 +356,10 @@ pub struct NodeSnapshot {
     pub meter_pre: bool,
     /// Armed to record (tracks only).
     pub armed: bool,
+    /// Heard while it records (the default). A stack's switch is for every
+    /// track in it: see [`ProjectSnapshot::monitored`].
+    #[serde(default = "yes")]
+    pub monitor: bool,
     /// Where it listens (tracks), where it goes, and its sends.
     pub input: Input,
     pub output: Output,
@@ -430,6 +434,21 @@ impl ProjectSnapshot {
         for r in &self.roots {
             go(r, 0, &mut out);
         }
+        out
+    }
+
+    /// Whether each of these is heard while it records: its own switch and
+    /// that of every stack it's in are on. One that's gone isn't.
+    pub fn monitored(&self, ids: &[NodeId]) -> Vec<bool> {
+        fn go(n: &NodeSnapshot, above: bool, ids: &[NodeId], out: &mut [bool]) {
+            let on = above && n.monitor;
+            for (id, heard) in ids.iter().zip(out.iter_mut()) {
+                *heard |= on && *id == n.id;
+            }
+            n.children.iter().for_each(|c| go(c, on, ids, out));
+        }
+        let mut out = vec![false; ids.len()];
+        self.roots.iter().for_each(|r| go(r, true, ids, &mut out));
         out
     }
 }
@@ -728,6 +747,25 @@ impl Project {
         Ok(())
     }
 
+    /// Whether an audio track is heard while it records, or for a stack
+    /// whether any track in it is. The recording is the same either way.
+    pub fn set_monitor(&mut self, id: NodeId, on: bool) -> Result<()> {
+        let k = self.kind(id)?;
+        if k != NodeKind::AudioTrack && !k.is_scope() {
+            return Err(ModelError::Invalid(
+                "only audio tracks and stacks have a monitor switch".into(),
+            ));
+        }
+        let m = self.meta(id)?;
+        if !on {
+            m.insert("monitor_off", true)?;
+        } else if m.get("monitor_off").is_some() {
+            m.delete("monitor_off")?;
+        }
+        self.doc.commit();
+        Ok(())
+    }
+
     pub fn set_title(&mut self, title: &str) -> Result<()> {
         self.doc
             .get_map("song")
@@ -891,6 +929,7 @@ fn read_strip(id: TreeID, m: &LoroMap) -> Option<NodeSnapshot> {
         active: !get_bool(m, "off").unwrap_or(false),
         meter_pre: get_bool(m, "meter_pre").unwrap_or(false),
         armed: kind.holds_clips() && get_bool(m, "armed").unwrap_or(false),
+        monitor: !get_bool(m, "monitor_off").unwrap_or(false),
         input: routing::read_input(m, kind),
         output: routing::read_output(m),
         sends: routing::read_sends(m),

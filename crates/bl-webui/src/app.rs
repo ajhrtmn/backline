@@ -1576,7 +1576,7 @@ impl App {
                             // The buttons first, so a long name is cut short
                             // rather than running under them.
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                self.rms(ui, n, out);
+                                self.header_switches(ui, n, out);
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                     // Not selectable: a selectable label takes the
                                     // click, and the header wouldn't select (UX fix 8).
@@ -1953,6 +1953,7 @@ impl App {
                         });
                         ui.vertical(|ui| {
                             ui.horizontal(|ui| self.rms(ui, &n, out));
+                            self.monitor_row(ui, &n, out);
                             ui.add_space(t.gap(1));
                             ui.label(RichText::new("PAN").size(t.size(0) - 1.0).color(t.muted));
                             self.pan_knob(ui, &n, 44.0, out);
@@ -2545,7 +2546,8 @@ impl App {
     /// automation mode (M6 piece 8). In one row the last was cut in half
     /// (M6 UX 11).
     fn strip_switches(&self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
-        for kinds in [&[Kind::Solo, Kind::Mute, Kind::Arm][..], &[Kind::Power]] {
+        let second = [Kind::Power, monitor_of(n)];
+        for kinds in [&[Kind::Solo, Kind::Mute, Kind::Arm][..], &second] {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 self.switches(ui, n, kinds, out);
@@ -2558,6 +2560,36 @@ impl App {
         self.switches(ui, n, &all, out);
     }
 
+    /// The inspector's monitor switch, with its name.
+    fn monitor_row(&self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
+        if !has_monitor(n) {
+            return;
+        }
+        ui.horizontal(|ui| {
+            self.switches(ui, n, &[monitor_of(n)], out);
+            let t = &self.theme;
+            ui.label(
+                RichText::new("MONITOR")
+                    .size(t.size(0) - 1.0)
+                    .color(t.muted),
+            );
+        });
+    }
+
+    /// The same in a track's header, where the name needs the room: its
+    /// monitor switch is there while it matters, armed or switched off.
+    fn header_switches(&self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
+        let all = [
+            Kind::Power,
+            Kind::Solo,
+            Kind::Mute,
+            Kind::Arm,
+            monitor_of(n),
+        ];
+        let shown = if n.armed || !n.monitor { 5 } else { 4 };
+        self.switches(ui, n, &all[..shown], out);
+    }
+
     fn switches(&self, ui: &mut egui::Ui, n: &NodeView, kinds: &[Kind], out: &mut Vec<String>) {
         let p = quote(&n.path);
         for &kind in kinds {
@@ -2568,6 +2600,8 @@ impl App {
                 // A stack has no input of its own to record.
                 Kind::Arm if is_stack(n) => continue,
                 Kind::Arm => (n.armed, "arm"),
+                Kind::Monitor { .. } if !has_monitor(n) => continue,
+                Kind::Monitor { .. } => (n.monitor, "monitor"),
             };
             if toggle(ui, &self.theme, kind, on, &n.name) {
                 out.push(format!("{command} {p} {}", on_off(!on)));
@@ -2664,6 +2698,17 @@ fn sound_at(path: &str) -> bl_commands::library::Sound {
 }
 
 /// Stacks sum other tracks and hold no clips, so they have no arm button.
+fn has_monitor(n: &NodeView) -> bool {
+    is_stack(n) || n.kind == "audio_track"
+}
+
+/// Its monitor switch, as the stacks above it have left it.
+fn monitor_of(n: &NodeView) -> Kind {
+    Kind::Monitor {
+        off_above: n.monitor && !n.monitored,
+    }
+}
+
 fn is_stack(n: &NodeView) -> bool {
     n.kind.ends_with("stack")
 }

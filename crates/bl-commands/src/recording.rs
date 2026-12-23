@@ -123,4 +123,31 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             )))
         },
     },
+    CommandSpec {
+        name: "monitor",
+        aliases: &["track.monitor", "input.monitor"],
+        usage: "monitor <track|stack> [on|off]",
+        summary: "Whether you hear a track through Backline while it records; a stack's switch is for every track in it. Off when you listen through the interface itself. The recording is the same either way. With no on/off it flips.",
+        positional: (1, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let on = switch(a, 1, n.monitor)?;
+            ws.project_mut().set_monitor(n.id, on)?;
+            let path = path_of(&s, n.id);
+            let now = ws.project().snapshot();
+            Ok(Outcome::changed(match (on, n.kind.is_scope()) {
+                (true, true) => format!("the tracks in \"{path}\" are heard while they record"),
+                (false, true) => format!("the tracks in \"{path}\" aren't heard while they record"),
+                (false, false) => format!("\"{path}\" isn't heard while it records"),
+                (true, false) if now.monitored(&[n.id]) == [true] => {
+                    format!("\"{path}\" is heard while it records")
+                }
+                (true, false) => format!(
+                    "\"{path}\" is on, but its stack's monitor switch is off, so it isn't heard yet"
+                ),
+            }))
+        },
+    },
 ];

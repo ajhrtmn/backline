@@ -510,11 +510,23 @@ pub(super) fn drawn_at(
     ctx: &egui::Context,
     text: &str,
 ) -> Option<egui::Rect> {
-    fn find(shape: &egui::Shape, text: &str) -> Option<egui::Rect> {
+    all_drawn_at(app, song, ctx, text).first().copied()
+}
+
+/// Everywhere it was.
+fn all_drawn_at(
+    app: &mut App,
+    song: &mut Session,
+    ctx: &egui::Context,
+    text: &str,
+) -> Vec<egui::Rect> {
+    fn find(shape: &egui::Shape, text: &str, out: &mut Vec<egui::Rect>) {
         match shape {
-            egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect()),
-            egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, text)),
-            _ => None,
+            egui::Shape::Text(t) if t.galley.text() == text => {
+                out.push(t.visual_bounding_rect());
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| find(s, text, out)),
+            _ => {}
         }
     }
     let input = egui::RawInput {
@@ -526,7 +538,11 @@ pub(super) fn drawn_at(
     };
     let mut out = ctx.run_ui(input, |ui| app.ui(ui, 0, song));
     out.textures_delta.clear();
-    out.shapes.iter().find_map(|c| find(&c.shape, text))
+    let mut at = Vec::new();
+    out.shapes
+        .iter()
+        .for_each(|c| find(&c.shape, text, &mut at));
+    at
 }
 
 #[test]
@@ -1367,4 +1383,42 @@ fn searching_filters_and_stars_narrow_the_list() {
     click(&mut app, &mut song, &ctx, at.center());
     frame(&mut app, &mut song, &ctx, vec![]);
     assert!(drawn_at(&mut app, &mut song, &ctx, "1 sound").is_some());
+}
+
+/// In the inspector always, and in a track's header once it's armed or off.
+#[test]
+fn a_track_has_its_monitor_switch_where_there_is_room_for_it() {
+    let mut song = Session::empty().unwrap();
+    let mut app = App::new(&song);
+    app.run(&mut song, "track.add audio Vox", 0);
+    let ctx = egui::Context::default();
+    for _ in 0..3 {
+        frame(&mut app, &mut song, &ctx, vec![]);
+    }
+    let in_header = |app: &mut App, song: &mut Session, s: &str| {
+        let all = all_drawn_at(app, song, &ctx, s);
+        let first = all.into_iter().find(|r| r.left() > LEFT);
+        first.expect(s).center()
+    };
+    let label = drawn_at(&mut app, &mut song, &ctx, "MONITOR").expect("named");
+    assert!(label.right() < LEFT, "inside the pane");
+    let beside = label.left_center() - vec2(16.0, 0.0);
+    click(&mut app, &mut song, &ctx, beside);
+    assert!(!app.view.nodes[0].monitor, "beside its name");
+    app.run(&mut song, "monitor Vox on", 0);
+    let arm = in_header(&mut app, &mut song, "R");
+    let mute = in_header(&mut app, &mut song, "M");
+    let place = arm + (arm - mute);
+    app.run(&mut song, "arm Vox", 0);
+    click(&mut app, &mut song, &ctx, place);
+    assert!(!app.view.nodes[0].monitor, "left of its R");
+    // Off, it stays in sight whether it's armed or not.
+    app.run(&mut song, "arm Vox off", 0);
+    click(&mut app, &mut song, &ctx, place);
+    assert!(app.view.nodes[0].monitor);
+    click(&mut app, &mut song, &ctx, place);
+    assert!(
+        app.view.nodes[0].monitor,
+        "gone while there's nothing to say"
+    );
 }

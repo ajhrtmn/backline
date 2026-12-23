@@ -65,6 +65,12 @@ Gets the track ready to record. Press record and only armed tracks take sound in
 
 Try: Arm it and play the loudest part before you record. The meter should stay well under 0.
 
+## monitor: Hear it while recording
+
+You hear the track through Backline while it records, with its plugins. Off records just the same but in silence. A stack's switch is for every track in it.
+
+Try: Switch it off if your interface already plays you back, or you'll hear yourself twice.
+
 ## power: Track on or off
 
 Switches the whole track off, plugins and all, so it costs the computer nothing. Mute only silences it.

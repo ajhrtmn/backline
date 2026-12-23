@@ -1207,3 +1207,24 @@ fn clips_loop_by_times_or_to_a_place() {
         assert_eq!(p.snapshot().roots[0].clips, before.roots[0].clips, "{bad}");
     }
 }
+
+#[test]
+fn the_monitor_switch_says_what_it_means_for_what_you_hear() {
+    let mut p = Project::new(Some(1)).unwrap();
+    ok(&mut p, "track.add stack Band");
+    ok(&mut p, "track.add audio Vox --in Band");
+    ok(&mut p, "track.add instrument Keys");
+    assert!(ok(&mut p, "monitor Vox").contains("isn't heard while it records"));
+    assert!(ok(&mut p, "monitor Vox").ends_with("is heard while it records"));
+    let said = ok(&mut p, "track.monitor Band off");
+    assert!(
+        said.contains("the tracks in \"Band\" aren't heard"),
+        "{said}"
+    );
+    let said = ok(&mut p, "monitor Vox on");
+    assert!(said.contains("its stack's monitor switch is off"), "{said}");
+    let e = err(&mut p, "monitor Keys off").to_string();
+    assert!(e.contains("audio tracks and stacks"), "{e}");
+    err(&mut p, "monitor Vox maybe");
+    err(&mut p, "monitor Nobody");
+}
