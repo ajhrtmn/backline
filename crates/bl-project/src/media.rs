@@ -16,6 +16,7 @@ use rubato::audioadapter_buffers::direct::InterleavedSlice;
 use rubato::{Fft, FixedSync, Resampler, WindowFunction};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 pub const CACHE_DIR: &str = "Cache";
 
@@ -594,8 +595,17 @@ impl ProjectBundle {
     }
 
     /// Delete every cached conversion and stretched copy. Safe at any time:
-    /// what the song needs is made again.
+    /// what the song needs is made again. A file that won't go is named, once
+    /// all the others have.
     pub fn clear_cache(&self) -> Result<()> {
+        // Windows refuses a file somebody else is deleting at that moment, as
+        // the threads making copies do with those they give up.
+        const PATIENCE: Duration = Duration::from_millis(500);
+        let remove = |f: &Path| match std::fs::remove_file(f) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Some(e),
+            _ => None,
+        };
+        let mut stuck = Vec::new();
         // File by file: one may be being written just now.
         let mut dirs = vec![self.cache_dir()];
         while let Some(dir) = dirs.pop() {
@@ -608,10 +618,22 @@ impl ProjectBundle {
                     dirs.push(f.path());
                     continue;
                 }
-                match std::fs::remove_file(f.path()) {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                    _ => {}
+                if remove(&f.path()).is_some() {
+                    stuck.push(f.path());
                 }
+            }
+        }
+        let began = Instant::now();
+        while let Some(f) = stuck.last() {
+            match remove(f) {
+                None => {
+                    stuck.pop();
+                }
+                Some(e) if began.elapsed() > PATIENCE => {
+                    let name = f.file_name().unwrap_or_default().to_string_lossy();
+                    return Err(std::io::Error::new(e.kind(), format!("{name}: {e}")).into());
+                }
+                Some(_) => std::thread::sleep(Duration::from_millis(5)),
             }
         }
         Ok(())
@@ -813,6 +835,54 @@ mod tests {
         b.clear_cache().unwrap();
         assert!(!c.exists());
         assert!(b.playable_path(&o.asset_id).unwrap().exists());
+    }
+
+    /// Windows does this for a moment to a file that's being deleted already;
+    /// here it's a folder that lets nothing go.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_wont_go_yet_doesnt_keep_the_others_in_the_cache() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let b = ProjectBundle::create(d.path().join("P"), "P", None).unwrap();
+        let cache = b.cache_dir();
+        let held = cache.join("held");
+        let fill = || {
+            std::fs::create_dir_all(&held).unwrap();
+            for i in 0..20 {
+                std::fs::write(cache.join(format!("{i}.wav")), "x").unwrap();
+            }
+            std::fs::write(held.join("stuck.wav"), "x").unwrap();
+        };
+        let lets_go = |yes: bool| {
+            let mode = std::fs::Permissions::from_mode(if yes { 0o755 } else { 0o555 });
+            std::fs::set_permissions(&held, mode).unwrap();
+        };
+        let left = || {
+            let all = std::fs::read_dir(&cache).unwrap().flatten();
+            all.filter(|f| f.path().is_file()).count()
+        };
+        fill();
+        lets_go(false);
+        if std::fs::write(held.join("root"), "x").is_ok() {
+            return; // Root may do anything: nothing gets stuck.
+        }
+        let e = b.clear_cache().unwrap_err().to_string();
+        assert!(e.contains("stuck.wav"), "{e}");
+        assert_eq!(left(), 0);
+
+        // Let go while it's still trying: all is well.
+        lets_go(true);
+        fill();
+        lets_go(false);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(60));
+                lets_go(true);
+            });
+            b.clear_cache().unwrap();
+        });
+        assert!(left() == 0 && !held.join("stuck.wav").exists());
     }
 
     #[test]
