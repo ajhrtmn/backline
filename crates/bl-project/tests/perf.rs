@@ -198,7 +198,9 @@ fn importing_and_converting_a_long_take_is_in_budget() {
 #[test]
 #[ignore = "performance budget: run in release"]
 fn a_hundred_takes_are_placed_at_once() {
-    let d = tempfile::tempdir().unwrap();
+    // On a real disk: the system's temporary folder can be in memory, where
+    // a flush costs nothing.
+    let d = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let mut b = ProjectBundle::create(d.path().join("P.backline"), "P", Some(1)).unwrap();
     let t = b
         .project_mut()
@@ -264,13 +266,23 @@ fn a_hundred_takes_are_placed_at_once() {
             problem: None,
             journal,
         };
-        timed(
-            &format!("100 takes on each of 8 tracks, turn {turn}"),
-            100,
-            || {
-                b.add_recording(rec).unwrap();
-                std::hint::black_box(b.project().snapshot());
-            },
+        let waited = bl_assets::time_writing();
+        let t = Instant::now();
+        b.add_recording(rec).unwrap();
+        std::hint::black_box(b.project().snapshot());
+        let took = t.elapsed();
+        let disk = bl_assets::time_writing() - waited;
+        // Here the disk counts too. On a shared machine it's busy with other
+        // people's work (180 ms for one small file was seen), so there it's
+        // told but not counted.
+        let counted = if slack() > 1.0 { took - disk } else { took };
+        let budget = Duration::from_millis(100).mul_f64(slack());
+        println!(
+            "100 takes on each of 8 tracks, turn {turn}: {took:.1?}, {disk:.1?} of it the disk's (budget {budget:?})"
+        );
+        assert!(
+            counted <= budget,
+            "{counted:?} is over the {budget:?} budget"
         );
         // Undone, so that every turn is alike.
         b.project_mut().undo().unwrap();

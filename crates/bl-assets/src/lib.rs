@@ -400,12 +400,29 @@ pub fn safe_file_name(name: &str) -> String {
     s
 }
 
+/// Microseconds spent in [`write_atomic`] so far.
+static WRITING: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// How long this program has waited for [`write_atomic`] in all: nearly all
+/// of it is the disk's flush, which on a busy disk takes as long as it likes.
+/// For speed tests.
+pub fn time_writing() -> std::time::Duration {
+    std::time::Duration::from_micros(WRITING.load(std::sync::atomic::Ordering::Relaxed))
+}
+
 /// Write a file so that a crash or power cut leaves either the old contents or
 /// the new, never a torn file: write a sibling temp file, flush it to disk,
 /// then rename it over the target.
 pub fn write_atomic(path: impl AsRef<Path>, bytes: &[u8]) -> io::Result<()> {
+    let from = std::time::Instant::now();
+    let done = write_and_flush(path.as_ref(), bytes);
+    let took = from.elapsed().as_micros() as u64;
+    WRITING.fetch_add(took, std::sync::atomic::Ordering::Relaxed);
+    done
+}
+
+fn write_and_flush(path: &Path, bytes: &[u8]) -> io::Result<()> {
     use std::io::Write;
-    let path = path.as_ref();
     let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
     tmp_name.push(".tmp");
     let tmp = path.with_file_name(tmp_name);
