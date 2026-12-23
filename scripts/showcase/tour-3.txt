@@ -1,0 +1,15 @@
+# Close up: fades, a gain line, two lanes for a stereo file.
+scale 2
+window 1600 1000
+open @/Northern Lights.backline
+say clip.line "Lead Vox#2" 0s=0 2.5s=0 4s=-9 6s=3
+say clip.fade Overheads#2 in 1s
+prefs command=false
+prefs left=false
+prefs right=false
+prefs zoom=330
+prefs origin=1430000
+prefs row_height=140
+click 300 235
+wait 1500
+picture 7-close-up

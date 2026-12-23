@@ -42,6 +42,29 @@ fn reduces_gain(kind: &str) -> bool {
     matches!(kind, "gate" | "compressor" | "limiter" | "multiband")
 }
 
+/// A name on one line of this width: a little smaller if that's enough,
+/// else cut short.
+fn fitted(
+    g: &egui::Painter,
+    name: &str,
+    size: f32,
+    colour: egui::Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    for smaller in [0.0, 1.0] {
+        let font = FontId::proportional(size - smaller);
+        let whole = g.layout_no_wrap(name.to_owned(), font, colour);
+        if whole.size().x <= width {
+            return whole;
+        }
+    }
+    let font = FontId::proportional(size - 1.0);
+    let mut job = egui::text::LayoutJob::simple(name.to_owned(), font, colour, width.max(1.0));
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    g.layout_job(job)
+}
+
 impl App {
     /// The shell's latest gain reduction for a node's insert, dB (≤ 0).
     pub fn set_reduction(&mut self, node_id: &str, slot: usize, db: f32) {
@@ -197,17 +220,19 @@ impl App {
                     } else {
                         g.circle_filled(c, 3.5, t.accent);
                     }
-                    g.text(
-                        name_at,
-                        Align2::LEFT_CENTER,
-                        &x.name,
-                        FontId::proportional(size),
-                        if x.bypass || !x.known {
-                            t.muted
-                        } else {
-                            t.text
-                        },
-                    );
+                    let colour = if x.bypass || !x.known {
+                        t.muted
+                    } else {
+                        t.text
+                    };
+                    // Up to the marks at the slot's end, if it has any.
+                    let end = match (wide, x.gain_match) {
+                        (true, _) => 92.0,
+                        (false, true) => 16.0,
+                        (false, false) => 4.0,
+                    };
+                    let name = fitted(g, &x.name, size, colour, r.right() - end - name_at.x);
+                    g.galley(name_at - vec2(0.0, name.size().y / 2.0), name, colour);
                     if x.modulators.iter().any(|m| m.on && !m.targets.is_empty()) {
                         // Something moves its settings: a small wave.
                         let left = r.right_center() - vec2(if wide { 88.0 } else { 26.0 }, 0.0);

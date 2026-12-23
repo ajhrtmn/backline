@@ -1586,7 +1586,8 @@ impl App {
                             // The buttons first, so a long name is cut short
                             // rather than running under them.
                             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                self.header_switches(ui, n, out);
+                                let below = header.height() >= 54.0;
+                                self.header_switches(ui, n, below, out);
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                     // Not selectable: a selectable label takes the
                                     // click, and the header wouldn't select (UX fix 8).
@@ -2587,17 +2588,21 @@ impl App {
     }
 
     /// The same in a track's header, where the name needs the room: its
-    /// monitor switch is there while it matters, armed or switched off.
-    fn header_switches(&self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
-        let all = [
-            Kind::Power,
-            Kind::Solo,
-            Kind::Mute,
-            Kind::Arm,
-            monitor_of(n),
-        ];
-        let shown = if n.armed || !n.monitor { 5 } else { 4 };
-        self.switches(ui, n, &all[..shown], out);
+    /// monitor switch is there while it matters, armed or switched off, and
+    /// under the others if the row is tall enough (`below`).
+    fn header_switches(&self, ui: &mut egui::Ui, n: &NodeView, below: bool, out: &mut Vec<String>) {
+        self.rms(ui, n, out);
+        if (n.armed || !n.monitor) && has_monitor(n) {
+            let own = [monitor_of(n)];
+            if !below {
+                return self.switches(ui, n, &own, out);
+            }
+            // Under the last of them, which belongs to it.
+            let last = ui.min_rect().left_center();
+            let at = Rect::from_min_size(last + vec2(0.0, 12.0), vec2(22.0, 22.0));
+            let mut under = ui.new_child(egui::UiBuilder::new().max_rect(at));
+            self.switches(&mut under, n, &own, out);
+        }
     }
 
     fn switches(&self, ui: &mut egui::Ui, n: &NodeView, kinds: &[Kind], out: &mut Vec<String>) {

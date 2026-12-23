@@ -1408,10 +1408,16 @@ fn a_track_has_its_monitor_switch_where_there_is_room_for_it() {
     app.run(&mut song, "monitor Vox on", 0);
     let arm = in_header(&mut app, &mut song, "R");
     let mute = in_header(&mut app, &mut song, "M");
-    let place = arm + (arm - mute);
-    app.run(&mut song, "arm Vox", 0);
-    click(&mut app, &mut song, &ctx, place);
-    assert!(!app.view.nodes[0].monitor, "left of its R");
+    // Under its R, or left of it in a low row.
+    for (height, place) in [(40.0, arm + (arm - mute)), (56.0, arm + vec2(0.0, 24.0))] {
+        app.edit.row_height = height;
+        app.run(&mut song, "monitor Vox on", 0);
+        app.run(&mut song, "arm Vox on", 0);
+        assert!(app.view.nodes[0].armed);
+        click(&mut app, &mut song, &ctx, place);
+        assert!(!app.view.nodes[0].monitor, "{height}");
+    }
+    let place = arm + vec2(0.0, 24.0);
     // Off, it stays in sight whether it's armed or not.
     app.run(&mut song, "arm Vox off", 0);
     click(&mut app, &mut song, &ctx, place);
