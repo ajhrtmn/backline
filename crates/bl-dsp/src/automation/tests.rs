@@ -155,6 +155,81 @@ fn values_are_read_and_typed_the_way_people_say_them() {
     }
 }
 
+fn moving() -> LaneSet {
+    let knot = |frame: f64, pos: f64, shape| Knot {
+        frame,
+        pos,
+        shape,
+        bend: 0.3,
+    };
+    let lane = |ks: Vec<Knot>| Arc::new(Curve::new(Travel::Share, ks).unwrap());
+    LaneSet {
+        rate: 48_000.0,
+        lanes: vec![
+            (
+                3,
+                lane(vec![
+                    knot(100.0, 0.0, Shape::Stairs(7)),
+                    knot(5_003.0, 1.0, Shape::Hold),
+                    knot(9_000.0, 0.2, Shape::Linear),
+                ]),
+            ),
+            (
+                1,
+                lane(vec![
+                    knot(12_000.5, 0.4, Shape::Slow),
+                    knot(13_000.0, 0.9, Shape::Hold),
+                    knot(20_000.0, 0.1, Shape::Hold),
+                ]),
+            ),
+        ],
+    }
+}
+
+#[test]
+fn a_plugins_lanes_say_the_same_in_blocks_of_any_size() {
+    for rate in [48_000.0, 44_100.0, 96_000.0] {
+        let set = moving();
+        // What each setting is at every frame.
+        let play = |block: usize, from: i64| {
+            let mut r = LaneReader::new(rate);
+            let mut now = [f32::NAN; 4];
+            let mut out = Vec::new();
+            let mut at = from;
+            while at < 50_000 {
+                let mut left = block.min((50_000 - at) as usize);
+                while left > 0 {
+                    r.step(&set, at, |i, v| now[i] = v);
+                    let n = r.run(&set, at, left);
+                    assert!((1..=left).contains(&n));
+                    out.extend(std::iter::repeat_n((now[1], now[3]), n));
+                    at += n as i64;
+                    left -= n;
+                }
+            }
+            out
+        };
+        // Said at every line, whether it moves or not.
+        let mut slow = Vec::new();
+        let mut r = LaneReader::new(rate);
+        let mut now = [f32::NAN; 4];
+        for at in 0..50_000 {
+            if at % 32 == 0 {
+                r.step(&set, at, |i, v| now[i] = v);
+            }
+            slow.push((now[1], now[3]));
+        }
+        for block in [1, 7, 32, 512, 2_048, 50_000] {
+            assert_eq!(play(block, 0), slow, "{block} at {rate}");
+        }
+        assert_eq!(play(512, 12_345), slow[12_345..], "after a jump");
+        assert_eq!(r.value(&set, 3), Some(0.2));
+        assert_eq!(r.value(&set, 0), None);
+        // Where nothing moves, whole blocks are played.
+        assert_eq!(r.run(&set, 45_000, 4_096), 4_096);
+    }
+}
+
 /// A plain list of numbers that come out the same every time.
 struct Dice(u64);
 impl Dice {

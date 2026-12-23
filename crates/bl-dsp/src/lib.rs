@@ -38,7 +38,7 @@ pub mod bench;
 mod hosted;
 pub use airwindows::AIRWINDOWS;
 pub use gainmatch::GainMatch;
-pub use hosted::{hosted_id, hosted_kind, HostedId, HOSTED_PREFIX};
+pub use hosted::{engine_setting, hosted_id, hosted_kind, HostedId, HOSTED_PREFIX};
 mod midifx;
 pub use midifx::{
     make_midi_fx, midi_fx_spec, Events, MidiChain, MidiFx, NoteMap, ARP_MODES, ARP_RATES,
@@ -513,6 +513,43 @@ mod tests {
         }
         assert_eq!(spec("airwindows_air").unwrap().params.len(), 5);
         assert!(!is_airwindows("airwindows_nothing") && !is_airwindows("compressor"));
+    }
+
+    #[test]
+    fn every_effect_of_ours_plays_a_block_of_any_size_the_same() {
+        const LONG: usize = 40_000;
+        for kind in [
+            "tone",
+            "noise",
+            "utility",
+            "gate",
+            "compressor",
+            "limiter",
+            "multiband",
+        ] {
+            let play = |block: usize| {
+                let mut p = make(kind, 48_000.0).unwrap();
+                // Bursts of a chord, so what follows the level moves.
+                let mut l: Vec<f32> = (0..LONG)
+                    .map(|i| {
+                        let t = i as f32 / 48_000.0 * std::f32::consts::TAU;
+                        let loud = if i / 5_000 % 2 == 0 { 0.4 } else { 0.01 };
+                        loud * ((t * 110.0).sin() + (t * 3_330.0).sin())
+                    })
+                    .collect();
+                let mut r = l.clone();
+                for (l, r) in l.chunks_mut(block).zip(r.chunks_mut(block)) {
+                    p.process(&mut [l, r]);
+                }
+                l
+            };
+            let whole = play(512);
+            for block in [1, 32, 77, 2_048] {
+                let off = whole.iter().zip(play(block)).map(|(a, b)| (a - b).abs());
+                let off = off.fold(0.0, f32::max);
+                assert!(off < 1e-6, "{kind} at {block}: {off}");
+            }
+        }
     }
 
     #[test]

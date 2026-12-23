@@ -2,37 +2,22 @@
 //! one for the whole song, shared by every plugin that keeps time with it.
 //! A new map is put in once; nothing is copied to the plugins, and none of
 //! them is asked to look for changes.
-//!
-//! Reading never waits: the reader counts itself in, follows a pointer and
-//! counts itself out. A map that was replaced is let go only off the audio
-//! thread, once nobody has been seen reading since.
 
+use crate::publish::Published;
 use crate::EngineSong;
 use bl_dsp::Beats;
 use bl_model::TempoMap;
-use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// A place read on a line is meant to be on it: this many samples cover the
 /// last digits of the arithmetic, and are never heard.
 const ON_THE_LINE: f64 = 1e-3;
 
-struct Shared {
-    now: AtomicPtr<TempoMap>,
-    reading: AtomicUsize,
-    /// The map `now` points at, last, after any a reader may still hold.
-    kept: Mutex<Vec<Arc<TempoMap>>>,
-}
-
-pub struct SongClock(Arc<Shared>);
+pub struct SongClock(Arc<Published<TempoMap>>);
 
 pub fn song_clock_new() -> Box<SongClock> {
     let map = Arc::new(TempoMap::steady(120.0, Default::default(), 48_000));
-    Box::new(SongClock(Arc::new(Shared {
-        now: AtomicPtr::new(Arc::as_ptr(&map).cast_mut()),
-        reading: AtomicUsize::new(0),
-        kept: Mutex::new(vec![map]),
-    })))
+    Box::new(SongClock(Arc::new(Published::new(map))))
 }
 
 impl SongClock {
@@ -47,15 +32,7 @@ impl SongClock {
     }
 
     pub(crate) fn set(&self, map: Arc<TempoMap>) {
-        let s = &*self.0;
-        let mut kept = s.kept.lock().unwrap_or_else(|e| e.into_inner());
-        s.now.store(Arc::as_ptr(&map).cast_mut(), Ordering::SeqCst);
-        kept.push(map);
-        // Nobody is in now, and whoever comes in later finds the new map.
-        if s.reading.load(Ordering::SeqCst) == 0 {
-            let old = kept.len() - 1;
-            kept.drain(..old);
-        }
+        self.0.set(map);
     }
 
     /// The map as text, for comparing what the engine holds.
@@ -65,13 +42,7 @@ impl SongClock {
 
     /// Any thread, the audio thread too.
     pub(crate) fn rt_read<R>(&self, f: impl FnOnce(&TempoMap) -> R) -> R {
-        let s = &*self.0;
-        s.reading.fetch_add(1, Ordering::SeqCst);
-        // SAFETY: `set` keeps every map alive that was in `now` while
-        // `reading` was above 0, and it is since the line above.
-        let out = f(unsafe { &*s.now.load(Ordering::SeqCst) });
-        s.reading.fetch_sub(1, Ordering::SeqCst);
-        out
+        self.0.rt_read(|map, _| f(map))
     }
 
     /// The tempo at a time in the song.
@@ -121,6 +92,7 @@ impl SongClock {
 mod tests {
     use super::*;
     use bl_model::{Meter, MeterChange, TempoChange, TempoId};
+    use std::sync::atomic::Ordering;
 
     fn changing() -> Arc<TempoMap> {
         let t = |id: &str, at, bpm| TempoChange {
@@ -169,7 +141,7 @@ mod tests {
         });
         c.set(changing());
         assert!(seen.upgrade().is_none(), "gone at the next change");
-        assert_eq!(c.0.kept.lock().unwrap().len(), 1);
+        assert_eq!(c.0.held(), 1);
     }
 
     #[test]
@@ -192,6 +164,6 @@ mod tests {
             stop.store(true, Ordering::Relaxed);
         });
         c.set(changing());
-        assert_eq!(c.0.kept.lock().unwrap().len(), 1);
+        assert_eq!(c.0.held(), 1);
     }
 }

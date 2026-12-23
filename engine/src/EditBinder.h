@@ -197,12 +197,17 @@ private:
         Slot instrument;
         tracktion::Plugin::Ptr seam, returns, midiFx, mono, meter;
         std::vector<tracktion::Plugin::Ptr> sends;
+        /** Beside each send, what puts its level on when automation rides it. */
+        struct Ride { tracktion::Plugin::Ptr on, off; };
+        std::vector<Ride> rides;
         /** Shared with the meter plugin, so one still playing after its
             track has gone meters safely. */
         std::shared_ptr<MeterTap> tap;
         std::vector<PlacedClip> clips;
+        /** Ours (GainPlugin); a plain folder has none. */
+        tracktion::Plugin::Ptr fader;
         /** The master's only. */
-        tracktion::Plugin::Ptr fader, preview;
+        tracktion::Plugin::Ptr preview;
     };
 
     tracktion::Edit& edit;
@@ -235,12 +240,15 @@ private:
 
     static std::vector<tracktion::Plugin::Ptr> pluginsOf (const Row&);
     void makeInserts (Row&, const rust::Vec<BridgeInsert>& want, const rust::Vec<int32_t>& keep,
-                      const rust::Vec<BridgeInsert>* had, const juce::String& nodeId);
+                      const rust::Vec<BridgeInsert>* had, const juce::String& nodeId, int row);
     void arrangeTrack (size_t row, const BridgeStep&, const BridgeNode* had);
     void arrangeMaster (const BridgeStep&, const EngineSong& had);
     void setMasterFader();
-    void setInsert (Slot&, const BridgeInsert&);
-    void setInstrument (size_t row);
+    void setInsert (Slot&, const BridgeInsert&, int row, int slot, bool lanes);
+    /** The lanes the song has for what's in this slot (-1 the instrument)
+        of this row (-1 the master). */
+    void followLanes (tracktion::Plugin*, int row, int slot);
+    void setInstrument (size_t row, bool lanes);
     void setSend (size_t row, size_t slot);
     bool tryMissingPlugins();
     /** False if some of it has to wait for the take to end. */

@@ -9,8 +9,33 @@ use proptest::prelude::*;
 
 type Id = usize;
 
-/// Its object, kind, values, and its MIDI FX's values.
-type Instrument = (Id, String, Vec<f32>, Vec<Vec<f32>>);
+/// Its object, kind, values, its MIDI FX's values, and its lanes.
+type Instrument = (Id, String, Vec<f32>, Vec<Vec<f32>>, String);
+
+/// The lanes of a plugin, in full.
+fn insert_lanes(song: &EngineSong, row: i32, slot: usize) -> String {
+    let l = song.lanes_of(row);
+    format!("{:?} {:?}", l.insert(slot), l.hosted(Some(slot)))
+}
+fn instrument_lanes(song: &EngineSong, row: i32) -> String {
+    let l = song.lanes_of(row);
+    format!(
+        "{:?} {:?} {:?}",
+        l.instrument(),
+        l.midi_fx(),
+        l.hosted(None)
+    )
+}
+
+/// A send: its bus, level, tap, and what rides it.
+#[derive(Clone, Debug, PartialEq)]
+struct Sent(i32, f64, bool, Option<StripGains>);
+
+fn sent(song: &EngineSong, row: usize, k: usize) -> Sent {
+    let x = &song.nodes[row].sends[k];
+    let rides = song.rides(row, k).then(|| song.send_gains(row, k));
+    Sent(song.busses[row][k], x.level_db, x.pre, rides)
+}
 
 #[derive(Clone, Debug, PartialEq)]
 struct Plug {
@@ -19,6 +44,7 @@ struct Plug {
     values: Vec<f32>,
     matching: (bool, bool),
     key: Option<Id>,
+    lanes: String,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -27,12 +53,12 @@ struct Track {
     parent: Option<Id>,
     kind: String,
     name: String,
-    fader: (f64, f64),
+    fader: StripGains,
     switches: (bool, bool),
     returns: i32,
     meter_pre: bool,
     mono: bool,
-    sends: Vec<(i32, f64, bool)>,
+    sends: Vec<Sent>,
     plugs: Vec<Plug>,
     instrument: Option<Instrument>,
     output: Option<Id>,
@@ -47,7 +73,7 @@ struct Engine {
     /// Each row's track.
     rows: Vec<Id>,
     master: Vec<Plug>,
-    master_set: (f64, bool, u32, f64, u32, Vec<bool>),
+    master_set: (StripGains, bool, u32, f64, u32, Vec<bool>),
     cycle: (i64, i64),
     tempo: Option<Arc<TempoMap>>,
     next: Id,
@@ -120,20 +146,14 @@ impl Engine {
         let slot = s.slot.max(0) as usize;
         let at = |e: &Engine, r: i32| usize::try_from(r).ok().map(|r| e.rows[r]);
         let n = || &new.nodes[row];
-        let fader = |n: &BridgeNode| {
-            if n.active {
-                (n.fader_db, n.pan)
-            } else {
-                (0.0, 0.0)
-            }
-        };
         let switches = |n: &BridgeNode| (n.mute || !n.active, n.solo && n.active);
-        let make = |id: Id, i: &BridgeInsert| Plug {
+        let make = |id: Id, k: usize, i: &BridgeInsert| Plug {
             made: id,
             kind: i.kind.clone(),
             values: i.values.clone(),
             matching: (i.gain_match, i.delta),
             key: None,
+            lanes: insert_lanes(new, s.row, k),
         };
         if s.row == MASTER {
             let set = &new.settings;
@@ -143,19 +163,22 @@ impl Engine {
                 StepKind::ClickLevel => self.master_set.3 = set.click_level_db,
                 StepKind::CountIn => self.master_set.4 = set.count_in_bars,
                 StepKind::Cycle => self.cycle = (set.cycle_from, set.cycle_to),
-                StepKind::Fader => self.master_set.0 = set.master_fader_db,
+                StepKind::Fader => self.master_set.0 = new.gains(MASTER),
                 StepKind::PluginsOn => {}
                 StepKind::Insert => {
                     let i = &set.master_inserts[slot];
-                    self.master[slot] = make(self.master[slot].made, i);
+                    let was = self.master[slot].clone();
+                    let now = make(was.made, slot, i);
+                    assert_eq!(s.lanes, was.lanes != now.lanes, "says when lanes changed");
+                    self.master[slot] = now;
                 }
                 StepKind::Chain => {
                     self.master_set.1 = set.master_mono;
                     let was = std::mem::take(&mut self.master);
-                    for (k, i) in s.keep.iter().zip(&set.master_inserts) {
+                    for (at, (k, i)) in s.keep.iter().zip(&set.master_inserts).enumerate() {
                         let p = match usize::try_from(*k) {
                             Ok(k) => was[k].clone(),
-                            Err(_) => make(self.id(), i),
+                            Err(_) => make(self.id(), at, i),
                         };
                         self.master.push(p);
                     }
@@ -172,7 +195,7 @@ impl Engine {
                     parent: at(self, s.other),
                     kind: n().kind.clone(),
                     name: n().name.clone(),
-                    fader: fader(n()),
+                    fader: new.gains(s.row),
                     switches: switches(n()),
                     returns: -1,
                     ..Default::default()
@@ -199,42 +222,53 @@ impl Engine {
                 let mut t = self.track(id).clone();
                 match s.what {
                     StepKind::Name => t.name = n().name.clone(),
-                    StepKind::Fader => t.fader = fader(n()),
+                    StepKind::Fader => t.fader = new.gains(s.row),
                     StepKind::Switches => t.switches = switches(n()),
                     StepKind::Output => t.output = other,
                     StepKind::Key => t.plugs[slot].key = other,
                     StepKind::Insert => {
                         let (made, key) = (t.plugs[slot].made, t.plugs[slot].key);
-                        t.plugs[slot] = Plug {
+                        let now = Plug {
                             key,
-                            ..make(made, &inserts_of(n())[slot])
+                            ..make(made, slot, &inserts_of(n())[slot])
                         };
+                        let moved = t.plugs[slot].lanes != now.lanes;
+                        assert_eq!(s.lanes, moved, "says when lanes changed");
+                        t.plugs[slot] = now;
                     }
                     StepKind::Send => {
-                        let x = &n().sends[slot];
-                        assert_eq!(t.sends[slot].2, x.pre);
-                        t.sends[slot] = (new.busses[row][slot], x.level_db, x.pre);
+                        let now = sent(new, row, slot);
+                        assert_eq!(t.sends[slot].2, now.2);
+                        assert_eq!(t.sends[slot].3.is_some(), now.3.is_some());
+                        t.sends[slot] = now;
                     }
                     StepKind::Instrument => {
                         let i = t.instrument.as_mut().unwrap();
                         i.2 = n().instrument[0].values.clone();
                         i.3 = playing_fx(n()).iter().map(|f| f.values.clone()).collect();
+                        let now = instrument_lanes(new, s.row);
+                        // MIDI FX may be kept beside an instrument made just now.
+                        assert!(s.lanes || i.4 == now, "says when lanes changed");
+                        i.4 = now;
                     }
                     StepKind::Chain => {
                         let was = std::mem::take(&mut t.plugs);
-                        for (k, i) in s.keep.iter().zip(inserts_of(n())) {
+                        for (at, (k, i)) in s.keep.iter().zip(inserts_of(n())).enumerate() {
                             let p = match usize::try_from(*k) {
                                 Ok(k) => was[k].clone(),
-                                Err(_) => make(self.id(), i),
+                                Err(_) => make(self.id(), at, i),
                             };
                             t.plugs.push(p);
                         }
                         assert_eq!(s.keep.len(), inserts_of(n()).len());
                         let was = std::mem::take(&mut t.sends);
-                        for (k, x) in sends_of(n()).iter().enumerate() {
+                        for k in 0..sends_of(n()).len() {
+                            let now = sent(new, row, k);
                             t.sends.push(match usize::try_from(s.keep_sends[k]) {
-                                Ok(o) => was[o],
-                                Err(_) => (new.busses[row][k], x.level_db, x.pre),
+                                // What rides it is put in or taken out here.
+                                Ok(o) if was[o].3.is_some() == now.3.is_some() => was[o].clone(),
+                                Ok(o) => Sent(was[o].0, was[o].1, was[o].2, now.3),
+                                Err(_) => now,
                             });
                         }
                         t.returns = new.returns[row];
@@ -245,8 +279,11 @@ impl Engine {
                             let fx = || playing_fx(n()).iter().map(|f| f.values.clone()).collect();
                             match old {
                                 Some(o) if s.keep_instrument && s.keep_midi_fx => o,
-                                Some(o) if s.keep_instrument => (o.0, o.1, o.2, fx()),
-                                _ => (self.id(), i.kind.clone(), i.values.clone(), fx()),
+                                Some(o) if s.keep_instrument => (o.0, o.1, o.2, fx(), o.4),
+                                _ => {
+                                    let lanes = instrument_lanes(new, s.row);
+                                    (self.id(), i.kind.clone(), i.values.clone(), fx(), lanes)
+                                }
                             }
                         });
                     }
@@ -296,7 +333,11 @@ impl Engine {
         };
         let mut out = format!("{:?} {:?} {:?}\n", self.master_set, self.cycle, self.tempo);
         for p in &self.master {
-            out += &format!("master {} {:?} {:?}\n", p.kind, p.values, p.matching);
+            let lanes = &p.lanes;
+            out += &format!(
+                "master {} {:?} {:?} {lanes}\n",
+                p.kind, p.values, p.matching
+            );
         }
         fn go(
             e: &Engine,
@@ -317,11 +358,12 @@ impl Engine {
                     t.mono,
                     t.sends,
                     name(t.output),
-                    t.instrument.as_ref().map(|i| (&i.1, &i.2, &i.3)),
+                    t.instrument.as_ref().map(|i| (&i.1, &i.2, &i.3, &i.4)),
                 );
                 for p in &t.plugs {
                     let key = name(p.key);
-                    *out += &format!("  {} {:?} {:?} {key:?}\n", p.kind, p.values, p.matching);
+                    let (kind, lanes) = (&p.kind, &p.lanes);
+                    *out += &format!("  {kind} {:?} {:?} {key:?} {lanes}\n", p.values, p.matching);
                 }
                 let mut clips: Vec<String> =
                     t.clips.iter().map(|c| format!("  {:?}\n", c.1)).collect();
@@ -467,6 +509,77 @@ fn clips_worked_out_once_are_shared() {
 }
 
 #[test]
+fn a_lane_is_one_step_on_what_it_moves_and_is_worked_out_once() {
+    let draw = "auto.draw A fader 0s=-6,1s=0";
+    let p = steps_of(BAND, &[draw]);
+    assert_eq!(whats(&p), [StepKind::Fader]);
+    let p = steps_of(BAND, &["auto.draw A 1.threshold 0s=-30,1s=-10"]);
+    assert_eq!(whats(&p), [StepKind::Insert]);
+    assert!(p.steps[0].lanes && p.steps[0].slot == 0);
+    // A lane that's off, or empty, does nothing; nor does one that waits.
+    let off = [draw, "auto.on A fader off"];
+    assert_eq!(steps_of(BAND, &off).steps, []);
+    assert_eq!(steps_of(BAND, &["auto.add A pan"]).steps, []);
+
+    let mut p = song(BAND);
+    run(&mut p, &[draw, "auto.draw B fader 0s=-6,1s=0:stairs"]);
+    let a = p.engine_song(&engine_song_blank());
+    let curve = |s: &EngineSong, row| s.gains(row).level.unwrap();
+    run(
+        &mut p,
+        &["insert.remove A 1", "auto.draw A pan 0s=L50,1s=R50"],
+    );
+    let b = p.engine_song(&a);
+    assert!(Arc::ptr_eq(&curve(&a, 0), &curve(&b, 0)));
+    // A new tempo leaves lanes in seconds alone only where time is.
+    run(&mut p, &["tempo 77"]);
+    let c = p.engine_song(&b);
+    let s = plan(&b, &c);
+    assert!(!s.full && s.steps[0].what == StepKind::Tempo, "{}", s.why);
+    let faders = s.steps.iter().filter(|s| s.what == StepKind::Fader);
+    assert_eq!(faders.count(), 2, "both lanes moved with the bars");
+}
+
+#[test]
+fn a_mute_lane_takes_the_switchs_place() {
+    let mut p = song(BAND);
+    run(&mut p, &["mute A on", "auto.draw A mute 0s=on,1s=off"]);
+    let a = p.engine_song(&engine_song_blank());
+    assert!(!a.nodes[0].mute && a.gains(0).mute.is_some());
+    run(&mut p, &["auto.on A mute off"]);
+    let b = p.engine_song(&a);
+    assert!(b.nodes[0].mute && b.gains(0).mute.is_none());
+    let s = plan(&a, &b);
+    assert_eq!(whats(&s), [StepKind::Fader, StepKind::Switches]);
+}
+
+#[test]
+fn a_ridden_send_is_put_in_the_chain_once() {
+    let before: Vec<&str> = [BAND, &["track.add aux Verb", "send.set A Verb -6"]].concat();
+    let p = steps_of(&before, &["auto.draw A send:Verb 0s=-inf,1s=0"]);
+    let chain = p.steps.iter().find(|s| s.what == StepKind::Chain).unwrap();
+    assert_eq!(
+        (chain.keep_sends.as_slice(), chain.keep.as_slice()),
+        (&[0][..], &[0, 1][..])
+    );
+    let drawn = [&before[..], &["auto.draw A send:Verb 0s=-inf,1s=0"]].concat();
+    let p = steps_of(&drawn, &["auto.draw A send:Verb 0.5s=-3"]);
+    assert_eq!(whats(&p), [StepKind::Send]);
+    // While recording, what would change the chain waits.
+    let mut p = song(&before);
+    let a = p.engine_song(&engine_song_blank());
+    run(&mut p, &["auto.draw A send:Verb 0s=-inf,1s=0"]);
+    let held = during_take(&a, &p.engine_song(&a), &[a.nodes[1].id.clone()]);
+    assert_eq!(plan(&a, &held).steps, []);
+    run(
+        &mut p,
+        &["auto.remove A send:Verb", "auto.draw A fader 0s=-6"],
+    );
+    let held = during_take(&a, &p.engine_song(&a), &[a.nodes[1].id.clone()]);
+    assert_eq!(whats(&plan(&a, &held)), [StepKind::Fader]);
+}
+
+#[test]
 fn during_a_take_only_what_is_safe_goes_in() {
     let mut p = song(BAND);
     let a = p.engine_song(&engine_song_blank());
@@ -535,6 +648,7 @@ fn routes_that_loop_or_lead_nowhere_still_build() {
         s.tempo.clone(),
         nodes,
         s.clips.clone(),
+        Default::default(),
     );
     assert_eq!(bad.order.len(), 3, "every track is somewhere");
     let mut e = Engine::default();
@@ -562,7 +676,14 @@ fn more_busses_than_the_engine_has_leaves_the_last_ones_out() {
         })
         .collect();
     let clips = vec![s.clips[0].clone(); 41];
-    let many = EngineSong::build(s.settings.clone(), s.rate, s.tempo.clone(), nodes, clips);
+    let many = EngineSong::build(
+        s.settings.clone(),
+        s.rate,
+        s.tempo.clone(),
+        nodes,
+        clips,
+        Default::default(),
+    );
     assert_eq!(
         many.busses[0].iter().filter(|&&b| b >= 0).count(),
         MAX_BUSSES
@@ -634,6 +755,32 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
             gain_line_step: 64,
             gain_line_origin: 0,
         });
+    // Lanes on anything, there or not.
+    let lane = (0..9u8, 0..3usize, 0..3u8).prop_map(|(what, n, points)| {
+        let place = match what {
+            0 => Place::Fader,
+            1 => Place::Pan,
+            2 => Place::Mute,
+            3 => Place::Send(n),
+            4 => Place::Insert(n, 0),
+            5 => Place::Hosted(n, "v".into()),
+            6 => Place::Instrument(0),
+            7 => Place::HostedInstrument("v".into()),
+            _ => Place::MidiFx(n, 0),
+        };
+        Played::of(place, points)
+    });
+    let lanes = prop::collection::vec(lane, 0..4).prop_map(|l| {
+        let mut seen = Vec::new();
+        l.into_iter()
+            .filter(|p| {
+                !seen.contains(&p.place) && {
+                    seen.push(p.place.clone());
+                    true
+                }
+            })
+            .collect::<Vec<_>>()
+    });
     let row = (
         (0..8u8, 0..5usize, any::<[bool; 6]>(), 0..3u8),
         (-1..8i32, -1..8i32),
@@ -642,6 +789,7 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
         prop::collection::vec(insert.clone(), 0..2),
         prop::collection::vec(insert.clone(), 0..3),
         prop::collection::vec(clip, 0..5),
+        lanes.clone(),
     )
         .prop_map(
             |(
@@ -652,6 +800,7 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
                 instrument,
                 midi_fx,
                 clips,
+                lanes,
             )| {
                 let node = BridgeNode {
                     id: format!("n{id}"),
@@ -668,7 +817,7 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
                     parent,
                     fader_db: fader as f64,
                     pan: 0.0,
-                    mute: b[0],
+                    mute: b[0] && !lanes.iter().any(|l| l.place == Place::Mute),
                     solo: b[1],
                     armed: b[2],
                     mono: b[3],
@@ -687,30 +836,36 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
                     instrument,
                     midi_fx,
                 };
-                (node, RowClips::new(None, (clips, Vec::new())))
+                (node, (RowClips::new(None, (clips, Vec::new())), lanes))
             },
         );
     (
         prop::collection::vec(row, 0..8),
         (0..2u8, 0..2u32, 0..20u8),
         prop::collection::vec(insert, 0..3),
+        lanes,
     )
-        .prop_map(|(mut rows, (fader, click, tempo), master_inserts)| {
-            let mut seen = std::collections::HashSet::new();
-            rows.retain(|r| seen.insert(r.0.id.clone()));
-            let (nodes, clips) = rows.into_iter().unzip();
-            let settings = BridgeSettings {
-                click,
-                master_mono: click == 1,
-                master_fader_db: fader as f64,
-                master_inserts,
-                cycle_to: i64::from(tempo % 3) * 48_000,
-                ..blank_settings()
-            };
-            let bpm = if tempo == 0 { 90.0 } else { 120.0 };
-            let map = Arc::new(TempoMap::steady(bpm, Default::default(), 48_000));
-            EngineSong::build(settings, 48000, map, nodes, clips)
-        })
+        .prop_map(
+            |(mut rows, (fader, click, tempo), master_inserts, master)| {
+                let mut seen = std::collections::HashSet::new();
+                rows.retain(|r| seen.insert(r.0.id.clone()));
+                let (nodes, rest): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
+                let (clips, played): (Vec<_>, Vec<_>) = rest.into_iter().unzip();
+                let settings = BridgeSettings {
+                    click,
+                    master_mono: click == 1,
+                    master_fader_db: fader as f64,
+                    master_inserts,
+                    cycle_to: i64::from(tempo % 3) * 48_000,
+                    ..blank_settings()
+                };
+                let bpm = if tempo == 0 { 90.0 } else { 120.0 };
+                let map = Arc::new(TempoMap::steady(bpm, Default::default(), 48_000));
+                let ready = |l| RowLanes::new(l, &map, None);
+                let lanes = (played.into_iter().map(ready).collect(), ready(master));
+                EngineSong::build(settings, 48000, map.clone(), nodes, clips, lanes)
+            },
+        )
 }
 
 proptest! {

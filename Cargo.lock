@@ -543,6 +543,7 @@ dependencies = [
  "bl-canvas",
  "bl-commands",
  "bl-dsp",
+ "bl-edit",
  "bl-library",
  "bl-loops",
  "bl-meters",
@@ -744,6 +745,7 @@ version = "0.0.1"
 dependencies = [
  "bl-commands",
  "bl-dsp",
+ "bl-edit",
  "bl-loops",
  "bl-model",
  "bl-privacy",

@@ -28,6 +28,10 @@ struct EngineBehaviour : tracktion::EngineBehaviour
     int fewerCores = 0;
     int getNumberOfCPUsToUseForAudio() override { return fewerCores > 0 ? fewerCores : tracktion::EngineBehaviour::getNumberOfCPUsToUseForAudio(); }
 
+    /** Automation it plays goes along the points it's given, not along a
+        copy with a hundred steps a second. */
+    bool interpolateAutomation() override { return false; }
+
     bool isDescriptionOfWaveDevicesSupported() override { return true; }
     void describeWaveDevices (std::vector<tracktion::WaveDeviceDescription>& all, juce::AudioIODevice& device, bool inputs) override
     {

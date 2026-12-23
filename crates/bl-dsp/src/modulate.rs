@@ -323,6 +323,11 @@ impl ModRack {
         self.moved.is_empty()
     }
 
+    /// Whether it moves this setting.
+    pub fn moves(&self, index: usize) -> bool {
+        self.moved.iter().any(|m| m.index == index)
+    }
+
     /// Before it plays (allocates): add a modulator moving settings of a
     /// plugin with `params`. `values` are in catalogue order; `targets` are
     /// setting indexes with depths (-1..=1). Targets that can't move are

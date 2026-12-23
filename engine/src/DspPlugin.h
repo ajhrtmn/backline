@@ -33,6 +33,8 @@ public:
     /** The song's time, which it follows from then on wherever it changes.
         Message thread, before the plugin joins a track. */
     void setClock (const SongClock& c) { clock.emplace (c.share()); }
+    /** The automation lanes it follows; new ones go in here while it plays. */
+    SettingLanes& getLanes() noexcept { return *lanes; }
     /** Where setting `index` stands on its travel (0..1), or -1 if nothing
         moves it. Any thread. */
     float getModulated (size_t index) const { return dsp ? (*dsp)->modulated ((uint32_t) index) : -1.0f; }
@@ -76,6 +78,7 @@ private:
     std::vector<float> values;
     std::vector<BridgeModulator> modulators;
     std::optional<rust::Box<SongClock>> clock;
+    rust::Box<SettingLanes> lanes { setting_lanes_new() };
     bool gainMatch = false, deltaListen = false, bypassed = false, leftOut = false;
     std::optional<rust::Box<Dsp>> dsp;
     double rate = 0, expectedLatency = 0;

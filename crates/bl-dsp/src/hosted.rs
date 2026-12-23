@@ -150,6 +150,40 @@ pub(crate) const PITCH: PluginSpec = PluginSpec {
     )],
 };
 
+/// The name an engine effect has for one of its settings where it follows a
+/// lane; the settings' own ids are what it saves them as. Airwindows' are
+/// known by their order instead. tests/cpp checks that each is there and
+/// moves the setting it says.
+pub fn engine_setting(kind: &str, id: &str) -> Option<&'static str> {
+    Some(match (kind, id) {
+        ("eq", "loFreq") => "Low-pass freq",
+        ("eq", "loGain") => "Low-pass gain",
+        ("eq", "loQ") => "Low-pass Q",
+        ("eq", "midFreq1") => "Mid freq 1",
+        ("eq", "midGain1") => "Mid gain 1",
+        ("eq", "midQ1") => "Mid Q 1",
+        ("eq", "midFreq2") => "Mid freq 2",
+        ("eq", "midGain2") => "Mid gain 2",
+        ("eq", "midQ2") => "Mid Q 2",
+        ("eq", "hiFreq") => "High-pass freq",
+        ("eq", "hiGain") => "High-pass gain",
+        ("eq", "hiQ") => "High-pass Q",
+        ("reverb", "roomSize") => "room size",
+        ("reverb", "damp") => "damping",
+        ("reverb", "wet") => "wet level",
+        ("reverb", "dry") => "dry level",
+        ("delay", "mix") => "mix proportion",
+        ("pitch", "semitonesUp") => "semitones up",
+        // The ones Backline adds (cmake/TracktionFixes.cmake) and the rest
+        // have the id itself.
+        ("eq" | "reverb" | "delay" | "chorus" | "phaser" | "pitch", id) => {
+            let spec = crate::spec(kind)?;
+            spec.param(id)?.1.id
+        }
+        _ => return None,
+    })
+}
+
 /// Stripline, AJ's channel strip: a separate plugin with its own licence,
 /// never compiled in (CLAUDE.md). Its settings live in the plugin.
 pub(crate) const STRIPLINE: PluginSpec = PluginSpec {

@@ -19,13 +19,17 @@
 //! bl-dsp [`MidiChain`] made with the instrument (off the audio thread);
 //! their settings and the song's tempo arrive through atomics like the
 //! instrument's. All notes off and silence reach them first.
+//!
+//! Automation lanes hold settings of both in steps of 32 frames lined up
+//! with the song, as they do for effects (dsp.rs).
 
 use crate::clock::SongClock;
 use crate::ffi::{BridgeModulator, BridgeNoteEvent};
+use crate::lanes::{fx_and_setting, fx_setting, Follower, SettingLanes};
 use crate::modulation::Modulation;
 use bl_dsp::{Instrument, MidiChain, NoteEvent, MAX_BLOCK, MAX_EVENTS};
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 /// Live notes waiting for the audio thread.
@@ -52,10 +56,18 @@ pub struct Instr {
     chain: UnsafeCell<MidiChain>,
     fx_values: Vec<Box<[AtomicU32]>>,
     fx_dirty: AtomicBool,
-    /// Where the song is, or stands, in seconds (f64 bits), and the tempo
-    /// the MIDI FX were last given (f32 bits). Audio thread.
-    at: AtomicU64,
+    /// Where the song is, or stands, in frames; whether it moves on with
+    /// the block; and the tempo the MIDI FX were last given (f32 bits).
+    /// Audio thread.
+    at: AtomicI64,
+    rolls: AtomicBool,
     tempo: AtomicU32,
+    /// The lanes that hold its settings and the MIDI FX's, and room for the
+    /// notes of a block the MIDI FX play in steps. Audio thread only once
+    /// it plays, like `inst`.
+    follower: UnsafeCell<Follower>,
+    fx_follower: UnsafeCell<Follower>,
+    stepped: UnsafeCell<Box<[NoteEvent]>>,
     /// What moves the instrument's settings by itself.
     modulation: Modulation,
 }
@@ -128,8 +140,12 @@ fn make(inst: Box<dyn Instrument>, params: &'static [bl_dsp::ParamSpec], rate: f
         chain: UnsafeCell::new(MidiChain::default()),
         fx_values: Vec::new(),
         fx_dirty: AtomicBool::new(false),
-        at: AtomicU64::new(0f64.to_bits()),
+        at: AtomicI64::new(0),
+        rolls: AtomicBool::new(false),
         tempo: AtomicU32::new(0),
+        follower: UnsafeCell::new(Follower::new(rate)),
+        fx_follower: UnsafeCell::new(Follower::new(rate)),
+        stepped: UnsafeCell::new(vec![NoteEvent::off(0, 0); MAX_EVENTS].into_boxed_slice()),
     })
 }
 
@@ -165,11 +181,18 @@ impl Instr {
         self.modulation.set_clock(clock);
     }
 
+    /// Before it plays: the lanes it and its MIDI FX follow.
+    pub fn set_lanes(&mut self, lanes: &SettingLanes) {
+        self.follower.get_mut().lanes = lanes.own.clone();
+        self.fx_follower.get_mut().lanes = lanes.fx.clone();
+    }
+
     /// Audio thread, before a block: where the song is. Stopped, only the
-    /// tempo there counts, for MIDI FX timed in beats.
+    /// tempo there counts, for MIDI FX timed in beats, and what lanes say.
     pub fn rt_place(&self, sample: i64, playing: bool) {
-        let seconds = sample as f64 / self.rate;
-        self.at.store(seconds.to_bits(), Ordering::Relaxed);
+        self.at
+            .store(sample.clamp(-(1 << 52), 1 << 52), Ordering::Relaxed);
+        self.rolls.store(playing, Ordering::Relaxed);
         if playing {
             // SAFETY: audio thread, between blocks (see the type's note).
             unsafe { self.modulation.rt_rack() }.place(sample);
@@ -249,22 +272,10 @@ impl Instr {
         let inst = unsafe { &mut *self.inst.get() };
         // SAFETY: as `inst`.
         let scratch = unsafe { &mut *self.scratch.get() };
-        if self.dirty.swap(false, Ordering::Acquire) {
-            for (i, v) in self.values.iter().enumerate() {
-                inst.set(i, f32::from_bits(v.load(Ordering::Relaxed)));
-            }
-        }
         // SAFETY: as `inst`.
         let chain = unsafe { &mut *self.chain.get() };
-        if self.fx_dirty.swap(false, Ordering::Acquire) {
-            for (slot, vals) in self.fx_values.iter().enumerate() {
-                for (i, v) in vals.iter().enumerate() {
-                    chain.set(slot, i, f32::from_bits(v.load(Ordering::Relaxed)));
-                }
-            }
-        }
         if !self.fx_values.is_empty() {
-            let at = f64::from_bits(self.at.load(Ordering::Relaxed));
+            let at = self.at.load(Ordering::Relaxed) as f64 / self.rate;
             let bpm = self.modulation.clock.rt_bpm(at) as f32;
             if self.tempo.swap(bpm.to_bits(), Ordering::Relaxed) != bpm.to_bits() {
                 chain.set_tempo(bpm);
@@ -318,12 +329,89 @@ impl Instr {
         }
         if !chain.is_empty() {
             // The MIDI FX turn this block's notes into the ones to play.
-            let out = chain.process(&scratch[..n], frames);
-            lost_offs |= out.lost_off();
-            n = out.as_slice().len().min(scratch.len());
-            scratch[..n].copy_from_slice(&out.as_slice()[..n]);
+            // SAFETY: as `inst`.
+            let lost = unsafe { self.rt_fx(chain, scratch, &mut n, frames) };
+            lost_offs |= lost;
         }
         (n, release_first, lost_offs)
+    }
+
+    /// Audio thread: `events[..n]` through the MIDI FX, in steps where lanes
+    /// move their settings. Returns whether a note-off was lost.
+    ///
+    /// # Safety
+    /// As [`Instr::rt_render`].
+    unsafe fn rt_fx(
+        &self,
+        chain: &mut MidiChain,
+        events: &mut [NoteEvent],
+        n: &mut usize,
+        frames: u32,
+    ) -> bool {
+        // SAFETY: only the audio thread gets here (see the type's note).
+        let follower = unsafe { &mut *self.fx_follower.get() };
+        // SAFETY: as above.
+        let stepped = unsafe { &mut *self.stepped.get() };
+        let lanes = follower.lanes.clone();
+        lanes.rt_read(|set, version| {
+            let other_lanes = follower.changed(version);
+            if self.fx_dirty.swap(false, Ordering::Acquire) || other_lanes {
+                for (slot, vals) in self.fx_values.iter().enumerate() {
+                    for (i, v) in vals.iter().enumerate() {
+                        if follower.reader.value(set, fx_setting(slot, i)).is_none() {
+                            chain.set(slot, i, f32::from_bits(v.load(Ordering::Relaxed)));
+                        }
+                    }
+                }
+            }
+            let mut at = self.at.load(Ordering::Relaxed);
+            let rolls = self.rolls.load(Ordering::Relaxed);
+            let moving = rolls && !set.lanes.is_empty();
+            let (mut lost, mut made, mut next, mut done) = (false, 0, 0, 0);
+            loop {
+                let left = frames - done;
+                follower.reader.step(set, at, |k, v| {
+                    let (slot, i) = fx_and_setting(k);
+                    chain.set(slot, i, v);
+                });
+                let len = if moving && left > 0 {
+                    follower.reader.run(set, at, left as usize) as u32
+                } else {
+                    left
+                };
+                let last = done + len >= frames;
+                let first = next;
+                while next < *n && (last || events[next].frame < done + len) {
+                    events[next].frame -= done;
+                    next += 1;
+                }
+                let out = chain.process(&events[first..next], len);
+                lost |= out.lost_off();
+                for e in out.as_slice() {
+                    match stepped.get_mut(made) {
+                        Some(slot) => {
+                            *slot = NoteEvent {
+                                frame: e.frame + done,
+                                ..*e
+                            };
+                            made += 1;
+                        }
+                        None if e.is_on() => {
+                            self.dropped.fetch_add(1, Ordering::Relaxed);
+                        }
+                        None => lost = true,
+                    }
+                }
+                done += len;
+                at += i64::from(len);
+                if last {
+                    break;
+                }
+            }
+            *n = made.min(events.len());
+            events[..*n].copy_from_slice(&stepped[..*n]);
+            lost
+        })
     }
 
     /// Audio thread, for MIDI FX in front of an instrument Backline doesn't
@@ -391,65 +479,98 @@ impl Instr {
         let chain = unsafe { &mut *self.chain.get() };
         // SAFETY: as `inst`.
         let rack = unsafe { self.modulation.rt_rack() };
-        if release_first {
-            rack.notes_off(); // already applied to the instrument
-        }
-        let evs = &mut scratch[..n];
-
-        let total = frames as usize;
-        if left.is_null() || total == 0 {
-            // No audio to write: the notes still count.
-            inst.render(evs, &mut []);
-        } else {
-            let mut done = 0;
-            let mut next = 0;
-            while done < total {
-                let len = if rack.is_empty() {
-                    (total - done).min(MAX_BLOCK)
-                } else {
-                    rack.step_len(total - done)
-                };
-                let first = next;
-                while next < evs.len() && (evs[next].frame as usize) < done + len {
-                    evs[next].frame -= done as u32;
-                    next += 1;
-                }
-                let chunk = &evs[first..next];
-                if !rack.is_empty() {
-                    for e in chunk {
-                        rack.note(e.is_on());
-                    }
-                    let base = |i: usize| f32::from_bits(self.values[i].load(Ordering::Relaxed));
-                    rack.step(
-                        len,
-                        |s| self.modulation.clock.rt_beats(s),
-                        base,
-                        |i, v| inst.set(i, v),
-                    );
-                }
-                // What it plays is what its modulators hear, a step later.
-                let mut hear = |ch: &[&mut [f32]]| {
-                    if !rack.is_empty() {
-                        rack.hear(bl_dsp::peak_of(ch), len);
-                    }
-                };
-                // SAFETY: the caller promises `frames` samples behind each pointer.
-                unsafe {
-                    let l = std::slice::from_raw_parts_mut(left.add(done), len);
-                    if right.is_null() || right == left {
-                        let mut ch = [l];
-                        inst.render(chunk, &mut ch);
-                        hear(&ch);
-                    } else {
-                        let r = std::slice::from_raw_parts_mut(right.add(done), len);
-                        let mut ch = [l, r];
-                        inst.render(chunk, &mut ch);
-                        hear(&ch);
+        // SAFETY: as `inst`.
+        let follower = unsafe { &mut *self.follower.get() };
+        let lanes = follower.lanes.clone();
+        lanes.rt_read(|set, version| {
+            let knob = |i: usize| f32::from_bits(self.values[i].load(Ordering::Relaxed));
+            let other_lanes = follower.changed(version);
+            if self.dirty.swap(false, Ordering::Acquire) || other_lanes {
+                for i in 0..self.values.len() {
+                    if follower.reader.value(set, i).is_none() {
+                        inst.set(i, knob(i));
                     }
                 }
-                done += len;
             }
-        }
+            let held = !set.lanes.is_empty();
+            let rolls = self.rolls.load(Ordering::Relaxed);
+            let mut at = self.at.load(Ordering::Relaxed);
+            if release_first {
+                rack.notes_off(); // already applied to the instrument
+            }
+            let evs = &mut scratch[..n];
+
+            let total = frames as usize;
+            if left.is_null() || total == 0 {
+                // No audio to write: the notes still count.
+                inst.render(evs, &mut []);
+            } else {
+                let mut done = 0;
+                let mut next = 0;
+                while done < total {
+                    let mut len = if rack.is_empty() {
+                        (total - done).min(MAX_BLOCK)
+                    } else {
+                        rack.step_len(total - done)
+                    };
+                    if held {
+                        follower.reader.step(set, at, |i, v| {
+                            if !rack.moves(i) {
+                                inst.set(i, v);
+                            }
+                        });
+                        if rolls {
+                            len = follower.reader.run(set, at, len);
+                        }
+                    }
+                    let first = next;
+                    while next < evs.len() && (evs[next].frame as usize) < done + len {
+                        evs[next].frame -= done as u32;
+                        next += 1;
+                    }
+                    let chunk = &evs[first..next];
+                    if !rack.is_empty() {
+                        for e in chunk {
+                            rack.note(e.is_on());
+                        }
+                        let base = |i: usize| {
+                            let lane = follower.reader.value(set, i).filter(|_| held);
+                            lane.unwrap_or_else(|| knob(i))
+                        };
+                        rack.step(
+                            len,
+                            |s| self.modulation.clock.rt_beats(s),
+                            base,
+                            |i, v| inst.set(i, v),
+                        );
+                    }
+                    // What it plays is what its modulators hear, a step later.
+                    let mut hear = |ch: &[&mut [f32]]| {
+                        if !rack.is_empty() {
+                            rack.hear(bl_dsp::peak_of(ch), len);
+                        }
+                    };
+                    // SAFETY: the caller promises `frames` samples behind each pointer.
+                    unsafe {
+                        let l = std::slice::from_raw_parts_mut(left.add(done), len);
+                        if right.is_null() || right == left {
+                            let mut ch = [l];
+                            inst.render(chunk, &mut ch);
+                            hear(&ch);
+                        } else {
+                            let r = std::slice::from_raw_parts_mut(right.add(done), len);
+                            let mut ch = [l, r];
+                            inst.render(chunk, &mut ch);
+                            hear(&ch);
+                        }
+                    }
+                    done += len;
+                    if rolls {
+                        at += len as i64;
+                    }
+                }
+            }
+        });
         if lost_offs {
             chain.all_notes_off();
             inst.all_notes_off();

@@ -115,6 +115,9 @@ struct Voice {
     a2: f32,
     a3: f32,
     k: f32,
+    /// Frames until they're worked out again: counted by the voice, not
+    /// from each block's start, so a block's size changes nothing.
+    turn: usize,
 }
 
 impl Voice {
@@ -133,6 +136,7 @@ impl Voice {
         a2: 0.0,
         a3: 0.0,
         k: 2.0,
+        turn: 0,
     };
 
     fn active(&self) -> bool {
@@ -256,7 +260,7 @@ impl Synth {
             v.amp.level = 0.0;
             v.filter.level = 0.0;
         }
-        self.update_filter(slot);
+        v.turn = 0;
     }
 
     fn note_off(&mut self, pitch: u8) {
@@ -293,16 +297,18 @@ impl Synth {
         let detune = self.semis + self.detune / 100.0;
         let mut done = 0;
         while done < out.len() {
-            self.update_filter(i);
-            let Some(v) = self.voices.get_mut(i) else {
-                return;
-            };
-            if !v.active() {
+            if self.voices.get(i).is_none_or(|v| !v.active()) {
                 return;
             }
+            if self.voices[i].turn == 0 {
+                self.update_filter(i);
+                self.voices[i].turn = CONTROL;
+            }
+            let v = &mut self.voices[i];
             let dt1 = (pitch_hz(f32::from(v.pitch)) / rate).min(0.5);
             let dt2 = (pitch_hz(f32::from(v.pitch) + detune) / rate).min(0.5);
-            let end = (done + CONTROL).min(out.len());
+            let end = (done + v.turn).min(out.len());
+            v.turn -= end - done;
             for o in &mut out[done..end] {
                 let osc = wave(w1, v.phase1, dt1) * f64::from(1.0 - mix)
                     + wave(w2, v.phase2, dt2) * f64::from(mix);

@@ -184,3 +184,35 @@ fn sixteen_voices_for_a_second_fit_the_budget() {
         assert!(ms < 40.0, "{kind}: {ms:.2} ms");
     }
 }
+
+#[test]
+fn a_block_of_any_size_plays_the_same() {
+    const LONG: usize = 40_000;
+    for spec in INSTRUMENTS {
+        let play = |block: usize| {
+            let mut s = make_instrument(spec.kind, RATE).unwrap();
+            let mut out = Vec::new();
+            while out.len() < LONG {
+                let n = block.min(LONG - out.len());
+                let at = out.len();
+                let events: Vec<_> = (at..at + n)
+                    .filter(|f| f % 3_000 == 1_234)
+                    .map(|f| NoteEvent {
+                        frame: (f - at) as u32,
+                        pitch: note(spec.kind) + (f / 6_000 % 3) as u8,
+                        velocity: if f / 3_000 % 2 == 0 { 100 } else { 0 },
+                    })
+                    .collect();
+                out.extend(render(&mut *s, &events, n));
+            }
+            out
+        };
+        let whole = play(512);
+        assert!(whole.iter().any(|x| x.abs() > 0.01), "{}", spec.kind);
+        for block in [1, 32, 77, 2_048] {
+            let off = whole.iter().zip(play(block)).map(|(a, b)| (a - b).abs());
+            let off = off.fold(0.0, f32::max);
+            assert!(off < 1e-6, "{} at {block}: {off}", spec.kind);
+        }
+    }
+}

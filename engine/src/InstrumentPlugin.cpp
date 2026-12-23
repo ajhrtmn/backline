@@ -39,7 +39,7 @@ juce::String InstrumentPlugin::describe() const
         for (auto v : f.values)
             out << " " << juce::String (v, 4);
     }
-    out << describeModulators (modulators);
+    out << describeModulators (modulators) << toJuce (lanes->describe());
     return out;
 }
 
@@ -89,6 +89,7 @@ void InstrumentPlugin::initialise (const tracktion::PluginInitialisationInfo& in
         }
         if (clock)
             made->set_clock (**clock);
+        made->set_lanes (*lanes);
         for (const auto& m : modulators)
         {
             try { made->add_modulator (m); }

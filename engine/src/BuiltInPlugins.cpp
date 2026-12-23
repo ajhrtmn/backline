@@ -2,6 +2,7 @@
 #include "BuiltInPlugins.h"
 #include "ClipGainPlugin.h"
 #include "DspPlugin.h"
+#include "GainPlugin.h"
 #include "InstrumentPlugin.h"
 #include "MatchPlugin.h"
 #include "MeterPlugin.h"
@@ -15,6 +16,7 @@ namespace bl
 void registerBuiltInPlugins (tracktion::Engine& engine)
 {
     engine.getPluginManager().createBuiltInType<MonoPlugin>();
+    engine.getPluginManager().createBuiltInType<GainPlugin>();
     engine.getPluginManager().createBuiltInType<SeamPlugin>();
     engine.getPluginManager().createBuiltInType<MeterPlugin>();
     engine.getPluginManager().createBuiltInType<PreviewPlugin>();

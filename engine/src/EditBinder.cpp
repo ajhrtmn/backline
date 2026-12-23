@@ -4,6 +4,7 @@
 #include <algorithm>
 #include "ClipGainPlugin.h"
 #include "DspPlugin.h"
+#include "GainPlugin.h"
 #include "InstrumentPlugin.h"
 #include "MatchPlugin.h"
 #include "MonoPlugin.h"
@@ -31,11 +32,10 @@ static te::PluginList* pluginListFor (te::Track& t)
     return nullptr;
 }
 
-static te::VolumeAndPanPlugin* volumePluginFor (te::Track& t)
+static bool isFader (te::Plugin* p)
 {
-    if (auto at = dynamic_cast<te::AudioTrack*> (&t))  return at->getVolumePlugin();
-    if (auto ft = dynamic_cast<te::FolderTrack*> (&t)) return ft->getVolumePlugin();
-    return nullptr;
+    auto* g = dynamic_cast<GainPlugin*> (p);
+    return g != nullptr && g->getRole() == GainPlugin::Role::fader;
 }
 
 juce::File EditBinder::clickSoundFile (bool big, float db)
@@ -208,6 +208,7 @@ static tracktion::Plugin::Ptr makeInsert (tracktion::Edit& edit, const BridgeIns
             auto p = cache.createNewPlugin (juce::String (std::string (ins.host_name)), {});
             if (p == nullptr)
                 return {};
+            addMissingAutomation (*p);
             setEngineValues (*p, ins);
             return p;
         }
@@ -362,10 +363,10 @@ void EditBinder::carryOut (rust::Box<EngineSong> next, const BridgePlan& plan, c
                 auto& r = onMaster ? master : rows[i];
                 const auto& list = onMaster ? song->settings().master_inserts : song->nodes()[i].inserts;
                 if (slot < r.inserts.size() && slot < list.size())
-                    setInsert (r.inserts[slot], list[slot]);
+                    setInsert (r.inserts[slot], list[slot], s.row, (int) slot, s.lanes);
                 break;
             }
-            case StepKind::Instrument: setInstrument (i); break;
+            case StepKind::Instrument: setInstrument (i, s.lanes); break;
             case StepKind::Send:       setSend (i, (size_t) juce::jmax (0, (int) s.slot)); break;
             case StepKind::Output:     valuesOnly = false; routesChanged = true; break;
             case StepKind::Key:        setKey (i, (size_t) juce::jmax (0, (int) s.slot), s.other); valuesOnly = false; break;
@@ -459,6 +460,16 @@ void EditBinder::addTrack (size_t row, int parentRow, int afterRow)
     rows[row].track = track;
     putTrack (row, parentRow, afterRow);
     track->setName (toJuce (n.name));
+    // Our fader in the place of Tracktion's. First ours, then the other
+    // away: a stack is one only while it has a plugin.
+    if (auto* list = pluginListFor (*track); list != nullptr && ! isPlainFolder (n.kind))
+    {
+        rows[row].fader = newPlugin<GainPlugin> (edit);
+        list->insertPlugin (rows[row].fader, 0, nullptr);
+        for (int k = list->size(); --k >= 0;)
+            if (dynamic_cast<te::VolumeAndPanPlugin*> ((*list)[k]) != nullptr)
+                (*list)[k]->deleteFromParent();
+    }
     setFader (row);
     setSwitches (row);
 }
@@ -495,13 +506,8 @@ void EditBinder::putTrack (size_t row, int parentRow, int afterRow)
 
 void EditBinder::setFader (size_t row)
 {
-    const auto& n = song->nodes()[row];
-    auto* vp = rows[row].track != nullptr ? volumePluginFor (*rows[row].track) : nullptr;
-    if (vp == nullptr)
-        return;
-    // An off track is built empty and silent (§2m).
-    vp->setVolumeDb (n.active ? (float) n.fader_db : 0.0f);
-    vp->setPan (n.active ? (float) n.pan : 0.0f);
+    if (auto* g = dynamic_cast<GainPlugin*> (rows[row].fader.get()))
+        g->getGains().follow_strip (*song, (int32_t) row);
 }
 
 void EditBinder::setSwitches (size_t row)
@@ -590,6 +596,8 @@ std::vector<te::Plugin::Ptr> EditBinder::pluginsOf (const Row& r)
     std::vector<te::Plugin::Ptr> all { r.seam, r.returns, r.midiFx, r.instrument.plugin, r.mono, r.meter, r.fader, r.preview };
     for (const auto& s : r.inserts)
         all.insert (all.end(), { s.tap, s.plugin, s.trim });
+    for (const auto& s : r.rides)
+        all.insert (all.end(), { s.on, s.off });
     all.insert (all.end(), r.sends.begin(), r.sends.end());
     return all;
 }
@@ -597,7 +605,7 @@ std::vector<te::Plugin::Ptr> EditBinder::pluginsOf (const Row& r)
 /** The inserts as the song has them, going on with the old ones `keep`
     names; the rest are made. */
 void EditBinder::makeInserts (Row& r, const rust::Vec<BridgeInsert>& want, const rust::Vec<int32_t>& keep,
-                              const rust::Vec<BridgeInsert>* had, const juce::String& nodeId)
+                              const rust::Vec<BridgeInsert>* had, const juce::String& nodeId, int row)
 {
     auto old = std::move (r.inserts);
     r.inserts.clear();
@@ -620,6 +628,7 @@ void EditBinder::makeInserts (Row& r, const rust::Vec<BridgeInsert>& want, const
             slot.plugin = makeInsert (edit, ins, *preview->clock);
             if (isKept (ins))
                 unstash (slot, ins, nodeId + "/" + slotKey (want, s));
+            followLanes (slot.plugin.get(), row, (int) s);
         }
         // Backline's own plugins gain-match inside; any other gets a tap
         // before it and a trim after it.
@@ -659,8 +668,7 @@ void EditBinder::arrangeTrack (size_t row, const BridgeStep& step, const BridgeN
     if (list == nullptr)
         return;
     auto old = pluginsOf (r);
-    auto* vp = volumePluginFor (*r.track);
-    const bool on = n.active && vp != nullptr;
+    const bool on = n.active && r.fader != nullptr;
     auto keepIf = [this] (te::Plugin::Ptr& p, bool wanted, auto&& make)
     {
         if (! wanted)
@@ -694,26 +702,52 @@ void EditBinder::arrangeTrack (size_t row, const BridgeStep& step, const BridgeN
         r.instrument.plugin = makeInstrument (edit, n, *preview->clock);
         if (isKept (n.instrument[0]))
             unstash (r.instrument, n.instrument[0], r.id + "/inst");
+        followLanes (r.instrument.plugin.get(), (int) row, -1);
     }
     if (! step.keep_midi_fx)
         r.midiFx = nullptr;
-    keepIf (r.midiFx, r.instrument.plugin != nullptr && n.instrument[0].host == 2, [&] { return makeMidiFx (edit, n, *preview->clock); });
+    keepIf (r.midiFx, r.instrument.plugin != nullptr && n.instrument[0].host == 2, [&]
+    {
+        auto p = makeMidiFx (edit, n, *preview->clock);
+        followLanes (p.get(), (int) row, -1);
+        return p;
+    });
 
-    makeInserts (r, n.inserts, step.keep, had != nullptr ? &had->inserts : nullptr, r.id);
+    makeInserts (r, n.inserts, step.keep, had != nullptr ? &had->inserts : nullptr, r.id, (int) row);
     // Mono after the inserts, so the pan knob places the mono sound.
     keepIf (r.mono, on && n.mono, [&] { return newPlugin<MonoPlugin> (edit); });
 
     auto oldSends = std::move (r.sends);
+    auto oldRides = std::move (r.rides);
     r.sends.assign (step.keep_sends.size(), nullptr);
+    r.rides.assign (step.keep_sends.size(), {});
     for (size_t s = 0; s < r.sends.size() && s < n.sends.size(); ++s)
     {
         if (const auto k = step.keep_sends[s]; k >= 0 && (size_t) k < oldSends.size())
-            r.sends[s] = oldSends[(size_t) k];
-        else if (song->send_busses (row)[s] >= 0)
         {
-            r.sends[s] = newPlugin<te::AuxSendPlugin> (edit);
-            setSend (row, s);
+            r.sends[s] = oldSends[(size_t) k];
+            r.rides[s] = oldRides[(size_t) k];
         }
+        else if (song->send_busses (row)[s] >= 0)
+            r.sends[s] = newPlugin<te::AuxSendPlugin> (edit);
+        auto& ride = r.rides[s];
+        const bool rides = r.sends[s] != nullptr && song->rides (row, s), had = ride.on != nullptr;
+        if (rides && ! had)
+        {
+            auto dry = std::make_shared<GainPlugin::Dry>();
+            auto make = [&] (GainPlugin::Role role)
+            {
+                auto p = newPlugin<GainPlugin> (edit);
+                if (auto* g = dynamic_cast<GainPlugin*> (p.get()))
+                    g->setRide (role, dry);
+                return p;
+            };
+            ride = { make (GainPlugin::Role::rideOn), make (GainPlugin::Role::rideOff) };
+        }
+        else if (! rides)
+            ride = {};
+        if (step.keep_sends[s] < 0 || rides != had)
+            setSend (row, s);
     }
 
     // A plain folder carries no audio of its own, and Tracktion would treat
@@ -735,16 +769,16 @@ void EditBinder::arrangeTrack (size_t row, const BridgeStep& step, const BridgeN
     want.push_back (r.mono);
     for (size_t s = 0; s < r.sends.size(); ++s)
         if (n.sends[s].pre)
-            want.push_back (r.sends[s]);
+            addInserts (want, { r.rides[s].on, r.sends[s], r.rides[s].off });
     if (n.meter_pre)
         want.push_back (r.meter);
-    want.push_back (vp);
+    want.push_back (r.fader);
     for (size_t s = r.sends.size(); s-- > 0;)
         if (! n.sends[s].pre)
-            want.push_back (r.sends[s]);
+            addInserts (want, { r.rides[s].on, r.sends[s], r.rides[s].off });
     // Whatever Tracktion put there itself (its level meter).
     for (auto* p : *list)
-        if (p != vp && std::find (old.begin(), old.end(), p) == old.end())
+        if (std::find (old.begin(), old.end(), p) == old.end())
             want.push_back (p);
     if (! n.meter_pre)
         want.push_back (r.meter);
@@ -757,9 +791,9 @@ void EditBinder::arrangeMaster (const BridgeStep& step, const EngineSong& had)
 {
     const auto& s = song->settings();
     auto old = pluginsOf (master);
-    makeInserts (master, s.master_inserts, step.keep, &had.settings().master_inserts, "master");
+    makeInserts (master, s.master_inserts, step.keep, &had.settings().master_inserts, "master", -1);
     if (master.fader == nullptr)
-        master.fader = newPlugin<te::VolumeAndPanPlugin> (edit);
+        master.fader = newPlugin<GainPlugin> (edit);
     if (! s.master_mono)
         master.mono = nullptr;
     else if (master.mono == nullptr)
@@ -786,18 +820,29 @@ void EditBinder::arrangeMaster (const BridgeStep& step, const EngineSong& had)
 
 void EditBinder::setMasterFader()
 {
-    if (auto* vp = dynamic_cast<te::VolumeAndPanPlugin*> (master.fader.get()))
-    {
-        vp->setVolumeDb ((float) juce::jmax (-100.0, song->settings().master_fader_db)); // its floor is -100 dB
-        vp->setPan (0.0f);
-    }
+    if (auto* g = dynamic_cast<GainPlugin*> (master.fader.get()))
+        g->getGains().follow_strip (*song, -1);
+}
+
+void EditBinder::followLanes (te::Plugin* p, int row, int slot)
+{
+    if (p == nullptr)
+        return;
+    if (auto* d = dynamic_cast<DspPlugin*> (p))
+        d->getLanes().follow_insert (*song, row, (uint32_t) juce::jmax (0, slot));
+    else if (auto* i = dynamic_cast<InstrumentPlugin*> (p))
+        i->getLanes().follow_instrument (*song, row);
+    else
+        followLines (*p, song->lines (row, slot));
 }
 
 /** New values on a plugin that goes on playing. */
-void EditBinder::setInsert (Slot& slot, const BridgeInsert& ins)
+void EditBinder::setInsert (Slot& slot, const BridgeInsert& ins, int row, int at, bool lanes)
 {
     if (slot.plugin == nullptr)
         return;
+    if (lanes)
+        followLanes (slot.plugin.get(), row, at);
     if (auto* d = dynamic_cast<DspPlugin*> (slot.plugin.get()))
     {
         for (size_t k = 0; k < ins.values.size(); ++k)
@@ -819,13 +864,16 @@ void EditBinder::setInsert (Slot& slot, const BridgeInsert& ins)
         loadState (slot, toJuce (ins.state));
 }
 
-void EditBinder::setInstrument (size_t row)
+void EditBinder::setInstrument (size_t row, bool lanes)
 {
     const auto& n = song->nodes()[row];
     auto& r = rows[row];
     if (n.instrument.empty())
         return;
     const auto& ins = n.instrument[0];
+    if (lanes)
+        for (auto* p : { r.instrument.plugin.get(), r.midiFx.get() })
+            followLanes (p, (int) row, -1);
     auto* own = dynamic_cast<InstrumentPlugin*> (r.instrument.plugin.get());
     if (own != nullptr)
         for (size_t k = 0; k < ins.values.size(); ++k)
@@ -850,7 +898,10 @@ void EditBinder::setSend (size_t row, size_t slot)
     const int bus = song->send_busses (row)[slot];
     if ((int) send->state.getProperty (te::IDs::busNum, -1) != bus)
         send->state.setProperty (te::IDs::busNum, bus, nullptr);
-    send->setGainDb ((float) n.sends[slot].level_db);
+    auto* ride = dynamic_cast<GainPlugin*> (rows[row].rides[slot].on.get());
+    if (ride != nullptr)
+        ride->getGains().follow_send (*song, (uint32_t) row, (uint32_t) slot);
+    send->setGainDb (ride != nullptr ? 0.0f : (float) n.sends[slot].level_db);
 }
 
 /** Installed plugins a scan has found since their track was built. */
@@ -1346,11 +1397,8 @@ bool EditBinder::renderFreeze (size_t index, const juce::File& out, double rate,
         size_t row;
         ~PutBack() { b.setFader (row); b.setOutput (row, b.song->output_row (row)); }
     } putBack { *this, index };
-    if (auto* vp = volumePluginFor (*at))
-    {
-        vp->setVolumeDb (0.0f);
-        vp->setPan (0.0f);
-    }
+    if (auto* g = dynamic_cast<GainPlugin*> (rows[index].fader.get()))
+        g->getGains().unity();
     if (auto* o = te::getTrackOutput (*at))
         o->setOutputToDefaultDevice (false);
     te::Track::Array only;
@@ -1464,6 +1512,7 @@ void EditBinder::stash (Slot& slot, const BridgeInsert& ins, const juce::String&
     slot.plugin->flushPluginStateToValueTree();
     Kept k;
     k.tree = slot.plugin->state.createCopy();
+    te::AutomationCurve::removeAllAutomationCurvesRecursively (k.tree); // the song has them
     k.windowOpen = slot.plugin->windowState != nullptr && slot.plugin->windowState->isWindowShowing();
     k.hash = slot.hash;
     k.age = ++keptAge;
@@ -1562,7 +1611,9 @@ std::vector<EditBinder::PluginState> EditBinder::collectPluginStates()
     {
         s.plugin->flushPluginStateToValueTree();
         juce::MemoryOutputStream mo;
-        s.plugin->state.writeToStream (mo);
+        auto tree = s.plugin->state.createCopy();
+        te::AutomationCurve::removeAllAutomationCurvesRecursively (tree); // the song has them
+        tree.writeToStream (mo);
         out.push_back ({ id, slot, mo.getMemoryBlock() });
     });
     return out;
@@ -1686,8 +1737,13 @@ static void describeTrack (te::Track& t, int depth, juce::String& out, bool all)
 
     out << juce::String::repeatedString ("  ", depth) << kind << " \"" << t.getName() << "\"";
 
-    if (auto vp = volumePluginFor (t))
-        out << " vol=" << fixed (vp->getVolumeDb(), 1) << "dB pan=" << fixed (vp->getPan(), 2);
+    if (auto* list = pluginListFor (t))
+        for (auto* p : *list)
+            if (isFader (p))
+            {
+                const auto& g = dynamic_cast<GainPlugin*> (p)->getGains();
+                out << " vol=" << fixed (juce::jmax (-100.0, g.level_db()), 1) << "dB pan=" << fixed (g.pan(), 2);
+            }
 
     if (muted) out << " M";
     if (solo)  out << " S";
@@ -1722,7 +1778,7 @@ static void describeTrack (te::Track& t, int depth, juce::String& out, bool all)
                 chain << " " << d->getKind() << (d->isEnabled() && ! d->isBypassed() ? "" : "(bypassed)");
                 shown = true;
             }
-            else if (dynamic_cast<te::VolumeAndPanPlugin*> (p) != nullptr)
+            else if (isFader (p))
             {
                 chain << " |fader|";
             }
@@ -1764,14 +1820,25 @@ static juce::String describePlugin (te::Plugin& p)
     juce::String out;
     out << "[" << p.getPluginType() << " " << p.getName() << (p.isEnabled() ? "" : " off");
     // Its settings, as it plays them.
+    bool follows = false;
     for (auto* a : p.getAutomatableParameters())
-        out << " " << a->paramID << "=" << fixed (a->getCurrentBaseValue(), 4);
+    {
+        const auto points = a->getCurve().state;
+        double sum = 0.0;
+        for (int k = 0; k < points.getNumChildren(); ++k)
+            sum += (1 + k % 97) * ((double) points.getChild (k)[te::IDs::t] + (double) points.getChild (k)[te::IDs::v]);
+        out << " " << a->paramID << "=" << fixed (a->getCurrentExplicitValue(), 4);
+        if (points.getNumChildren() > 0)
+            out << " lane " << points.getNumChildren() << " points " << fixed (sum, 2);
+        follows = follows || points.getNumChildren() > 0;
+    }
     // And what isn't a parameter: everything it writes down but its id.
     p.flushPluginStateToValueTree();
     // Nor a send's level: it's above, and only written once it's been changed.
     static const juce::Identifier sendLevel ("auxSendSliderPos");
     juce::StringArray props;
-    for (int k = 0; k < p.state.getNumProperties(); ++k)
+    // What follows a lane is written down as it moves: those were said above.
+    for (int k = 0; k < (follows ? 0 : p.state.getNumProperties()); ++k)
         if (const auto name = p.state.getPropertyName (k); name != te::IDs::id && name != te::IDs::sidechainSourceID && name != te::IDs::enabled && name != sendLevel)
         {
             const auto& v = p.state[name];
@@ -1785,6 +1852,8 @@ static juce::String describePlugin (te::Plugin& p)
         out << " " << i->describe();
     if (auto* m = dynamic_cast<MatchPlugin*> (&p))
         out << " " << m->describe();
+    if (auto* g = dynamic_cast<GainPlugin*> (&p))
+        out << " " << fixed (juce::jmax (-100.0, g->getGains().level_db()), 4) << " " << fixed (g->getGains().pan(), 4) << toJuce (g->getGains().describe());
     if (p.getSidechainSourceID().isValid())
     {
         auto* source = te::findTrackForID (p.edit, p.getSidechainSourceID());

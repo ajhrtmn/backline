@@ -12,6 +12,7 @@ void followingTests();
 void takingTests();
 void exportingTests();
 void compingTests();
+void automatingTests();
 
 int main (int argc, char** argv)
 {
@@ -1112,7 +1113,7 @@ int main (int argc, char** argv)
             if (auto* t = b.trackForNode ((size_t) nodeIndex (*p, name)))
                 if (auto* at = dynamic_cast<te::AudioTrack*> (t))
                     for (auto* pl : at->pluginList)
-                        count += dynamic_cast<te::VolumeAndPanPlugin*> (pl) == nullptr && dynamic_cast<te::LevelMeterPlugin*> (pl) == nullptr ? 1 : 0;
+                        count += dynamic_cast<bl::GainPlugin*> (pl) == nullptr && dynamic_cast<te::LevelMeterPlugin*> (pl) == nullptr ? 1 : 0;
             return count;
         };
         b.rebuild (*p, resolve);
@@ -2154,6 +2155,7 @@ int main (int argc, char** argv)
     takingTests();
     exportingTests();
     compingTests();
+    automatingTests();
 
     std::cout << "\n" << checks << " checks, " << failures << " failed\n";
     return failures == 0 ? 0 : 1;

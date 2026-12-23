@@ -53,6 +53,9 @@ public:
     /** The song's time, which it follows from then on wherever it changes.
         Message thread, before the plugin joins a track. */
     void setClock (const SongClock& c) { clock.emplace (c.share()); }
+    /** The automation lanes it and its MIDI FX follow; new ones go in here
+        while it plays. */
+    SettingLanes& getLanes() noexcept { return *lanes; }
     /** Where setting `index` stands on its travel (0..1), or -1 if nothing
         moves it. Message thread, as the note counts are. */
     float getModulated (size_t index) const { return instr ? (*instr)->modulated ((uint32_t) index) : -1.0f; }
@@ -89,6 +92,7 @@ private:
     std::vector<MidiFx> midiFx;
     std::vector<BridgeModulator> modulators;
     std::optional<rust::Box<SongClock>> clock;
+    rust::Box<SettingLanes> lanes { setting_lanes_new() };
     std::optional<rust::Box<Instr>> instr;
     /** Keeps `instr` alive while another thread hands it a live note; the
         audio thread never takes it. */

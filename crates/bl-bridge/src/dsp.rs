@@ -4,9 +4,10 @@
 
 use crate::clock::SongClock;
 use crate::ffi::BridgeModulator;
+use crate::lanes::{Follower, SettingLanes};
 use crate::modulation::Modulation;
 use std::cell::UnsafeCell;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 
 pub struct Dsp {
     /// Touched only by the audio thread (rt_process), after creation.
@@ -29,6 +30,12 @@ pub struct Dsp {
     keyed: bool,
     /// What moves its settings by itself.
     modulation: Modulation,
+    /// The lanes that hold settings; audio thread only once it plays.
+    follower: UnsafeCell<Follower>,
+    /// Where the block starts, and whether the song moves on with it.
+    /// Audio thread.
+    at: AtomicI64,
+    rolls: AtomicBool,
 }
 
 // SAFETY: `proc` is only used from rt_process / rt_reset (the audio thread,
@@ -116,6 +123,9 @@ pub fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>, String> {
     let keyed = proc.keyed();
     Ok(Box::new(Dsp {
         modulation: Modulation::new(spec.params, rate),
+        follower: UnsafeCell::new(Follower::new(rate)),
+        at: AtomicI64::new(0),
+        rolls: AtomicBool::new(false),
         keyed,
         dry: UnsafeCell::new(Dry::new(latency as usize, rate)),
         bypass: AtomicBool::new(false),
@@ -159,10 +169,21 @@ impl Dsp {
         self.modulation.set_clock(clock);
     }
 
-    /// Audio thread, before a block while the song plays: where it is.
-    pub fn rt_place(&self, sample: i64) {
-        // SAFETY: audio thread, between blocks (see the type's note).
-        unsafe { self.modulation.rt_rack() }.place(sample);
+    /// Before it plays: the lanes it follows.
+    pub fn set_lanes(&mut self, lanes: &SettingLanes) {
+        self.follower.get_mut().lanes = lanes.own.clone();
+    }
+
+    /// Audio thread, before a block: where the song is. Stopped, what moves
+    /// by itself runs on freely, and lanes hold what they say there.
+    pub fn rt_place(&self, sample: i64, playing: bool) {
+        self.at
+            .store(sample.clamp(-(1 << 52), 1 << 52), Ordering::Relaxed);
+        self.rolls.store(playing, Ordering::Relaxed);
+        if playing {
+            // SAFETY: audio thread, between blocks (see the type's note).
+            unsafe { self.modulation.rt_rack() }.place(sample);
+        }
     }
 
     pub fn modulated(&self, index: u32) -> f32 {
@@ -228,104 +249,133 @@ impl Dsp {
         }
         // SAFETY: only the audio thread gets here (see the type's note).
         let p = unsafe { &mut *self.proc.get() };
-        if self.dirty.swap(false, Ordering::Acquire) {
-            for (i, v) in self.values.iter().enumerate() {
-                p.set(i, f32::from_bits(v.load(Ordering::Relaxed)));
-            }
-        }
         // SAFETY: as `proc`.
-        let gm = unsafe { &mut *self.matcher.get() };
-        // SAFETY: as `proc`.
-        let rack = unsafe { self.modulation.rt_rack() };
-        // SAFETY: as `proc`.
-        let dry = unsafe { &mut *self.dry.get() };
-        let bypass = self.bypass.load(Ordering::Relaxed);
-        if self.reset.swap(false, Ordering::Relaxed) {
-            p.reset();
-            gm.reset();
-            rack.reset();
-            dry.reset();
-        }
-        let matching = self.gain_match.load(Ordering::Relaxed);
-        let delta = self.delta.load(Ordering::Relaxed);
-        // Measure only when someone listens to the result, or the trim still
-        // has to ease back to unity.
-        let measure = matching || delta || gm.trim_db() != 0.0;
-        let n = frames as usize;
-        let mut done = 0;
-        while done < n {
-            let len = if rack.is_empty() {
-                (n - done).min(BLOCK)
-            } else {
-                rack.step_len(n - done)
-            };
-            // SAFETY: the caller promises `frames` samples behind each pointer.
-            unsafe {
-                let l = std::slice::from_raw_parts_mut(left.add(done), len);
-                let kl: &[f32] = if key_left.is_null() {
-                    &[]
-                } else {
-                    std::slice::from_raw_parts(key_left.add(done), len)
-                };
-                let kr: &[f32] = if key_right.is_null() || key_left.is_null() {
-                    &[]
-                } else {
-                    std::slice::from_raw_parts(key_right.add(done), len)
-                };
-                let both = [kl, kr];
-                let key: &[&[f32]] = match (kl.is_empty(), kr.is_empty()) {
-                    (true, _) => &[],
-                    (false, true) => &both[..1],
-                    (false, false) => &both,
-                };
-                // The modulators hear this step's sound, then move the
-                // settings it plays with.
-                let mut modulate = |ch: &[&mut [f32]]| {
-                    if !rack.is_empty() {
-                        rack.hear(bl_dsp::peak_of(ch), len);
-                        let base =
-                            |i: usize| f32::from_bits(self.values[i].load(Ordering::Relaxed));
-                        rack.step(
-                            len,
-                            |s| self.modulation.clock.rt_beats(s),
-                            base,
-                            |i, v| p.set(i, v),
-                        );
+        let follower = unsafe { &mut *self.follower.get() };
+        let lanes = follower.lanes.clone();
+        lanes.rt_read(|set, version| {
+            let knob = |i: usize| f32::from_bits(self.values[i].load(Ordering::Relaxed));
+            let other_lanes = follower.changed(version);
+            if self.dirty.swap(false, Ordering::Acquire) || other_lanes {
+                for i in 0..self.values.len() {
+                    if follower.reader.value(set, i).is_none() {
+                        p.set(i, knob(i));
                     }
-                };
-                if right.is_null() || right == left {
-                    let mut ch = [l];
-                    modulate(&ch);
-                    dry.before(&ch);
-                    if measure {
-                        gm.before(&ch);
-                    }
-                    p.process_keyed(&mut ch, key);
-                    if measure {
-                        gm.after(&mut ch, matching, delta);
-                    }
-                    dry.after(&mut ch, bypass);
-                } else {
-                    let r = std::slice::from_raw_parts_mut(right.add(done), len);
-                    let mut ch = [l, r];
-                    modulate(&ch);
-                    dry.before(&ch);
-                    if measure {
-                        gm.before(&ch);
-                    }
-                    p.process_keyed(&mut ch, key);
-                    if measure {
-                        gm.after(&mut ch, matching, delta);
-                    }
-                    dry.after(&mut ch, bypass);
                 }
             }
-            done += len;
-        }
-        self.modulation.rt_show(rack);
-        let reduction = if bypass { 0.0 } else { p.reduction_db() };
-        self.reduction.store(reduction.to_bits(), Ordering::Relaxed);
-        self.trim.store(gm.trim_db().to_bits(), Ordering::Relaxed);
+            let held = !set.lanes.is_empty();
+            let rolls = self.rolls.load(Ordering::Relaxed);
+            let mut at = self.at.load(Ordering::Relaxed);
+            // SAFETY: as `proc`.
+            let gm = unsafe { &mut *self.matcher.get() };
+            // SAFETY: as `proc`.
+            let rack = unsafe { self.modulation.rt_rack() };
+            // SAFETY: as `proc`.
+            let dry = unsafe { &mut *self.dry.get() };
+            let bypass = self.bypass.load(Ordering::Relaxed);
+            if self.reset.swap(false, Ordering::Relaxed) {
+                p.reset();
+                gm.reset();
+                rack.reset();
+                dry.reset();
+            }
+            let matching = self.gain_match.load(Ordering::Relaxed);
+            let delta = self.delta.load(Ordering::Relaxed);
+            // Measure only when someone listens to the result, or the trim still
+            // has to ease back to unity.
+            let measure = matching || delta || gm.trim_db() != 0.0;
+            let n = frames as usize;
+            let mut done = 0;
+            while done < n {
+                let mut len = if rack.is_empty() {
+                    (n - done).min(BLOCK)
+                } else {
+                    rack.step_len(n - done)
+                };
+                if held {
+                    follower.reader.step(set, at, |i, v| {
+                        if !rack.moves(i) {
+                            p.set(i, v);
+                        }
+                    });
+                    if rolls {
+                        len = follower.reader.run(set, at, len);
+                    }
+                }
+                // SAFETY: the caller promises `frames` samples behind each pointer.
+                unsafe {
+                    let l = std::slice::from_raw_parts_mut(left.add(done), len);
+                    let kl: &[f32] = if key_left.is_null() {
+                        &[]
+                    } else {
+                        std::slice::from_raw_parts(key_left.add(done), len)
+                    };
+                    let kr: &[f32] = if key_right.is_null() || key_left.is_null() {
+                        &[]
+                    } else {
+                        std::slice::from_raw_parts(key_right.add(done), len)
+                    };
+                    let both = [kl, kr];
+                    let key: &[&[f32]] = match (kl.is_empty(), kr.is_empty()) {
+                        (true, _) => &[],
+                        (false, true) => &both[..1],
+                        (false, false) => &both,
+                    };
+                    // The modulators hear this step's sound, then move the
+                    // settings it plays with.
+                    let mut modulate = |ch: &[&mut [f32]]| {
+                        if !rack.is_empty() {
+                            rack.hear(bl_dsp::peak_of(ch), len);
+                            let base = |i: usize| {
+                                let lane = follower.reader.value(set, i).filter(|_| held);
+                                lane.unwrap_or_else(|| knob(i))
+                            };
+                            rack.step(
+                                len,
+                                |s| self.modulation.clock.rt_beats(s),
+                                base,
+                                |i, v| p.set(i, v),
+                            );
+                        }
+                    };
+                    if right.is_null() || right == left {
+                        let mut ch = [l];
+                        modulate(&ch);
+                        dry.before(&ch);
+                        if measure {
+                            gm.before(&ch);
+                        }
+                        p.process_keyed(&mut ch, key);
+                        if measure {
+                            gm.after(&mut ch, matching, delta);
+                        }
+                        dry.after(&mut ch, bypass);
+                    } else {
+                        let r = std::slice::from_raw_parts_mut(right.add(done), len);
+                        let mut ch = [l, r];
+                        modulate(&ch);
+                        dry.before(&ch);
+                        if measure {
+                            gm.before(&ch);
+                        }
+                        p.process_keyed(&mut ch, key);
+                        if measure {
+                            gm.after(&mut ch, matching, delta);
+                        }
+                        dry.after(&mut ch, bypass);
+                    }
+                }
+                done += len;
+                if rolls {
+                    at += len as i64;
+                }
+            }
+            // Where the next block is if nobody says.
+            self.at.store(at, Ordering::Relaxed);
+            self.modulation.rt_show(rack);
+            let reduction = if bypass { 0.0 } else { p.reduction_db() };
+            self.reduction.store(reduction.to_bits(), Ordering::Relaxed);
+            self.trim.store(gm.trim_db().to_bits(), Ordering::Relaxed);
+        });
     }
 }
 
@@ -411,7 +461,7 @@ mod tests {
             let (mut l, mut r) = (vec![1.0f32; 24_000], vec![1.0f32; 24_000]);
             for at in (0..24_000).step_by(block) {
                 let n = block.min(24_000 - at);
-                d.rt_place(at as i64);
+                d.rt_place(at as i64, true);
                 unsafe {
                     d.rt_process(l[at..].as_mut_ptr(), r[at..].as_mut_ptr(), n as u32);
                 }

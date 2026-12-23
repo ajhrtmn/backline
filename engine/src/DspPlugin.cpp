@@ -50,7 +50,7 @@ juce::String DspPlugin::describe() const
     juce::String out (kind);
     for (auto v : values)
         out << " " << juce::String (v, 4);
-    out << (gainMatch ? " matched" : "") << (deltaListen ? " delta" : "") << (leftOut ? " left out" : "") << describeModulators (modulators);
+    out << (gainMatch ? " matched" : "") << (deltaListen ? " delta" : "") << (leftOut ? " left out" : "") << describeModulators (modulators) << toJuce (lanes->describe());
     return out;
 }
 
@@ -95,6 +95,7 @@ void DspPlugin::initialise (const tracktion::PluginInitialisationInfo& info)
         (*dsp)->set_bypass (bypassed);
         if (clock)
             (*dsp)->set_clock (**clock);
+        (*dsp)->set_lanes (*lanes);
         for (const auto& m : modulators)
         {
             try { (*dsp)->add_modulator (m); }
@@ -135,9 +136,9 @@ void DspPlugin::applyToBuffer (const tracktion::PluginRenderContext& fc)
     // Audio thread: the Rust processor never allocates, locks or panics.
     if (! dsp || fc.destBuffer == nullptr || fc.bufferNumSamples <= 0)
         return;
-    // Modulators keep time with the song; stopped, they run on freely.
-    if (fc.isPlaying || fc.isRendering)
-        (*dsp)->rt_place ((int64_t) std::llround (fc.editTime.getStart().inSeconds() * rate));
+    // Modulators keep time with the song; stopped, they run on freely, and
+    // lanes hold what they say where it stands.
+    (*dsp)->rt_place ((int64_t) std::llround (fc.editTime.getStart().inSeconds() * rate), fc.isPlaying || fc.isRendering);
     auto& b = *fc.destBuffer;
     const int chans = b.getNumChannels();
     float* left = chans > 0 ? b.getWritePointer (0, fc.bufferStartSample) : nullptr;

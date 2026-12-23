@@ -9,7 +9,8 @@
 //! thread.
 
 use crate::taper::{db_text, db_to_pos, pan_text, pos_to_db, value_text, SILENT_DB};
-use crate::{Law, ParamSpec};
+use crate::{Law, ParamSpec, MOD_STEP};
+use std::sync::Arc;
 
 /// Levels at or below this are silence when played, as they always were.
 pub const SILENCE_DB: f64 = -100.0;
@@ -286,6 +287,39 @@ impl Curve {
         a.pos + (b.pos - a.pos) * a.shape.at(along, a.bend)
     }
 
+    /// The frame from which it may not be where it is at `frame`:
+    /// between the two it stays. `hint` as for [`pos`](Self::pos).
+    pub fn still_until(&self, frame: f64, hint: &mut usize) -> f64 {
+        let here = self.pos(frame, hint);
+        let k = &*self.knots;
+        let Some(a) = k.get(*hint) else {
+            return f64::INFINITY;
+        };
+        if a.frame > frame {
+            return a.frame;
+        }
+        let Some(b) = k.get(*hint + 1) else {
+            return f64::INFINITY;
+        };
+        match a.shape {
+            _ if a.pos == b.pos => b.frame,
+            Shape::Hold => b.frame,
+            Shape::Stairs(n) => {
+                // The next stair up, or this one still: the sums that say
+                // where it starts can be a hair off.
+                let (n, long) = (f64::from(n.max(1)), b.frame - a.frame);
+                let next = ((frame - a.frame) / long * n).floor() + 1.0;
+                let at = a.frame + long * next / n;
+                if at > frame && self.pos(at - 1e-6 * long, &mut { *hint }) == here {
+                    at.min(b.frame)
+                } else {
+                    frame
+                }
+            }
+            _ => frame,
+        }
+    }
+
     /// The setting's value there, in its own units.
     pub fn value(&self, frame: f64, hint: &mut usize) -> f64 {
         self.travel.from_pos(self.pos(frame, hint))
@@ -357,6 +391,105 @@ impl Curve {
         self.halve((a, mid), at, off, deep - 1, put);
         put(mid);
         self.halve((mid, b), at, off, deep - 1, put);
+    }
+}
+
+/// The lanes that hold some of a plugin's settings.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LaneSet {
+    /// The rate the lanes' frames are counted at.
+    pub rate: f64,
+    /// Which setting each holds, in the plugin's own numbering.
+    pub lanes: Vec<(usize, Arc<Curve>)>,
+}
+
+/// The most lanes read for one plugin.
+pub const MAX_READ: usize = 256;
+
+/// Reads a [`LaneSet`] on the audio thread, in steps of [`MOD_STEP`]
+/// frames lined up with the song, so the settings are the same at any
+/// buffer size.
+pub struct LaneReader {
+    rate: f64,
+    hints: [usize; MAX_READ],
+    values: [f32; MAX_READ],
+}
+
+impl LaneReader {
+    pub fn new(rate: f64) -> LaneReader {
+        LaneReader {
+            rate: f64::from(crate::clamp_rate(rate)),
+            hints: [0; MAX_READ],
+            values: [f32::NAN; MAX_READ],
+        }
+    }
+
+    /// Everything is said again at the next step.
+    pub fn forget(&mut self) {
+        self.values = [f32::NAN; MAX_READ];
+    }
+
+    /// The frame of the song, in the lanes' own, that counts for `at` (one
+    /// of the reader's): the step line it's on or after.
+    fn line(&self, set: &LaneSet, at: i64) -> f64 {
+        let line = at - at.rem_euclid(MOD_STEP as i64);
+        let scale = if set.rate > 0.0 {
+            set.rate / self.rate
+        } else {
+            1.0
+        };
+        line as f64 * scale
+    }
+
+    /// Be at a frame of the song. `set` gets the settings that aren't what
+    /// they were.
+    pub fn step(&mut self, set: &LaneSet, at: i64, mut put: impl FnMut(usize, f32)) {
+        let frame = self.line(set, at);
+        for (k, (i, c)) in set.lanes.iter().take(MAX_READ).enumerate() {
+            // Silence is a level like any other to a plugin.
+            let v = c.value(frame, &mut self.hints[k]).max(-1e9) as f32;
+            if v != self.values[k] {
+                self.values[k] = v;
+                put(*i, v);
+            }
+        }
+    }
+
+    /// How many of the next `left` frames can be played before a setting
+    /// moves again. At least 1 when `left` is.
+    pub fn run(&mut self, set: &LaneSet, at: i64, left: usize) -> usize {
+        let into = at.rem_euclid(MOD_STEP as i64);
+        let next = MOD_STEP as i64 - into;
+        if next as usize >= left {
+            return left;
+        }
+        let frame = self.line(set, at);
+        let still = set
+            .lanes
+            .iter()
+            .take(MAX_READ)
+            .zip(&mut self.hints)
+            .map(|((_, c), h)| c.still_until(frame, h))
+            .fold(f64::INFINITY, f64::min);
+        // The first line on or after it.
+        let scale = if set.rate > 0.0 {
+            self.rate / set.rate
+        } else {
+            1.0
+        };
+        let lines = ((still - frame) * scale / MOD_STEP as f64 - 1e-6).ceil();
+        let frames = lines.clamp(1.0, 1e9) as i64 * MOD_STEP as i64 - into;
+        left.min(frames as usize)
+    }
+
+    /// What a setting was last said to be; `None` if no lane holds it.
+    pub fn value(&self, set: &LaneSet, setting: usize) -> Option<f32> {
+        let k = set
+            .lanes
+            .iter()
+            .take(MAX_READ)
+            .position(|l| l.0 == setting)?;
+        Some(self.values[k]).filter(|v| !v.is_nan())
     }
 }
 

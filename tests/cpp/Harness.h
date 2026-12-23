@@ -15,6 +15,7 @@
 #include "Transport.h"
 #include "DevNotes.h"
 #include "ClipGainPlugin.h"
+#include "GainPlugin.h"
 #include "DspPlugin.h"
 #include "PreviewPlugin.h"
 

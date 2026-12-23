@@ -87,6 +87,20 @@ struct AnyEdit
     juce::String onOff()  { return any ({ "on", "off" }); }
     juce::String take()   { return any ({ "Low", "High", "#1", "#3", "nope" }); }
     juce::String db()     { return juce::String (upTo (40) - 30); }
+    /** What a lane can be for: some of it is never there. */
+    juce::String setting()
+    {
+        return any ({ "fader", "fader", "pan", "mute", "send:Verb", "send:Echo", "1.threshold", "1.gain", "1.midGain1", "2.length", "1.wet", "2.mix",
+                      "instrument.cutoff", "instrument.level", "midi1.rate", "midi1.semitones" });
+    }
+    juce::String points()
+    {
+        juce::StringArray all;
+        for (int n = 1 + upTo (4); --n >= 0;)
+            all.add (place() + "=" + juce::String (upTo (30) - 24)
+                     + any ({ "", "", ":hold", ":fast", ":slow:50", ":s-curve:-30", ":stairs", ":linear:80" }));
+        return all.joinIntoString (",");
+    }
 
     /** A song with something of everything. */
     static juce::StringArray start()
@@ -98,12 +112,13 @@ struct AnyEdit
                  "insert.add Vox eq", "insert.add Vox delay", "insert.add Verb reverb", "send.set Vox Verb -12",
                  "clip.add Kick tone 0s 4s", "clip.add Kick quiet 5s 2s", "clip.add Vox quiet 0s 6s", "comp.keep Vox Low", "comp.new Vox",
                  "clip.add Vox tone 1s 3s", "comp.keep Vox High",
-                 "clip.new Keys 0s 4s", "note.add Keys#1 C4 0 1", "note.add Keys#1 E4 1 1", "midifx.add Keys arp" };
+                 "clip.new Keys 0s 4s", "note.add Keys#1 C4 0 1", "note.add Keys#1 E4 1 1", "midifx.add Keys arp",
+                 "auto.draw Kick fader 0s=-12,3s=0:s-curve,6s=-6", "auto.draw Vox 2.length 0s=100,4s=600", "auto.draw Vox send:Verb 1s=-20,2s=0" };
     }
 
     juce::String next()
     {
-        switch (upTo (75))
+        switch (upTo (87))
         {
             case 0:  return "track.add " + any ({ "audio", "instrument", "aux", "stack", "folder", "vca" }) + " " + track();
             case 1:  return "track.add " + any ({ "audio", "instrument", "stack" }) + " " + track() + " --in " + any ({ "Drums", "Gtrs" });
@@ -172,6 +187,12 @@ struct AnyEdit
             case 69: return any ({ "comp.swap Vox " + take(), "comp.keep Vox", "comp.new Vox" });
             case 70: case 71: return "clip.crossfade " + clip() + " " + any ({ "start", "end" }) + " " + any ({ "0", "0.02s", "1s" }) + any ({ "", " --shape linear" });
             case 72: case 73: return "listen " + any ({ take(), "off" });
+            case 74: case 75: case 76: case 77: case 78: return "auto.draw " + any ({ track(), track(), track(), "master" }) + " " + setting() + " " + points();
+            case 79: return "auto.draw " + track() + " " + any ({ "mute 1s=on,2s=off", "pan 0s=L50,4s=R50", "mute 0s=on" });
+            case 80: return "auto.point " + track() + " " + setting() + " " + any ({ "#1", "#2", "all" }) + " " + any ({ "--value -3", "--at " + place(), "--shape stairs", "--bend 40" });
+            case 81: return "auto.point.remove " + track() + " " + setting() + " " + any ({ "#1", "#2", "all" });
+            case 82: return "auto.remove " + any ({ track(), "master" }) + " " + setting();
+            case 83: case 84: return "auto.on " + any ({ track(), "master" }) + " " + setting() + " " + onOff();
             default: return any ({ "undo", "redo", "redo" });
         }
     }
@@ -520,7 +541,7 @@ static void takes()
         CHECK (s.binder->getNumBoundTracks() == rows);
         during ("fader.set Tone -9", true);
         if (auto* at = dynamic_cast<te::AudioTrack*> (s.binder->trackForNodeId (bl::toJuce (s.song->nodes()[1].id))))
-            CHECK (std::abs (at->getVolumePlugin()->getVolumeDb() + 9.0f) < 0.01f);
+            CHECK (bl::EditBinder::describe (*s.edit).contains ("vol=-9.0dB"));
         for (const char* l : { "insert.add Tone limiter", "insert.remove Tone 1", "track.move Vox --at 3", "track.output Tone Verb",
                                "clip.move Tone#1 30s --to Vox", "song.tempo 90", "click.level -20", "insert.bypass master 1", "track.delete Vox", "undo" })
             during (l, true);

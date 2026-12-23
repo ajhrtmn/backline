@@ -104,6 +104,17 @@ mod ffi {
         pre: bool,
     }
 
+    /// A lane Tracktion plays (ADR-0014): the parameter, by its name or
+    /// (`index` 0 or more) its number, and its value at times in seconds,
+    /// with straight lines between.
+    #[derive(Debug, Clone)]
+    struct BridgeLine {
+        param: String,
+        index: i32,
+        times: Vec<f64>,
+        values: Vec<f32>,
+    }
+
     /// A tempo from `beat` on. A beat is one of the meter's units, as
     /// Tracktion counts; `bpm` is in quarter notes a minute, as shown.
     struct BridgeTempo {
@@ -296,6 +307,8 @@ mod ffi {
         keep_sends: Vec<i32>,
         keep_instrument: bool,
         keep_midi_fx: bool,
+        /// Insert, Instrument: its automation changed too.
+        lanes: bool,
         /// Clips: one for each of the row's new clips.
         clips: Vec<BridgeClipChange>,
     }
@@ -563,6 +576,12 @@ mod ffi {
         fn send_busses(self: &EngineSong, row: usize) -> &[i32];
         /// The bus row `row` outputs into, or -1 for where it sits.
         fn output_row(self: &EngineSong, row: usize) -> i32;
+        /// Whether automation rides this send, so its level is ours to put
+        /// on (`Gains`) and not the engine's.
+        fn rides(self: &EngineSong, row: usize, send: usize) -> bool;
+        /// What Tracktion is to automate on the plugin in `slot` (-1 the
+        /// instrument) of `row` (-1 the master).
+        fn lines(self: &EngineSong, row: i32, slot: i32) -> Vec<BridgeLine>;
         /// The steps from the song the engine has to the one it should have.
         fn engine_plan(old: &EngineSong, new_song: &EngineSong) -> BridgePlan;
         /// The part of `wanted` that may go in while these nodes record.
@@ -896,6 +915,7 @@ mod ffi {
         /// Its modulators, before it plays (these allocate).
         fn add_modulator(self: &mut Instr, modulator: &BridgeModulator) -> Result<()>;
         fn set_clock(self: &mut Instr, clock: &SongClock);
+        fn set_lanes(self: &mut Instr, lanes: &SettingLanes);
         /// Audio thread, before rt_render: the song position of the
         /// block's first frame, and whether the song plays.
         fn rt_place(self: &Instr, sample: i64, playing: bool);
@@ -944,6 +964,40 @@ mod ffi {
         unsafe fn rt_before(self: &Matcher, left: *mut f32, right: *mut f32, frames: u32);
         unsafe fn rt_after(self: &Matcher, left: *mut f32, right: *mut f32, frames: u32);
 
+        /// How many settings a plugin has in the catalogue (tests).
+        fn catalogue_settings(kind: &str) -> usize;
+
+        // Automation lanes where the audio thread reads them (ADR-0014).
+        type SettingLanes;
+        fn setting_lanes_new() -> Box<SettingLanes>;
+        fn share(self: &SettingLanes) -> Box<SettingLanes>;
+        fn follow_insert(self: &SettingLanes, song: &EngineSong, row: i32, slot: u32);
+        fn follow_instrument(self: &SettingLanes, song: &EngineSong, row: i32);
+        fn describe(self: &SettingLanes) -> String;
+
+        // Our fader, pan and mute, and a send's level.
+        type Gains;
+        fn gains_new() -> Box<Gains>;
+        fn follow_strip(self: &Gains, song: &EngineSong, row: i32);
+        fn follow_send(self: &Gains, song: &EngineSong, row: u32, send: u32);
+        fn unity(self: &Gains);
+        fn level_db(self: &Gains) -> f64;
+        fn pan(self: &Gains) -> f64;
+        fn describe(self: &Gains) -> String;
+        type Fader;
+        fn fader_new(gains: &Gains, rate: f64) -> Box<Fader>;
+        fn reset_soon(self: &Fader);
+        /// Audio thread: put the gain on a block that starts at `sample` of
+        /// the song. `right` may be null (mono).
+        unsafe fn rt_fade(
+            self: &Fader,
+            left: *mut f32,
+            right: *mut f32,
+            frames: u32,
+            sample: i64,
+            rolls: bool,
+        );
+
         type Dsp;
         fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>>;
         fn param_count(self: &Dsp) -> u32;
@@ -952,9 +1006,11 @@ mod ffi {
         /// Its modulators, before it plays (these allocate).
         fn add_modulator(self: &mut Dsp, modulator: &BridgeModulator) -> Result<()>;
         fn set_clock(self: &mut Dsp, clock: &SongClock);
-        /// Audio thread, before rt_process while the song plays: the song
-        /// position of the block's first frame.
-        fn rt_place(self: &Dsp, sample: i64);
+        /// The lanes it follows, before it plays.
+        fn set_lanes(self: &mut Dsp, lanes: &SettingLanes);
+        /// Audio thread, before rt_process: the song position of the
+        /// block's first frame, or where it stands.
+        fn rt_place(self: &Dsp, sample: i64, playing: bool);
         /// Where a moved setting stands (0..=1 of its travel), or -1.
         fn modulated(self: &Dsp, index: u32) -> f32;
         fn latency_samples(self: &Dsp) -> u32;
@@ -1035,11 +1091,13 @@ mod dress;
 mod dsp;
 mod export;
 mod instrument;
+mod lanes;
 mod loops;
 mod matcher;
 mod meters;
 mod modulation;
 mod preview;
+mod publish;
 mod sounds;
 mod steps;
 #[cfg(test)]
@@ -1053,10 +1111,11 @@ use clock::{song_clock_new, SongClock};
 use dsp::{dsp_new, Dsp};
 use export::{finish_export, Export};
 use ffi::{
-    BridgeClip, BridgeInsert, BridgeNode, BridgePlan, BridgeSettings, BridgeVersion,
+    BridgeClip, BridgeInsert, BridgeLine, BridgeNode, BridgePlan, BridgeSettings, BridgeVersion,
     MetricsSnapshot,
 };
 use instrument::{instrument_new, midi_fx_new, Instr};
+use lanes::{fader_new, gains_new, setting_lanes_new, Fader, Gains, SettingLanes};
 use matcher::{matcher_new, Matcher};
 use meters::{meter_bank_new, MeterBank};
 use preview::{preview_new, Preview};
@@ -1156,6 +1215,23 @@ fn spec_of(kind: &str) -> Option<&'static bl_dsp::PluginSpec> {
         .or_else(|| bl_dsp::midi_fx_spec(kind))
 }
 
+fn catalogue_settings(kind: &str) -> usize {
+    spec_of(kind).map_or(0, |s| s.params.len())
+}
+
+/// Who runs a plugin: `BridgeInsert::host`.
+fn host_of(kind: &str) -> u8 {
+    if bl_dsp::hosted_id(kind).is_some() {
+        return 2;
+    }
+    match spec_of(kind).map(|s| s.host) {
+        Some(bl_dsp::Host::Backline) => 0,
+        Some(bl_dsp::Host::Engine(_)) => 1,
+        Some(bl_dsp::Host::External(_)) => 2,
+        None => 3,
+    }
+}
+
 /// An insert as the engine needs it: its host, settings in catalogue
 /// order (clamped), and their ids.
 fn bridge_insert(i: &bl_model::Insert) -> BridgeInsert {
@@ -1190,12 +1266,7 @@ fn bridge_insert(i: &bl_model::Insert) -> BridgeInsert {
                 .map(|p| p.clamp(i.param(p.id).map_or(p.default, |v| v as f32)))
                 .collect()
         }),
-        host: match spec_of(&i.kind).map(|s| s.host) {
-            Some(bl_dsp::Host::Backline) => 0,
-            Some(bl_dsp::Host::Engine(_)) => 1,
-            Some(bl_dsp::Host::External(_)) => 2,
-            None => 3,
-        },
+        host: host_of(&i.kind),
         host_name: match spec_of(&i.kind).map(|s| s.host) {
             Some(bl_dsp::Host::Engine(n) | bl_dsp::Host::External(n)) => n.to_owned(),
             _ => String::new(),
@@ -1382,6 +1453,9 @@ impl EngineSong {
     fn clips(&self, row: usize) -> &[BridgeClip] {
         self.clips_of(row)
     }
+    fn lines(&self, row: i32, slot: i32) -> Vec<BridgeLine> {
+        lanes::lines(self, row, usize::try_from(slot).ok())
+    }
 }
 
 fn engine_plan(old: &EngineSong, new_song: &EngineSong) -> BridgePlan {
@@ -1426,7 +1500,10 @@ impl Project {
 
     /// Every node as the engine needs it, depth first, and where its clips
     /// come from.
-    fn flatten(&self, listening: &Listening) -> (Vec<BridgeNode>, Vec<ClipSource>) {
+    fn flatten(
+        &self,
+        listening: &Listening,
+    ) -> (Vec<BridgeNode>, Vec<ClipSource>, Vec<Vec<lanes::Played>>) {
         #[allow(clippy::too_many_arguments)] // it calls itself, and nothing else does
         fn go(
             listening: &Listening,
@@ -1515,7 +1592,9 @@ impl Project {
             .collect();
         let by_id: std::collections::HashMap<bl_model::NodeId, &bl_model::NodeSnapshot> =
             s.walk().into_iter().map(|(_, n)| (n.id, n)).collect();
-        for n in nodes.iter_mut() {
+        let mut played = Vec::with_capacity(nodes.len());
+        for (n, source) in nodes.iter_mut().zip(&sources) {
+            played.push(Vec::new());
             let Some(m) =
                 n.id.parse::<bl_model::NodeId>()
                     .ok()
@@ -1537,8 +1616,28 @@ impl Project {
                     })
                 })
                 .collect();
+            if m.lanes.is_empty() {
+                continue;
+            }
+            // What a freeze has baked in doesn't move again.
+            let live = source.frozen.is_none();
+            let there = m.sends.iter().map(|x| x.to);
+            let list = lanes::played(
+                &m.lanes,
+                if live { &m.inserts } else { &[] },
+                m.instrument.as_ref().filter(|_| live),
+                m.midi_fx.iter().filter(|f| live && !f.bypass),
+                &there
+                    .filter(|to| index.contains_key(&to.to_string()))
+                    .collect::<Vec<_>>(),
+            );
+            // A lane that says when it's muted has the switch's place.
+            n.mute &= !list.iter().any(|l| l.place == lanes::Place::Mute);
+            if let Some(p) = played.last_mut() {
+                *p = list;
+            }
         }
-        (nodes, sources)
+        (nodes, sources, played)
     }
 
     fn nodes(&self) -> Vec<BridgeNode> {
@@ -1590,12 +1689,20 @@ impl Project {
     }
 
     fn song_for(&self, last: &EngineSong, listening: &Listening) -> Box<EngineSong> {
-        let (nodes, sources) = self.flatten(listening);
+        let (nodes, sources, played) = self.flatten(listening);
+        let master = lanes::played(
+            &self.model().snapshot().master_lanes,
+            &self.model().master_inserts(),
+            None,
+            std::iter::empty(),
+            &[],
+        );
         let mut song = EngineSong::new(
             self.settings(),
             self.model().tempo_map(),
             nodes,
             sources,
+            (played, master),
             last,
         );
         if let Session::Disk(b) = &self.session {

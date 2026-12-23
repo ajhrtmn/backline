@@ -12,6 +12,8 @@ use super::ffi::{
     BridgeClip, BridgeClipChange, BridgeInsert, BridgeMeter, BridgeModulator, BridgeNode,
     BridgeNote, BridgePlan, BridgeSend, BridgeSettings, BridgeStep, BridgeTempo, StepKind,
 };
+use super::lanes::{same_curve, Place, Played, RowLanes};
+use bl_dsp::StripGains;
 use bl_model::TempoMap;
 use bl_project::copies::{asset_of, is_quick, Copies, Have, Want};
 use std::collections::HashMap;
@@ -84,6 +86,9 @@ pub struct EngineSong {
     tempo: Arc<TempoMap>,
     nodes: Vec<BridgeNode>,
     clips: Vec<RowClips>,
+    /// The automation that plays, row by row, and the master's.
+    lanes: Vec<RowLanes>,
+    master_lanes: RowLanes,
     /// Each row's place in the engine: the row of the track it sits in (-1
     /// the top), and all rows with parents first and siblings in song order.
     parents: Vec<i32>,
@@ -100,7 +105,8 @@ pub struct EngineSong {
 
 pub(super) fn engine_song_blank() -> Box<EngineSong> {
     let tempo = Arc::new(TempoMap::steady(120.0, Default::default(), 48_000));
-    let mut s = EngineSong::build(blank_settings(), 0, tempo, Vec::new(), Vec::new());
+    let none = (Vec::new(), RowLanes::default());
+    let mut s = EngineSong::build(blank_settings(), 0, tempo, Vec::new(), Vec::new(), none);
     s.blank = true;
     Box::new(s)
 }
@@ -139,10 +145,21 @@ impl EngineSong {
         tempo: Arc<TempoMap>,
         nodes: Vec<BridgeNode>,
         sources: Vec<ClipSource>,
+        (played, master): (Vec<Vec<Played>>, Vec<Played>),
         last: &EngineSong,
     ) -> EngineSong {
         let rate = tempo.rate();
         let same_time = last.tempo == tempo;
+        let by_then = |l| Some(l).filter(|_| same_time && last.rate == rate);
+        let lanes = nodes
+            .iter()
+            .zip(played)
+            .map(|(n, list)| {
+                let old = last.by_id.get(&n.id).and_then(|&k| last.lanes.get(k));
+                RowLanes::new(list, &tempo, old.and_then(by_then))
+            })
+            .collect();
+        let master = RowLanes::new(master, &tempo, by_then(&last.master_lanes));
         let clips = nodes
             .iter()
             .zip(sources)
@@ -165,7 +182,7 @@ impl EngineSong {
                 }
             })
             .collect();
-        Self::build(settings, rate, tempo, nodes, clips)
+        Self::build(settings, rate, tempo, nodes, clips, (lanes, master))
     }
 
     fn build(
@@ -174,6 +191,7 @@ impl EngineSong {
         tempo: Arc<TempoMap>,
         nodes: Vec<BridgeNode>,
         clips: Vec<RowClips>,
+        (lanes, master_lanes): (Vec<RowLanes>, RowLanes),
     ) -> EngineSong {
         let parents = engine_parents(&nodes);
         let order = parents_first(&parents);
@@ -190,6 +208,8 @@ impl EngineSong {
             settings,
             nodes,
             clips,
+            lanes,
+            master_lanes,
             parents,
             order,
             returns,
@@ -347,6 +367,61 @@ impl EngineSong {
     pub(super) fn clips_of(&self, row: usize) -> &[BridgeClip] {
         self.clips.get(row).map_or(&[], |c| &c.clips)
     }
+    /// A row's lanes, or (-1) the master's.
+    pub(super) fn lanes_of(&self, row: i32) -> &RowLanes {
+        match usize::try_from(row) {
+            Ok(r) => self.lanes.get(r).unwrap_or(&NO_LANES),
+            Err(_) => &self.master_lanes,
+        }
+    }
+    pub(super) fn is_airwindows(&self, row: i32, slot: Option<usize>) -> bool {
+        let inserts = match usize::try_from(row) {
+            Ok(r) => self.nodes.get(r).map(|n| &n.inserts),
+            Err(_) => Some(&self.settings.master_inserts),
+        };
+        super::lanes::is_airwindows(slot.and_then(|s| inserts?.get(s)))
+    }
+    /// What a row's fader does (-1: the master's). An off track is built
+    /// empty and silent (§2m).
+    pub(super) fn gains(&self, row: i32) -> StripGains {
+        let (level_db, pan) = match usize::try_from(row) {
+            Err(_) => (self.settings.master_fader_db, 0.0),
+            Ok(r) => match self.nodes.get(r).filter(|n| n.active) {
+                Some(n) => (n.fader_db, n.pan),
+                None => return StripGains::default(),
+            },
+        };
+        let [level, pan_lane, mute] = self.lanes_of(row).strip().map(|c| c.cloned());
+        StripGains {
+            level_db,
+            pan,
+            level,
+            pan_lane,
+            mute,
+            rate: f64::from(self.rate),
+        }
+    }
+    /// Whether lanes have a say in a send: its own, or before the fader the
+    /// track's mute.
+    pub(super) fn rides(&self, row: usize, send: usize) -> bool {
+        let lanes = self.lanes_of(row as i32);
+        let s = self.nodes.get(row).and_then(|n| n.sends.get(send));
+        s.is_some_and(|s| {
+            lanes.at(&Place::Send(send)).is_some() || (s.pre && lanes.at(&Place::Mute).is_some())
+        })
+    }
+    pub(super) fn send_gains(&self, row: usize, send: usize) -> StripGains {
+        let Some(s) = self.nodes.get(row).and_then(|n| n.sends.get(send)) else {
+            return StripGains::default();
+        };
+        let lanes = self.lanes_of(row as i32);
+        StripGains {
+            level: lanes.at(&Place::Send(send)).cloned(),
+            mute: lanes.at(&Place::Mute).filter(|_| s.pre).cloned(),
+            rate: f64::from(self.rate),
+            ..StripGains::fixed(s.level_db, 0.0)
+        }
+    }
     pub(super) fn return_bus(&self, row: usize) -> i32 {
         self.returns.get(row).copied().unwrap_or(-1)
     }
@@ -376,6 +451,15 @@ impl EngineSong {
             _ => -1,
         }
     }
+}
+
+static NO_LANES: RowLanes = RowLanes::NONE;
+
+fn same_strip(a: &RowLanes, b: &RowLanes) -> bool {
+    a.strip()
+        .into_iter()
+        .zip(b.strip())
+        .all(|(a, b)| same_curve(a, b))
 }
 
 fn is_folder(kind: &str) -> bool {
@@ -754,6 +838,7 @@ fn step(what: StepKind, row: i32) -> BridgeStep {
         keep_sends: Vec::new(),
         keep_instrument: false,
         keep_midi_fx: false,
+        lanes: false,
         clips: Vec::new(),
     }
 }
@@ -976,6 +1061,7 @@ fn strip_steps(
         return true;
     };
     let a = &old.nodes[o];
+    let (was_lanes, lanes) = (old.lanes_of(o as i32), new.lanes_of(row));
     let BridgeNode {
         id: _,     // how they were matched
         kind: _,   // a kept row's is the same
@@ -1000,7 +1086,8 @@ fn strip_steps(
     if a.name != *name {
         steps.push(step(StepKind::Name, row));
     }
-    if switched || (*active && (a.fader_db != *fader_db || a.pan != *pan)) {
+    let same_gains = a.fader_db == *fader_db && a.pan == *pan && same_strip(was_lanes, lanes);
+    if switched || (*active && !same_gains) {
         steps.push(step(StepKind::Fader, row));
     }
     if switched || a.mute != *mute || a.solo != *solo {
@@ -1021,6 +1108,7 @@ fn strip_steps(
         || old.return_bus(o) != new.return_bus(i)
         || !in_place(&keep, was_ins.len())
         || !in_place(&keep_sends, was_sends.len())
+        || (0..sends.len()).any(|s| old.rides(o, s) != new.rides(i, s))
         || !keep_instrument
         || !keep_midi_fx
         || was_ins
@@ -1052,16 +1140,27 @@ fn strip_steps(
         });
     }
     for (s, &k) in keep.iter().enumerate() {
-        if k >= 0 && !same_values(&was_ins[k as usize], &ins[s]) {
+        let Ok(k) = usize::try_from(k) else { continue };
+        let moved = !lanes.same_insert(s, was_lanes, k);
+        if moved || !same_values(&was_ins[k], &ins[s]) {
             steps.push(BridgeStep {
                 slot: s as i32,
+                lanes: moved,
                 ..step(StepKind::Insert, row)
             });
         }
     }
     for (s, &k) in keep_sends.iter().enumerate() {
         if let Ok(k) = usize::try_from(k) {
+            let rode =
+                |l: &RowLanes, s| [l.at(&Place::Send(s)), l.at(&Place::Mute)].map(|c| c.cloned());
+            let (x, y) = (rode(was_lanes, k), rode(lanes, s));
+            let same = x
+                .iter()
+                .zip(&y)
+                .all(|(a, b)| same_curve(a.as_ref(), b.as_ref()));
             if was_sends[k].level_db != sends[s].level_db
+                || (new.rides(i, s) && !same)
                 || old.send_busses(o)[k] != new.send_busses(i)[s]
             {
                 steps.push(BridgeStep {
@@ -1076,8 +1175,12 @@ fn strip_steps(
             .iter()
             .zip(playing_fx(n))
             .any(|(a, b)| a.values != b.values);
-        if (keep_instrument && !same_values(x, y)) || (keep_midi_fx && fx) {
-            steps.push(step(StepKind::Instrument, row));
+        let moved = !lanes.same_instrument(was_lanes);
+        if (keep_instrument && (moved || !same_values(x, y))) || (keep_midi_fx && (fx || moved)) {
+            steps.push(BridgeStep {
+                lanes: moved,
+                ..step(StepKind::Instrument, row)
+            });
         }
         plugins |= x.bypass != y.bypass;
     }
@@ -1162,7 +1265,8 @@ fn master_steps(old: &EngineSong, new: &EngineSong, steps: &mut Vec<BridgeStep>)
             ..step(StepKind::Chain, MASTER)
         });
     }
-    if fresh || a.master_fader_db != *master_fader_db {
+    let (was_lanes, lanes) = (&old.master_lanes, &new.master_lanes);
+    if fresh || a.master_fader_db != *master_fader_db || !same_strip(was_lanes, lanes) {
         steps.push(step(StepKind::Fader, MASTER));
     }
     let mut plugins = chain;
@@ -1170,9 +1274,11 @@ fn master_steps(old: &EngineSong, new: &EngineSong, steps: &mut Vec<BridgeStep>)
         let Ok(k) = usize::try_from(k) else { continue };
         let (x, y) = (&a.master_inserts[k], &master_inserts[s]);
         plugins |= x.bypass != y.bypass;
-        if !same_values(x, y) {
+        let moved = !lanes.same_insert(s, was_lanes, k);
+        if moved || !same_values(x, y) {
             steps.push(BridgeStep {
                 slot: s as i32,
+                lanes: moved,
                 ..step(StepKind::Insert, MASTER)
             });
         }
@@ -1199,6 +1305,7 @@ pub(super) fn during_take(
     // A new tempo waits, and so does every clip it moved.
     let same_time = old.tempo == wanted.tempo;
     let mut clips = old.clips.clone();
+    let mut lanes = old.lanes.clone();
     let nodes = old
         .nodes
         .iter()
@@ -1211,7 +1318,16 @@ pub(super) fn during_take(
             let b = &wanted.nodes[w];
             n.name.clone_from(&b.name);
             (n.fader_db, n.pan) = (b.fader_db, b.pan);
-            (n.mute, n.solo, n.armed) = (b.mute, b.solo, b.armed);
+            (n.solo, n.armed) = (b.solo, b.armed);
+            // Lanes go in where all they move stays; a switch a lane has
+            // the place of goes in with the lane.
+            let lanes_fit = same_time && lanes_fit(old, o, wanted, w);
+            if lanes_fit {
+                lanes[o] = wanted.lanes[w].clone();
+            }
+            if lanes_fit || same_strip(&old.lanes[o], &wanted.lanes[w]) {
+                n.mute = b.mute;
+            }
             if a.active != b.active {
                 return n;
             }
@@ -1256,11 +1372,46 @@ pub(super) fn during_take(
         &mut settings.master_inserts,
         &wanted.settings.master_inserts,
     );
-    let mut now = EngineSong::build(settings, old.rate, old.tempo.clone(), nodes, clips);
+    let master = if same_time
+        && same_places(
+            &old.settings.master_inserts,
+            &wanted.settings.master_inserts,
+        ) {
+        &wanted.master_lanes
+    } else {
+        &old.master_lanes
+    };
+    let lanes = (lanes, master.clone());
+    let mut now = EngineSong::build(settings, old.rate, old.tempo.clone(), nodes, clips, lanes);
     if let Some((copies, _)) = &wanted.copies {
         now.dress(copies, old, true);
     }
     now
+}
+
+/// The same plugins in the same order, so none has to be made.
+fn same_places(old: &[BridgeInsert], new: &[BridgeInsert]) -> bool {
+    let keep = keep_inserts(old, new);
+    old.len() == new.len() && keep.iter().enumerate().all(|(k, &o)| o == k as i32)
+}
+
+/// Whether row `w`'s lanes can be put on row `o` of the old song with
+/// nothing made or taken away.
+fn lanes_fit(old: &EngineSong, o: usize, new: &EngineSong, w: usize) -> bool {
+    let (a, b) = (&old.nodes[o], &new.nodes[w]);
+    let dest = |s: &EngineSong, x: &BridgeSend| {
+        let to = usize::try_from(x.to).ok()?;
+        Some((s.nodes.get(to)?.id.clone(), x.pre))
+    };
+    a.active == b.active
+        && same_places(&a.inserts, &b.inserts)
+        && keep_instrument(a, b) == (true, true)
+        && a.sends.len() == b.sends.len()
+        && a.sends
+            .iter()
+            .zip(&b.sends)
+            .enumerate()
+            .all(|(s, (x, y))| dest(old, x) == dest(new, y) && old.rides(o, s) == new.rides(w, s))
 }
 
 /// Take the values of the same plugins in the same order; anything else
