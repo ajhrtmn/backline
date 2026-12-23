@@ -545,6 +545,11 @@ static void takes()
             if (in->getInputDevice().getDeviceType() == te::InputDevice::waveDevice)
                 CHECK (in->getTargets().isEmpty());
         CHECK (s.binder->getNumBoundTracks() == rows + 1);
+        // The new tempo has copies made meanwhile: compare with all of them in.
+        for (int i = 0; i < 1200 && s.song->copies_left() > 0; ++i)
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
+        CHECK (s.song->copies_left() == 0);
+        CHECK (! s.binder->apply (*s.song, files, rec.getRecordingNodes()));
         const auto have = everything (s);
         Stage fresh;
         fresh.binder->setLowLatency (true);
