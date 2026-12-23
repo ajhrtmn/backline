@@ -28,6 +28,8 @@ function(bl_fix_tracktion module source part was now)
         message(FATAL_ERROR "Tracktion's ${source} has changed: see cmake/TracktionFixes.cmake")
     endif()
     string(REPLACE "#include \"" "#include \"${from}/" text "${text}")
+    # This one is found from the modules' folder, not from the source's.
+    string(REPLACE "#include \"${from}/3rd_party/" "#include \"3rd_party/" text "${text}")
     string(REPLACE "\"${from}/${part}\"" "\"${out}/${name}\"" text "${text}")
     file(WRITE "${out}/${source}.new" "${text}")
     configure_file("${out}/${source}.new" "${out}/${source}" COPYONLY)
@@ -56,3 +58,50 @@ bl_fix_tracktion(tracktion_engine tracktion_engine_audio_files.cpp
     "audio_files/tracktion_AudioFileCache.cpp"
     "if (cache.engine.getEngineBehaviour().isDescriptionOfWaveDevicesSupported())"
     "if (false) // Backline: files are read the usual way")
+
+# "Go here" and "play" are posted one after the other. When a block came just
+# between them, the song started one block late: its first 5 ms were neither
+# heard nor recorded. Now it starts where it stood, in the block it starts in.
+bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
+    "playback/tracktion_EditPlaybackContext.cpp"
+    "            playHead.play();
+    }
+
+    void updateReferenceSampleRange (int numSamples)
+    {
+        if (speedCompensation != 0.0)
+            numSamples = juce::roundToInt (numSamples * (1.0 + (speedCompensation * 0.01)));
+
+        double sampleDuration = static_cast<double> (numSamples);
+
+        if (blockLengthScaleFactor != 1.0)
+            sampleDuration *= blockLengthScaleFactor;
+
+        referenceStreamRange = juce::Range<double>::withStartAndLength (referenceStreamRange.getEnd(), sampleDuration);
+        playHead.setReferenceSampleRange (getReferenceSampleRange());
+"
+    "        {
+            startFrom = playHead.getPosition(); // Backline: as of the block that starts
+            playHead.play();
+        }
+    }
+
+    std::optional<int64_t> startFrom;
+
+    void updateReferenceSampleRange (int numSamples)
+    {
+        if (speedCompensation != 0.0)
+            numSamples = juce::roundToInt (numSamples * (1.0 + (speedCompensation * 0.01)));
+
+        double sampleDuration = static_cast<double> (numSamples);
+
+        if (blockLengthScaleFactor != 1.0)
+            sampleDuration *= blockLengthScaleFactor;
+
+        referenceStreamRange = juce::Range<double>::withStartAndLength (referenceStreamRange.getEnd(), sampleDuration);
+        playHead.setReferenceSampleRange (getReferenceSampleRange());
+
+        if (startFrom)
+            playHead.overridePosition (*std::exchange (startFrom, std::nullopt));
+
+")

@@ -2,6 +2,7 @@
 // what the engine plays goes back into its input, so what a take holds at a
 // place in the song has to be what the song plays there, to the sample.
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <tracktion_graph/tracktion_graph.h>
 #include "Stage.h"
 
 #include <random>
@@ -661,6 +662,44 @@ struct Slow : te::InputDeviceInstance::Consumer
     }
 };
 
+static void theFirstBlock()
+{
+    run ("a block between 'go here' and 'play' doesn't take the song's first one away", []
+    {
+        Stage s;
+        s.play();
+        auto& t = s.edit->getTransport();
+        const auto first = [&] (double at, bool between)
+        {
+            t.stop (false, false);
+            s.settle();
+            s.sound (8);
+            auto* c = s.edit->getCurrentPlaybackContext();
+            c->postPosition (te::TimePosition::fromSeconds (at), {});
+            if (between)
+                s.sound(); // the audio thread, just then
+            c->postPlay();
+            s.sound();
+            const auto place = c->getNodePlayHead()->getPosition();
+            std::vector<float> heard (s.buf.getReadPointer (0), s.buf.getReadPointer (0) + block);
+            c->getNodePlayHead()->stop();
+            return std::pair (place, heard);
+        };
+        for (const double at : { 0.0, 1.25 })
+        {
+            const auto plain = first (at, false), raced = first (at, true);
+            std::cout << "  from " << at * rate << ": " << plain.first << ", and with a block between " << raced.first << "\n";
+            CHECK (plain.first == (int64_t) (at * rate) && raced.first == plain.first);
+            float off = 0;
+            // Its first few samples still hold some of the place before in
+            // Tracktion's reader, unless a block came between.
+            for (size_t i = 64; i < plain.second.size(); ++i)
+                off = juce::jmax (off, std::abs (plain.second[i] - raced.second[i]));
+            CHECK (off < 1.0e-4f);
+        }
+    });
+}
+
 static void hostile()
 {
     run ("a cycle shorter than a block is refused in words, and one just longer records round and round", []
@@ -1209,6 +1248,7 @@ static void monitored()
 
 void takingTests()
 {
+    theFirstBlock();
     inputs();
     monitored();
     noHoles();
