@@ -51,16 +51,25 @@ fn heard(n: &NodeSnapshot, at: i64) -> Option<(String, i64)> {
     Some((c.asset.clone(), c.offset + at - c.start))
 }
 
-/// The two files of the crossfade a place is in.
-fn crossing(n: &NodeSnapshot, at: i64) -> Vec<String> {
+/// The two files of the crossfade a place is in, and the places in them.
+fn crossing(n: &NodeSnapshot, at: i64) -> Vec<(String, i64)> {
     let l = layout(&n.clips, 48_000);
-    let file = |id: &ClipId| n.clips.iter().find(|c| c.id == *id).unwrap().asset.clone();
+    let file = |id: &ClipId| {
+        let c = n.clips.iter().find(|c| c.id == *id).unwrap();
+        (c.asset.clone(), c.offset + at - c.start)
+    };
     let inside = |k: usize| {
         let x = l.crossfades.get(k)?.as_ref()?;
         (x.start <= at && at <= x.start + x.length)
             .then(|| [file(&l.pieces[k].clip), file(&l.pieces[k + 1].clip)])
     };
     (0..l.pieces.len()).filter_map(inside).flatten().collect()
+}
+
+/// The same sound, by a sample or two where the tempo changes. One file can
+/// be in a crossfade with another place in itself.
+fn alike(a: &(String, i64), b: &(String, i64)) -> bool {
+    a.0 == b.0 && a.1.abs_diff(b.1) <= 2
 }
 
 /// What plays, as `file from-to`, in samples from the takes' start.
@@ -290,10 +299,32 @@ fn a_part_that_ends_beside_a_speck_keeps_the_specks_crossfade() {
         p.promote(t, &k[0], speck).unwrap();
     }
     let at = ROUND + 123_507;
-    assert_eq!(crossing(&track(&p), at), ["t8", "t1"]);
+    let files = |p: &Project| crossing(&track(p), at).into_iter().map(|c| c.0);
+    assert!(files(&p).eq(["t8", "t1"]));
     p.promote(t, &own, Some((ROUND + 65_223, ROUND + 123_027)))
         .unwrap();
-    assert_eq!(crossing(&track(&p), at), ["t8", "t1"]);
+    assert!(files(&p).eq(["t8", "t1"]));
+}
+
+/// Found by the nightly. A take over a moved copy of itself, in a long
+/// crossfade: a speck beside the join comes in with that crossfade, so the
+/// same two places in the file go on being heard.
+#[test]
+fn a_speck_beside_a_crossfade_of_a_file_with_itself_keeps_both_its_places() {
+    let (mut p, t, k) = song(8);
+    let c = track(&p).clips[0].id.clone();
+    p.move_clip(&c, ROUND + 45_679, None).unwrap();
+    let part = Some((ROUND + 300_710, ROUND + 465_603));
+    let top = p.promote(t, &k[7], part).unwrap().remove(0);
+    p.set_crossfade(&top, Edge::End, 40_151, None, |_| Some(2 * ROUND))
+        .unwrap();
+    let own = p.keep_playlist(t, None).unwrap();
+    let was = crossing(&track(&p), ROUND + 465_000);
+    assert_eq!((was.len(), &was[0].0, &was[1].0), (2, &was[1].0, &was[0].0));
+    assert!(!alike(&was[0], &was[1]));
+    p.promote(t, &own, Some((ROUND + 485_920, ROUND + 485_921)))
+        .unwrap();
+    assert_eq!(crossing(&track(&p), ROUND + 465_000), was);
 }
 
 /// One step of comping, trimming and going back.
@@ -384,13 +415,12 @@ proptest! {
                             let (x, y) = (heard(&was, at), heard(&now, at));
                             match (x, y) {
                                 // In a crossfade both of its sounds are heard.
-                                (Some(x), Some(y)) if x.0 != y.0 => prop_assert!(
-                                    crossing(&was, at).contains(&y.0) || crossing(&now, at).contains(&x.0),
+                                (Some(x), Some(y)) => prop_assert!(
+                                    alike(&x, &y)
+                                        || crossing(&was, at).iter().any(|c| alike(c, &y))
+                                        || crossing(&now, at).iter().any(|c| alike(c, &x)),
                                     "{:?} was {:?} at {}", y, x, at
                                 ),
-                                (Some(x), Some(y)) => {
-                                    prop_assert!(x.1.abs_diff(y.1) <= 2);
-                                }
                                 (x, y) => prop_assert_eq!(x, y),
                             }
                         }
