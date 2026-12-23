@@ -106,6 +106,30 @@ impl Engine {
     }
 }
 
+/// As a kill leaves it: the files as they are at some moment after the
+/// recorder, on its own thread, has written this many whole passes.
+fn killed_after(passes: usize, folder: &Path) -> tempfile::TempDir {
+    let now = || {
+        let copy = tempfile::tempdir().unwrap();
+        for f in std::fs::read_dir(folder).unwrap() {
+            let f = f.unwrap();
+            std::fs::copy(f.path(), copy.path().join(f.file_name())).unwrap();
+        }
+        copy
+    };
+    let there = |copy: &Path| {
+        let left = left_behind(copy);
+        let r = left.first().map(|l| l.mend());
+        r.is_some_and(|r| r.passes.iter().filter(|p| !p.cut).count() >= passes)
+    };
+    let began = Instant::now();
+    while !there(now().path()) {
+        assert!(began.elapsed() < Duration::from_secs(20), "never written");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    now()
+}
+
 fn plan(folder: &Path, tracks: usize, latency: i64) -> Plan {
     Plan {
         folder: folder.into(),
@@ -341,13 +365,7 @@ fn a_recording_cut_short_by_a_crash_is_found_and_made_whole() {
         to: 12_000,
     });
     e.run(&tape, 35_000, 256);
-    std::thread::sleep(Duration::from_millis(100));
-    // As a kill leaves it: the files as they are at this moment.
-    let after = tempfile::tempdir().unwrap();
-    for f in std::fs::read_dir(d.path()).unwrap() {
-        let f = f.unwrap();
-        std::fs::copy(f.path(), after.path().join(f.file_name())).unwrap();
-    }
+    let after = killed_after(3, d.path());
     e.finish(tape, 256).discard();
 
     let left = left_behind(after.path());
@@ -385,12 +403,7 @@ fn each_track_has_its_own_inputs_also_after_a_crash() {
         to: 12_000,
     });
     e.run(&tape, 35_000, 256);
-    std::thread::sleep(Duration::from_millis(100));
-    let after = tempfile::tempdir().unwrap();
-    for f in std::fs::read_dir(d.path()).unwrap() {
-        let f = f.unwrap();
-        std::fs::copy(f.path(), after.path().join(f.file_name())).unwrap();
-    }
+    let after = killed_after(3, d.path());
     let r = e.finish(tape, 256);
     assert_eq!((r.lost, &r.problem), (0, &None));
     assert_heard(&r, &by);
