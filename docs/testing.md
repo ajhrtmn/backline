@@ -129,6 +129,8 @@ to CI.
   each sample close in, nothing done twice, 400 random clips and views).
 - **Export:** `tests/cpp/Exporting.cpp` compares the file with what the device
   plays. `render()` in `Harness.h` ignores mutes, so it can't be the measure.
+  Its speed budget is for an optimised build: a debug one takes 29 s of the
+  20, so set `BL_PERF_SLACK=10` there, as CI does.
 - **The C++ tests in parts:** `scripts/cpp-tests.sh` runs four at once, each
   with an empty HOME. `--part 2/4` runs one of them, `--only` some by name.
 
