@@ -409,6 +409,20 @@ static void theSeam()
     });
 }
 
+/** A song's folder as a crash would leave it. Windows lets nobody read a
+    locked file, so the session's lock is put there anew. */
+static bool copyAsLeft (const juce::File& from, const juce::File& to)
+{
+    bool ok = to.createDirectory();
+    for (const auto& f : from.findChildFiles (juce::File::findFiles, true))
+    {
+        const auto there = to.getChildFile (f.getRelativePathFrom (from));
+        ok = there.getParentDirectory().createDirectory() && ok;
+        ok = (f.getFileName() == ".session.lock" ? there.replaceWithText ("pid 0\n") : f.copyFileTo (there)) && ok;
+    }
+    return ok;
+}
+
 /** Tracktion lets go of parts of a file it hasn't read for a while, and is
     silent until it has one back. */
 static void theFarSeam()
@@ -423,13 +437,12 @@ static void theFarSeam()
         s.heardFor (0.5);
         for (int round = 0; round < 2; ++round)
         {
-            // Quickly through the middle, and at a real device's pace where
-            // it goes round.
-            s.pauseUs = 60;
-            CHECK (s.until ([&] { return s.poll().position > 39 * 48000; }));
+            // Over the middle in a jump (playing it takes as long as the
+            // system's shortest sleep makes it), and at a real device's pace
+            // where it goes round.
             s.pauseUs = 5000;
-            s.wait (300);
-            CHECK (s.poll().position > 39 * 48000);
+            CHECK (s.transport->moveTo (39 * 48000, rate).isEmpty());
+            CHECK (s.until ([&] { const auto at = s.poll().position; return at > 39 * 48000 + 24000 && at < 41 * 48000; }));
             s.out.clear();
             s.keep = true;
             CHECK (s.until ([&] { return s.poll().position < 20 * 48000; }));
@@ -777,7 +790,7 @@ static void hostile()
         s.wait (1100); // sizes are brought up to date once a second
         // What the disk holds this moment is what a crash would leave.
         const auto left = juce::File::createTempFile ("left");
-        CHECK (s.dir.copyDirectoryTo (left));
+        CHECK (copyAsLeft (s.dir, left));
         s.stop();
         CHECK (s.song->unfinished_recordings().empty());
         {
