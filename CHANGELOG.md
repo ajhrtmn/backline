@@ -202,4 +202,5 @@
 - A full disk stops the recording, says so, and keeps what was written.
 - A moment of overload no longer puts a hole in a take: the engine used to skip the next block, input included.
 - Recordings over 4 GB come in as takes.
+- Fixed: a new track, a send or the start of a recording could cost a tiny piece of sound while playing.
 - Fixed: on a slow computer the music could go silent for a moment, a second or two after a tempo change.

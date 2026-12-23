@@ -850,8 +850,41 @@ static void hostile()
     });
 }
 
+/** Whatever makes the engine's graph again (a new track, a send, the start of
+    a recording) must not cost a block. */
+static void noHoles()
+{
+    run ("the engine makes its graph again a thousand times and every block is played", []
+    {
+        Loop s ({ 1, codeAt, 64 });
+        s.pauseUs = 20;
+        CHECK (s.play().isEmpty());
+        s.wait (50);
+        s.out.clear();
+        s.keep = true;
+        int graphs = 0;
+        for (const auto t0 = nowMs(); graphs < 1000 && nowMs() - t0 < 20000.0 && s.out.size() + 48000 < s.out.capacity(); ++graphs)
+        {
+            s.edit->restartPlayback();
+            s.edit->dispatchPendingUpdatesSynchronously();
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
+        }
+        s.keep = false;
+        s.wait (20);
+        int holes = 0, quiet = 0;
+        for (const auto x : s.out)
+        {
+            quiet = x == 0.0f ? quiet + 1 : 0;
+            holes += quiet == 32 ? 1 : 0;
+        }
+        std::cout << "  " << graphs << " graphs over " << s.out.size() / 64 << " blocks, " << holes << " holes\n";
+        CHECK (graphs > 200 && holes == 0);
+    });
+}
+
 void takingTests()
 {
+    noHoles();
     eightPasses();
     theSeam();
     theFarSeam();
