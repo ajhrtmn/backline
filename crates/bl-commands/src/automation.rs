@@ -1,0 +1,593 @@
+//! Automation lanes as commands (ADR-0014): giving a setting a lane,
+//! drawing in it, changing and removing points, and turning it off.
+//!
+//! A setting is named the way it's seen: `fader`, `pan`, `mute`,
+//! `send:<bus>`, `<slot>.<setting>` for an insert ("2.threshold"),
+//! `instrument.<setting>` or `midi<slot>.<setting>`; or as it's stored
+//! ("plugin/7@1/ratio"), which stays right when plugins move. A point is
+//! `#n`, the nth in the lane, or its id.
+
+use crate::inserts::target;
+use crate::lookup::node;
+use crate::mixer::switch;
+use crate::registry::CommandSpec;
+use crate::time::song_place;
+use crate::{Args, CommandError, Outcome, Result, Workspace};
+use bl_dsp::automation::Travel;
+use bl_edit::{lanes, Division, Grid};
+use bl_model::{
+    find_lane, grain_quarters, to_grain, Insert, Lane, LanePoint, LaneTarget, LineShape,
+    ProjectSnapshot, Strip, TempoMap,
+};
+use std::sync::Arc;
+
+/// Most points `auto.points` writes out.
+const MOST_LISTED: usize = 1_000;
+
+/// A strip and all a lane of it can be for.
+struct Place {
+    strip: Strip,
+    path: String,
+    lanes: Arc<[Lane]>,
+    inserts: Vec<Insert>,
+    instrument: Option<Insert>,
+    midi_fx: Vec<Insert>,
+}
+
+impl Place {
+    fn find(ws: &dyn Workspace, s: &ProjectSnapshot, what: &str) -> Result<Place> {
+        let t = target(ws.project(), s, what)?;
+        let n = match t.strip {
+            Strip::Node(id) => s.find(id),
+            Strip::Master => None,
+        };
+        Ok(Place {
+            strip: t.strip,
+            path: t.path,
+            lanes: n.map_or_else(|| s.master_lanes.clone(), |n| n.lanes.clone()),
+            inserts: t.inserts,
+            instrument: n.and_then(|n| n.instrument.clone()),
+            midi_fx: n.map_or_else(Vec::new, |n| n.midi_fx.clone()),
+        })
+    }
+
+    fn plugins(&self) -> impl Iterator<Item = &Insert> {
+        self.midi_fx
+            .iter()
+            .chain(&self.instrument)
+            .chain(&self.inserts)
+    }
+
+    fn travel(&self, t: &LaneTarget) -> Option<Travel> {
+        lanes::travel(t, self.plugins())
+    }
+
+    fn lane(&self, a: &Args, s: &ProjectSnapshot, t: &LaneTarget) -> Result<&Lane> {
+        find_lane(&self.lanes, t).ok_or_else(|| {
+            a.wrong(format!(
+                "\"{}\" has no lane for its {}",
+                self.path,
+                self.name(s, t)
+            ))
+        })
+    }
+
+    /// A setting as people see it: "fader", "send to Hall", "Compressor
+    /// Ratio".
+    fn name(&self, s: &ProjectSnapshot, t: &LaneTarget) -> String {
+        match t {
+            LaneTarget::Send(to) => match s.find(*to) {
+                Some(b) => format!("send to {}", b.name),
+                None => "send to a bus that's gone".into(),
+            },
+            LaneTarget::Plugin { param, .. } => match lanes::plugin_of(t, self.plugins()) {
+                None => format!("{param} (its plugin isn't here)"),
+                Some(i) => plugin_setting_name(&i.kind, param),
+            },
+            simple => simple.to_string(),
+        }
+    }
+
+    /// The setting a word names. One of a plugin that has no lasting id yet
+    /// comes with the slot it's in.
+    fn setting(&self, a: &Args, s: &ProjectSnapshot, word: &str) -> Result<LaneTarget> {
+        let word = word.trim();
+        let lower = word.to_ascii_lowercase();
+        if let Some(t) = LaneTarget::parse(&lower).or_else(|| LaneTarget::parse(word)) {
+            // As stored, letters and all, when it's a plugin's.
+            return Ok(LaneTarget::parse(word).unwrap_or(t));
+        }
+        if matches!(lower.as_str(), "volume" | "level") {
+            return Ok(LaneTarget::Fader);
+        }
+        if lower.starts_with("send:") {
+            let bus = node(s, &word["send:".len()..])?;
+            return Ok(LaneTarget::Send(bus.id));
+        }
+        let say = || {
+            a.wrong(format!(
+                "a setting is fader, pan, mute, send:<bus>, or a plugin's by its slot, like 2.threshold or instrument.cutoff, not \"{word}\""
+            ))
+        };
+        let (whose, param) = word.split_once('.').ok_or_else(say)?;
+        let whose = whose.trim().to_ascii_lowercase();
+        let nth = |list: &'_ [Insert], n: &str| {
+            let n = n.parse::<usize>().ok()?.checked_sub(1)?;
+            list.get(n).cloned()
+        };
+        let ins = match whose.as_str() {
+            "instrument" | "inst" => self.instrument.clone(),
+            w => match w.strip_prefix("midi") {
+                Some(n) => nth(&self.midi_fx, n),
+                None => nth(&self.inserts, w),
+            },
+        };
+        let ins =
+            ins.ok_or_else(|| a.wrong(format!("\"{}\" has no plugin at \"{whose}\"", self.path)))?;
+        if ins.uid.is_empty() {
+            return Err(CommandError::Failed(
+                "that plugin was put in by an early Backline: take it out and put it in again to automate it".into(),
+            ));
+        }
+        let named = param_named(&ins.kind, param.trim()).ok_or_else(|| {
+            a.wrong(format!(
+                "{} has no setting \"{}\"",
+                plugin_name(&ins.kind),
+                param.trim()
+            ))
+        })?;
+        Ok(LaneTarget::plugin(&ins.uid, &named))
+    }
+}
+
+fn spec_of(kind: &str) -> Option<&'static bl_dsp::PluginSpec> {
+    bl_dsp::spec(kind)
+        .or_else(|| bl_dsp::instrument_spec(kind))
+        .or_else(|| bl_dsp::midi_fx_spec(kind))
+}
+
+fn plugin_name(kind: &str) -> String {
+    match (spec_of(kind), bl_dsp::hosted_id(kind)) {
+        (Some(s), _) => s.name.into(),
+        (_, Some(h)) => h.name.into(),
+        _ => kind.into(),
+    }
+}
+
+/// "Compressor Ratio"; a setting of an installed plugin by its id.
+pub fn plugin_setting_name(kind: &str, param: &str) -> String {
+    let own = spec_of(kind).and_then(|s| s.param(param));
+    format!("{} {}", plugin_name(kind), own.map_or(param, |p| p.1.name))
+}
+
+/// The id of a setting by its id or name. An installed plugin's settings
+/// are its own business: any id is taken as it is.
+fn param_named(kind: &str, want: &str) -> Option<String> {
+    let known = spec_of(kind).map_or(&[][..], |s| s.params);
+    let named = |p: &&bl_dsp::ParamSpec| {
+        p.id.eq_ignore_ascii_case(want) || p.name.eq_ignore_ascii_case(want)
+    };
+    if let Some(p) = known.iter().find(named) {
+        return Some(p.id.into());
+    }
+    let open = lanes::plugin_travel(kind, want) == Some(Travel::Share);
+    (open && !want.is_empty()).then(|| want.to_owned())
+}
+
+/// A place in the song: as anywhere, or exact, in grains ("5033164800g").
+fn grain(text: &str, map: &Arc<TempoMap>) -> Option<i64> {
+    let text = text.trim();
+    if let Some(g) = text.strip_suffix('g') {
+        return g.parse().ok().filter(|g| *g >= 0);
+    }
+    let grid = Grid::new(Division::Quarter, map.clone());
+    let at = song_place(text, &grid)?;
+    Some(match grid.bar_beat_quarter(text) {
+        Some(q) => to_grain(q),
+        None => map.grain_at(at),
+    })
+}
+
+fn place(a: &Args, text: &str, map: &Arc<TempoMap>) -> Result<i64> {
+    grain(text, map).ok_or_else(|| {
+        a.wrong(format!(
+            "a place looks like 5.1 (bar and beat), 2.5s, 1:02.5 or a sample count, not \"{text}\""
+        ))
+    })
+}
+
+/// "5.1", or "5.1 +0.25" beats after one.
+fn said_place(at: i64, map: &TempoMap) -> String {
+    let b = map.bar_beat(grain_quarters(at));
+    if b.part < 0.0005 {
+        format!("{}.{}", b.bar, b.beat)
+    } else {
+        format!("{}.{} +{:.3}", b.bar, b.beat, b.part)
+    }
+}
+
+/// A shape as typed: "fast", or "stairs8" for eight steps.
+fn shape(text: &str) -> Option<(LineShape, u8)> {
+    let text = text.trim();
+    let name = text.trim_end_matches(|c: char| c.is_ascii_digit());
+    let shape = LineShape::parse(name)?;
+    let steps = &text[name.len()..];
+    match (shape, steps) {
+        (_, "") => Some((shape, 0)),
+        (LineShape::Stairs, n) => Some((shape, n.parse().ok().filter(|n| *n > 0)?)),
+        _ => None,
+    }
+}
+
+fn wrong_shape(a: &Args, text: &str) -> CommandError {
+    let names: Vec<&str> = LineShape::ALL.iter().map(|s| s.as_str()).collect();
+    a.wrong(format!(
+        "a shape is {} (stairs8 has eight steps), not \"{text}\"",
+        names.join(", ")
+    ))
+}
+
+fn bend(a: &Args, text: &str) -> Result<f64> {
+    crate::args::parse_number(text)
+        .filter(|b| (-100.0..=100.0).contains(b))
+        .map(|b| b / 100.0)
+        .ok_or_else(|| {
+            a.wrong(format!(
+                "a bend is from -100 (later) to 100 (sooner), not \"{text}\""
+            ))
+        })
+}
+
+fn value(a: &Args, text: &str, travel: Option<&Travel>) -> Result<f64> {
+    // A lane that waits for its plugin takes the number as it is.
+    let v = match travel {
+        Some(t) => t.parse(text),
+        None => crate::args::parse_number(text),
+    };
+    v.ok_or_else(|| a.wrong(format!("\"{text}\" isn't a value it can have")))
+}
+
+/// `5.1=-6`, `5.1=-6:fast`, `5.1=-6:stairs8:50`.
+fn point(a: &Args, text: &str, map: &Arc<TempoMap>, travel: Option<&Travel>) -> Result<LanePoint> {
+    let (at, rest) = text.split_once('=').ok_or_else(|| {
+        a.wrong(format!(
+            "a point looks like 5.1=-6 or 5.1=-6:fast (place, value, shape), not \"{text}\""
+        ))
+    })?;
+    let mut parts = rest.split(':');
+    let mut p = LanePoint::new(
+        place(a, at, map)?,
+        value(a, parts.next().unwrap_or(""), travel)?,
+    );
+    if let Some(s) = parts.next() {
+        (p.shape, p.steps) = shape(s).ok_or_else(|| wrong_shape(a, s))?;
+    }
+    if let Some(b) = parts.next() {
+        p.bend = bend(a, b)?;
+    }
+    match parts.next() {
+        Some(more) => Err(a.wrong(format!("there's too much after \"{text}\": \"{more}\""))),
+        None => Ok(p),
+    }
+}
+
+/// The points a word names: `#2`, `#2,#5`, ids, or `all`.
+fn named_points(a: &Args, l: &Lane, words: &str) -> Result<Vec<LanePoint>> {
+    if words.trim().eq_ignore_ascii_case("all") {
+        return Ok(l.points.to_vec());
+    }
+    let mut out: Vec<LanePoint> = Vec::new();
+    for w in words.split(',').map(str::trim).filter(|w| !w.is_empty()) {
+        let nth = w.strip_prefix('#').and_then(|n| n.parse::<usize>().ok());
+        let p = match nth.and_then(|n| n.checked_sub(1)) {
+            Some(i) => l.points.get(i),
+            None => l.points.iter().find(|p| p.id.0 == w),
+        };
+        let p = p.ok_or_else(|| {
+            a.wrong(format!(
+                "the lane has no point \"{w}\"; it has {}",
+                l.points.len()
+            ))
+        })?;
+        if !out.iter().any(|o| o.id == p.id) {
+            out.push(p.clone());
+        }
+    }
+    if out.is_empty() {
+        return Err(a.wrong("say which points: #2, or #2,#5, or all"));
+    }
+    Ok(out)
+}
+
+fn count(n: usize) -> String {
+    match n {
+        1 => "1 point".into(),
+        n => format!("{n} points"),
+    }
+}
+
+const STRIP_AND_SETTING: &str = "say whose lane it is and for what, like: Vox fader";
+
+/// What every lane command starts with.
+struct On {
+    s: ProjectSnapshot,
+    at: Place,
+    target: LaneTarget,
+    name: String,
+}
+
+/// The same for a lane that may be new: a plugin from before they had
+/// lasting ids gets one, so the lane can find it.
+fn on_new(ws: &mut dyn Workspace, a: &Args) -> Result<On> {
+    let s = ws.project().snapshot();
+    let at = Place::find(ws, &s, a.at(0))?;
+    if at.inserts.iter().any(|i| i.uid.is_empty()) {
+        ws.project_mut().next_edit_is_setup();
+        ws.project_mut().set_inserts(at.strip, &at.inserts)?;
+    }
+    on(ws, a)
+}
+
+fn on(ws: &dyn Workspace, a: &Args) -> Result<On> {
+    let s = ws.project().snapshot();
+    let at = Place::find(ws, &s, a.at(0))?;
+    let word = a.get(1).ok_or_else(|| a.wrong(STRIP_AND_SETTING))?;
+    let target = at.setting(a, &s, word)?;
+    let name = format!("\"{}\" {}", at.path, at.name(&s, &target));
+    Ok(On {
+        s,
+        at,
+        target,
+        name,
+    })
+}
+
+/// One point or a few: where, its value, its shape.
+fn described(p: &LanePoint, map: &TempoMap, travel: Option<&Travel>) -> String {
+    let v = travel.map_or_else(|| p.value.to_string(), |t| t.text(p.value));
+    let steps = match p.steps {
+        0 => String::new(),
+        n => n.to_string(),
+    };
+    let bend = match (p.bend * 100.0).round() as i64 {
+        0 => String::new(),
+        b => format!(" bent {b}"),
+    };
+    let shape = p.shape.as_str();
+    format!("{} {v} {shape}{steps}{bend}", said_place(p.at, map))
+}
+
+pub(crate) const SPECS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "auto.list",
+        aliases: &[],
+        usage: "auto.list <track|master>",
+        summary: "List a track's automation lanes: which setting each moves, and how many points it has.",
+        positional: (1, 1),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let at = Place::find(ws, &s, a.at(0))?;
+            if at.lanes.is_empty() {
+                return Ok(Outcome::said(format!("\"{}\" has no automation", at.path)));
+            }
+            let line = |l: &Lane| {
+                let off = if l.off { "  (off)" } else { "" };
+                let waits = match at.travel(&l.target) {
+                    None => "  (waiting for its plugin)",
+                    Some(_) => "",
+                };
+                format!("{}  {}{off}{waits}", at.name(&s, &l.target), count(l.points.len()))
+            };
+            let all: Vec<String> = at.lanes.iter().map(line).collect();
+            Ok(Outcome::said(all.join("\n")))
+        },
+    },
+    CommandSpec {
+        name: "auto.points",
+        aliases: &[],
+        usage: "auto.points <track|master> <setting>",
+        summary: "List the points of a lane: where each is, its value, and the shape of the line to the next.",
+        positional: (2, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let o = on(ws, a)?;
+            let l = o.at.lane(a, &o.s, &o.target)?;
+            if l.points.is_empty() {
+                return Ok(Outcome::said(format!("{}: no points yet", o.name)));
+            }
+            let travel = o.at.travel(&o.target);
+            let mut out: Vec<String> = l
+                .points
+                .iter()
+                .take(MOST_LISTED)
+                .enumerate()
+                .map(|(i, p)| format!("#{}  {}", i + 1, described(p, &o.s.tempo, travel.as_ref())))
+                .collect();
+            if l.points.len() > MOST_LISTED {
+                out.push(format!("… and {} more", l.points.len() - MOST_LISTED));
+            }
+            Ok(Outcome::said(out.join("\n")))
+        },
+    },
+    CommandSpec {
+        name: "auto.add",
+        aliases: &["lane.add"],
+        usage: "auto.add <track|master> <setting>",
+        summary: "Give a setting an automation lane, empty until you draw in it. A setting is fader, pan, mute, send:<bus>, 2.threshold (slot 2's) or instrument.cutoff.",
+        positional: (2, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let o = on_new(ws, a)?;
+            if ws.project_mut().add_lane(o.at.strip, &o.target)? {
+                Ok(Outcome::changed(format!("{} has a lane", o.name)))
+            } else {
+                Ok(Outcome::said(format!("{} has a lane already", o.name)))
+            }
+        },
+    },
+    CommandSpec {
+        name: "auto.draw",
+        aliases: &["auto.point.add"],
+        usage: "auto.draw <track|master> <setting> <place=value[:shape[:bend]],…> [--from <place> --to <place>]",
+        summary: "Put points in a lane, e.g. auto.draw Vox fader 5.1=-6,9.1=0:fast. The shape is that of the line to the next point: linear, fast, slow, s-curve, hold or stairs (stairs8 has eight steps), bent from -100 to 100. With --from and --to, what was drawn between them goes first.",
+        positional: (2, 60),
+        flags: &[("from", true), ("to", true)],
+        run: |ws, a, _| {
+            let o = on_new(ws, a)?;
+            let travel = o.at.travel(&o.target);
+            let map = &o.s.tempo;
+            let mut points = Vec::new();
+            for i in 2..a.count() {
+                for w in a.at(i).split(',').filter(|w| !w.trim().is_empty()) {
+                    points.push(point(a, w, map, travel.as_ref())?);
+                }
+            }
+            let end = |f: &str| a.flag(f).map(|t| place(a, t, map)).transpose();
+            let stretch = match (end("from")?, end("to")?) {
+                (None, None) => None,
+                (Some(x), Some(y)) if x <= y => Some((x, y)),
+                (Some(_), Some(_)) => return Err(a.wrong("--to has to be after --from")),
+                _ => return Err(a.wrong("give both --from and --to, or neither")),
+            };
+            if points.is_empty() && stretch.is_none() {
+                return Err(a.wrong("say which points, like 5.1=-6"));
+            }
+            let p = ws.project_mut();
+            let before = o.at.lanes.iter().find(|l| l.target == o.target);
+            let ids = match stretch {
+                Some(s) => p.draw_lane(o.at.strip, &o.target, s, &points)?,
+                None => p.add_lane_points(o.at.strip, &o.target, &points)?,
+            };
+            if ids.is_empty() && before.is_none_or(|l| l.points.is_empty()) {
+                return Ok(Outcome::said(format!("{}: nothing there", o.name)));
+            }
+            Ok(Outcome::changed(match (&points[..], stretch) {
+                ([], Some((x, y))) => format!(
+                    "{}: cleared from {} to {}",
+                    o.name,
+                    said_place(x, map),
+                    said_place(y, map)
+                ),
+                ([one], _) => format!("{}: {}", o.name, described(one, map, travel.as_ref())),
+                (many, _) => format!("{}: {} drawn", o.name, count(many.len())),
+            }))
+        },
+    },
+    CommandSpec {
+        name: "auto.point",
+        aliases: &["auto.point.set"],
+        usage: "auto.point <track|master> <setting> <#n|id|all>[,…] [--at <place>] [--value <value>] [--shape <shape>] [--bend <-100..100>]",
+        summary: "Change points of a lane: move one, or give one or more a value, a shape (linear, fast, slow, s-curve, hold, stairs) or a bend. One moved onto another takes its place.",
+        positional: (3, 3),
+        flags: &[("at", true), ("value", true), ("shape", true), ("bend", true)],
+        run: |ws, a, _| {
+            let o = on(ws, a)?;
+            let travel = o.at.travel(&o.target);
+            let mut points = named_points(a, o.at.lane(a, &o.s, &o.target)?, a.at(2))?;
+            let was = points.clone();
+            if let Some(t) = a.flag("at") {
+                let to = place(a, t, &o.s.tempo)?;
+                match &mut points[..] {
+                    [one] => one.at = to,
+                    _ => return Err(a.wrong("only one point at a time can go to a place")),
+                }
+            }
+            if let Some(t) = a.flag("value") {
+                let v = value(a, t, travel.as_ref())?;
+                points.iter_mut().for_each(|p| p.value = v);
+            }
+            if let Some(t) = a.flag("shape") {
+                let (shape, steps) = shape(t).ok_or_else(|| wrong_shape(a, t))?;
+                points.iter_mut().for_each(|p| (p.shape, p.steps) = (shape, steps));
+            }
+            if let Some(t) = a.flag("bend") {
+                let b = bend(a, t)?;
+                points.iter_mut().for_each(|p| p.bend = b);
+            }
+            if points == was {
+                return Ok(Outcome::said(format!("{}: nothing to change", o.name)));
+            }
+            ws.project_mut().edit_lane_points(o.at.strip, &o.target, &points)?;
+            Ok(Outcome::changed(match &points[..] {
+                [one] => format!("{}: {}", o.name, described(one, &o.s.tempo, travel.as_ref())),
+                many => format!("{}: {} changed", o.name, count(many.len())),
+            }))
+        },
+    },
+    CommandSpec {
+        name: "auto.point.remove",
+        aliases: &["auto.erase"],
+        usage: "auto.point.remove <track|master> <setting> <#n|id|all>[,…]",
+        summary: "Take points out of a lane. The lane stays.",
+        positional: (3, 3),
+        flags: &[],
+        run: |ws, a, _| {
+            let o = on(ws, a)?;
+            let l = o.at.lane(a, &o.s, &o.target)?;
+            if l.points.is_empty() {
+                return Ok(Outcome::said(format!("{}: no points", o.name)));
+            }
+            let ids: Vec<_> = named_points(a, l, a.at(2))?.into_iter().map(|p| p.id).collect();
+            let gone = ws.project_mut().remove_lane_points(o.at.strip, &o.target, &ids)?;
+            Ok(Outcome::changed(format!("{}: {} removed", o.name, count(gone))))
+        },
+    },
+    CommandSpec {
+        name: "auto.remove",
+        aliases: &["lane.remove"],
+        usage: "auto.remove <track|master> <setting>",
+        summary: "Take a lane away, points and all. The setting stays at its own value.",
+        positional: (2, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let o = on(ws, a)?;
+            o.at.lane(a, &o.s, &o.target)?;
+            ws.project_mut().remove_lane(o.at.strip, &o.target)?;
+            Ok(Outcome::changed(format!("{}: lane removed", o.name)))
+        },
+    },
+    CommandSpec {
+        name: "auto.on",
+        aliases: &["lane.on"],
+        usage: "auto.on <track|master> <setting> [on|off]",
+        summary: "Turn a lane off, so the setting stays at its own value, or on again. With neither it flips. The points are kept.",
+        positional: (2, 3),
+        flags: &[],
+        run: |ws, a, _| {
+            let o = on(ws, a)?;
+            let was = o.at.lane(a, &o.s, &o.target)?.off;
+            let off = !switch(a, 2, !was)?;
+            if off == was {
+                let state = if off { "off" } else { "on" };
+                return Ok(Outcome::said(format!("{}: its lane is {state} already", o.name)));
+            }
+            ws.project_mut().set_lane_off(o.at.strip, &o.target, off)?;
+            Ok(Outcome::changed(format!("{}: lane {}", o.name, if off { "off" } else { "on" })))
+        },
+    },
+    CommandSpec {
+        name: "auto.value",
+        aliases: &[],
+        usage: "auto.value <track|master> <setting> <place>",
+        summary: "Say what a lane makes of its setting at a place in the song.",
+        positional: (3, 3),
+        flags: &[],
+        run: |ws, a, _| {
+            let o = on(ws, a)?;
+            let l = o.at.lane(a, &o.s, &o.target)?;
+            let at = place(a, a.at(2), &o.s.tempo)?;
+            let travel = o.at.travel(&o.target).ok_or_else(|| {
+                CommandError::Failed(format!("{}: the lane waits for its plugin", o.name))
+            })?;
+            let Some(c) = lanes::curve(&l.points, travel, &o.s.tempo) else {
+                return Ok(Outcome::said(format!("{}: no points yet", o.name)));
+            };
+            let v = c.value(o.s.tempo.frame(grain_quarters(at)), &mut 0);
+            Ok(Outcome::said(travel.text(v)))
+        },
+    },
+];
+
+#[cfg(test)]
+mod tests;

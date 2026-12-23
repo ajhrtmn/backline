@@ -607,6 +607,7 @@ dependencies = [
 name = "bl-edit"
 version = "0.0.1"
 dependencies = [
+ "bl-dsp",
  "bl-model",
  "proptest",
 ]

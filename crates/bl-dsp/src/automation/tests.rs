@@ -118,6 +118,43 @@ fn values_and_travel_agree_for_every_setting_there_is() {
     assert!(pos_to_pan(0.55) < 0.04, "more room near the centre");
 }
 
+#[test]
+fn values_are_read_and_typed_the_way_people_say_them() {
+    let level = Travel::Level { top: 12.0 };
+    assert_eq!(
+        (level.text(-6.0), level.text(-144.0)),
+        ("-6.0 dB".into(), "-inf dB".into())
+    );
+    assert_eq!(
+        (level.parse("-inf"), level.parse("99")),
+        (Some(-144.0), Some(12.0))
+    );
+    assert_eq!(
+        (Travel::Pan.parse("L30"), Travel::Pan.parse("c")),
+        (Some(-0.3), Some(0.0))
+    );
+    assert_eq!(
+        (Travel::Switch.parse("ON"), Travel::Switch.text(1.0)),
+        (Some(1.0), "on".into())
+    );
+    assert_eq!(
+        (Travel::Share.parse("40%"), Travel::Share.text(0.4)),
+        (Some(0.4), "40.0%".into())
+    );
+    let noise = crate::spec("noise").unwrap().param("colour").unwrap().1;
+    let noise = Travel::Setting(noise);
+    assert_eq!(
+        (noise.parse("pink"), noise.text(1.0)),
+        (Some(1.0), "Pink".into())
+    );
+    for t in [level, Travel::Pan, Travel::Switch, Travel::Share, noise] {
+        for bad in ["", "nan", "inf", "x", "Lx", "é", "1e999", "%", "cc"] {
+            assert_eq!(t.parse(bad), None, "{t:?} {bad}");
+        }
+        let _ = t.text(f64::NAN);
+    }
+}
+
 /// A plain list of numbers that come out the same every time.
 struct Dice(u64);
 impl Dice {

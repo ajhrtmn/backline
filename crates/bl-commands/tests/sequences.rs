@@ -212,6 +212,84 @@ fn tempo_command() -> impl Strategy<Value = String> {
     ]
 }
 
+/// Automation: lanes of settings that are there and some that aren't,
+/// points in and out of range, and points that don't exist.
+fn lane_command() -> impl Strategy<Value = String> {
+    let strip = || {
+        prop::sample::select(vec![
+            "Kick", "Vox", "Bass", "Keys", "Drums", "Gtrs", "master", "nope",
+        ])
+    };
+    let setting = || {
+        prop::sample::select(vec![
+            "fader",
+            "fader",
+            "pan",
+            "mute",
+            "send:Bass",
+            "send:Kick",
+            "1.gain",
+            "1.ratio",
+            "1.threshold",
+            "2.level",
+            "1.shape",
+            "instrument.cutoff",
+            "midi1.rate",
+            "plugin/1@1/gain",
+            "send/3@1",
+            "9.x",
+            "",
+            "wah",
+            "1.",
+        ])
+    };
+    let place = || {
+        prop_oneof![
+            4 => (1i64..20, 1i64..5).prop_map(|(bar, beat)| format!("{bar}.{beat}")),
+            2 => pos(),
+            1 => (0i64..9_000_000_000).prop_map(|g| format!("{g}g")),
+            1 => prop::sample::select(vec!["-5g", "99999999999999999g", "9223372036854775808g", "g"]).prop_map(String::from),
+        ]
+    };
+    let shape = || {
+        prop::sample::select(vec![
+            "",
+            "",
+            ":fast",
+            ":slow:50",
+            ":s-curve:-100",
+            ":hold",
+            ":stairs",
+            ":stairs8:20",
+            ":stairs0",
+            ":stairs999",
+            ":fast3",
+            ":wobbly",
+            ":fast:nan",
+            ":fast:101",
+            ":fast:1:1",
+        ])
+    };
+    let which = || prop::sample::select(vec!["#1", "#2", "#1,#3", "all", "#0", "#", "x", ""]);
+    prop_oneof![
+        8 => (strip(), setting(), proptest::collection::vec((place(), number(), shape()), 1..5)).prop_map(|(t, s, pts)| {
+            let pts: Vec<String> = pts.iter().map(|(at, v, sh)| format!("{at}={v}{sh}")).collect();
+            format!("auto.draw {t} {} {}", quote(s), quote(&pts.join(",")))
+        }),
+        3 => (strip(), setting(), place(), place(), place(), number()).prop_map(|(t, s, a, b, at, v)| {
+            format!("auto.draw {t} {} {} --from {} --to {}", quote(s), quote(&format!("{at}={v}")), quote(&a), quote(&b))
+        }),
+        3 => (strip(), setting(), which(), place()).prop_map(|(t, s, w, at)| format!("auto.point {t} {} {} --at {}", quote(s), quote(w), quote(&at))),
+        2 => (strip(), setting(), which(), number(), prop::sample::select(vec!["", " --shape stairs3", " --bend -20", " --shape x"]))
+            .prop_map(|(t, s, w, v, x)| format!("auto.point {t} {} {} --value {}{x}", quote(s), quote(w), quote(&v))),
+        1 => (strip(), setting(), which()).prop_map(|(t, s, w)| format!("auto.point.remove {t} {} {}", quote(s), quote(w))),
+        2 => (prop::sample::select(vec!["auto.add", "auto.remove", "auto.on", "auto.points"]), strip(), setting())
+            .prop_map(|(c, t, s)| format!("{c} {t} {}", quote(s))),
+        1 => (strip(), setting(), place()).prop_map(|(t, s, at)| format!("auto.value {t} {} {}", quote(s), quote(&at))),
+        1 => strip().prop_map(|t| format!("auto.list {t}")),
+    ]
+}
+
 /// The time selection's commands, over tracks, runs of tracks and stacks.
 fn range_command() -> impl Strategy<Value = String> {
     (
@@ -391,6 +469,7 @@ fn command() -> impl Strategy<Value = String> {
         2 => (name(), prop::sample::select(vec!["", " on", " off"])).prop_map(|(n, s)| format!("arm {}{s}", quote(&n))),
         2 => (name(), prop::sample::select(vec!["", " on", " off"])).prop_map(|(n, s)| format!("monitor {}{s}", quote(&n))),
         8 => clip_command(),
+        5 => lane_command(),
         5 => tempo_command(),
         3 => range_command(),
         2 => taking_command(),
@@ -402,6 +481,20 @@ fn command() -> impl Strategy<Value = String> {
         2 => ".{0,40}",
         1 => "[a-z.]{1,12}( [\"a-z0-9 -]{0,10}){0,4}",
     ]
+}
+
+fn lanes_sane(lanes: &[bl_model::Lane]) -> Result<(), TestCaseError> {
+    prop_assert!(lanes.windows(2).all(|w| w[0].target < w[1].target));
+    for l in lanes {
+        prop_assert!(l.points.len() <= bl_model::MAX_LANE_POINTS);
+        prop_assert!(l.points.windows(2).all(|w| w[0].at < w[1].at));
+        for p in l.points.iter() {
+            prop_assert!((0..=bl_model::MAX_LANE_PLACE).contains(&p.at));
+            prop_assert!(p.value.is_finite() && (-1.0..=1.0).contains(&p.bend));
+            prop_assert!(p.steps <= bl_model::MAX_STAIRS);
+        }
+    }
+    Ok(())
 }
 
 fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
@@ -439,7 +532,9 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
         .iter()
         .all(|t| (limits::TEMPO_MIN..=limits::TEMPO_MAX).contains(&t.bpm)));
     prop_assert!(s.tempo.meters().windows(2).all(|w| w[0].bar < w[1].bar));
+    lanes_sane(&s.master_lanes)?;
     for (depth, n) in s.walk() {
+        lanes_sane(&n.lanes)?;
         prop_assert!(depth < limits::MAX_DEPTH);
         prop_assert!((limits::FADER_MIN_DB..=limits::FADER_MAX_DB).contains(&n.fader_db));
         prop_assert!((-1.0..=1.0).contains(&n.pan));

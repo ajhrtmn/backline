@@ -5,6 +5,8 @@
 //! every knob that sets it, so a plugin's panel and, later, its automation
 //! lane agree.
 
+pub use bl_dsp::taper::value_text;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Shape {
     Linear,
@@ -57,31 +59,6 @@ impl ControlLaw {
             Shape::Log => self.min * (self.max / self.min).powf(p),
         };
         v.clamp(self.min, self.max)
-    }
-}
-
-/// A value as a readout: few digits, its unit, kHz above 1000 Hz.
-pub fn value_text(v: f64, unit: &str) -> String {
-    if !v.is_finite() {
-        return "—".into();
-    }
-    let (v, unit) = if unit == "Hz" && v.abs() >= 1000.0 {
-        (v / 1000.0, "kHz")
-    } else {
-        (v, unit)
-    };
-    let digits = match v.abs() {
-        a if a >= 100.0 => 0,
-        a if a >= 10.0 => 1,
-        _ => 2,
-    };
-    let num = format!("{v:.digits$}");
-    if unit.is_empty() {
-        num
-    } else if unit.starts_with(':') {
-        format!("{num}{unit}")
-    } else {
-        format!("{num} {unit}")
     }
 }
 

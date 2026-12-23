@@ -84,6 +84,41 @@ pub fn db_text(db: f64) -> String {
     }
 }
 
+/// A value as a readout: few digits, its unit, kHz above 1000 Hz.
+pub fn value_text(v: f64, unit: &str) -> String {
+    if !v.is_finite() {
+        return "—".into();
+    }
+    let (v, unit) = if unit == "Hz" && v.abs() >= 1000.0 {
+        (v / 1000.0, "kHz")
+    } else {
+        (v, unit)
+    };
+    let digits = match v.abs() {
+        a if a >= 100.0 => 0,
+        a if a >= 10.0 => 1,
+        _ => 2,
+    };
+    let num = format!("{v:.digits$}");
+    if unit.is_empty() {
+        num
+    } else if unit.starts_with(':') {
+        format!("{num}{unit}")
+    } else {
+        format!("{num} {unit}")
+    }
+}
+
+/// Pan as written on strips: C, L30, R100.
+pub fn pan_text(v: f64) -> String {
+    let p = (v * 100.0).round() as i64;
+    match p {
+        0 => "C".into(),
+        p if p < 0 => format!("L{}", -p),
+        p => format!("R{p}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

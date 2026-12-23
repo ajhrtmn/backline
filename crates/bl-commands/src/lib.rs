@@ -20,6 +20,7 @@
 //! `media`. [`CommandLog`] records what ran so it can be replayed.
 
 mod args;
+mod automation;
 mod comping;
 mod edit;
 mod inserts;
@@ -51,6 +52,7 @@ mod versions;
 mod window;
 
 pub use args::Args;
+pub use automation::plugin_setting_name;
 pub use comping::find_take;
 pub use edit::clip_ids;
 pub use log::{CommandLog, ReplayError};

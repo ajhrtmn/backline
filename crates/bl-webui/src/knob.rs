@@ -95,15 +95,7 @@ fn arc(c: Pos2, r: f32, a0: f32, a1: f32, stroke: Stroke) -> Shape {
     )
 }
 
-/// Pan as written on strips: C, L30, R100.
-pub fn pan_text(v: f64) -> String {
-    let p = (v * 100.0).round() as i64;
-    match p {
-        0 => "C".into(),
-        p if p < 0 => format!("L{}", -p),
-        p => format!("R{p}"),
-    }
-}
+pub use bl_dsp::taper::pan_text;
 
 /// A knob `size` points across, with its readout underneath.
 pub fn knob(

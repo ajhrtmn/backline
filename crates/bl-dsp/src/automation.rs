@@ -8,7 +8,7 @@
 //! one allocates; reading it doesn't, and can be done from the audio
 //! thread.
 
-use crate::taper::{db_to_pos, pos_to_db};
+use crate::taper::{db_text, db_to_pos, pan_text, pos_to_db, value_text, SILENT_DB};
 use crate::{Law, ParamSpec};
 
 /// Levels at or below this are silence when played, as they always were.
@@ -85,6 +85,68 @@ impl Travel {
             Travel::Switch => f64::from(u8::from(pos >= 0.5)),
             Travel::Setting(s) => f64::from(s.from_pos(pos as f32)),
             Travel::Share => pos,
+        }
+    }
+
+    /// The value as people read it: "-6.0 dB", "L30", "on", "Pink".
+    pub fn text(&self, v: f64) -> String {
+        let switch = |on| if on { "on" } else { "off" };
+        match self {
+            Travel::Level { .. } => format!("{} dB", db_text(v)),
+            Travel::Pan => pan_text(v),
+            Travel::Switch => switch(v >= 0.5).into(),
+            Travel::Setting(s) => match s.law {
+                Law::Switch => switch(v >= 0.5).into(),
+                Law::Choice(names) => {
+                    let name = names.get(v.max(0.0).round() as usize);
+                    name.copied().unwrap_or("?").into()
+                }
+                _ => value_text(v, s.unit),
+            },
+            Travel::Share => format!("{:.1}%", unit(v) * 100.0),
+        }
+    }
+
+    /// A value as people type it: a number in the setting's units, or
+    /// "-inf", "L30", "C", "on", "Pink", "40%". Put in range. `None` if it
+    /// isn't one.
+    pub fn parse(&self, text: &str) -> Option<f64> {
+        let text = text.trim();
+        let number = |s: &str| s.trim().parse::<f64>().ok().filter(|v| v.is_finite());
+        let switch = || match text.to_ascii_lowercase().as_str() {
+            "on" => Some(1.0),
+            "off" => Some(0.0),
+            _ => number(text).map(|v| f64::from(u8::from(v >= 0.5))),
+        };
+        match self {
+            Travel::Level { .. } if text.eq_ignore_ascii_case("-inf") => Some(SILENT_DB),
+            Travel::Level { top } => number(text).map(|v| v.clamp(SILENT_DB, *top)),
+            Travel::Pan => {
+                let side = |s: &str| number(s).map(|v| v / 100.0);
+                let v = match text.chars().next()? {
+                    'c' | 'C' => (text.len() == 1).then_some(0.0),
+                    'l' | 'L' => side(&text[1..]).map(|v| -v),
+                    'r' | 'R' => side(&text[1..]),
+                    _ => number(text),
+                };
+                v.map(|v| v.clamp(-1.0, 1.0))
+            }
+            Travel::Switch => switch(),
+            Travel::Setting(s) => {
+                let v = match s.law {
+                    Law::Switch => switch(),
+                    Law::Choice(names) => {
+                        let named = names.iter().position(|n| n.eq_ignore_ascii_case(text));
+                        named.map(|k| k as f64).or_else(|| number(text))
+                    }
+                    _ => number(text),
+                };
+                v.map(|v| f64::from(s.clamp(v.clamp(-1e30, 1e30) as f32)))
+            }
+            Travel::Share => match text.strip_suffix('%') {
+                Some(p) => number(p).map(|v| unit(v / 100.0)),
+                None => number(text).map(unit),
+            },
         }
     }
 
