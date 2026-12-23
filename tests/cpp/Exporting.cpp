@@ -23,7 +23,11 @@ struct Exports
     }
     bl::SongExport::Result end()
     {
-        for (const auto t0 = nowMs(); ! e->isDone() && nowMs() - t0 < 60000.0;)
+        // As long as the slowest one here may take: a debug build has ten times
+        // the 20 s, and a wait of its own would fail it first.
+        const auto v = juce::SystemStats::getEnvironmentVariable ("BL_PERF_SLACK", {});
+        const auto patience = 60000.0 * (v.isEmpty() ? 1.0 : juce::jmax (1.0, v.getDoubleValue()));
+        for (const auto t0 = nowMs(); ! e->isDone() && nowMs() - t0 < patience;)
             juce::MessageManager::getInstance()->runDispatchLoopUntil (2);
         CHECK (e->isDone());
         auto r = e->finish();

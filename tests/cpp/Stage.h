@@ -193,8 +193,10 @@ inline float apart (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<f
     return most;
 }
 
-/** What the device plays, both sides, from the top. */
-inline juce::AudioBuffer<float> played (Stage& s, double seconds)
+/** What the device plays, both sides, from the top. These blocks come far
+    faster than real ones, and what the disk hasn't brought in time is silent:
+    then it's played again, out loud. */
+inline juce::AudioBuffer<float> played (Stage& s, double seconds, int tries = 5)
 {
     s.play (false);
     s.edit->getTransport().stop (false, false);
@@ -203,6 +205,8 @@ inline juce::AudioBuffer<float> played (Stage& s, double seconds)
     s.sound (4);
     const auto blocks = (int) (seconds * rate) / block;
     juce::AudioBuffer<float> b (2, blocks * block);
+    auto& cache = s.engine.getAudioFileManager().cache;
+    (void) cache.hasCacheMissed (true);
     for (int i = 0; i < blocks; ++i)
     {
         i == 0 ? s.start() : s.sound();
@@ -210,6 +214,12 @@ inline juce::AudioBuffer<float> played (Stage& s, double seconds)
             b.copyFrom (c, i * block, s.buf, c, 0, block);
     }
     s.edit->getTransport().stop (false, false);
+    if (cache.hasCacheMissed (true) && tries > 1)
+    {
+        std::cout << "  the disk was too slow for this test's blocks: playing it again\n";
+        juce::Thread::sleep (50);
+        return played (s, seconds, tries - 1);
+    }
     return b;
 }
 
