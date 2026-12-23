@@ -83,7 +83,9 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
 - In a test, the transport's position only moves with the message loop. For
   what's really heard: `edit.getCurrentPlaybackContext()->getPosition()`.
 - Copies of stretched clips are made on threads: a test that applies once and
-  looks sees whatever was ready. Wait as `Followed::finish` does.
+  looks sees whatever was ready, and one that compares two engines can get a
+  copy more in the second. Wait as `Followed::finish` does. To find such
+  races here: `taskset -c 0` on a few runs at once.
 - A take over 4 GiB (RF64) can't be stamped, so it can't be added to a song:
   `bl_assets::bwf::write_bext` refuses it. Piece 5's to fix.
 - Tracktion mutes one whole block, and the song waits that long, when the
