@@ -847,6 +847,42 @@ micro strips of §1 and M3 become (they were never built). First piece of M7.
     first settings it lists until you choose.
   - Each control is a lane target and takes a modulator, by the paths M6 piece 7
     built. Values are read in the plugin's own words ("3.2 kHz").
+- **The quick controls editor** (AJ, Dec 24, 2026: "some sort of editor interface
+  for the quick controls on 3rd party plugins"). Right-clicking is enough to swap
+  one knob; an installed plugin with hundreds of settings needs a place to work.
+  "Edit controls" on any slot opens it beside the plugin's own window, which
+  stays live, so every change is heard and seen at once.
+  - **Left, everything the plugin has:** a searchable list with each setting's
+    name, value now and units. What you touch in the plugin's window jumps to
+    the top and lights up, so you never need to know its name. Filters: on the
+    strip, touched lately, automated.
+  - **Middle, the strip as it will look,** at its real size: drag settings onto
+    the eight places, drag to reorder, drag off to remove. "Learn" on a place
+    waits for the next thing you move.
+  - **Right, the chosen control:** its label, its look (knob, slider, switch or
+    list), the range it covers (so a full turn can be 2 to 8 kHz), direction,
+    its control law (§2p) with Backline's guess filled in, and where a
+    double-click puts it.
+  - **One control can move several settings,** each with its own range and
+    direction: "Air" lifts the top shelf while it eases a de-esser. All of a
+    turn is one undo step.
+  - **The view, on a second tab:** none, EQ, dynamics or clipper. For an EQ you
+    point out one band's settings and it finds the other bands by their names
+    and order, for you to check; the curve draws as you go.
+  - **Saving:** for this plugin everywhere, or only in this song, and it says
+    which. Several named sets per plugin ("Vocal", "Bus"), back to the start in
+    one click, and export and import as one file.
+  - The same editor serves stock plugins. It's drawn on the canvas, works by
+    keyboard, and edits a copy: closing with Escape leaves the strip as it was.
+  - **Exit test:** a new user puts four settings of an installed plugin on the
+    strip without reading its list, in under a minute; the sets open again after
+    a restart, in another song, and with the plugin's AU instead of its VST3 where
+    the settings match.
+  - **Budget:** a plugin with 5,000 settings opens in under 100 ms, and its list
+    searches and scrolls in under 4 ms a frame.
+  - **Hostile:** settings with empty, repeated or very long names; a plugin that
+    moves its own settings all the time while learning (they're left out after
+    a moment); one that crashes, updates or is removed with the editor open.
 - **Views: a picture for what a plugin does,** drawn by Backline above the
   quick controls, our own design. A view never replaces the plugin's window and
   is always optional.
@@ -854,7 +890,7 @@ micro strips of §1 and M3 become (they were never built). First piece of M7.
     and after. Drag a handle for frequency and gain, wheel for width. For an
     installed EQ a small **map** says which settings are a band's frequency,
     gain, width, type and on/off; maps are plain files, a few written by us,
-    and anyone can make one by learning.
+    and anyone can make one in the editor.
   - *The curve must be true.* For a stock EQ it's worked out from its own
     filters. For an installed one it's measured, by sending a test sound
     through a second copy of the plugin away from the audio thread, and is
@@ -1058,7 +1094,7 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **= Alpha** | | |
 | **M6** | *Pieces and decisions: `docs/milestones/M6.md`.* Takes/playlists and comping, cycle, punch, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, drawing out clicks, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
 | **M6b** | **Backline Web as a free studio** (§2z): sound in the browser, recording, mixing, instruments, the step sequencer, export, a touch layout for phones and tablets | On a Chromebook, two takes over a beat, comped, mixed and exported with no account; the song nulls below -90 dB against the desktop; 16 tracks for 10 minutes with no dropout |
-| **M7** | Quick controls and plugin views (§2w), the plugin manager (§2x), macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
+| **M7** | Quick controls with their editor, and plugin views (§2w), the plugin manager (§2x), macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
 | **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
 | **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
 | **M8b** | Sync server, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
