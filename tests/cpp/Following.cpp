@@ -210,9 +210,10 @@ static void theGrid()
     });
 }
 
-/** The hum's own largest step is 0.0216; a jump being let go of, on top of
-    what is left of one just before, was seen to bring that to 0.036. */
-static constexpr float stepless = 0.04f;
+/** The hum's own largest step is 0.0216. SeamPlugin leaves a step of up to
+    0.004 and twice that alone, and one it lets go of comes to 0.028: so
+    0.0472 at most, as 40,000 made-up jumps through its formula do. */
+static constexpr float stepless = 0.048f;
 
 static void whilePlaying()
 {
