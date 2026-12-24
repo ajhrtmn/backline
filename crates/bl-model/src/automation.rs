@@ -8,8 +8,9 @@
 //! alike.
 //!
 //! Stored in the strip's map as `auto/<id>`: `{target, off, points}`, each
-//! point an entry of its own, `[place, value, shape, bend, steps]`, so two people
-//! drawing in one lane both keep their points. If both made a lane for the
+//! drawn point an entry of its own, `[place, value, shape, bend, steps]`, so two
+//! people drawing in one lane both keep their points. Many at once, as a hand
+//! on a fader writes them, share entries (see `packed`). If both made a lane for the
 //! same setting, it reads as one with the points of both. A lane whose
 //! plugin or send is gone is kept: it waits for it to come back.
 
@@ -19,7 +20,10 @@ use crate::{
 };
 use loro::{LoroMap, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+
+mod packed;
 
 /// Most points in one lane.
 pub const MAX_LANE_POINTS: usize = 20_000;
@@ -34,6 +38,9 @@ pub const MAX_STAIRS: u8 = 64;
 const STAIRS: u8 = 4;
 /// No setting goes further than this either way.
 const MAX_VALUE: f64 = 1e9;
+/// Points put in at once that go in chunks (see `packed`); fewer get an entry
+/// each.
+const MANY: usize = 32;
 pub(crate) const LANE: &str = "auto/";
 
 /// Which setting a lane moves.
@@ -190,6 +197,25 @@ impl LanePoint {
         }
     }
 
+    /// Put in range where that keeps the music, or nothing where it can't be:
+    /// it has no value.
+    fn tidy(self, target: &LaneTarget) -> Option<LanePoint> {
+        let bend = if self.bend.is_finite() {
+            self.bend
+        } else {
+            0.0
+        };
+        self.value.is_finite().then(|| {
+            LanePoint {
+                at: self.at.clamp(0, MAX_LANE_PLACE),
+                value: target.in_range(self.value),
+                bend: bend.clamp(-1.0, 1.0),
+                ..self
+            }
+            .settled()
+        })
+    }
+
     /// With only the steps its shape has.
     fn settled(mut self) -> LanePoint {
         self.steps = match (self.shape, self.steps) {
@@ -251,8 +277,7 @@ fn number(v: Option<&LoroValue>) -> Option<f64> {
     }
 }
 
-/// A point from its stored list: put in range where that keeps the music,
-/// left out where it can't be (no place or value).
+/// A point from its stored list, or nothing if it has no place or value.
 fn point_from(id: &str, v: &LoroValue, target: &LaneTarget) -> Option<LanePoint> {
     let LoroValue::List(f) = v else { return None };
     if id.is_empty() || id.len() > 64 {
@@ -262,15 +287,15 @@ fn point_from(id: &str, v: &LoroValue, target: &LaneTarget) -> Option<LanePoint>
     let shape = LineShape::ALL
         .get(shape.clamp(0.0, 255.0) as usize)
         .copied();
-    let point = LanePoint {
+    LanePoint {
         id: PointId(id.into()),
-        at: (number(f.first())?.clamp(0.0, MAX_LANE_PLACE as f64)) as i64,
-        value: target.in_range(number(f.get(1))?),
+        at: number(f.first())?.clamp(0.0, MAX_LANE_PLACE as f64) as i64,
+        value: number(f.get(1))?,
         shape: shape.unwrap_or_default(),
-        bend: number(f.get(3)).unwrap_or(0.0).clamp(-1.0, 1.0),
+        bend: number(f.get(3)).unwrap_or(0.0),
         steps: number(f.get(4)).unwrap_or(0.0).clamp(0.0, 255.0) as u8,
-    };
-    Some(point.settled())
+    }
+    .tidy(target)
 }
 
 fn point_value(p: &LanePoint) -> LoroValue {
@@ -306,15 +331,11 @@ fn in_order(points: &mut Vec<LanePoint>) {
 /// What one lane's map holds, or `None` if it's damaged beyond reading.
 pub(crate) fn read_lane(m: &LoroMap) -> Option<Lane> {
     let target = target_of(m)?;
-    let mut points = Vec::new();
+    let mut have = Have::default();
     if let Some(all) = points_map(m) {
-        points.reserve(all.len());
-        all.for_each(|id, v| {
-            if let ValueOrContainer::Value(v) = v {
-                points.extend(point_from(id, &v, &target));
-            }
-        });
+        have.read(all, &target);
     }
+    let mut points: Vec<LanePoint> = have.named().points.into_iter().map(|(p, _)| p).collect();
     in_order(&mut points);
     Some(Lane {
         target,
@@ -361,23 +382,222 @@ fn check_point(p: &LanePoint, target: &LaneTarget) -> Result<LanePoint> {
     .settled())
 }
 
+/// Where a point is stored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Home {
+    /// An entry of its own, in this one of the maps.
+    Own(usize),
+    /// In this one of the chunks, at this index.
+    In(usize, usize),
+}
+
+/// One entry that holds many points.
+struct Chunk {
+    map: usize,
+    id: String,
+    /// As they are now, with what was changed since; the ones that are gone
+    /// keep their index.
+    points: Vec<LanePoint>,
+    /// How many of them are still there.
+    left: usize,
+    /// The ones with an entry of their own that says how they are now.
+    changed: HashSet<usize>,
+    /// The ones with an entry that says they're gone.
+    gone: HashSet<usize>,
+}
+
+fn id_in(chunk: &str, i: usize) -> String {
+    // By hand: a song can have hundreds of thousands, and `format!` takes
+    // three times as long.
+    let mut digits = [0u8; 20];
+    let (mut n, mut at) = (i, digits.len());
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
+        }
+    }
+    let mut id = String::with_capacity(chunk.len() + 1 + digits.len() - at);
+    id.push_str(chunk);
+    id.push('.');
+    id.extend(digits[at..].iter().map(|d| char::from(*d)));
+    id
+}
+
+/// A lane's points, and where in the document each of them is. The ones in
+/// chunks have no id until [`Have::named`].
+#[derive(Default)]
+struct Have {
+    maps: Vec<LoroMap>,
+    chunks: Vec<Chunk>,
+    points: Vec<(LanePoint, Home)>,
+}
+
+impl Have {
+    fn read(&mut self, all: LoroMap, target: &LaneTarget) {
+        let map = self.maps.len();
+        let first = self.chunks.len();
+        let mut alone = Vec::with_capacity(all.len());
+        all.for_each(|id, v| match v {
+            ValueOrContainer::Value(LoroValue::Binary(b)) => {
+                let named = (1..=60).contains(&id.len()) && !id.contains('.');
+                if let (true, Some(points)) = (named, packed::unpack(&b)) {
+                    self.chunks.push(Chunk {
+                        map,
+                        id: id.to_owned(),
+                        points,
+                        left: 0,
+                        changed: HashSet::new(),
+                        gone: HashSet::new(),
+                    });
+                }
+            }
+            ValueOrContainer::Value(v) => alone.push((id.to_owned(), v)),
+            _ => {}
+        });
+        self.maps.push(all);
+        let which: HashMap<String, usize> = match self.chunks.get(first..) {
+            Some(new) if !alone.is_empty() => new
+                .iter()
+                .enumerate()
+                .map(|(i, c)| (c.id.clone(), first + i))
+                .collect(),
+            _ => HashMap::new(),
+        };
+        for (id, v) in alone {
+            let point = point_from(&id, &v, target);
+            let of = || {
+                let (chunk, i) = id.split_once('.')?;
+                let c = *which.get(chunk)?;
+                let i: usize = i.parse().ok()?;
+                (id_in(chunk, i) == id && i < self.chunks[c].points.len()).then_some((c, i))
+            };
+            match (of(), point) {
+                (Some((c, i)), Some(p)) => {
+                    self.chunks[c].points[i] = p;
+                    self.chunks[c].changed.insert(i);
+                }
+                (Some((c, i)), None) => {
+                    self.chunks[c].gone.insert(i);
+                }
+                (None, Some(p)) => self.points.push((p, Home::Own(map))),
+                (None, None) => {}
+            }
+        }
+        for (c, chunk) in self.chunks.iter_mut().enumerate().skip(first) {
+            for (i, p) in chunk.points.iter_mut().enumerate() {
+                if chunk.gone.contains(&i) {
+                    continue;
+                }
+                if let Some(p) = std::mem::take(p).tidy(target) {
+                    chunk.left += 1;
+                    self.points.push((p, Home::In(c, i)));
+                }
+            }
+        }
+    }
+
+    fn named(mut self) -> Have {
+        for (p, home) in &mut self.points {
+            if let Home::In(c, i) = home {
+                p.id = PointId(id_in(&self.chunks[*c].id, *i));
+            }
+        }
+        self
+    }
+
+    /// Which of each chunk's points these are.
+    fn by_chunk(homes: impl Iterator<Item = Home>) -> HashMap<usize, Vec<usize>> {
+        let mut out: HashMap<usize, Vec<usize>> = HashMap::new();
+        for h in homes {
+            if let Home::In(c, i) = h {
+                out.entry(c).or_default().push(i);
+            }
+        }
+        out
+    }
+
+    /// Take these of its points out of the document.
+    fn remove(&mut self, points: &[usize]) -> Result<()> {
+        for &n in points {
+            let (p, home) = &self.points[n];
+            if let Home::Own(m) = home {
+                self.maps[*m].delete(&p.id.0)?;
+            }
+        }
+        for (c, which) in Have::by_chunk(points.iter().map(|&n| self.points[n].1)) {
+            let chunk = &mut self.chunks[c];
+            let map = &self.maps[chunk.map];
+            chunk.left = chunk.left.saturating_sub(which.len());
+            if chunk.left == 0 {
+                // Nothing is left of it, so nor is what was said about it.
+                map.delete(&chunk.id)?;
+                for i in chunk.changed.drain().chain(chunk.gone.drain()) {
+                    map.delete(&id_in(&chunk.id, i))?;
+                }
+                continue;
+            }
+            for i in which {
+                map.insert(&id_in(&chunk.id, i), false)?;
+                chunk.changed.remove(&i);
+                chunk.gone.insert(i);
+            }
+        }
+        Ok(())
+    }
+
+    /// Put these in place of the ones they're numbered by.
+    fn change(&mut self, points: &[(usize, &LanePoint)]) -> Result<()> {
+        let homes = points.iter().map(|(n, _)| self.points[*n].1);
+        let mut whole = Have::by_chunk(homes);
+        // Most of a chunk at once: the chunk says it itself again.
+        whole.retain(|c, which| which.len() > 8 && which.len() * 2 > self.chunks[*c].left);
+        for (p, home) in &self.points {
+            if let Home::In(c, i) = home {
+                if whole.contains_key(c) {
+                    self.chunks[*c].points[*i] = p.clone();
+                }
+            }
+        }
+        for (n, p) in points {
+            match self.points[*n].1 {
+                Home::Own(m) => {
+                    self.maps[m].insert(&p.id.0, point_value(p))?;
+                }
+                Home::In(c, i) if whole.contains_key(&c) => {
+                    self.chunks[c].points[i] = (*p).clone();
+                }
+                Home::In(c, _) => {
+                    self.maps[self.chunks[c].map].insert(&p.id.0, point_value(p))?;
+                }
+            }
+        }
+        for c in whole.into_keys() {
+            let chunk = &mut self.chunks[c];
+            let map = &self.maps[chunk.map];
+            map.insert(&chunk.id, packed::pack(&chunk.points))?;
+            for i in chunk.changed.drain() {
+                map.delete(&id_in(&chunk.id, i))?;
+            }
+        }
+        Ok(())
+    }
+}
+
 /// The maps of one lane, as they are in the document.
 struct Stored(Vec<LoroMap>);
 
 impl Stored {
-    fn points(&self) -> Vec<(LoroMap, LanePoint)> {
-        let mut out = Vec::new();
+    fn points(&self) -> Have {
+        let mut have = Have::default();
         for lane in &self.0 {
-            let (Some(target), Some(all)) = (target_of(lane), points_map(lane)) else {
-                continue;
-            };
-            all.for_each(|id, v| {
-                if let ValueOrContainer::Value(v) = v {
-                    out.extend(point_from(id, &v, &target).map(|p| (all.clone(), p)));
-                }
-            });
+            if let (Some(target), Some(all)) = (target_of(lane), points_map(lane)) {
+                have.read(all, &target);
+            }
         }
-        out
+        have
     }
 }
 
@@ -522,24 +742,30 @@ impl Project {
         points: &[LanePoint],
     ) -> Result<Vec<PointId>> {
         self.check_target(strip, target)?;
-        let mut new = points
+        let new = points
             .iter()
             .map(|p| check_point(p, target))
             .collect::<Result<Vec<_>>>()?;
         let lane = self.stored(strip, target)?;
-        let places: std::collections::HashSet<i64> = new.iter().map(|p| p.at).collect();
-        if places.len() != new.len() {
+        // In order, and which of `points` each was.
+        let mut new: Vec<(usize, LanePoint)> = new.into_iter().enumerate().collect();
+        new.sort_by_key(|(_, p)| p.at);
+        if new.windows(2).any(|w| w[0].1.at == w[1].1.at) {
             return Err(bad("two of the points are on the same place"));
         }
         let goes = |p: &LanePoint| {
-            places.contains(&p.at) || clear.is_some_and(|(a, b)| (a..=b).contains(&p.at))
+            clear.is_some_and(|(a, b)| (a..=b).contains(&p.at))
+                || new.binary_search_by_key(&p.at, |(_, n)| n.at).is_ok()
         };
-        let (gone, stay): (Vec<_>, Vec<_>) = lane.points().into_iter().partition(|(_, p)| goes(p));
-        full(stay.len() + new.len(), stay.len() + gone.len())?;
+        let mut have = lane.points();
+        let gone: Vec<usize> = (0..have.points.len())
+            .filter(|&n| goes(&have.points[n].0))
+            .collect();
+        let had = have.points.len();
+        full(had - gone.len() + new.len(), had)?;
+        let mut ids = vec![PointId::default(); new.len()];
         self.together(|p| {
-            for (m, x) in &gone {
-                m.delete(&x.id.0)?;
-            }
+            have.remove(&gone)?;
             if !new.is_empty() {
                 let map = match lane.0.first() {
                     Some(m) => m.clone(),
@@ -549,13 +775,26 @@ impl Project {
                     Some(m) => m,
                     None => map.insert_container("points", LoroMap::new())?,
                 };
-                for (x, id) in new.iter_mut().zip(p.fresh_ids("p", points.len())) {
-                    x.id = PointId(id);
-                    all.insert(&x.id.0, point_value(x))?;
+                let fresh = p.fresh_ids("p", new.len());
+                if new.len() > MANY {
+                    let mut some = Vec::with_capacity(packed::CHUNK);
+                    for (chunk, id) in new.chunks_mut(packed::CHUNK).zip(fresh) {
+                        some.clear();
+                        some.extend(chunk.iter_mut().map(|(_, x)| std::mem::take(x)));
+                        all.insert(&id, packed::pack(&some))?;
+                        for (i, (n, _)) in chunk.iter().enumerate() {
+                            ids[*n] = PointId(id_in(&id, i));
+                        }
+                    }
+                } else {
+                    for ((n, x), id) in new.iter().zip(fresh) {
+                        all.insert(&id, point_value(x))?;
+                        ids[*n] = PointId(id);
+                    }
                 }
             }
             p.doc().commit();
-            Ok(new.into_iter().map(|p| p.id).collect())
+            Ok(ids)
         })
     }
 
@@ -571,28 +810,35 @@ impl Project {
             .iter()
             .map(|p| check_point(p, target))
             .collect::<Result<Vec<_>>>()?;
-        let have = self.stored(strip.into(), target)?.points();
-        let ids: std::collections::HashSet<&PointId> = new.iter().map(|p| &p.id).collect();
-        let places: std::collections::HashSet<i64> = new.iter().map(|p| p.at).collect();
+        let mut have = self.stored(strip.into(), target)?.points().named();
+        let ids: HashSet<&PointId> = new.iter().map(|p| &p.id).collect();
+        let places: HashSet<i64> = new.iter().map(|p| p.at).collect();
         if places.len() != new.len() || ids.len() != new.len() {
             return Err(bad("two of the points are on the same place"));
         }
-        let by_id: std::collections::HashMap<&PointId, (&LoroMap, &LanePoint)> =
-            have.iter().map(|(m, p)| (&p.id, (m, p))).collect();
+        let by_id: HashMap<&PointId, usize> = have
+            .points
+            .iter()
+            .enumerate()
+            .filter_map(|(n, (p, _))| ids.contains(&p.id).then_some((&p.id, n)))
+            .collect();
         if let Some(p) = new.iter().find(|p| !by_id.contains_key(&p.id)) {
             return Err(bad(format!("the lane has no point {}", p.id)));
         }
+        let changes: Vec<(usize, &LanePoint)> = new
+            .iter()
+            .filter_map(|p| by_id.get(&p.id).map(|&n| (n, p)))
+            .filter(|&(n, p)| have.points[n].0 != *p)
+            .collect();
+        let under: Vec<usize> = (0..have.points.len())
+            .filter(|&n| {
+                let p = &have.points[n].0;
+                places.contains(&p.at) && !ids.contains(&p.id)
+            })
+            .collect();
         self.together(|p| {
-            for (m, x) in &have {
-                if places.contains(&x.at) && !ids.contains(&x.id) {
-                    m.delete(&x.id.0)?;
-                }
-            }
-            for x in &new {
-                if let Some((m, _)) = by_id.get(&x.id).filter(|(_, was)| *was != x) {
-                    m.insert(&x.id.0, point_value(x))?;
-                }
-            }
+            have.remove(&under)?;
+            have.change(&changes)?;
             p.doc().commit();
             Ok(())
         })
@@ -606,16 +852,14 @@ impl Project {
         target: &LaneTarget,
         ids: &[PointId],
     ) -> Result<usize> {
-        let ids: std::collections::HashSet<&PointId> = ids.iter().collect();
-        let mut gone = 0;
-        for (m, p) in self.stored(strip.into(), target)?.points() {
-            if ids.contains(&p.id) {
-                m.delete(&p.id.0)?;
-                gone += 1;
-            }
-        }
+        let ids: HashSet<&PointId> = ids.iter().collect();
+        let mut have = self.stored(strip.into(), target)?.points().named();
+        let gone: Vec<usize> = (0..have.points.len())
+            .filter(|&n| ids.contains(&have.points[n].0.id))
+            .collect();
+        have.remove(&gone)?;
         self.doc().commit();
-        Ok(gone)
+        Ok(gone.len())
     }
 }
 

@@ -5,8 +5,8 @@
 //! `BL_PERF_SLACK` multiplies the budgets on slow machines (CI).
 
 use bl_model::{
-    Clip, Meter, MeterChange, NewTake, NodeKind, Project, Recordings, TakePart, TempoChange,
-    TempoId, TempoMap,
+    Clip, LanePoint, LaneTarget, Meter, MeterChange, NewTake, NodeKind, Project, Recordings,
+    TakePart, TempoChange, TempoId, TempoMap, GRAINS_PER_QUARTER,
 };
 use std::hint::black_box;
 use std::time::Instant;
@@ -228,6 +228,67 @@ fn a_snapshot_with_twenty_takes_on_each_of_64_tracks_is_quick() {
         p.set_tempo(90.0 + i as f64).unwrap();
         let t = Instant::now();
         black_box(p.snapshot());
+        ms_since(t)
+    });
+}
+
+/// M6 piece 8: what sixteen hands on sixteen controls wrote in ten minutes,
+/// put in the song, heard of, written over and taken back.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn written_moves_are_stored_quickly() {
+    const LANES: usize = 16;
+    const POINTS: i64 = 4_000;
+    let mut p = Project::new(Some(1)).unwrap();
+    let tracks: Vec<_> = (0..LANES)
+        .map(|t| {
+            let n = p.add_node(None, NodeKind::AudioTrack, &format!("T{t}"));
+            n.unwrap()
+        })
+        .collect();
+    let every = 1_200 * GRAINS_PER_QUARTER / POINTS;
+    let moves = |by: usize| -> Vec<LanePoint> {
+        (0..POINTS)
+            .map(|i| LanePoint::new(i * every + by as i64, f64::from((i % 97) as f32 * -0.31)))
+            .collect()
+    };
+    let end = POINTS * every;
+    let write = |p: &mut Project, i: usize| {
+        let points = moves(i);
+        let t = Instant::now();
+        p.together(|p| {
+            for n in &tracks {
+                p.draw_lane(*n, &LaneTarget::Fader, (0, end), &points)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        ms_since(t)
+    };
+    middle("64,000 written points stored", "ms", 35.0, |i| {
+        write(&mut p, i)
+    });
+    middle("the snapshot after", "ms", 25.0, |i| {
+        write(&mut p, i);
+        let t = Instant::now();
+        black_box(p.snapshot());
+        ms_since(t)
+    });
+    middle("their undo", "ms", 100.0, |i| {
+        write(&mut p, i);
+        let t = Instant::now();
+        assert!(p.undo().unwrap());
+        ms_since(t)
+    });
+    // A selection of every point, a little up: each keeps its id.
+    middle("all of one lane moved", "ms", 10.0, |i| {
+        let mut points = p.lanes_of(tracks[0]).unwrap()[0].points.to_vec();
+        points
+            .iter_mut()
+            .for_each(|p| p.value = -20.0 - i as f64 / 8.0);
+        let t = Instant::now();
+        p.edit_lane_points(tracks[0], &LaneTarget::Fader, &points)
+            .unwrap();
         ms_since(t)
     });
 }
