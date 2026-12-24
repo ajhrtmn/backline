@@ -13,7 +13,7 @@ When they conflict, the stack and license come from the brief. The product and U
 
 | Topic | Decision | Source |
 |---|---|---|
-| License | Backline app: **GPLv3**. Sync server: **AGPLv3**. Stripline stays PolyForm Shield in its own repo | Brief (ADR-0001) |
+| License | Backline app: **GPLv3**. Mailbox hosts for sharing: **AGPLv3** for the Rust one; PHP and WordPress to settle (ADR-0016). Stripline stays PolyForm Shield in its own repo | Brief (ADR-0001) |
 | Engine | Tracktion Engine v3.2 + JUCE (GPLv3 option), with Rust core crates bridged through `cxx` | Brief |
 | GUI | Native JUCE, GPU-accelerated for arrange, edit, piano roll and mixer. JUCE WebView only for browser, inspectors and settings | Brief |
 | Look | **Stripline design system** ported to JUCE: `tokens.json` → a generated C++ token header, the three OFL fonts, Catmull-Rom curves (SHP-02), flat precision surfaces (PRI-01/02), the DAW screens `daw-*.png` as targets | Spec (AJ owns it; copied in under GPLv3, fonts stay OFL) |
@@ -67,6 +67,79 @@ Rules:
 - Bounces and frozen proxies are tied to the version that made them, so Compare can play them without re-rendering.
 - Compare and Song comping are computed in `bl-model` (Rust), so the web companion gets them too.
 
+### Sharing a song (Dec 24, 2026, AJ; M8b; ADR-0016)
+
+"BitTorrent meets git": files go straight between people, and Backline does the
+reconciling locally. "As relayless as possible", with simple hosts of your own as
+an option, and "as one click for people as possible".
+
+**What people see**
+- **You:** Share → the link is copied, for "can edit" or "can listen". When
+  someone new opens it: "Sam wants to join" and one Allow button. A listen-only
+  link needs no Allow.
+- **They:** click the link. The song opens in Backline, or in the browser with
+  nothing to install (M6b). They type a name, once ever. No account.
+- **They hear it in seconds:** a small mixdown comes first, then the edits, then
+  the audio, what's under the playhead before the rest.
+- **One word of status:** "Up to date", "Syncing", or "Waiting for Sam". How it's
+  connected is a click away for the curious, never a question.
+
+**What happens underneath**
+- **Everyone has the whole song** and works on it offline as long as they like.
+  The song's history is the ledger; each entry is signed by the device that made
+  it.
+- **Syncing** compares histories and sends what the other lacks: edits first
+  (tiny), then audio by its content hash, from anyone in the song who has it.
+  Broken transfers resume, and a damaged file is noticed because its hash is
+  wrong. It runs when something changes, with a slow check as a safety net.
+- **Finding each other,** in order: the same network, directly over the internet,
+  the mailbox. No relay.
+- **After time apart,** Backline saves a Version, merges, and shows what came in
+  ("Sam: 3 vocal takes, moved Chorus 2") with before and after to listen to. A
+  clean merge can still sound wrong; only ears can tell.
+- **Only what's needed:** audio the song uses now comes by itself, old takes when
+  asked for.
+- **An opt-in helper** goes on syncing after the window is closed.
+- **A change file** is the way with no network in common: one sealed file to
+  text, email or put on a stick.
+
+**A mailbox of your own (optional).** It passes the first hello and holds sealed
+changes until everyone has them, so people never need to be on at the same
+time. One small protocol, so anything that can store a file can be one:
+
+| Host | Setting it up | Good for |
+|---|---|---|
+| **A shared folder** (Dropbox, Drive, iCloud, a school's network drive) | Pick the folder | Bands who already share one. Both sides need the folder |
+| **One PHP file** on Apache or nginx | Backline saves `mailbox.php` with your key already in it; upload it anywhere on your site. No database, no settings | Ordinary web hosting |
+| **WordPress plugin** | Install, activate, press "Connect Backline" | Anyone with a WordPress site |
+| **Serverless function** with file storage | A "Deploy" button, then "Connect Backline" | Free tiers, no server to look after |
+| **One small program** (Rust; also a container) | Run it. It's a STUN server too, and pushes changes at once instead of being asked | A home server, studio or school |
+
+- **Guests never set anything up:** the invite link carries the mailbox's address.
+- **Order to build:** the protocol and its tests, the PHP file, the Rust program,
+  the shared folder, then WordPress (the PHP file in a plugin) and serverless.
+  No Node version unless someone asks: the Rust program covers it.
+- **Kept small and safe:** only songs the owner adds are taken; packets of at most
+  1 MB; a size limit per song and a date each packet goes (30 days unless
+  changed); old packets are cleared as new ones come, so no scheduled job is
+  needed. Names are random, so a folder the web server shows by mistake gives
+  nothing away. HTTPS only.
+- **Moving house:** change the mailbox at any time; Backline copies what's waiting
+  and tells the others.
+
+**Exit test:** someone who has never seen Backline goes from a link in a message
+to hearing the song in two clicks and under 20 seconds. The same scripted
+session ends in the same song on the same network, directly, through each host
+and by change file, with the connection cut at random and the mailbox losing,
+repeating and reordering packets. The PHP file is set up on ordinary shared
+hosting in under two minutes.
+**Budget:** a day apart (5,000 edits each side) merges in under a second; an edit
+arrives in under 200 ms directly and 5 s through PHP; an idle song asks a
+mailbox at most once a minute.
+**Hostile:** a mailbox that lies, fills up or vanishes; a guest who sends broken or
+huge changes, or edits with a listen-only link; a link that got out; a removed
+person coming back; two devices with one key; a clock that's wrong by years.
+
 ## 2a. Design goals: three "paradise" targets
 
 Backline should be a full-spectrum tool for audio artists. M3 (mixer), M9 (polish) and every UI review are judged against these three targets. The references below shape workflow and feel only. Every screen is drawn in Backline's own design system: no copied layouts, faceplates, names or trade dress.
@@ -109,7 +182,7 @@ Backline should be a good place to learn beat making, mixing, recording and prod
 **Shaped for a music school.** The first target is a music school for kids and teens: private lessons, student bands, and recording/production camps. That shapes the teaching features:
 
 - **Student bands:** a band is a shared project; each member records into their own track or alternate, and the instructor comps and mixes with them. Presence colors and Who changed this make it clear who played what.
-- **Camps on shared school machines:** projects open from a class folder or the sync server with no install-time accounts; a "camp mode" sign-in by class code, with work saved to the student's project even when the lab PC is wiped. Runs on modest PCs and Chromebooks (listening and comments through the web companion).
+- **Camps on shared school machines:** projects open from a class folder or the school's own mailbox (§2, Sharing a song) with no install-time accounts; a "camp mode" sign-in by class code, with work saved to the student's project even when the lab PC is wiped. Runs on modest PCs and Chromebooks (listening and comments through the web companion).
 - **Younger students:** an optional **Simple view** that hides advanced panes (routing, automation modes, PDC) behind one switch, bigger targets, and lessons sized for 30–45 minute sessions.
 - **Take it home:** students leave with their song: a bounce, the stems and an open project folder, plus a free app they can install at home.
 - **Instructor tools:** hand out a starter project to a class, see every student's alternate in one list, play them back one after another, leave time-pinned comments.
@@ -261,7 +334,7 @@ The desktop app is the full studio. Three more ways in, sharing the same song
 
 | Version | What it does | How | When |
 |---|---|---|---|
-| **Backline Web** (browser) | Open any project; play, mix (faders, pan, mute, solo, sends, built-in effects), sketch and make beats (step sequencer, piano roll, built-in drum kits and instruments), record from the mic, comment, browse and compare Versions. Runs on Chromebooks and school lab machines with nothing to install, and offline once loaded | Rust core compiled to WASM (bl-model, Versions, sync); audio in Web Audio with an AudioWorklet running Rust DSP compiled to WASM; UI in the browser using the same design tokens. Third-party plugins and Stripline stay desktop-only; tracks using them play a frozen proxy | **M6b**, right after M6 (AJ, Dec 24, 2026; §2z). Working together on it comes with the sync server, M8b |
+| **Backline Web** (browser) | Open any project; play, mix (faders, pan, mute, solo, sends, built-in effects), sketch and make beats (step sequencer, piano roll, built-in drum kits and instruments), record from the mic, comment, browse and compare Versions. Runs on Chromebooks and school lab machines with nothing to install, and offline once loaded | Rust core compiled to WASM (bl-model, Versions, sync); audio in Web Audio with an AudioWorklet running Rust DSP compiled to WASM; UI in the browser using the same design tokens. Third-party plugins and Stripline stay desktop-only; tracks using them play a frozen proxy | **M6b**, right after M6 (AJ, Dec 24, 2026; §2z). Working together on it comes with sharing, M8b |
 | **Tablet** (iPad, Android) | Most of the desktop app with touch editing; AUv3 plugins on iPad | JUCE and Tracktion support iOS and Android; Stripline needs an AUv3 build. App Store licences first (§2z) | the touch web app in M6b; native after v1 |
 | **Phone companion** | Capture ideas and voice memos into a project, Lyrics pad, transport and mixer remote, comments, record a take into the song | Shares the web stack (installable web app first, native later if needed) | the touch web app in M6b; the companion's extras after v1 |
 
@@ -280,7 +353,7 @@ AJ wants the browser to use Logic's sound library where it's installed, plus any
 - **Preview that follows the song.** Matching loops play in the song's key and tempo, and start on the next bar in time with the transport. Tempo is matched by time-stretching. Key is matched by transposing to the nearest matching key: never more than ±6 semitones, and minor loops follow the relative minor. One-shots and drums aren't transposed (Logic's convention: loops marked as un-pitched stay put). A filter shows only loops that fit, and each result shows how far it was stretched or shifted. Toggles turn key matching and tempo matching off.
 - **Dropping it in.** A loop dragged to the arrange view lands as a clip with the same stretch and transpose as the preview. The original file is imported into `Audio Files/` (or referenced, with a "collect all files" option), so the project stays self-contained.
 - **Needs:** a song key (`song.key C minor`, also in the top bar, with key changes later on the chord track); the time-stretch engine (M6, Tracktion's stretchers; preview can use a lighter one sooner); and the Apple Loops reader (CAF/AIFF metadata chunks).
-- **Licensing.** Apple's loops come with Apple's software, and their license allows using them in your own music. Backline must never ship, bundle or upload them (no sync server copies, no web companion). It only reads files already on the user's Mac. Check the current license text before M5 ships. In collaboration, a clip made from an Apple Loop travels as the rendered audio in the project, as with any audio clip.
+- **Licensing.** Apple's loops come with Apple's software, and their license allows using them in your own music. Backline must never ship, bundle or upload them (no copies in a mailbox, no web companion). It only reads files already on the user's Mac. Check the current license text before M5 ships. In collaboration, a clip made from an Apple Loop travels as the rendered audio in the project, as with any audio clip.
 - **Not on Windows/Linux:** there, users point Backline at their own folders. A small library of free loops bundled with Backline (CC0 or our own recordings) is a possible later addition.
 
 ## 2h. Video: audio-first picture editing (after v1)
@@ -1051,7 +1124,7 @@ reviews; try the real thing before M6b starts, and correct this.
 | Loops and packs | Your own folders and files, plus a small set we may share (licences checked) | M6b, set later |
 | Metronome, tuner, tempo and key | The metronome and tempo map the app has; tuner from §2y | M6b |
 | Export a mix and stems | WAV mix and stems; MP3 with §2y | M6b |
-| Work with others, cloud storage | Songs stay on the device and as a file you can share; live work with the sync server | M8b |
+| Work with others, cloud storage | Songs stay on the device and as a file you can share; shared by link, straight between people (§2, Sharing a song) | M8b |
 | Sampler, looper | After M6b, with The Riser | M7 |
 | AutoPitch | Pitch correction by rule, not a model; after v1 with Contour | after v1 |
 | Mastering presets | A master chain from templates, every setting visible | M7 |
@@ -1113,7 +1186,7 @@ backline/
     bl-metrics/             lock-free metrics ring (CPU per track, xruns, frame time)
     bl-bridge/              cxx bridge exposing the crates to C++
     bl-sync/                sync protocol (M8b)
-  server/                   self-hostable sync server, AGPLv3 (M8b)
+  mailbox/                  sharing: the protocol, its tests, and the hosts (PHP, WordPress, serverless, Rust; M8b)
   web/                      WASM companion (M8b)
   design/                   tokens.json, fonts, screens copied from Stripline's design system
   third_party/              git submodules (tracktion_engine incl. JUCE), patches/
@@ -1142,7 +1215,7 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
 | **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
 | **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
-| **M8b** | Sync server, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
+| **M8b** | Sharing a song (§2, ADR-0016; spike first): direct between people, the mailbox and its hosts, change files, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |
 
