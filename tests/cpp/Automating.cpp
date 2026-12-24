@@ -341,6 +341,9 @@ static void othersFollow()
                     return made (s, 512, 0.0, 0.4);
                 };
                 const auto id = juce::String (x.id), set = "insert.set Tone 1 " + id + " ";
+                // High first: the pitch shifter still has something of what it
+                // played before, so each two compared come after the same.
+                heard (set + juce::String (x.high));
                 const auto low = heard (set + juce::String (x.low)), high = heard (set + juce::String (x.high));
                 // The lane says low from the start on; the knob says high.
                 const auto lane = heard ("auto.draw Tone 1." + id + " 0s=" + juce::String (x.low));
@@ -348,12 +351,13 @@ static void othersFollow()
                 // Not the start: some glide from where the knob was.
                 const int from = (int) (0.2 * rate);
                 const auto moved = apart (low, high, from), off = apart (low, lane, from), back = apart (high, after, from);
-                const bool ok = moved > 1.0e-3f && off < 0.02f * moved && back < 0.02f * moved;
+                const bool ok = moved > 1.0e-3f && off < 0.02f * moved && back < nothing;
                 if (! ok)
                     std::cerr << "  " << kind << " " << id << ": moves " << moved << ", off by " << off << ", back within " << back << "\n";
                 CHECK (ok);
                 // As it was, for the next.
-                s.run ("undo"); s.run ("undo"); s.run ("undo"); s.run ("undo");
+                for (int i = 0; i < 5; ++i)
+                    s.run ("undo");
             }
         });
 
@@ -403,6 +407,7 @@ static void othersFollow()
     run ("a lane waits while its plugin is gone, and plays again when it's back", []
     {
         Stage s;
+        s.engine.getPluginManager().knownPluginList.clear(); // Tracktion keeps it from one test to the next
         lines (s, { "insert.add Tone \"ext:BLTest:Test Gain\"", "auto.draw Tone 1.gain 0s=1", "clip.trim Tone#1 end 1s" });
         s.bind(); // not installed: the sound passes
         const auto dry = made (s, 512, 0.0, 1.0);
@@ -421,6 +426,36 @@ static void othersFollow()
         s.run ("undo");
         s.apply();
         CHECK (peakOf (made (s, 512, 0.0, 1.0)) == 0.0f);
+    });
+
+    run ("a plugin that's listed but won't load comes back with its lane once it does", []
+    {
+        Stage s;
+        auto& pm = s.engine.getPluginManager();
+        pm.knownPluginList.clear();
+        pm.knownPluginList.addType (Hosted::about()); // nothing can load it
+        lines (s, { "insert.add Tone \"ext:BLTest:Test Gain\"", "auto.draw Tone 1.gain 0s=0", "clip.trim Tone#1 end 1s" });
+        s.bind();
+        const auto loaded = [&]
+        {
+            auto* p = dynamic_cast<te::ExternalPlugin*> (s.binder->insertPlugin (0, 0));
+            return p != nullptr && p->getAudioPluginInstance() != nullptr;
+        };
+        const auto dry = made (s, 512, 0.0, 1.0);
+        CHECK (! loaded() && peakOf (dry) > 0.2f);
+        // Still broken: looked for again, and the sound still passes.
+        const auto edit = [&] (const char* name) { s.run ("track.add audio " + juce::String (name)); s.apply(); };
+        s.binder->lookForPluginsAgain();
+        edit ("One");
+        CHECK (! loaded() && apart (made (s, 512, 0.0, 1.0), dry) < nothing);
+        // Mended, and the list as long as it was.
+        install (s);
+        s.binder->lookForPluginsAgain();
+        edit ("Two");
+        CHECK (loaded() && peakOf (made (s, 512, 0.0, 1.0)) == 0.0f);
+        s.run ("auto.remove Tone 1.gain");
+        s.apply();
+        CHECK (peakOf (made (s, 512, 0.0, 1.0)) > 0.05f);
     });
 }
 

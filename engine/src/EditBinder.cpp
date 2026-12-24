@@ -969,13 +969,25 @@ void EditBinder::setSend (size_t row, size_t slot)
     send->setGainDb (ride != nullptr ? 0.0f : (float) n.sends[slot].level_db);
 }
 
-/** Installed plugins a scan has found since their track was built. */
+/** Installed plugins a scan has found since their track was built, and those
+    that were on the list but couldn't be loaded: Tracktion leaves a shell
+    for one, which passes the sound and never tries again by itself. */
 bool EditBinder::tryMissingPlugins()
 {
     const int types = edit.engine.getPluginManager().knownPluginList.getNumTypes();
     if (std::exchange (typesSeen, types) == types)
         return false;
-    auto missing = [] (const Slot& s, const BridgeInsert& i) { return s.plugin == nullptr && i.host == 2; };
+    auto missing = [] (Slot& s, const BridgeInsert& i)
+    {
+        if (i.host != 2)
+            return false;
+        if (auto* shell = dynamic_cast<te::ExternalPlugin*> (s.plugin.get()); shell != nullptr && shell->isMissing())
+        {
+            shell->removeFromParent();
+            s.plugin = nullptr; // what it kept is in the song
+        }
+        return s.plugin == nullptr;
+    };
     auto stay = [] (BridgeStep& s, size_t inserts, size_t sends)
     {
         for (size_t k = 0; k < inserts; ++k) s.keep.push_back ((int32_t) k);
@@ -988,7 +1000,7 @@ bool EditBinder::tryMissingPlugins()
         const auto& n = song->nodes()[i];
         bool here = n.active && ! n.instrument.empty() && missing (rows[i].instrument, n.instrument[0]);
         for (size_t s = 0; s < rows[i].inserts.size(); ++s)
-            here = here || missing (rows[i].inserts[s], n.inserts[s]);
+            here = missing (rows[i].inserts[s], n.inserts[s]) || here;
         if (! here)
             continue;
         BridgeStep step {};
@@ -999,7 +1011,7 @@ bool EditBinder::tryMissingPlugins()
     const auto& mi = song->settings().master_inserts;
     bool here = false;
     for (size_t s = 0; s < master.inserts.size() && s < mi.size(); ++s)
-        here = here || missing (master.inserts[s], mi[s]);
+        here = missing (master.inserts[s], mi[s]) || here;
     if (here)
     {
         BridgeStep step {};

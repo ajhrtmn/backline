@@ -976,8 +976,20 @@ private:
     void showPlugins()
     {
         auto& pm = engine->getPluginManager();
-        auto* list = new juce::PluginListComponent (pm.pluginFormatManager, pm.knownPluginList,
-                                                    getAppDataDirectory().getChildFile ("PluginScan.crashed"), nullptr);
+        // Once it's closed, the song tries again what it's missing.
+        struct List : juce::PluginListComponent
+        {
+            using juce::PluginListComponent::PluginListComponent;
+            ~List() override { if (closed) closed(); }
+            std::function<void()> closed;
+        };
+        auto* list = new List (pm.pluginFormatManager, pm.knownPluginList,
+                               getAppDataDirectory().getChildFile ("PluginScan.crashed"), nullptr);
+        list->closed = [app = juce::WeakReference<BacklineApplication> (this)]
+        {
+            if (app != nullptr && app->binder != nullptr)
+                app->binder->lookForPluginsAgain();
+        };
         list->setSize (720, 520);
         juce::DialogWindow::LaunchOptions o;
         o.content.setOwned (list);

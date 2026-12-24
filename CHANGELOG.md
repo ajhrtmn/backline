@@ -229,3 +229,4 @@
 - Backline's own gain stage plays the fader, pan, mute and sends, so a jump makes no click. With no lanes it is the same as before to below -140 dB. Faders above +6 dB now really give what they say, up to +12.
 - The synth and the modulated plugins no longer change slightly with the buffer size. Tracktion's chorus, phaser, delay length and EQ phase switch can now be automated.
 - Fixed: in the mixer, right-clicks and double-clicks on faders and pan knobs were taken by the strip behind them.
+- Fixed: an installed plugin that was on the list but couldn't be loaded never came back until the song was opened again. Mend it and close the plugin list, and it's back with your next edit, lanes and all.

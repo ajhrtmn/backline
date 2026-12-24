@@ -173,6 +173,10 @@ public:
         loaded) isn't someone's hand. Tests have no windows. */
     std::function<bool (tracktion::Plugin&)> isWindowOpen;
 
+    /** A scan may have found plugins the song is missing, or one that
+        couldn't be loaded may be mended: the next edit tries them again. */
+    void lookForPluginsAgain() { typesSeen = -1; }
+
     /** The installed plugin in a slot, or nullptr (tests and windows). */
     tracktion::Plugin* keptPlugin (const juce::String& nodeId, int slot) const;
     size_t getNumKeptPlugins() const;
