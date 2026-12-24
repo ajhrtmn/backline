@@ -63,6 +63,11 @@ pub enum WindowChange {
         track: String,
         on: Option<bool>,
     },
+    /// A track's (or "master") automation lanes open, folded or flipped.
+    AutoLanes {
+        track: String,
+        on: Option<bool>,
+    },
     /// The start page open, closed or flipped.
     Start(Option<bool>),
     /// Begin a new song, from a template if one is named.
@@ -252,6 +257,10 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                     .map(str::to_owned),
             }),
             "take.lanes" => Ok(WindowChange::TakeLanes {
+                track: a.at(0).to_owned(),
+                on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
+            }),
+            "auto.lanes" => Ok(WindowChange::AutoLanes {
                 track: a.at(0).to_owned(),
                 on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
             }),
@@ -732,6 +741,19 @@ CommandSpec {
     run: |_, _, _| {
         Err(CommandError::Failed(
             "listening to a take is for a Backline window; comp.promote puts one on the track".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "auto.lanes",
+    aliases: &[],
+    usage: "auto.lanes <track|master> [on|off]",
+    summary: "Open or fold a track's automation lanes. With none yet, it opens one to draw in, for what you moved last.",
+    positional: (1, 2),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "automation lanes open in Backline's window; auto.list lists them here".into(),
         ))
     },
 },

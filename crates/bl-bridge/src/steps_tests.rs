@@ -262,9 +262,9 @@ impl Engine {
                         }
                         assert_eq!(s.keep.len(), inserts_of(n()).len());
                         let was = std::mem::take(&mut t.sends);
-                        for k in 0..sends_of(n()).len() {
+                        for (k, kept) in s.keep_sends.iter().enumerate() {
                             let now = sent(new, row, k);
-                            t.sends.push(match usize::try_from(s.keep_sends[k]) {
+                            t.sends.push(match usize::try_from(*kept) {
                                 // What rides it is put in or taken out here.
                                 Ok(o) if was[o].3.is_some() == now.3.is_some() => was[o].clone(),
                                 Ok(o) => Sent(was[o].0, was[o].1, was[o].2, now.3),

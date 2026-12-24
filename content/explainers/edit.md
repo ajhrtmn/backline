@@ -104,7 +104,7 @@ Try: Even out loud and quiet phrases here first. The compressor then has much le
 
 ## pencil: Pencil tool
 
-Draws: gain points in audio clips, notes in MIDI clips.
+Draws: gain points in audio clips, notes in MIDI clips, and lines, curves or stairs in automation lanes.
 
 Try: Draw a dip in the gain line over one loud breath.
 

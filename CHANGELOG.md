@@ -220,3 +220,12 @@
 - Fixed: after restoring a Version, undoing further back could bring a deleted track back without its clips, and then Undo stopped working.
 - Fixed: clearing the cache stopped at the first file that was in use.
 - Fixed: closing a song right after recording, on a disk that needed more than two seconds, left the takes out of the song.
+- **Automation that plays** (ADR-0014). Right-click a fader, pan, mute, send or any plugin setting and choose Automate, or press Shift+A: the lanes open under the track, after its takes, and on the master too. Click for a point, drag it, double-click to take it out; drag over a stretch and press Delete. The pencil draws freely, or in the shape you pick for it. A folded track shows how many it has.
+- **Six ways from one point to the next:** straight, fast, slow, S-curve, hold and stairs. Alt-drag bends the curves. Lanes show values in the setting's own units, spaced as its knob is.
+- **The lane for what you moved last** is always there, one click from being made. It knows settings moved in an installed plugin's own window too.
+- **Installed plugins and Tracktion's effects can be automated,** each setting by the name the plugin gives it. They follow in steps of 128 samples at 44.1 and 48 kHz; everything Backline runs itself follows in steps of 32, the same at any buffer size, after a jump and in a freeze.
+- A lane whose plugin is missing waits for it and keeps its points. A lane can be turned off, and the knob is in charge again.
+- `auto.draw`, `.add`, `.point`, `.remove`, `.on`, `.lanes` and the rest do the same by command.
+- Backline's own gain stage plays the fader, pan, mute and sends, so a jump makes no click. With no lanes it is the same as before to below -140 dB. Faders above +6 dB now really give what they say, up to +12.
+- The synth and the modulated plugins no longer change slightly with the buffer size. Tracktion's chorus, phaser, delay length and EQ phase switch can now be automated.
+- Fixed: in the mixer, right-clicks and double-clicks on faders and pan knobs were taken by the strip behind them.

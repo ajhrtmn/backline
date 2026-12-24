@@ -41,7 +41,8 @@ impl Tone {
 
 impl Processor for Tone {
     fn set(&mut self, index: usize, value: f32) {
-        let v = clamped("tone", index, value);
+        const PARAMS: &[crate::ParamSpec] = crate::params_of(crate::CATALOG, "tone");
+        let v = clamped(PARAMS, index, value);
         match index {
             0 => self.on = v >= 0.5,
             1 => self.target = db_to_gain(v),
@@ -124,7 +125,8 @@ impl Noise {
 
 impl Processor for Noise {
     fn set(&mut self, index: usize, value: f32) {
-        let v = clamped("noise", index, value);
+        const PARAMS: &[crate::ParamSpec] = crate::params_of(crate::CATALOG, "noise");
+        let v = clamped(PARAMS, index, value);
         match index {
             0 => self.on = v >= 0.5,
             1 => self.target = db_to_gain(v),

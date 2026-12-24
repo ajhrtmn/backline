@@ -16,6 +16,7 @@ use bl_web::{NodeView, Song, SongView};
 use egui::Rect;
 use std::sync::Arc;
 
+mod automation;
 mod bar;
 mod export;
 mod files;
@@ -191,23 +192,23 @@ enum Right {
 }
 
 impl App {
-    /// A fader with its meter, for a node (`key` its id) or the master
-    /// (`key` [`MASTER`]). `set` is the command the new level is appended
-    /// to. Returns the level shown (live while dragging).
+    /// A strip's fader with its meter. Returns the level shown: live while
+    /// dragging, and where its lane has it while one moves it.
     #[allow(clippy::too_many_arguments)]
     fn level_fader(
         &mut self,
         ui: &mut egui::Ui,
-        key: &str,
+        n: &NodeView,
         salt: &str,
-        stored_db: f64,
-        set: &str,
         height: f32,
         labels: bool,
         out: &mut Vec<String>,
     ) -> f64 {
         let t = self.theme.clone();
+        let key = n.id.as_str();
         let id = ui.scope_id().with((salt, key));
+        let fader = bl_model::LaneTarget::Fader;
+        let stored_db = self.moved_to(n, &fader).unwrap_or(n.fader_db);
         let stored = if stored_db <= -144.0 {
             f64::NEG_INFINITY
         } else {
@@ -240,7 +241,14 @@ impl App {
             } else {
                 "-inf".into()
             };
-            out.push(format!("{set} {v}"));
+            out.push(match key {
+                MASTER => format!("master.fader {v}"),
+                _ => format!("fader.set {} {v}", quote(&n.path)),
+            });
+        }
+        if n.takes_lanes() {
+            f.response
+                .context_menu(|ui| Self::automate_menu(ui, n, &fader, out));
         }
         db
     }
@@ -582,6 +590,9 @@ impl App {
                 Ok(bl_commands::WindowChange::TakeLanes { track, on }) => {
                     self.take_lanes(&track, on)
                 }
+                Ok(bl_commands::WindowChange::AutoLanes { track, on }) => {
+                    self.auto_lanes(&track, on)
+                }
                 Err(e) => (e.to_string(), true),
             });
             return;
@@ -598,7 +609,8 @@ impl App {
             }
             Ok(msg) => {
                 self.answer = Some((msg, false));
-                self.view = Arc::new(song.view());
+                self.see(song);
+                self.note_moved(line);
                 self.edit.waves.song_changed();
                 self.dirty = true;
                 if filled.is_some_and(|l| l.starts_with("range.duplicate")) {
@@ -711,6 +723,9 @@ impl App {
             return None;
         }
         let r = self.edit.range.as_ref()?;
+        if r.first == MASTER && !place_only {
+            return None; // a stretch of its automation: no track to edit
+        }
         if name == "comp.promote" {
             // Only a selection on that very track.
             let on = self.track_called(words.get(1)?).ok()?;
@@ -998,6 +1013,7 @@ impl App {
                 f.sort();
                 format!("take_lanes={}\n", f.join(","))
             }
+            + &format!("auto_lanes={}\n", self.open_autos())
             + &{
                 let mut hs: Vec<_> = e.heights.iter().collect();
                 hs.sort_by(|a, b| a.0.cmp(b.0));
@@ -1093,6 +1109,13 @@ impl App {
                 }
                 ("folded", _) => self.edit.folded = ids(v),
                 ("take_lanes", _) => self.edit.take_lanes.open = ids(v),
+                ("auto_lanes", _) => {
+                    let mut open = ids(v);
+                    if open.remove("master") {
+                        open.insert(MASTER.into());
+                    }
+                    self.edit.auto.open = open;
+                }
                 (k, _) if k.starts_with("height.") => {
                     let id = &k["height.".len()..];
                     if let Ok(h) = v.trim().parse::<f32>() {
@@ -1143,7 +1166,7 @@ impl App {
 
     /// The song changed outside the GUI (recording, the CLI, undo in the app).
     pub fn refresh(&mut self, song: &dyn Song) {
-        self.view = Arc::new(song.view());
+        self.see(song);
         self.edit.waves.song_changed();
     }
 
@@ -1410,8 +1433,10 @@ impl App {
         // The master bus is pinned under the tracks, always in view, with a
         // lane for its automation (M3).
         let master_h = 40.0;
-        let master =
-            Rect::from_min_max(egui::pos2(area.left(), area.bottom() - master_h), area.max);
+        let room = (area.height() * 0.4).max(crate::auto_lanes::LANE);
+        let under = self.edit.auto.height(&view.master).min(room);
+        let bottom = area.with_min_y(area.bottom() - master_h - under);
+        let (master, under) = bottom.split_top_bottom_at_y(bottom.top() + master_h);
         let area = Rect::from_min_max(area.min, egui::pos2(area.right(), master.top() - 1.0));
         let tree: Vec<(&str, usize)> = view
             .nodes
@@ -1424,10 +1449,7 @@ impl App {
             self.edit.fit_rows(&ids, area.height() - self.edit.ruler);
         }
         // Each track's own height (Logic-style), its take lanes under it.
-        let tall = |i: &usize| {
-            let n = &view.nodes[*i];
-            self.edit.height_of(&n.id) + self.edit.take_lanes.height(n)
-        };
+        let tall = |i: &usize| self.edit.whole_height(&view.nodes[*i]);
         let content: f32 = shown.iter().map(tall).sum();
         // Headers give way in a narrow window, so there's always song to see.
         let header_w = edit::HEADER.min(area.width() * 0.5).max(0.0);
@@ -1437,8 +1459,11 @@ impl App {
             egui::pos2(area.left(), area.top() + self.edit.ruler),
             area.max,
         );
-        let crate::take_lanes::Placed { rows, lanes: takes } =
-            crate::take_lanes::place(&view, &mut self.edit, &shown, area, body);
+        let crate::take_lanes::Placed {
+            rows,
+            lanes: takes,
+            mut autos,
+        } = crate::take_lanes::place(&view, &mut self.edit, &shown, area, body);
         let lanes = Rect::from_min_max(egui::pos2(lanes_left, area.top()), area.max);
         if !self.edit.busy() {
             // Not under someone's hand.
@@ -1456,6 +1481,10 @@ impl App {
         let heads = Rect::from_min_max(body.min, egui::pos2(lanes_left - 1.0, body.bottom()));
         let panes = [heads, body.with_min_x(lanes_left)];
         crate::take_lanes::show(ui, &t, &view, &mut self.edit, takes, panes, out);
+        let traced = crate::auto_lanes::begin(&self.edit);
+        crate::auto_lanes::show(ui, &t, &view, &mut self.edit, &autos, panes, out);
+        self.master_lanes(ui, &view, under, lanes_left, &mut autos, out);
+        crate::auto_lanes::finish(ui, &mut self.edit, autos, traced);
         edit::marks(ui, &t, &view, &self.edit, &rows, lanes);
         self.edit.rows = rows
             .iter()
@@ -1564,6 +1593,11 @@ impl App {
                             out.push(format!("track.active {p} {}", if n.active { "off" } else { "on" }));
                             ui.close();
                         }
+                        if n.takes_lanes() {
+                            ui.menu_button("Automate", |ui| {
+                                crate::auto_lanes::settings_menu(ui, &mut self.edit.auto, n, out);
+                            });
+                        }
                     });
                 }
                 // Frozen: a word, not colour alone (BL-ENC-01).
@@ -1633,13 +1667,18 @@ impl App {
                 // How many takes it has: opens and folds their lanes.
                 let mut under = inner.left();
                 let short = header.height() <= 34.0;
-                if !n.takes.is_empty() && !short {
+                let counts = !n.takes.is_empty() || !n.lanes.is_empty() || self.edit.auto.is_open(n);
+                if counts && !short {
                     let line = Rect::from_min_max(
                         egui::pos2(inner.left(), header.bottom() - 20.0),
                         egui::pos2(inner.right(), header.bottom() - 2.0),
                     );
                     let made = ui.scope_builder(egui::UiBuilder::new().max_rect(line), |ui| {
-                        crate::take_lanes::count(ui, &t, &view, &mut self.edit.take_lanes, n, false);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            crate::take_lanes::count(ui, &t, &view, &mut self.edit.take_lanes, n, false);
+                            crate::auto_lanes::count(ui, &t, &view, &mut self.edit.auto, n);
+                        });
                     });
                     under = made.response.rect.right() + 8.0;
                 }
@@ -1678,6 +1717,7 @@ impl App {
                                 let below = header.height() >= 54.0;
                                 self.header_switches(ui, n, below, out);
                                 if short {
+                                    crate::auto_lanes::count(ui, &t, &view, &mut self.edit.auto, n);
                                     crate::take_lanes::count(ui, &t, &view, &mut self.edit.take_lanes, n, true);
                                 }
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -1714,14 +1754,36 @@ impl App {
                 FontId::proportional(t.size(2)),
                 t.text,
             );
+            let count = Rect::from_min_max(
+                egui::pos2(master.left() + 76.0, master.top()),
+                egui::pos2(lanes_left - 6.0, master.bottom()),
+            );
+            ui.scope_builder(egui::UiBuilder::new().max_rect(count), |ui| {
+                ui.set_clip_rect(count);
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    crate::auto_lanes::count(ui, &t, &view, &mut self.edit.auto, &view.master);
+                });
+            });
+            let head = Rect::from_min_max(master.min, egui::pos2(count.left(), master.bottom()));
+            let r = ui.interact(head, ui.scope_id().with("master header"), Sense::click());
+            if r.clicked() {
+                self.edit.selected_track = Some(MASTER.into());
+            }
+            r.explains("automation.lanes").context_menu(|ui| {
+                ui.menu_button("Automate", |ui| {
+                    let auto = &mut self.edit.auto;
+                    crate::auto_lanes::settings_menu(ui, auto, &view.master, out);
+                });
+            });
             // The master's volume lane (UX fix 13): its level drawn as a line
-            // on the fader's scale. Editing automation arrives in M6.
+            // on the fader's scale: where it is now, its lane moving it or not.
             let lane = Rect::from_min_max(
                 egui::pos2(lanes_left, master.top() + 4.0),
                 egui::pos2(master.right() - 4.0, master.bottom() - 4.0),
             );
             if lane.width() > 20.0 && lane.height() > 6.0 {
-                let db = self.view.master_fader_db;
+                let moved = self.moved_to(&view.master, &bl_model::LaneTarget::Fader);
+                let db = moved.unwrap_or(view.master_fader_db);
                 let pos = crate::taper::db_to_pos(if db <= -144.0 { f64::NEG_INFINITY } else { db })
                     as f32;
                 let y = lane.bottom() - pos * lane.height();
@@ -1777,7 +1839,9 @@ impl App {
     fn pan_knob(&mut self, ui: &mut egui::Ui, n: &NodeView, size: f32, out: &mut Vec<String>) {
         let t = self.theme.clone();
         let mode = self.pan_modes.get(&n.id).copied().unwrap_or_default();
-        let mut v = self.turning.get(&n.id).map_or(n.pan, |d| d.1);
+        let target = bl_model::LaneTarget::Pan;
+        let stands = self.moved_to(n, &target).unwrap_or(n.pan);
+        let mut v = self.turning.get(&n.id).map_or(stands, |d| d.1);
         let spec = Spec {
             min: -1.0,
             max: 1.0,
@@ -1798,6 +1862,10 @@ impl App {
             out.push(format!("pan.set {} {:.2}", quote(&n.path), v));
         }
         k.response.context_menu(|ui| {
+            if n.takes_lanes() {
+                Self::automate_menu(ui, n, &target, out);
+                ui.separator();
+            }
             ui.label(RichText::new("Pan mode").size(t.size(0)).color(t.muted));
             for m in PanMode::ALL {
                 if ui.selectable_label(mode == m, m.name()).clicked() {
@@ -1880,18 +1948,23 @@ impl App {
                     from_pos: &|p| round_db(pos_to_db(p).min(6.0)),
                     text: &db_text,
                 };
+                let target = s.to.parse().ok().map(bl_model::LaneTarget::Send);
+                let moved = target.as_ref().and_then(|x| self.moved_to(n, x));
                 let got = law_knob(
                     ui,
                     &t,
                     ui.scope_id().with(("send", &n.id, &s.to)),
-                    s.level_db,
+                    moved.unwrap_or(s.level_db),
                     0.0,
                     &format!("send to {}", s.name),
                     Look::Plain,
                     &travel,
                     30.0,
                 );
-                got.response.explains("mixer.sends");
+                let r = got.response.explains("mixer.sends");
+                if let Some(target) = &target {
+                    r.context_menu(|ui| Self::automate_menu(ui, n, target, out));
+                }
                 let pre = if s.pre { " --pre" } else { "" };
                 if let Some(v) = got.value {
                     out.push(format!("send.set {} {} {v:.1}{pre}", quote(&n.path), s.to));
@@ -2039,17 +2112,7 @@ impl App {
                     ui.horizontal(|ui| {
                         ui.vertical(|ui| {
                             let height = (ui.available_height() - 60.0).clamp(140.0, 300.0);
-                            let set = format!("fader.set {}", quote(&n.path));
-                            let db = self.level_fader(
-                                ui,
-                                &n.id,
-                                "inspector-fader",
-                                n.fader_db,
-                                &set,
-                                height,
-                                true,
-                                out,
-                            );
+                            let db = self.level_fader(ui, &n, "inspector-fader", height, true, out);
                             ui.label(RichText::new(db_text(db)).monospace().color(t.accent));
                             self.readout_button(ui, &n.id);
                             self.meter_point(ui, &n, out);
@@ -2236,6 +2299,12 @@ impl App {
                             continue;
                         }
                         let colour = t.track_colour(i);
+                        // Under everything on it, so the faders and knobs get
+                        // their own clicks.
+                        let under = ui.scope_id().with(("strip", &n.id));
+                        if ui.interact(slot, under, Sense::click()).clicked() {
+                            self.edit.selected_track = Some(n.id.clone());
+                        }
                         let frame = ui
                             .scope_builder(egui::UiBuilder::new().max_rect(slot), |ui| {
                                 egui::Frame::new()
@@ -2289,9 +2358,6 @@ impl App {
                                 t.track_colour(p),
                             );
                         }
-                        if frame.response.interact(Sense::click()).clicked() {
-                            self.edit.selected_track = Some(n.id.clone());
-                        }
                     }
                 });
         });
@@ -2331,6 +2397,8 @@ impl App {
     ) {
         let t = self.theme.clone();
         let w = ui.available_width();
+        // A click on a name or a number selects the strip under it.
+        ui.style_mut().interaction.selectable_labels = false;
         let small = |s: &str| RichText::new(s).size(t.size(0) - 1.0).color(t.muted);
         ui.allocate_ui_with_layout(
             vec2(w, top),
@@ -2410,17 +2478,7 @@ impl App {
                 self.strip_switches(ui, n, out);
             },
         );
-        let set = format!("fader.set {}", quote(&n.path));
-        let db = self.level_fader(
-            ui,
-            &n.id,
-            "strip-fader",
-            n.fader_db,
-            &set,
-            height,
-            labels,
-            out,
-        );
+        let db = self.level_fader(ui, n, "strip-fader", height, labels, out);
         ui.label(RichText::new(db_text(db)).monospace().color(t.accent));
         self.readout_button(ui, &n.id);
         self.meter_point(ui, n, out);
@@ -2597,16 +2655,8 @@ impl App {
                 }
             },
         );
-        let db = self.level_fader(
-            ui,
-            MASTER,
-            "master-fader",
-            self.view.master_fader_db,
-            "master.fader",
-            height,
-            true,
-            out,
-        );
+        let view = self.view.clone();
+        let db = self.level_fader(ui, &view.master, "master-fader", height, true, out);
         ui.label(RichText::new(db_text(db)).monospace().color(t.accent));
         self.readout_button(ui, MASTER);
         ui.label(RichText::new("Master").strong().size(t.size(1)));
@@ -2703,15 +2753,22 @@ impl App {
             let (on, command) = match kind {
                 Kind::Power => (n.active, "track.active"),
                 Kind::Solo => (n.solo, "solo"),
-                Kind::Mute => (n.mute, "mute"),
+                Kind::Mute => {
+                    let moved = self.moved_to(n, &bl_model::LaneTarget::Mute);
+                    (moved.map_or(n.mute, |v| v >= 0.5), "mute")
+                }
                 // A stack has no input of its own to record.
                 Kind::Arm if is_stack(n) => continue,
                 Kind::Arm => (n.armed, "arm"),
                 Kind::Monitor { .. } if !has_monitor(n) => continue,
                 Kind::Monitor { .. } => (n.monitor, "monitor"),
             };
-            if toggle(ui, &self.theme, kind, on, &n.name) {
+            let r = toggle(ui, &self.theme, kind, on, &n.name);
+            if r.clicked() {
                 out.push(format!("{command} {p} {}", on_off(!on)));
+            }
+            if kind == Kind::Mute && n.takes_lanes() {
+                r.context_menu(|ui| Self::automate_menu(ui, n, &bl_model::LaneTarget::Mute, out));
             }
         }
     }
@@ -2757,7 +2814,7 @@ fn section(_ui: &egui::Ui, t: &Theme, title: &str) -> egui::CollapsingHeader<'st
 
 /// A plugin or send slot: a grey row with its number.
 /// The key the master's fader and meter go by (no node id looks like it).
-pub(crate) const MASTER: &str = "\u{0}master";
+pub(crate) use bl_web::MASTER;
 
 /// The left pane's width.
 const LEFT: f32 = 236.0;
@@ -2888,6 +2945,8 @@ pub(crate) fn quote(s: &str) -> String {
     format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
+#[cfg(test)]
+mod auto_tests;
 #[cfg(test)]
 mod fade_tests;
 #[cfg(test)]

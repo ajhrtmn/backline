@@ -37,7 +37,8 @@ impl Utility {
 
 impl Processor for Utility {
     fn set(&mut self, index: usize, value: f32) {
-        let v = clamped("utility", index, value);
+        const PARAMS: &[crate::ParamSpec] = crate::params_of(crate::CATALOG, "utility");
+        let v = clamped(PARAMS, index, value);
         match index {
             0 => self.target = db_to_gain(v),
             1 => self.flip[0] = v >= 0.5,

@@ -121,7 +121,8 @@ impl Gate {
 
 impl Processor for Gate {
     fn set(&mut self, index: usize, value: f32) {
-        let v = clamped("gate", index, value);
+        const PARAMS: &[crate::ParamSpec] = crate::params_of(crate::CATALOG, "gate");
+        let v = clamped(PARAMS, index, value);
         match index {
             0 => {
                 self.open_at = db_to_gain(v);
@@ -230,7 +231,8 @@ impl Compressor {
 
 impl Processor for Compressor {
     fn set(&mut self, index: usize, value: f32) {
-        let v = clamped("compressor", index, value);
+        const PARAMS: &[crate::ParamSpec] = crate::params_of(crate::CATALOG, "compressor");
+        let v = clamped(PARAMS, index, value);
         match index {
             0 => self.threshold = v,
             1 => self.ratio = v,
@@ -386,7 +388,8 @@ impl Limiter {
 
 impl Processor for Limiter {
     fn set(&mut self, index: usize, value: f32) {
-        let v = clamped("limiter", index, value);
+        const PARAMS: &[crate::ParamSpec] = crate::params_of(crate::CATALOG, "limiter");
+        let v = clamped(PARAMS, index, value);
         match index {
             0 => self.ceiling = db_to_gain(v - MARGIN_DB),
             1 => self.drive_target = db_to_gain(v),

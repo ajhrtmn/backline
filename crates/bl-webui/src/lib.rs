@@ -6,6 +6,7 @@
 //! command bar at the bottom. Design rules: docs/design/backline-rules.md.
 
 pub mod app;
+pub mod auto_lanes;
 pub mod browser;
 pub mod budget;
 pub mod edit;

@@ -52,7 +52,7 @@ mod versions;
 mod window;
 
 pub use args::Args;
-pub use automation::plugin_setting_name;
+pub use automation::{lane_name, moved_by, plugin_setting_name};
 pub use comping::find_take;
 pub use edit::clip_ids;
 pub use log::{CommandLog, ReplayError};

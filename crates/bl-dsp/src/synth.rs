@@ -362,7 +362,8 @@ fn oldest(voices: &[Voice], pick: impl Fn(&Voice) -> bool) -> Option<usize> {
 
 impl Instrument for Synth {
     fn set(&mut self, index: usize, value: f32) {
-        let v = clamped("synth", index, value);
+        const PARAMS: &[crate::ParamSpec] = crate::params_of(crate::INSTRUMENTS, "synth");
+        let v = clamped(PARAMS, index, value);
         match index {
             0 => self.wave1 = v.round() as u8,
             1 => self.wave2 = v.round() as u8,

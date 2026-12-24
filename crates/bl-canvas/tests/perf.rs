@@ -217,3 +217,89 @@ fn a_promoted_stretch_is_on_screen_in_under_8_ms_with_20_takes_on_64_tracks() {
     println!("a promoted stretch on screen: {typical:.2} ms typical, {worst:.2} at worst");
     assert!(typical < 8.0 * slack(), "{typical:.2} ms");
 }
+
+/// 64 tracks with 8 lanes of 1,000 points each, open: as many as fit are
+/// drawn, every shape among them, 1,000 points of each in view.
+#[test]
+#[ignore = "timing: run by the budget step"]
+fn a_frame_while_playing_with_automation_lanes_open_is_under_4_ms() {
+    let mut s = Session::empty().unwrap();
+    s.run("track.add aux Room", 0).unwrap();
+    let shapes = ["linear", "fast", "slow", "s-curve", "hold", "stairs"];
+    for t in 0..64 {
+        s.run(&format!("track.add audio T{t}"), 0).unwrap();
+        s.run(&format!("send.set T{t} Room -12"), 0).unwrap();
+        s.run(&format!("insert.add T{t} compressor"), 0).unwrap();
+        for (k, setting) in [
+            "fader",
+            "pan",
+            "mute",
+            "send:Room",
+            "1.threshold",
+            "1.ratio",
+            "1.attack",
+            "1.release",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for part in 0..5 {
+                let point = |i: usize| {
+                    let i = part * 200 + i;
+                    let v = match setting {
+                        "fader" | "send:Room" => format!("-{}", i * 7 % 40),
+                        "pan" => format!("L{}", i * 13 % 100),
+                        "mute" => ["on", "off"][i % 2].into(),
+                        "1.threshold" => format!("-{}", i * 11 % 50),
+                        "1.ratio" => format!("{}", 1 + i * 3 % 9),
+                        _ => format!("{}", 5 + i * 17 % 90),
+                    };
+                    let shape = shapes[(i + k) % 6];
+                    format!("{}g={v}:{shape}", i * 40_000)
+                };
+                let points: Vec<String> = (0..200).map(point).collect();
+                let line = format!("auto.draw T{t} {setting} {}", points.join(","));
+                s.run(&line, 0).unwrap_or_else(|e| panic!("{setting}: {e}"));
+            }
+        }
+    }
+    let view = s.view();
+    assert_eq!(view.nodes[1].lanes.len(), 8);
+    assert_eq!(view.nodes[1].lanes[0].points.len(), 1_000);
+    let mut c = canvas(&mut s);
+    for t in 0..64 {
+        c.app_mut().run(&mut s, &format!("auto.lanes T{t} on"), 0);
+    }
+    // All their points across the window, which is the most there is to draw.
+    let end = view.tempo.grain_sample(40_000_000) as f64;
+    c.app_mut().edit.timeline = bl_edit::Timeline::new(0.0, end / 1_600.0);
+    c.run(&mut s, 1920, 1080, 1.0, 0);
+    let shown = c.app().edit.auto.shown.len();
+    assert!(shown >= 15, "{shown} lanes in view");
+    let time = |c: &mut Canvas, s: &mut Session, zoom: bool| {
+        let mut ms: Vec<f64> = (0..200)
+            .map(|k| {
+                c.app_mut().set_transport(state(k * 800, true));
+                if zoom {
+                    let per_px = end / (1_600.0 + k as f64);
+                    c.app_mut().edit.timeline = bl_edit::Timeline::new(0.0, per_px);
+                }
+                let t = Instant::now();
+                c.run(s, 1920, 1080, 1.0, 0);
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        (ms[100], ms[180])
+    };
+    let (typical, slow) = time(&mut c, &mut s, false);
+    println!("frame while playing, {shown} lanes of 1,000 points: {typical:.2} ms typical, {slow:.2} ms at the 90th percentile");
+    let (zooming, slow) = time(&mut c, &mut s, true);
+    println!(
+        "the same while zooming: {zooming:.2} ms typical, {slow:.2} ms at the 90th percentile"
+    );
+    c.app_mut().edit.auto.open.clear();
+    let (folded, slow) = time(&mut c, &mut s, false);
+    println!("the same, folded: {folded:.2} ms typical, {slow:.2} ms at the 90th percentile");
+    assert!(typical < 4.0 * slack() && zooming < 4.0 * slack());
+}

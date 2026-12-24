@@ -12,6 +12,7 @@
 //! Nothing here allocates once made: events go into fixed [`Events`]
 //! buffers of [`MAX_EVENTS`] and the chain ping-pongs between two of them.
 
+use crate::clamped;
 use crate::{p, Host, Law, NoteEvent, PluginSpec, MAX_EVENTS};
 
 /// MIDI FX slots on one instrument track.
@@ -196,7 +197,8 @@ struct Transpose {
 impl MidiFx for Transpose {
     fn set(&mut self, index: usize, value: f32) {
         if index == 0 {
-            self.semis = clamped("transpose", 0, value).round() as i32;
+            const PARAMS: &[crate::ParamSpec] = crate::params_of(crate::MIDI_FX, "transpose");
+            self.semis = clamped(PARAMS, 0, value).round() as i32;
         }
     }
     fn process(&mut self, input: &[NoteEvent], _frames: u32, out: &mut Events) {
@@ -262,7 +264,8 @@ impl Chord {
 
 impl MidiFx for Chord {
     fn set(&mut self, index: usize, value: f32) {
-        let v = clamped("chord", index, value).round() as usize;
+        const PARAMS: &[crate::ParamSpec] = crate::params_of(crate::MIDI_FX, "chord");
+        let v = clamped(PARAMS, index, value).round() as usize;
         match index {
             0 => self.shape = v,
             1 => self.inversion = v,
@@ -319,7 +322,8 @@ impl Velocity {
 
 impl MidiFx for Velocity {
     fn set(&mut self, index: usize, value: f32) {
-        let v = clamped("velocity", index, value);
+        const PARAMS: &[crate::ParamSpec] = crate::params_of(crate::MIDI_FX, "velocity");
+        let v = clamped(PARAMS, index, value);
         match index {
             0 => self.scale = v,
             1 => self.offset = v,
@@ -466,7 +470,8 @@ fn insertion_sort_keys(s: &mut [(u8, u8)]) {
 
 impl MidiFx for Arp {
     fn set(&mut self, index: usize, value: f32) {
-        let v = clamped("arp", index, value);
+        const PARAMS: &[crate::ParamSpec] = crate::params_of(crate::MIDI_FX, "arp");
+        let v = clamped(PARAMS, index, value);
         match index {
             0 => self.mode = v.round() as usize,
             1 => self.rate = v.round() as usize,
@@ -602,13 +607,6 @@ pub const MIDI_FX: &[PluginSpec] = &[
 
 pub fn midi_fx_spec(kind: &str) -> Option<&'static PluginSpec> {
     MIDI_FX.iter().find(|s| s.kind == kind)
-}
-
-fn clamped(kind: &str, index: usize, v: f32) -> f32 {
-    match midi_fx_spec(kind).and_then(|s| s.params.get(index)) {
-        Some(p) => p.clamp(v),
-        None => 0.0,
-    }
 }
 
 /// Make the MIDI FX for `kind` at `rate` Hz, with its defaults set.

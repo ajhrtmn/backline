@@ -58,6 +58,8 @@ pub(crate) struct Placed {
     /// Each track's own row.
     pub rows: Vec<(usize, Rect)>,
     pub lanes: Vec<Lane>,
+    /// Automation, after its track's takes.
+    pub autos: Vec<crate::auto_lanes::Lane>,
 }
 
 impl TakeLanes {
@@ -164,9 +166,7 @@ pub(crate) fn place(
     if std::mem::take(&mut st.take_lanes.reveal) {
         if let Some((n, k)) = st.take_lanes.chosen(view) {
             let above = shown.iter().take_while(|&&i| view.nodes[i].id != n.id);
-            let above: f32 = above
-                .map(|&i| st.height_of(&view.nodes[i].id) + st.take_lanes.height(&view.nodes[i]))
-                .sum();
+            let above: f32 = above.map(|&i| st.whole_height(&view.nodes[i])).sum();
             let top = above + st.height_of(&n.id) + k as f32 * LANE;
             let most = top + LANE - body.height();
             st.scroll_y = st.scroll_y.max(most).min(top);
@@ -175,6 +175,7 @@ pub(crate) fn place(
     let mut out = Placed {
         rows: Vec::new(),
         lanes: Vec::new(),
+        autos: Vec::new(),
     };
     let mut y = body.top() - st.scroll_y;
     let row = |y: f32, h: f32| Rect::from_min_max(pos2(area.left(), y), pos2(area.right(), y + h));
@@ -186,12 +187,10 @@ pub(crate) fn place(
         if seen(&own) {
             out.rows.push((i, own));
         }
-        if !st.take_lanes.is_open(n) {
-            continue;
-        }
         // Straight to the ones that show: there can be 200.
+        let takes = st.take_lanes.is_open(n).then_some(n.takes.len());
         let first = ((body.top() - y) / LANE).floor().max(0.0) as usize;
-        for take in first..n.takes.len() {
+        for take in first..takes.unwrap_or(0) {
             let rect = row(y + take as f32 * LANE, LANE);
             if rect.top() > body.bottom() {
                 break;
@@ -203,6 +202,17 @@ pub(crate) fn place(
             });
         }
         y += st.take_lanes.height(n);
+        let tall = crate::auto_lanes::LANE;
+        let first = ((body.top() - y) / tall).floor().max(0.0) as usize;
+        for lane in first..st.auto.many(n) {
+            let rect = row(y + lane as f32 * tall, tall);
+            if rect.top() > body.bottom() {
+                break;
+            }
+            let node = i;
+            out.autos.push(crate::auto_lanes::Lane { node, lane, rect });
+        }
+        y += st.auto.height(n);
     }
     out
 }
@@ -249,6 +259,7 @@ fn is_chosen(st: &EditState, n: &NodeView, take: &Take) -> bool {
 
 fn choose(st: &mut EditState, n: &NodeView, take: &Take) {
     st.take_lanes.selected = Some((n.id.clone(), take.id.clone()));
+    st.auto.unchoose();
     st.selected_track = Some(n.id.clone());
     st.selected_clip = None;
     if st

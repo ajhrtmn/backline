@@ -31,8 +31,9 @@ pub struct SongView {
     pub post_roll_bars: u8,
     pub master_mono: bool,
     pub master_fader_db: f64,
-    /// The master's inserts, before its fader.
-    pub master_inserts: Vec<InsertView>,
+    /// The master as a strip, for what shows inserts and lanes. Its id is
+    /// "master", which no track's is.
+    pub master: NodeView,
     /// The master's loudness target, integrated LUFS.
     pub loudness_target: f64,
     pub nodes: Vec<NodeView>,
@@ -92,7 +93,52 @@ pub struct NodeView {
     /// The take heard in place of what's on it.
     #[serde(skip)]
     pub listening: Option<bl_model::TakeId>,
+    /// Its automation lanes.
+    pub lanes: Vec<crate::lanes::LaneView>,
 }
+
+impl NodeView {
+    /// The master, as a strip.
+    fn master(snap: &bl_model::ProjectSnapshot, inserts: impl Iterator<Item = InsertView>) -> Self {
+        let master = NodeView {
+            id: MASTER.into(),
+            kind: "master",
+            name: "Master".into(),
+            path: "master".into(),
+            depth: 0,
+            fader_db: snap.settings.master_fader_db,
+            pan: 0.0,
+            mute: false,
+            solo: false,
+            mono: snap.settings.master_mono,
+            armed: false,
+            monitor: true,
+            monitored: true,
+            active: true,
+            meter_pre: false,
+            on: true,
+            frozen: 0,
+            is_bus: false,
+            input: String::new(),
+            output: None,
+            output_name: String::new(),
+            sends: Vec::new(),
+            inserts: inserts.collect(),
+            instrument: None,
+            midi_fx: Vec::new(),
+            clips: Vec::new(),
+            crossfades: Vec::new(),
+            takes: Default::default(),
+            comp: Vec::new(),
+            listening: None,
+            lanes: Vec::new(),
+        };
+        master.with_lanes(&snap.master_lanes)
+    }
+}
+
+/// The master strip's id: no node's looks like it.
+pub const MASTER: &str = "\u{0}master";
 
 /// A stretch of a take that plays on its track.
 #[derive(Debug, Clone, PartialEq)]
@@ -169,6 +215,8 @@ fn playing(n: &bl_model::NodeSnapshot, rate: u32) -> bl_model::Layout {
 /// with their ranges (empty when Backline doesn't know the plugin).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InsertView {
+    /// Its own lasting id ("" for one from an early Backline).
+    pub uid: String,
     pub kind: String,
     /// As shown ("Compressor"); the kind itself when unknown.
     pub name: String,
@@ -298,6 +346,7 @@ impl InsertView {
         if let (None, Some(h)) = (spec, bl_dsp::hosted_id(&ins.kind)) {
             // Installed on the computer: its name, its settings in itself.
             return InsertView {
+                uid: ins.uid.clone(),
                 kind: ins.kind.clone(),
                 name: h.name.to_owned(),
                 known: false,
@@ -314,6 +363,7 @@ impl InsertView {
         }
         match spec {
             Some(spec) => InsertView {
+                uid: ins.uid.clone(),
                 kind: ins.kind.clone(),
                 name: spec.name.to_owned(),
                 known: true,
@@ -333,6 +383,7 @@ impl InsertView {
                     .collect(),
             },
             None => InsertView {
+                uid: ins.uid.clone(),
                 kind: ins.kind.clone(),
                 name: ins.kind.clone(),
                 known: false,
@@ -515,7 +566,7 @@ impl SongView {
             on_at.push(on);
             let plays = playing(n, snap.sample_rate);
             let crossfades = joins(&plays);
-            nodes.push(NodeView {
+            let view = NodeView {
                 id: n.id.to_string(),
                 kind: n.kind.as_str(),
                 name: bl_privacy::redact(&n.name),
@@ -569,7 +620,9 @@ impl SongView {
                 comp: comp(n, &plays),
                 listening: None,
                 crossfades,
-            });
+                lanes: Vec::new(),
+            };
+            nodes.push(view.with_lanes(&n.lanes));
         }
         SongView {
             title: bl_privacy::redact(&snap.title),
@@ -593,7 +646,7 @@ impl SongView {
             post_roll_bars: snap.settings.post_roll_bars,
             master_mono: snap.settings.master_mono,
             master_fader_db: snap.settings.master_fader_db,
-            master_inserts: p.master_inserts().iter().map(InsertView::of).collect(),
+            master: NodeView::master(&snap, p.master_inserts().iter().map(InsertView::of)),
             loudness_target: snap.settings.loudness_target,
             nodes,
             versions: p

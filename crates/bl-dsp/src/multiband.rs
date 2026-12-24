@@ -234,7 +234,8 @@ impl Multiband {
 
 impl Processor for Multiband {
     fn set(&mut self, index: usize, value: f32) {
-        let v = clamped("multiband", index, value);
+        const PARAMS: &[crate::ParamSpec] = crate::params_of(crate::CATALOG, "multiband");
+        let v = clamped(PARAMS, index, value);
         match index {
             0 => self.depth = v / 100.0,
             1 => {

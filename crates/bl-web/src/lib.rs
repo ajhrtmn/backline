@@ -10,12 +10,14 @@
 // The page's exports; only the WebAssembly build (and tests) need them.
 #[cfg(any(target_arch = "wasm32", test))]
 mod ffi;
+mod lanes;
 mod sounds;
 mod view;
 
+pub use lanes::LaneView;
 pub use view::{
     ClipView, CompPart, CrossfadeView, InsertView, ModTargetView, ModulatorView, NodeView,
-    ParamView, SendView, SongView, VersionView,
+    ParamView, SendView, SongView, VersionView, MASTER,
 };
 
 use bl_commands::{library::SoundLibrary, start::RecentSong, CommandLog, Context};

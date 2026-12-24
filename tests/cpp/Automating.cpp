@@ -424,76 +424,145 @@ static void othersFollow()
     });
 }
 
-/** ADR-0014's budget: like the others, in an optimised build and alone. */
-static void howLittle()
+/** What 64 tracks with 8 lanes of 1,000 points each add to a block, as a
+    share of its time: on all the cores, as the app plays, or on one. */
+static double lanesAdd (bool oneCore)
 {
-    run ("budget: 64 tracks with 8 lanes of 1,000 points each add under 5% of a 256-sample block", []
+    const auto make = [oneCore] (bool lanes)
     {
-        Stage s;
-        s.run ("track.delete Tone");
-        s.run ("track.add aux Room");
-        const std::vector<juce::String> settings { "fader", "pan", "mute", "send:Room", "1.gain", "1.width", "2.threshold", "2.ratio" };
+        auto s = oneCore ? std::make_unique<Stage> (std::make_unique<OneThread>()) : std::make_unique<Stage>();
+        s->run ("track.delete Tone");
+        s->run ("track.add aux Room");
         for (int t = 0; t < 64; ++t)
         {
             const auto on = "T" + juce::String (t);
             for (const juce::String l : { "track.add audio " + on, "clip.add " + on + " tone 0s 8s", "send.set " + on + " Room -12",
                                           "insert.add " + on + " utility", "insert.add " + on + " compressor" })
-                s.run (l);
-        }
-        s.bind();
-        // Points 8 ms apart: every one of them is played over in what's rendered.
-        const auto draw = [&s, &settings] (bool on)
-        {
-            for (int t = 0; t < 64; ++t)
-                for (size_t k = 0; k < settings.size(); ++k)
-                {
-                    const auto lane = " T" + juce::String (t) + " " + settings[k];
-                    if (! on) { s.run ("auto.on" + lane + " off"); continue; }
-                    for (int part = 0; part < 5; ++part)
-                    {
-                        juce::String line = "auto.draw" + lane + " ";
-                        for (int i = part * 200; i < part * 200 + 200; ++i)
-                        {
-                            const auto v = settings[k] == "mute" ? juce::String (i % 50 == 0 ? "on" : "off")
-                                         : settings[k] == "pan"  ? "L" + juce::String (i * 13 % 90)
-                                         : settings[k] == "2.ratio" ? juce::String (1 + i % 9)
-                                         : settings[k] == "1.width" ? juce::String (i * 7 % 200)
-                                                                    : "-" + juce::String (i * 7 % 40);
-                            line << (i % 200 ? "," : "") << juce::String (i * 0.008, 3) << "s=" << v << (i % 3 ? ":s-curve" : ":linear");
-                        }
-                        s.run (line);
-                    }
-                }
-            s.apply();
-        };
-        constexpr double length = 8.0, blocks = length * rate / 256.0;
-        const auto time = [&s]
-        {
-            std::vector<double> took;
-            for (int i = 0; i < 5; ++i)
+                s->run (l);
+            for (const juce::String k : { "fader", "pan", "mute", "send:Room", "1.gain", "1.width", "2.threshold", "2.ratio" })
             {
-                const auto t0 = nowMs();
-                made (s, 256, 0.0, length);
-                took.push_back (nowMs() - t0);
+                // Points 8 ms apart: hundreds of them go by in what's timed.
+                // A command has room for some of them at a time.
+                juce::String line;
+                for (int i = 0; i < 1000; ++i)
+                {
+                    const auto v = k == "mute"    ? juce::String (i % 50 == 0 ? "on" : "off")
+                                 : k == "pan"     ? "L" + juce::String (i * 13 % 90)
+                                 : k == "2.ratio" ? juce::String (1 + i % 9)
+                                 : k == "1.width" ? juce::String (i * 7 % 200)
+                                                  : "-" + juce::String (i * 7 % 40);
+                    line << (i % 200 > 0 ? juce::String (",") : "auto.draw " + on + " " + k + " ") << juce::String (i * 0.008, 3) << "s=" << v << (i % 3 ? ":s-curve" : ":linear");
+                    if (i % 200 == 199)
+                        s->run (std::exchange (line, {}));
+                }
+                if (! lanes)
+                    s->run ("auto.on " + on + " " + k + " off");
             }
-            std::sort (took.begin(), took.end());
-            return took[2] / blocks;
+        }
+        CHECK (s->song->nodes().size() == 65);
+        s->bind();
+        s->play (false);
+        return s;
+    };
+    const auto plain = make (false), moving = make (true);
+    const auto timed = [] (Stage& s)
+    {
+        const auto t0 = nowMs();
+        s.sound();
+        return nowMs() - t0;
+    };
+    // Block by block in turns: a computer that changes its speed does it
+    // to both. The middle one, so a hiccup counts for nothing.
+    std::vector<double> without, more;
+    for (int i = 0; i < 1200; ++i)
+    {
+        const bool first = i % 2 == 0;
+        const auto a = timed (first ? *plain : *moving), b = timed (first ? *moving : *plain);
+        without.push_back (first ? a : b);
+        more.push_back (first ? b - a : a - b);
+    }
+    std::sort (without.begin(), without.end());
+    std::sort (more.begin(), more.end());
+    const auto of = 1000.0 * block / rate, share = more[more.size() / 2] / of;
+    std::cout << "  " << (oneCore ? "one core: " : "all cores: ") << without[without.size() / 2] << " ms a block without lanes, and they add "
+              << share * of << " ms, " << 100.0 * share << "% of its " << of << "\n";
+    return share;
+}
+
+/** ADR-0014's budget: like the others, in an optimised build and alone. */
+static void howLittle()
+{
+    run ("budget: 64 tracks with 8 lanes of 1,000 points each add under 5% of a 256-sample block", []
+    {
+        CHECK (lanesAdd (false) < 0.05 * perfSlack());
+        lanesAdd (true); // to see what they cost, not what's left of a block
+    });
+}
+
+static void theirNames()
+{
+    run ("an installed plugin's settings are listed, and the one moved in its window is told", []
+    {
+        Stage s;
+        install (s);
+        lines (s, { "insert.add Tone \"ext:BLTest:Test Gain\"" });
+        s.bind();
+        const auto id = bl::toJuce (s.binder->getSong().nodes()[0].id);
+        const auto all = s.binder->pluginSettings (id, 0);
+        juce::StringArray names;
+        for (const auto& x : all)
+            names.add (x.id + "=" + x.name);
+        CHECK (names.contains ("gain=Gain") && names.contains ("flip=Flip"));
+        CHECK (s.binder->pluginSettings (id, 1).empty() && s.binder->pluginSettings ("nobody", 0).empty());
+
+        juce::StringArray told;
+        s.binder->onTouched = [&] (const juce::String& node, int slot, const juce::String& p) { told.add (node + " " + juce::String (slot) + " " + p); };
+        auto* const plugin = s.binder->insertPlugin (0, 0);
+        auto* const ext = dynamic_cast<te::ExternalPlugin*> (plugin);
+        CHECK (ext != nullptr);
+        auto* const gain = ext->getAudioPluginInstance()->getParameters()[0];
+        // Told by message, some of which send another: until those that are
+        // waiting now have come, a few times over.
+        const auto messages = []
+        {
+            for (int i = 0; i < 4; ++i)
+            {
+                auto come = std::make_shared<bool> (false);
+                juce::MessageManager::callAsync ([come] { *come = true; });
+                while (! *come)
+                    juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
+            }
         };
-        time();
-        draw (true);
-        const auto with = time();
-        draw (false);
-        const auto without = time();
-        const auto block = 1000.0 * 256.0 / rate, share = (with - without) / block;
-        std::cout << "  a block takes " << without << " ms without them, " << with << " ms with: " << 100.0 * share << "% of its " << block
-                  << " ms (budget " << 5.0 * perfSlack() << "%)\n";
-        CHECK (share < 0.05 * perfSlack());
+        const auto turn = [&] (float to) { gain->setValueNotifyingHost (to); s.settle(); messages(); };
+        // Changed with its window shut, it wasn't anyone's hand.
+        turn (0.5f);
+        CHECK (told.isEmpty());
+        s.binder->isWindowOpen = [] (te::Plugin&) { return true; };
+        turn (0.7f);
+        CHECK (told.size() > 0 && told[0] == id + " 0 gain");
+        // It may say everything again, with nothing moved.
+        told.clear();
+        for (auto* p : ext->getAudioPluginInstance()->getParameters())
+            p->sendValueChangedMessageToListeners (p->getValue());
+        messages();
+        CHECK (told.isEmpty());
+        // A song played from its lane isn't a hand either, even if the
+        // plugin says it was moved.
+        s.run ("auto.draw Tone 1.gain 0s=0,2s=1");
+        s.apply();
+        s.start();
+        s.sound (40);
+        gain->setValueNotifyingHost (gain->getValue());
+        messages();
+        CHECK (told.isEmpty());
+        CHECK (gain->getValue() > 0.0f && gain->getValue() < 0.5f); // it did follow
     });
 }
 
 void automatingTests()
 {
     ourFader();
+    theirNames();
     lanesPlay();
     othersFollow();
     if (fromEnvironment ("BL_BUDGET", 0) > 0)

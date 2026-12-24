@@ -263,7 +263,7 @@ impl App {
     /// plugins' settings into the song first.
     pub(super) fn wait_for_plugins(&mut self, line: &str) -> bool {
         let installed = |i: &bl_web::InsertView| i.kind.starts_with("ext:");
-        let any = self.view.master_inserts.iter().any(installed)
+        let any = self.view.master.inserts.iter().any(installed)
             || self
                 .view
                 .nodes

@@ -150,7 +150,7 @@ impl EngineSong {
     ) -> EngineSong {
         let rate = tempo.rate();
         let same_time = last.tempo == tempo;
-        let by_then = |l| Some(l).filter(|_| same_time && last.rate == rate);
+        let by_then = |l| (same_time && last.rate == rate).then_some(l);
         let lanes = nodes
             .iter()
             .zip(played)

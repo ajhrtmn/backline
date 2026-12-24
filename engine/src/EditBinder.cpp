@@ -23,7 +23,71 @@ std::unique_ptr<te::Edit> createBindableEdit (te::Engine& engine)
     return te::Edit::createEdit (std::move (options));
 }
 
-EditBinder::EditBinder (te::Edit& e) : edit (e) {}
+EditBinder::EditBinder (te::Edit& e) : edit (e)
+{
+    isWindowOpen = [] (te::Plugin& p) { return p.windowState != nullptr && p.windowState->isWindowShowing(); };
+    // Tracktion keeps the setting moved last for its MIDI learning, and says
+    // when there's a new one.
+    auto& moved = edit.getParameterChangeHandler();
+    moved.setParameterLearnActive (true);
+    moved.addChangeListener (this);
+}
+
+EditBinder::~EditBinder()
+{
+    auto& moved = edit.getParameterChangeHandler();
+    moved.removeChangeListener (this);
+    moved.setParameterLearnActive (false);
+}
+
+void EditBinder::changeListenerCallback (juce::ChangeBroadcaster*)
+{
+    const auto param = edit.getParameterChangeHandler().getPendingParam (true);
+    auto* plugin = param != nullptr ? param->getPlugin() : nullptr;
+    // One that follows a lane may say so itself, as if it had been moved.
+    if (plugin == nullptr || onTouched == nullptr || ! isWindowOpen (*plugin)
+        || param->getCurve().getNumPoints() > 0 || ! reallyMoved (*plugin, *param))
+        return;
+    juce::String node;
+    int slot = 0;
+    forEachKept ([&] (const juce::String& id, int at, const Slot& s)
+    {
+        if (s.plugin.get() == plugin)
+        {
+            node = id;
+            slot = at;
+        }
+    });
+    if (node.isNotEmpty())
+        onTouched (node, slot, param->paramID);
+}
+
+bool EditBinder::reallyMoved (te::Plugin& p, const te::AutomatableParameter& moved)
+{
+    const auto all = p.getAutomatableParameters();
+    auto& seen = seenAt[p.itemID];
+    const bool first = seen.size() != (size_t) all.size();
+    seen.resize ((size_t) all.size());
+    bool yes = first;
+    for (int i = 0; i < all.size(); ++i)
+    {
+        const auto now = all[i]->getCurrentValue();
+        if (all[i] == &moved && now != seen[(size_t) i])
+            yes = true;
+        seen[(size_t) i] = now;
+    }
+    return yes;
+}
+
+std::vector<EditBinder::Setting> EditBinder::pluginSettings (const juce::String& nodeId, int slot) const
+{
+    std::vector<Setting> out;
+    if (auto* p = keptPlugin (nodeId, slot))
+        for (auto* a : p->getAutomatableParameters())
+            if (out.size() < 4096)
+                out.push_back ({ a->paramID, a->getParameterName() });
+    return out;
+}
 
 static te::PluginList* pluginListFor (te::Track& t)
 {
@@ -261,6 +325,7 @@ bool EditBinder::apply (const Project& project, const AssetResolver& resolve, co
 
 void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
 {
+    seenAt.clear();
     const auto nothing = engine_song_blank();
     build (project.engine_song (*nothing), resolve);
     project.engine_has (*song);
@@ -1651,6 +1716,10 @@ bool EditBinder::openPluginWindow (const juce::String& nodeId, int slot)
     if (auto* p = keptPlugin (nodeId, slot))
     {
         p->showWindowExplicitly();
+        auto& seen = seenAt[p->itemID];
+        seen.clear();
+        for (auto* a : p->getAutomatableParameters())
+            seen.push_back (a->getCurrentValue());
         return true;
     }
     return false;

@@ -67,6 +67,9 @@ pub struct Frame {
     /// Installed plugins' windows to open: node id ("master") and slot
     /// (-1 the instrument).
     pub plugin_windows: Vec<(String, i32)>,
+    /// Installed plugins whose settings the window needs the names of,
+    /// said the same way.
+    pub plugin_settings: Vec<(String, i32)>,
     /// MIDI inputs to switch: (device 1-based, 0 = all; on).
     pub midi_requests: Vec<(u16, bool)>,
     /// Low latency mode should be on in the engine now.
@@ -236,6 +239,7 @@ impl Canvas {
             listen_node: self.app.listen_node(),
             midi_requests: self.app.midi.take_requests(),
             plugin_windows: self.app.take_plugin_windows(),
+            plugin_settings: self.app.take_setting_asks(),
             low_latency: self.app.low_latency_now(),
             freeze_requests: self.app.take_freeze_requests(),
             audio_requests: self.app.take_audio_requests(),

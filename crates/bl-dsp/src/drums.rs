@@ -272,7 +272,8 @@ impl Drums {
 
 impl Instrument for Drums {
     fn set(&mut self, index: usize, value: f32) {
-        let v = clamped("drums", index, value);
+        const PARAMS: &[crate::ParamSpec] = crate::params_of(crate::INSTRUMENTS, "drums");
+        let v = clamped(PARAMS, index, value);
         match index {
             0 => self.tune = 2f32.powf(v / 12.0),
             1 => self.decay = v / 100.0,

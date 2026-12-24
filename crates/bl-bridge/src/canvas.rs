@@ -236,6 +236,21 @@ impl Canvas {
         self.0.app_mut().set_reduction(node_id, slot as usize, db);
     }
 
+    pub fn set_plugin_settings(
+        &mut self,
+        node_id: &str,
+        slot: i32,
+        ids: &[String],
+        names: &[String],
+    ) {
+        let list = ids.iter().cloned().zip(names.iter().cloned());
+        self.0.app_mut().set_plugin_settings(node_id, slot, list);
+    }
+
+    pub fn note_touched(&mut self, node_id: &str, slot: i32, setting: &str) {
+        self.0.app_mut().note_touched(node_id, slot, setting);
+    }
+
     /// Plugins found on this computer by the scan: names, formats and
     /// whether each is an instrument (equal lengths; extra entries ignored).
     pub fn set_installed_plugins(
@@ -417,6 +432,11 @@ impl Canvas {
                     .into_iter()
                     .map(|(node_id, slot)| crate::ffi::BridgePluginWindow { node_id, slot })
                     .collect(),
+                plugin_settings: f
+                    .plugin_settings
+                    .into_iter()
+                    .map(|(node_id, slot)| crate::ffi::BridgePluginWindow { node_id, slot })
+                    .collect(),
                 low_latency: f.low_latency,
                 freeze_requests: f.freeze_requests,
                 transport: f
@@ -462,6 +482,7 @@ impl Canvas {
                     listen_node: String::new(),
                     midi_requests: Vec::new(),
                     plugin_windows: Vec::new(),
+                    plugin_settings: Vec::new(),
                     transport: Vec::new(),
                     low_latency: false,
                     freeze_requests: Vec::new(),

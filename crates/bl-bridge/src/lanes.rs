@@ -206,10 +206,8 @@ pub(crate) fn same_curve(a: Option<&Arc<Curve>>, b: Option<&Arc<Curve>>) -> bool
 }
 
 fn same<T: PartialEq>(a: &[(T, Arc<Curve>)], b: &[(T, Arc<Curve>)]) -> bool {
-    let alike = |(a, b): (&(T, Arc<Curve>), &(T, Arc<Curve>))| {
-        a.0 == b.0 && same_curve(Some(&a.1), Some(&b.1))
-    };
-    a.len() == b.len() && a.iter().zip(b).all(alike)
+    let mut both = a.iter().zip(b);
+    a.len() == b.len() && both.all(|(a, b)| a.0 == b.0 && same_curve(Some(&a.1), Some(&b.1)))
 }
 
 /// A MIDI FX's setting as one number.

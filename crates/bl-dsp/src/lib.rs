@@ -473,12 +473,30 @@ pub fn make(kind: &str, rate: f64) -> Option<Box<dyn Processor>> {
     Some(p)
 }
 
-/// A parameter value, clamped by the spec of `kind`'s parameter `index`.
-pub(crate) fn clamped(kind: &str, index: usize, v: f32) -> f32 {
-    spec(kind)
-        .or_else(|| instrument_spec(kind))
-        .and_then(|s| s.params.get(index))
-        .map_or(0.0, |p| p.clamp(v))
+/// The settings of a plugin of ours, found while Backline is compiled: a lane
+/// sets one hundreds of times a second, with no time to look it up by name.
+/// Won't compile for a kind that isn't in the list.
+pub(crate) const fn params_of(list: &'static [PluginSpec], kind: &str) -> &'static [ParamSpec] {
+    let mut i = 0;
+    while i < list.len() {
+        let (a, b) = (list[i].kind.as_bytes(), kind.as_bytes());
+        let mut same = a.len() == b.len();
+        let mut k = 0;
+        while same && k < a.len() {
+            same = a[k] == b[k];
+            k += 1;
+        }
+        if same {
+            return list[i].params;
+        }
+        i += 1;
+    }
+    panic!("no plugin of this kind")
+}
+
+/// A value inside its setting's range. On the audio thread.
+pub(crate) fn clamped(params: &'static [ParamSpec], index: usize, v: f32) -> f32 {
+    params.get(index).map_or(0.0, |p| p.clamp(v))
 }
 
 #[cfg(test)]

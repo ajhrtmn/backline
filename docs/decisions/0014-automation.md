@@ -18,7 +18,7 @@ This ADR follows the plan.
    holds points: a place in quarter notes (ADR-0011), a value, and the shape to
    the next point (linear, fast, slow, S-curve, hold, with a bend). At most
    20,000 points a lane. A lane whose plugin is gone is kept and shown as
-   waiting.
+   waiting. *Added Dec 23, 2026, asked by AJ: stairs, in up to 64 even steps.*
 2. **Values are stored in the setting's own units** and drawn through its
    control law, so a law can be improved later without changing a mix.
    Shapes between points are worked out along the law.

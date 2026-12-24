@@ -8,6 +8,7 @@
 //! the list is capped, names cleaned, and only names that make a valid id
 //! (`bl_dsp::hosted_kind`) are kept.
 
+use super::automation::Automated;
 use super::inserts::{knobs, SettingsPanel};
 use super::modulators::ModPlace;
 use super::{quote, section, App};
@@ -65,6 +66,8 @@ impl App {
         list: impl IntoIterator<Item = (String, String, bool)>,
     ) {
         self.installed_plugins = installed_from(list);
+        // One that wasn't here before may be now.
+        self.edit.auto.asked.clear();
     }
 
     pub(super) fn plugins_tab(&mut self, ui: &mut egui::Ui, out: &mut Vec<String>) {
@@ -206,13 +209,11 @@ impl App {
                         |id: &str, v: String| format!("midifx.param {path} {} {id} {v}", i + 1);
                     settings_fold(ui, &t, ("midifx settings", &n.id, i), |ui| {
                         let all: Vec<_> = fx.params.iter().collect();
-                        knobs(
-                            ui,
-                            &t,
-                            &all,
-                            &SettingsPanel::plain((&fx.kind, &fx.name), &set),
-                            out,
-                        );
+                        let panel = SettingsPanel {
+                            lanes: Some(Automated::of(self, n, fx)),
+                            ..SettingsPanel::plain((&fx.kind, &fx.name), &set)
+                        };
+                        knobs(ui, &t, &all, &panel, out);
                     });
                 }
                 let r = drag.response.on_hover_text("Drag to reorder");
@@ -480,7 +481,7 @@ impl App {
 
     /// What this song asks of the machine, in budget units.
     pub fn song_cost(&self) -> f32 {
-        crate::budget::song_cost(&self.view, self.view.master_inserts.len())
+        crate::budget::song_cost(&self.view, self.view.master.inserts.len())
     }
 
     /// The machine notice (§2q) and the one-time big-song notice: calm

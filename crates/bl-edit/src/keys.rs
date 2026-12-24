@@ -54,6 +54,8 @@ pub enum Action {
     ToggleSingleKey,
     /// Open or fold the selected track's take lanes.
     TakeLanes,
+    /// Open or fold the selected track's automation lanes.
+    AutoLanes,
     /// The take in the next lane down, or up.
     NextTake,
     PreviousTake,
@@ -102,6 +104,7 @@ impl Action {
             Action::CheatSheet => "Show these keys".into(),
             Action::ToggleSingleKey => "Single-key mode on / off".into(),
             Action::TakeLanes => "Show / hide the track's takes".into(),
+            Action::AutoLanes => "Show / hide the track's automation".into(),
             Action::NextTake => "Next take".into(),
             Action::PreviousTake => "Previous take".into(),
             Action::UseTake => "Put the selected stretch of a take on the track".into(),
@@ -266,6 +269,7 @@ const COMMON: &[(Chord, Action)] = &[
     (Chord::cmd("Minus"), Action::ZoomOut),
     (Chord::alt("K"), Action::ToggleSingleKey),
     (Chord::shift("T"), Action::TakeLanes),
+    (Chord::shift("A"), Action::AutoLanes),
     (Chord::key("Down"), Action::NextTake),
     (Chord::key("Up"), Action::PreviousTake),
     (Chord::key("U"), Action::UseTake),

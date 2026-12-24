@@ -60,6 +60,7 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("New Stack", Do::Track("stack"))),
         None,
         Some(("Show Takes", Do::Key(Action::TakeLanes))),
+        Some(("Show Automation", Do::Key(Action::AutoLanes))),
         Some(("Use the Selected Take", Do::Key(Action::UseTake))),
         Some(("Listen to the Selected Take", Do::Key(Action::ListenToTake))),
         None,

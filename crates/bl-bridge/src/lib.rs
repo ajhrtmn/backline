@@ -423,6 +423,8 @@ mod ffi {
         midi_requests: Vec<BridgeMidiRequest>,
         /// Installed plugins' windows to open (ADR-0006).
         plugin_windows: Vec<BridgePluginWindow>,
+        /// Installed plugins to name the settings of (`set_plugin_settings`).
+        plugin_settings: Vec<BridgePluginWindow>,
         /// Low latency mode should be on in the engine now.
         low_latency: bool,
         /// Tracks to freeze (node ids), oldest first.
@@ -899,6 +901,17 @@ mod ffi {
             formats: &[String],
             instrument: &[bool],
         );
+        /// The settings of an installed plugin that lanes can move: ids and
+        /// names, in the plugin's order (none when it isn't here).
+        fn set_plugin_settings(
+            self: &mut Canvas,
+            node_id: &str,
+            slot: i32,
+            ids: &[String],
+            names: &[String],
+        );
+        /// Someone moved this setting in the plugin's own window.
+        fn note_touched(self: &mut Canvas, node_id: &str, slot: i32, setting: &str);
         /// Gain reduction of a node's insert (0-based slot), dB.
         fn set_reduction(self: &mut Canvas, node_id: &str, slot: u32, db: f32);
         /// Where a plugin's settings stand as its modulators move them, by

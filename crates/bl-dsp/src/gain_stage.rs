@@ -156,11 +156,12 @@ impl GainStage {
     fn mean(&self) -> Gains {
         let base = self.said[self.first];
         let mut out = base;
-        for i in 0..self.ahead {
-            let s = &self.said[(self.first + i) % (self.ahead + 1)];
+        let (early, late) = self.said[..=self.ahead].split_at(self.first);
+        let weights = &self.weights[..self.ahead];
+        for (w, s) in weights.iter().zip(late.iter().chain(early)) {
             for c in 0..3 {
                 // As distances, so a gain that stays is exact.
-                out[c] += self.weights[i] * (s[c] - base[c]);
+                out[c] += w * (s[c] - base[c]);
             }
         }
         out
@@ -270,6 +271,13 @@ impl GainStage {
                     continue;
                 }
                 let slope = (b - a) / MOD_STEP as f32;
+                if self.left == 0 {
+                    // Nearly always. Apart, so it's worked out many at once.
+                    for (i, x) in part.iter_mut().enumerate() {
+                        *x *= a + slope * (into + i) as f32;
+                    }
+                    continue;
+                }
                 let fall = self.rest[c] / self.glide as f32;
                 for (i, x) in part.iter_mut().enumerate() {
                     let still = self.left.saturating_sub(i as u32 + 1) as f32;

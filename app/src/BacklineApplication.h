@@ -137,6 +137,13 @@ public:
 
         edit = createBindableEdit (*engine);
         binder = std::make_unique<EditBinder> (*edit);
+        binder->onTouched = [this] (const juce::String& node, int slot, const juce::String& setting)
+        {
+            if (canvasWindow == nullptr)
+                return;
+            canvasWindow->view->gui().note_touched (toRust (node), slot, toRust (setting));
+            canvasWindow->view->requestFrame();
+        };
         binder->setStateLoader ([this] (const juce::String& hash)
         {
             juce::MemoryBlock mb;
@@ -1592,6 +1599,19 @@ private:
         {
             binder->setLowLatency (f.low_latency);
             rebind();
+        }
+        for (const auto& w : f.plugin_settings)
+        {
+            std::vector<rust::String> ids, names;
+            if (binder != nullptr)
+                for (const auto& s : binder->pluginSettings (toJuce (w.node_id), w.slot))
+                {
+                    ids.push_back (rust::String::lossy (s.id.toStdString()));
+                    names.push_back (rust::String::lossy (s.name.toStdString()));
+                }
+            canvasWindow->view->gui().set_plugin_settings (w.node_id, w.slot, rust::Slice<const rust::String> (ids.data(), ids.size()),
+                                                           rust::Slice<const rust::String> (names.data(), names.size()));
+            canvasWindow->view->requestFrame();
         }
         for (const auto& w : f.plugin_windows)
             if (binder != nullptr && ! binder->openPluginWindow (toJuce (w.node_id), w.slot))

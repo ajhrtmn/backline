@@ -208,17 +208,6 @@ juce::String firstDifference (const juce::String& a, const juce::String& b)
     return {};
 }
 
-int fromEnvironment (const char* name, int usual)
-{
-    const auto v = juce::SystemStats::getEnvironmentVariable (name, {});
-    return v.isEmpty() ? usual : v.getIntValue();
-}
-
-double perfSlack()
-{
-    const auto v = juce::SystemStats::getEnvironmentVariable ("BL_PERF_SLACK", {});
-    return v.isEmpty() ? 1.0 : juce::jmax (1.0, v.getDoubleValue());
-}
 } // namespace
 
 /** Whole-app runs of edits: BL_FUZZ_CASES runs (a few on each push, many at

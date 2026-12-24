@@ -11,8 +11,8 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nobody. M6 pieces 1 to 6 are built (Dec 23, 2026; reports in
-  `docs/milestones/M6.md`). Next is piece 7, automation that plays
+- Nobody. M6 pieces 1 to 7 are built (Dec 23, 2026; reports in
+  `docs/milestones/M6.md`). Next is piece 8, writing and shaping automation
   (ADR-0014). One piece per chat, in order; read M6.md's piece and
   its ADR first.
   Still waiting for AJ: the Logic loops licence, and fonts for Chinese and
@@ -200,3 +200,8 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
 - **Never change what's inside a track in the same undo step that deletes it or brings it back.** Loro keeps only the net change of a step, and leaves out what's inside something that ends up deleted, so Undo loses it. `restore_version` brings tracks back first and changes them after, as two steps that are undone as one (`bl-model/src/steps.rs`, `start_joined`). `tests/undo_history.rs` undoes and redoes whole random histories and compares every stage: a new kind of edit belongs in its `Do`.
 - **The block before a stop's fade can be smoothed over 40 samples:** Tracktion tells the play head twice (`setUserDragging (false)`, then `stop`). It's inaudible, but a test that compares what's heard leaves out the last two blocks, and waits for the device to be at rest first (`Loop::rest`).
 - **A slow disk at home:** a small `LD_PRELOAD` library whose `fsync` and `fdatasync` sleep first (400 ms) shows what CI's Macs do to anything that waits for the disk with a time limit. Eight recorded files took more than two seconds there.
+- **A C++ build runs Rust first, and a broken crate leaves the old test program in place.** Check the build's exit code before believing a test, or you'll chase a fault that's already fixed.
+- **`PROPTEST_CASES` beats whatever a test sets for itself,** also a `.min(1_000)`. A random test with slow cases goes in nightly.yml's 1,000-case step, and is skipped in the one before it.
+- **Comparing old and new speed:** cargo gives the path of the test program from the folder it ran in, and the same name for both. Check with `md5sum` that they're two programs. And check the PC is on mains: `Win32_Battery`'s BatteryStatus 1 is on battery.
+- **A song compared at two buffer sizes** shouldn't have anything at its very start: with a latency plugin on a track, Tracktion's first 512 samples or so differ.
+- **What moves in an installed plugin's window** comes through `EditBinder::onTouched`. It only counts while that window is open, since loading a song moves everything.

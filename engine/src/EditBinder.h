@@ -25,10 +25,11 @@ namespace bl
 
     It is one-way: edits made directly on the Edit are not looked at.
 */
-class EditBinder
+class EditBinder : private juce::ChangeListener
 {
 public:
     explicit EditBinder (tracktion::Edit&);
+    ~EditBinder() override;
 
     /** The click sound written `db` louder (or quieter) than Tracktion's
         own, for levels outside the -14..0 dB its click volume plays. */
@@ -162,6 +163,16 @@ public:
     /** Open an installed plugin's own window. False if that slot has none. */
     bool openPluginWindow (const juce::String& nodeId, int slot);
 
+    /** A setting of an installed plugin that a lane can move. */
+    struct Setting { juce::String id, name; };
+    std::vector<Setting> pluginSettings (const juce::String& nodeId, int slot) const;
+    /** Told, on the message thread, which setting someone has just moved in
+        an installed plugin's own window. */
+    std::function<void (const juce::String& nodeId, int slot, const juce::String& setting)> onTouched;
+    /** Whether that window is open; anything moved without it (a song being
+        loaded) isn't someone's hand. Tests have no windows. */
+    std::function<bool (tracktion::Plugin&)> isWindowOpen;
+
     /** The installed plugin in a slot, or nullptr (tests and windows). */
     tracktion::Plugin* keptPlugin (const juce::String& nodeId, int slot) const;
     size_t getNumKeptPlugins() const;
@@ -209,6 +220,13 @@ private:
         /** The master's only. */
         tracktion::Plugin::Ptr preview;
     };
+
+    void changeListenerCallback (juce::ChangeBroadcaster*) override;
+    /** Whether a setting isn't where it was last seen, for plugins whose
+        window has been open: some say everything again when one thing
+        changes. */
+    bool reallyMoved (tracktion::Plugin&, const tracktion::AutomatableParameter&);
+    std::map<tracktion::EditItemID, std::vector<float>> seenAt;
 
     tracktion::Edit& edit;
     Cycle cycle { edit };

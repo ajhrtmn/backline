@@ -4,6 +4,7 @@
 //! each setting's control law (plan §2p), with its gain-reduction readout.
 //! Every change is a command (`insert.*`), never a direct edit.
 
+use super::automation::Automated;
 use super::modulators::{dropped, ring, ModDrag, ModPlace};
 use super::{quote, App, MASTER};
 use crate::explain::{self, Explains};
@@ -82,38 +83,7 @@ impl App {
 
     /// The master as a strip the insert slots and inspector can show.
     pub(super) fn master_node(&self) -> NodeView {
-        NodeView {
-            frozen: 0,
-            id: MASTER.into(),
-            kind: "master",
-            name: "Master".into(),
-            path: "master".into(),
-            depth: 0,
-            fader_db: self.view.master_fader_db,
-            pan: 0.0,
-            mute: false,
-            solo: false,
-            mono: self.view.master_mono,
-            armed: false,
-            monitor: true,
-            monitored: true,
-            active: true,
-            meter_pre: false,
-            on: true,
-            is_bus: false,
-            input: String::new(),
-            output: None,
-            output_name: String::new(),
-            sends: Vec::new(),
-            inserts: self.view.master_inserts.clone(),
-            instrument: None,
-            midi_fx: Vec::new(),
-            clips: Default::default(),
-            crossfades: Vec::new(),
-            takes: Default::default(),
-            comp: Vec::new(),
-            listening: None,
-        }
+        self.view.master.clone()
     }
 
     fn reduction(&self, node_id: &str, slot: usize) -> Option<f32> {
@@ -475,6 +445,7 @@ impl App {
         out: &mut Vec<String>,
     ) {
         let all: Vec<&ParamView> = plugin.params.iter().collect();
+        let node = self.view.strips().find(|n| n.id == place.node);
         let at = |p: &ParamView| {
             let i = plugin.params.iter().position(|q| q.id == p.id)?;
             ring(plugin, p, self.modulated(place, i))
@@ -485,6 +456,7 @@ impl App {
             set,
             ring: &at,
             drop: &drop,
+            lanes: node.map(|n| Automated::of(self, n, plugin)),
         };
         knobs(ui, t, &all, &panel, out);
         self.modulators(ui, t, place, plugin, out);
@@ -499,6 +471,8 @@ pub(super) struct SettingsPanel<'a> {
     pub set: &'a dyn Fn(&str, String) -> String,
     pub ring: &'a dyn Fn(&ParamView) -> Option<ModRing>,
     pub drop: &'a dyn Fn(&ModDrag, &ParamView) -> Option<String>,
+    /// The lanes its settings have or can have.
+    pub lanes: Option<Automated<'a>>,
 }
 
 impl<'a> SettingsPanel<'a> {
@@ -509,6 +483,7 @@ impl<'a> SettingsPanel<'a> {
             set,
             ring: &|_| None,
             drop: &|_, _| None,
+            lanes: None,
         }
     }
 }
@@ -528,8 +503,13 @@ pub(super) fn knobs(
         ui.horizontal_wrapped(|ui| {
             for p in others {
                 let topic = || explain::setting_topic(panel.of.0, panel.of.1, p.id);
-                if let Some(v) = choice_control(ui, t, p, topic) {
+                let moved = panel.lanes.as_ref().and_then(|l| l.moved(p));
+                let (r, v) = choice_control(ui, t, moved.as_ref().unwrap_or(p), topic);
+                if let Some(v) = v {
                     out.push((panel.set)(p.id, quote(&v)));
+                }
+                if let Some(l) = &panel.lanes {
+                    l.menu(&r, p, out);
                 }
             }
         });
@@ -571,6 +551,8 @@ fn one_knob(
     out: &mut Vec<String>,
 ) {
     ui.label(RichText::new(p.name).size(t.size(0) - 1.0).color(t.muted));
+    let moved = panel.lanes.as_ref().and_then(|l| l.moved(p));
+    let p = moved.as_ref().unwrap_or(p);
     let law = law_of(p);
     let travel = Travel {
         to_pos: &|v| law.to_pos(v),
@@ -592,6 +574,9 @@ fn one_knob(
     }
     if let Some(v) = k.value {
         out.push((panel.set)(p.id, format!("{v:.4}")));
+    }
+    if let Some(l) = &panel.lanes {
+        l.menu(&k.response, p, out);
     }
 }
 
@@ -617,21 +602,22 @@ fn choice_control(
     t: &Theme,
     p: &ParamView,
     topic: impl FnOnce() -> String,
-) -> Option<String> {
+) -> (egui::Response, Option<String>) {
     if p.law == "switch" {
         let on = p.value >= 0.5;
         let r = ui
             .selectable_label(on, RichText::new(p.name).size(t.size(0)))
             .on_hover_text(format!("{}: {}", p.name, if on { "on" } else { "off" }))
             .explains_with(topic);
-        return r
+        let picked = r
             .clicked()
             .then(|| if on { "off" } else { "on" }.to_owned());
+        return (r, picked);
     }
     let now = p.value.round().max(0.0) as usize;
     let shown = p.choices.get(now).copied().unwrap_or("?");
     let mut picked = None;
-    egui::ComboBox::from_id_salt(("choice", p.id))
+    let r = egui::ComboBox::from_id_salt(("choice", p.id))
         .selected_text(RichText::new(format!("{}: {shown}", p.name)).size(t.size(0)))
         .show_ui(ui, |ui| {
             for (k, c) in p.choices.iter().enumerate() {
@@ -642,7 +628,7 @@ fn choice_control(
         })
         .response
         .explains_with(topic);
-    picked
+    (r, picked)
 }
 
 /// The built-in plugin picker: the catalogue by group, effects first;
@@ -816,8 +802,8 @@ mod tests {
         let ctx = egui::Context::default();
         app.run(&mut song, "strip.apply master master", 0);
         app.run(&mut song, "insert.add master multiband", 0);
-        assert_eq!(app.view.master_inserts.len(), 2);
-        assert!(app.view.master_inserts[0].bypass);
+        assert_eq!(app.view.master.inserts.len(), 2);
+        assert!(app.view.master.inserts[0].bypass);
         app.edit.selected_track = Some(MASTER.into());
         app.open_insert = Some((MASTER.into(), 1));
         for tab in [View::Tracks, View::Mixer] {

@@ -75,17 +75,8 @@ impl Place {
     /// A setting as people see it: "fader", "send to Hall", "Compressor
     /// Ratio".
     fn name(&self, s: &ProjectSnapshot, t: &LaneTarget) -> String {
-        match t {
-            LaneTarget::Send(to) => match s.find(*to) {
-                Some(b) => format!("send to {}", b.name),
-                None => "send to a bus that's gone".into(),
-            },
-            LaneTarget::Plugin { param, .. } => match lanes::plugin_of(t, self.plugins()) {
-                None => format!("{param} (its plugin isn't here)"),
-                Some(i) => plugin_setting_name(&i.kind, param),
-            },
-            simple => simple.to_string(),
-        }
+        let plugins = self.plugins().map(|i| (i.uid.as_str(), i.kind.as_str()));
+        lane_name(t, plugins, |to| Some(s.find(to)?.name.clone()))
     }
 
     /// The setting a word names. One of a plugin that has no lasting id yet
@@ -152,6 +143,47 @@ fn plugin_name(kind: &str) -> String {
         (_, Some(h)) => h.name.into(),
         _ => kind.into(),
     }
+}
+
+/// What a lane is for, as people see it: "fader", "send to Hall",
+/// "Compressor Ratio". `plugins` are the strip's, by lasting id and kind;
+/// `bus` names a send's.
+pub fn lane_name<'a>(
+    t: &LaneTarget,
+    mut plugins: impl Iterator<Item = (&'a str, &'a str)>,
+    bus: impl Fn(bl_model::NodeId) -> Option<String>,
+) -> String {
+    match t {
+        LaneTarget::Send(to) => match bus(*to) {
+            Some(name) => format!("send to {name}"),
+            None => "send to a bus that's gone".into(),
+        },
+        LaneTarget::Plugin { uid, param } => match plugins.find(|p| p.0 == uid) {
+            None => format!("{param} (its plugin isn't here)"),
+            Some((_, kind)) => plugin_setting_name(kind, param),
+        },
+        simple => simple.to_string(),
+    }
+}
+
+/// The strip and the setting a command line moves by hand, as the `auto.*`
+/// commands take them: `insert.set Vox 2 ratio 4` is `("Vox", "2.ratio")`.
+/// `None` when it moves nothing a lane could.
+pub fn moved_by(line: &str) -> Option<(String, String)> {
+    let words = crate::tokenize(line).ok()?;
+    let at = |i: usize| words.get(i).map(String::as_str);
+    let setting = match crate::find_command(at(0)?)?.name {
+        "master.fader" => return Some(("master".into(), "fader".into())),
+        "fader.set" => "fader".into(),
+        "pan.set" => "pan".into(),
+        "mute" => "mute".into(),
+        "send.set" => format!("send:{}", at(2)?),
+        "insert.set" => format!("{}.{}", at(2)?, at(3)?),
+        "instrument.param" => format!("instrument.{}", at(2)?),
+        "midifx.param" => format!("midi{}.{}", at(2)?, at(3)?),
+        _ => return None,
+    };
+    Some((at(1)?.to_owned(), setting))
 }
 
 /// "Compressor Ratio"; a setting of an installed plugin by its id.

@@ -206,6 +206,8 @@ pub struct EditState {
     pub ranges: crate::ranges::Ranges,
     /// Take lanes: which are open, and what's chosen in them.
     pub take_lanes: crate::take_lanes::TakeLanes,
+    /// Automation lanes: the same.
+    pub auto: crate::auto_lanes::AutoLanes,
     /// A note drag in an in-place piano roll.
     pub roll: crate::roll::RollState,
     drag: Option<Drag>,
@@ -245,6 +247,7 @@ impl Default for EditState {
             rows: Vec::new(),
             lanes: Rect::NOTHING,
             take_lanes: Default::default(),
+            auto: Default::default(),
             roll: Default::default(),
             drag: None,
             pulled: None,
@@ -339,7 +342,7 @@ impl EditState {
     /// Before drawing: forget a time selection whose tracks are gone (the
     /// song was edited, or it's another song), and note the playhead.
     pub(crate) fn settle(&mut self, view: &SongView, playhead: Option<crate::transport::State>) {
-        let there = |id: &str| view.nodes.iter().any(|n| n.id == id);
+        let there = |id: &str| view.strips().any(|n| n.id == id);
         if self
             .range
             .as_ref()
@@ -351,8 +354,19 @@ impl EditState {
             self.selecting = None;
         }
         self.take_lanes.settle(view, self.range.as_ref());
+        self.auto.settle(view);
         self.playhead = playhead;
         self.ruler = RULER + self.tempo_row.height(&view.tempo);
+    }
+
+    /// Where the song is: the playhead, or the cursor with no engine.
+    pub(crate) fn here(&self) -> f64 {
+        self.playhead.map_or(self.cursor, |s| s.position) as f64
+    }
+
+    /// A track's row with all its lanes.
+    pub(crate) fn whole_height(&self, n: &NodeView) -> f32 {
+        self.height_of(&n.id) + self.take_lanes.height(n) + self.auto.height(n)
     }
 
     /// The view was put somewhere on purpose: don't fit the song to it.
@@ -371,6 +385,7 @@ impl EditState {
         self.drag.is_some()
             || self.selecting.is_some()
             || self.take_lanes.busy()
+            || self.auto.busy()
             || self.tempo_row.busy()
     }
 
@@ -497,6 +512,27 @@ impl EditState {
             {
                 return Some("that's a take: Use (U) puts it on the track".into());
             }
+            // A chosen lane keeps its keys to itself.
+            Action::Split | Action::Duplicate
+                if self.auto.chosen.is_some() && self.range.is_some() =>
+            {
+                return Some("that's a stretch of a lane: Delete clears it".into());
+            }
+            Action::Delete if self.auto.chosen.is_some() => {
+                match self.auto.delete(view, self.range.as_ref()) {
+                    Some(line) => out.push(line),
+                    None => {
+                        return Some("choose a point, or drag along a stretch of the lane".into())
+                    }
+                }
+            }
+            Action::AutoLanes => {
+                let Some(id) = self.selected_track.as_deref() else {
+                    return Some("select a track first".into());
+                };
+                let who = if id == bl_web::MASTER { "master" } else { id };
+                out.push(format!("auto.lanes {}", quote(who)));
+            }
             Action::TakeLanes | Action::UseTake | Action::ListenToTake => {
                 return self.take_key(action, view, out);
             }
@@ -504,6 +540,9 @@ impl EditState {
                 let down = action == Action::NextTake;
                 let track = self.selected_track.as_deref();
                 self.take_lanes.step(view, track, down, out);
+                if self.take_lanes.selected.is_some() {
+                    self.auto.unchoose();
+                }
             }
             // The time selection first, while there is one.
             Action::Split if self.range.is_some() => out.push("range.split".into()),
@@ -658,6 +697,9 @@ impl EditState {
             } else {
                 let now = format!("{} ▾", capital(self.tool.as_str()));
                 ui.menu_button(now, |ui| self.tools(ui));
+            }
+            if self.tool == Tool::Pencil && !self.auto.open.is_empty() {
+                crate::auto_lanes::pencil_menu(ui, t, &mut self.auto);
             }
             ui.add_space(t.gap(2));
             if wide[1] {
@@ -1170,12 +1212,14 @@ pub fn lanes(
             let at = sample_at(&tl, area.left(), p.x);
             st.selecting = Some((at, view.nodes[i].id.clone()));
             st.take_lanes.selected = None;
+            st.auto.unchoose();
         } else if let Some(press) = press.filter(|p| ruler.contains(*p)) {
             let g = grid(view, st.division);
             st.ranges.grab(view, &g, &tl, ruler, press);
         } else if let Some(press) = press.filter(|p| below_ruler.contains(*p)) {
             st.range = None;
             st.take_lanes.selected = None;
+            st.auto.unchoose();
             st.drag = hit_at(st, press).map(|(hit, zone)| Drag {
                 stretch: stretches(ui, &hit, zone),
                 hit,
@@ -1246,6 +1290,7 @@ pub fn lanes(
         if let Some(p) = resp.interact_pointer_pos() {
             st.cursor = tl.sample_index_at((p.x - area.left()) as f64);
             st.take_lanes.selected = None;
+            st.auto.unchoose();
             let on_ruler = !below_ruler.contains(p);
             // The ruler always moves the playhead; a lane only when it
             // isn't playing, so editing doesn't jump the song about.
@@ -1485,8 +1530,8 @@ fn draw_range(
     // Kept near the window: a painter's numbers lose their edges far outside.
     let x = |s| x_of(s).min(area.right() + 20.0).max(area.left() - 20.0);
     let band = Rect::from_min_max(pos2(x(r.from), top.top()), pos2(x(r.to), bottom));
-    if st.take_lanes.selected.is_some() {
-        // A stretch of a take: only where it would go.
+    if st.take_lanes.selected.is_some() || st.auto.chosen.is_some() {
+        // A stretch of a take, or of a lane: only where it is.
         for x in [band.left(), band.right()] {
             let line = Stroke::new(1.0, t.accent_bright);
             painter.line_segment([pos2(x, band.top()), pos2(x, band.bottom())], line);

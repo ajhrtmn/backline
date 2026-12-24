@@ -20,8 +20,7 @@ pub enum Kind {
     },
 }
 
-/// Returns true when clicked.
-pub fn toggle(ui: &mut Ui, theme: &Theme, kind: Kind, on: bool, what: &str) -> bool {
+pub fn toggle(ui: &mut Ui, theme: &Theme, kind: Kind, on: bool, what: &str) -> egui::Response {
     let size = 22.0;
     let (rect, response) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     let (letter, colour, name) = match kind {
@@ -130,7 +129,7 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, kind: Kind, on: bool, what: &str) -> b
             );
         }
     }
-    response.clicked()
+    response
 }
 
 /// A band over the head and a cup at each end of it.

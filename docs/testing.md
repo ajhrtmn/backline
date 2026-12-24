@@ -135,6 +135,18 @@ to CI.
   tempo changes, undo, two people at once: no take is lost or changed),
   `app/take_tests.rs` and `app/fade_tests.rs` in `bl-webui` (dragged and
   clicked with real events; 200 takes cost only the lanes on screen).
+- **Automation (M6 piece 7):** `tests/cpp/Automating.cpp` plays lanes at 32,
+  512 and 2,048 samples, from the middle and in a freeze, and compares them
+  sample for sample; nulls our fader against Tracktion's; looks for a click
+  in a full-range jump; checks that Tracktion's effects, Airwindows and a
+  pretend installed plugin follow, and that a lane waits for a missing one.
+  `AnyEdit` draws lanes between its other edits. Below it: `bl_dsp`'s curve
+  (every shape, strange numbers, blocks of any size, looked at from anywhere),
+  `bl-model` (NaN and 20,000 points, undo, two people),
+  `bl-commands/tests/sequences.rs`, and
+  `app/auto_tests.rs` in `bl-webui`, where a random hand clicks, drags,
+  types and undoes in open lanes. Budgets: `bl-dsp` and `bl-canvas`
+  `tests/perf.rs`, and "budget: 64 tracks" with `BL_BUDGET=1`.
 - **Blocks faster than real ones:** a test that asks for sound as fast as it
   can may outrun the disk, and what Tracktion hasn't read yet is silent.
   `played` in `Stage.h` asks the file cache whether that happened and plays

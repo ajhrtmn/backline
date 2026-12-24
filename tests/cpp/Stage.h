@@ -45,6 +45,19 @@ struct Sounds
     }
 };
 
+/** A number from the environment. */
+inline int fromEnvironment (const char* name, int usual)
+{
+    const auto v = juce::SystemStats::getEnvironmentVariable (name, {});
+    return v.isEmpty() ? usual : v.getIntValue();
+}
+
+inline double perfSlack()
+{
+    const auto v = juce::SystemStats::getEnvironmentVariable ("BL_PERF_SLACK", {});
+    return v.isEmpty() ? 1.0 : juce::jmax (1.0, v.getDoubleValue());
+}
+
 /** A song in the engine, on a device run by hand. */
 struct Stage
 {
