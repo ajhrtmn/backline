@@ -70,8 +70,37 @@ Rules:
 ### Sharing a song (Dec 24, 2026, AJ; M8b; ADR-0016)
 
 "BitTorrent meets git": files go straight between people, and Backline does the
-reconciling locally. "As relayless as possible", with simple hosts of your own as
-an option, and "as one click for people as possible".
+reconciling locally. "As easy, as performant, as foolproof and as cheap or free
+as possible." AJ left the how open; this is the design.
+
+**Three ideas carry it**
+1. **One sealed packet, many ways to carry it.** Edits, audio and Versions all
+   travel as the same small encrypted packets, whether over Wi-Fi, directly over
+   the internet, through a mailbox or in a file. Backline uses every way it has,
+   at once; a packet that comes twice changes nothing. People never choose.
+2. **Stand-ins first, full quality after.** Every recording gets a small compressed
+   copy, about a twelfth of the size (a 3-minute mono take: 2 MB, not 26). Stand-ins
+   go first, so a new take can be heard and edited in seconds; the full recording
+   takes its place by itself, on the same sample, with every edit kept. Thirty
+   3-minute tracks are 65 MB to pass on instead of 780. Video later works the same
+   way: its proxies are stand-ins (§2h).
+3. **Everyone has the song.** Work goes on offline as long as you like. The history
+   is the ledger, and each entry is signed by the device that made it.
+
+**Three levels. The first is on by itself, and free.**
+
+| Level | What you get | Set up | Cost |
+|---|---|---|---|
+| **1. Just share** | A link. Edits and stand-ins reach everyone, also when you're not on at the same time; full recordings go straight between computers when both are on | Nothing | Free. The project's own small mailbox holds packets for 30 days, up to a limit per song |
+| **2. Keep everything** (the best one) | Full recordings and every Version kept in a place of your own, for everyone in the song, at any time. A backup, too | One button, once, by one person | Free on what you have: a shared folder, your website, WordPress. Or your own cloud storage: about 10 GB free, then around 1.5 cents a GB a month, paid to them and not to us |
+| **3. Kept for you** (maybe, later) | Level 2 with nothing to look after | Sign up | At cost. Only if people ask for it |
+
+**And under all three, always:** the same Wi-Fi and change files work with no
+internet, no account and no Backline project. If the project's mailbox closed
+tomorrow, no song would be lost and sharing would go on.
+
+**Backline suggests the next level, and only when it would have helped:** "Sam
+waited two days for the full recordings. Keep them in your Dropbox?"
 
 **What people see**
 - **You:** Share → the link is copied, for "can edit" or "can listen". When
@@ -79,66 +108,86 @@ an option, and "as one click for people as possible".
   link needs no Allow.
 - **They:** click the link. The song opens in Backline, or in the browser with
   nothing to install (M6b). They type a name, once ever. No account.
-- **They hear it in seconds:** a small mixdown comes first, then the edits, then
-  the audio, what's under the playhead before the rest.
-- **One word of status:** "Up to date", "Syncing", or "Waiting for Sam". How it's
-  connected is a click away for the curious, never a question.
+- **They hear it in seconds:** a mixdown first, then the edits, then stand-ins
+  from the playhead on, then the full recordings.
+- **One word of status:** "Up to date", "Syncing", "Waiting for Sam". How it's
+  connected is one click away for the curious, never a question.
 
-**What happens underneath**
-- **Everyone has the whole song** and works on it offline as long as they like.
-  The song's history is the ledger; each entry is signed by the device that made
-  it.
-- **Syncing** compares histories and sends what the other lacks: edits first
-  (tiny), then audio by its content hash, from anyone in the song who has it.
-  Broken transfers resume, and a damaged file is noticed because its hash is
-  wrong. It runs when something changes, with a slow check as a safety net.
-- **Finding each other,** in order: the same network, directly over the internet,
-  the mailbox. No relay.
+**Change files are a feature of their own,** for handing over and for places
+nothing gets through:
+- **Send changes** opens the computer's own share menu (Messages, Mail, AirDrop)
+  with one sealed file. A double-click opens the song, merges it and shows
+  what's new, with **Send mine back** beside it.
+- It leaves out what they have. Too big for the way it's sent? It goes with
+  stand-ins, and says the full recordings will follow.
+
+**Foolproof means**
+- **A recording is never on one computer without saying so.** Until a second place
+  has the full file, its clip carries a mark: "only on Sam's computer". Clean up
+  refuses to delete the last known copy.
+- **A stand-in can't slip into a finished song.** Clips playing one are marked, and
+  an export waits for the full recordings or asks, naming what's missing.
 - **After time apart,** Backline saves a Version, merges, and shows what came in
   ("Sam: 3 vocal takes, moved Chorus 2") with before and after to listen to. A
   clean merge can still sound wrong; only ears can tell.
-- **Only what's needed:** audio the song uses now comes by itself, old takes when
-  asked for.
-- **An opt-in helper** goes on syncing after the window is closed.
-- **A change file** is the way with no network in common: one sealed file to
-  text, email or put on a stick.
+- **Nothing to lose:** keys live in the system's password store, a second device
+  joins by scanning a code, and a recovery sheet can be printed. The song on
+  your disk opens without any key.
+- **A link that got out** is cancelled in one click, and a new one made.
 
-**A mailbox of your own (optional).** It passes the first hello and holds sealed
-changes until everyone has them, so people never need to be on at the same
-time. One small protocol, so anything that can store a file can be one:
+**Fast means**
+- Edits first, then stand-ins, then full recordings, what's under the playhead
+  before the rest; audio comes from anyone in the song who has it, in pieces
+  that resume.
+- Syncing never touches the audio thread, slows down while you record, and is
+  gentle on metered connections (stand-ins only, unless you say otherwise).
+- An opt-in helper goes on syncing after the window is closed.
+
+**Where level 2 can live.** One small protocol, so anything that can store a file
+can be a mailbox:
 
 | Host | Setting it up | Good for |
 |---|---|---|
-| **A shared folder** (Dropbox, Drive, iCloud, a school's network drive) | Pick the folder | Bands who already share one. Both sides need the folder |
+| **A shared folder** (Dropbox, Drive, iCloud, a school's network drive) | Pick the folder | Bands who already share one. Everyone needs the folder |
+| **Your own cloud storage** through a serverless function | A "Deploy" button, then "Connect Backline" | The best of them: always on, nothing to look after, nearly free |
 | **One PHP file** on Apache or nginx | Backline saves `mailbox.php` with your key already in it; upload it anywhere on your site. No database, no settings | Ordinary web hosting |
 | **WordPress plugin** | Install, activate, press "Connect Backline" | Anyone with a WordPress site |
-| **Serverless function** with file storage | A "Deploy" button, then "Connect Backline" | Free tiers, no server to look after |
-| **One small program** (Rust; also a container) | Run it. It's a STUN server too, and pushes changes at once instead of being asked | A home server, studio or school |
+| **One small program** (Rust; also a container) | Run it. It pushes changes at once instead of being asked | A home server, studio or school |
 
 - **Guests never set anything up:** the invite link carries the mailbox's address.
-- **Order to build:** the protocol and its tests, the PHP file, the Rust program,
-  the shared folder, then WordPress (the PHP file in a plugin) and serverless.
-  No Node version unless someone asks: the Rust program covers it.
+- **Order to build:** packets, change files and the same Wi-Fi; stand-ins; the
+  mailbox protocol with its tests, and the serverless host, which is also what
+  the project runs for level 1; direct connections; the shared folder; the PHP
+  file, then WordPress around it; the Rust program. Each step is useful alone.
 - **Kept small and safe:** only songs the owner adds are taken; packets of at most
-  1 MB; a size limit per song and a date each packet goes (30 days unless
-  changed); old packets are cleared as new ones come, so no scheduled job is
-  needed. Names are random, so a folder the web server shows by mistake gives
-  nothing away. HTTPS only.
+  1 MB; a size limit per song and a date each packet goes; old packets are
+  cleared as new ones come, so no scheduled job is needed. Random names, HTTPS
+  only.
 - **Moving house:** change the mailbox at any time; Backline copies what's waiting
   and tells the others.
 
+**What level 1 costs the project.** Storage: 1,000 songs with a whole song's
+stand-ins waiting (65 MB each) are 65 GB, under a dollar a month at the prices of
+December 2026; most would hold far less. Requests may cost more than storage, so
+Backline asks the mailbox less often when nothing happens and not at all while
+connected directly. Limits per song and per device keep it from becoming free
+storage for strangers. A spending cap is set from the first day: when it's
+reached, level 1 pauses with a plain message and everything else goes on.
+
 **Exit test:** someone who has never seen Backline goes from a link in a message
-to hearing the song in two clicks and under 20 seconds. The same scripted
-session ends in the same song on the same network, directly, through each host
-and by change file, with the connection cut at random and the mailbox losing,
-repeating and reordering packets. The PHP file is set up on ordinary shared
-hosting in under two minutes.
-**Budget:** a day apart (5,000 edits each side) merges in under a second; an edit
-arrives in under 200 ms directly and 5 s through PHP; an idle song asks a
-mailbox at most once a minute.
+to hearing the song in two clicks and under 20 seconds, with the owner's
+computer off. The same scripted session ends in the same song by every way of
+carrying it and any mix of them, with the connection cut at random and packets
+lost, repeated and out of order. A full recording replaces its stand-in while
+playing, on the same sample, with no click. The PHP file is set up on ordinary
+shared hosting in under two minutes.
+**Budget:** a stand-in for a 3-minute take is made in under a second, in the
+background; a day apart (5,000 edits each side) merges in under a second; an edit
+arrives in under 200 ms directly and 5 s through a mailbox.
 **Hostile:** a mailbox that lies, fills up or vanishes; a guest who sends broken or
-huge changes, or edits with a listen-only link; a link that got out; a removed
-person coming back; two devices with one key; a clock that's wrong by years.
+huge changes, or edits with a listen-only link; a stand-in that isn't the
+recording it claims to be; a link that got out; a removed person coming back;
+two devices with one key; a clock that's wrong by years.
 
 ## 2a. Design goals: three "paradise" targets
 
@@ -366,6 +415,7 @@ AJ: video editing in the spirit of DaVinci Resolve's open approach, with the han
 - **Commands and CLI.** `video.import`, `clip.cut "Cam A" 1:02.5`, `clip.fade`, `title.add "Night Drive" --at 0:05 --for 4s`, `render --to film.mp4 --preset 1080p`. The fuzzer and replayable logs cover picture edits like everything else, and `backline render` makes a film headlessly.
 - **Engine.** Tracktion has no video, so this is new: decoding through FFmpeg (LGPL build, dynamically linked), with frames cached and scaled to proxies. Playback is driven by the audio clock (audio is the master; picture drops frames before sound ever glitches). Compositing runs on the GPU (wgpu, which also runs in the browser). Rendering goes through FFmpeg's encoders. Sync is checked by tests that render a flash-and-beep clip and measure the offset to the sample.
 - **Project folder.** `Video Files/` and `Graphics/` join the readable folder; proxies go in `Project/Cache/`. Exchange: FCP XML / OTIO import and export so a cut can move to Resolve or Premiere for colour.
+- **Proxies are stand-ins** (AJ, Dec 24, 2026; §2, Sharing a song). The small copies that make picture smooth to edit are the same ones that make it possible to share: cut together on proxies, with the camera files staying where they were shot until the render, which asks for them by name. The gain is far larger than for sound: camera files at 100 Mbit/s are 750 MB a minute, a 2 Mbit/s proxy is 15. A proxy keeps every frame's time, also for phones that record at an uneven rate, so a cut lands on the same frame in both. Ten minutes of proxies is still 150 MB, too much for the project's free mailbox: they go directly or through a mailbox of your own (level 2), and level 1 carries the edits and a few still frames.
 - **When.** After v1, once the audio engine, mixer and command layer are solid. A spike before then: decode a clip, show its strip on the timeline, play it against audio in sync.
 
 ## 2i. Live-stream friendly
@@ -1215,7 +1265,7 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
 | **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
 | **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
-| **M8b** | Sharing a song (§2, ADR-0016; spike first): direct between people, the mailbox and its hosts, change files, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
+| **M8b** | Sharing a song (§2, ADR-0016; spike first): sealed packets, change files, stand-ins, direct connections, the mailbox and its hosts, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |
 
