@@ -24,42 +24,58 @@ env:
 
 jobs:
   fuzz:
-    name: Deep fuzz ${{ matrix.os }}
+    name: Deep fuzz ${{ matrix.os }}${{ matrix.part && format(' ({0})', matrix.part) }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2022, macos-15]
+        # Windows is slowest by far, and took 87 of its 90 minutes in one job.
+        # bl-project's tests write files, which is half of it: they get a job
+        # of their own there. `most` is everything else, whatever is added.
+        include:
+          - { os: ubuntu-24.04 }
+          - { os: macos-15 }
+          - { os: windows-2022, part: bl-project }
+          - { os: windows-2022, part: most }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.part }}
       - name: Property and hostile-input tests
         # Run every test program even after one fails, so a failure never
         # hides the ones after it.
-        run: cargo test --release --workspace --exclude bl-stretch --no-fail-fast -- --skip whatever_happens_the_song_ends_up_with_its_good_copies --skip any_hand_in_the_lanes_leaves_a_song_that_draws_and_saves
+        run: cargo test --release ${{ matrix.part == 'bl-project' && '-p bl-project' || matrix.part == 'most' && '--workspace --exclude bl-stretch --exclude bl-project' || '--workspace --exclude bl-stretch' }} --no-fail-fast -- --skip whatever_happens_the_song_ends_up_with_its_good_copies --skip any_hand_in_the_lanes_leaves_a_song_that_draws_and_saves
       # These stretch real sound in every case, up to a quarter of a second
       # each, or draw a window dozens of times: 20,000 of them don't fit in
       # the job's time.
-      - name: Fuzz tests with slow cases
+      - name: Fuzz tests with slow cases (bl-project)
+        if: matrix.part != 'most'
+        run: cargo test --release -p bl-project --lib whatever_happens_the_song_ends_up_with_its_good_copies
+        env:
+          PROPTEST_CASES: "1000"
+      - name: Fuzz tests with slow cases (the rest)
+        if: matrix.part != 'bl-project'
+        shell: bash
         run: |
           cargo test --release -p bl-stretch --no-fail-fast
-          cargo test --release -p bl-project --lib whatever_happens_the_song_ends_up_with_its_good_copies
           cargo test --release -p bl-webui --lib any_hand_in_the_lanes_leaves_a_song_that_draws_and_saves
         env:
           PROPTEST_CASES: "1000"
       - name: Performance budgets
+        if: matrix.part != 'bl-project'
         run: cargo test --release -p bl-model -p bl-project -p bl-edit -p bl-library -p bl-dsp -p bl-canvas -p bl-stretch --test perf -- --ignored --nocapture --test-threads=1
         env:
-          BL_PERF_SLACK: "2"
+          BL_PERF_SLACK: ${{ matrix.os == 'windows-2022' && '3' || '2' }}
       # proptest saves the smallest failing input; keep it so the case can be
       # added as a regular test.
       - name: Keep failing cases
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: proptest-regressions-${{ matrix.os }}
+          name: proptest-regressions-${{ matrix.os }}${{ matrix.part && format('-{0}', matrix.part) }}
           path: crates/*/proptest-regressions
           if-no-files-found: ignore
 
