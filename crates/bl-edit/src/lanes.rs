@@ -92,46 +92,79 @@ pub fn playing(lane: &Lane, travel: Travel, map: &TempoMap) -> Option<Curve> {
         .flatten()
 }
 
+/// The line between two of a drawn line's points, and the point between them
+/// that's furthest off it.
+struct Chord {
+    off: f64,
+    far: usize,
+    ends: (usize, usize),
+}
+
+impl Chord {
+    fn new(line: &[(f64, f64)], (a, b): (usize, usize)) -> Option<Chord> {
+        let ((x0, y0), (x1, y1)) = (line[a], line[b]);
+        let off = |i: usize| {
+            let (x, y) = line[i];
+            let along = if x1 > x0 { (x - x0) / (x1 - x0) } else { 0.0 };
+            (y - (y0 + (y1 - y0) * along)).abs()
+        };
+        let far = (a + 1..b)
+            .map(|i| (i, off(i)))
+            .max_by(|p, q| p.1.total_cmp(&q.1))?;
+        Some(Chord {
+            off: far.1,
+            far: far.0,
+            ends: (a, b),
+        })
+    }
+}
+
+impl PartialEq for Chord {
+    fn eq(&self, o: &Chord) -> bool {
+        self.cmp(o).is_eq()
+    }
+}
+impl Eq for Chord {}
+impl PartialOrd for Chord {
+    fn partial_cmp(&self, o: &Chord) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for Chord {
+    fn cmp(&self, o: &Chord) -> std::cmp::Ordering {
+        self.off.total_cmp(&o.off).then(o.far.cmp(&self.far))
+    }
+}
+
 /// The points a line drawn by hand needs: `(x, y)` in any units, x never
 /// going back, so that straight lines between the ones kept pass within
-/// `near` of them all (Douglas-Peucker), and no more than `most`: a line
-/// that needs more is followed less closely.
+/// `near` of them all (Douglas-Peucker), and no more than `most`. The ones
+/// furthest off go first, so a line that needs more is followed as closely
+/// as that many can.
 pub fn thinned(line: &[(f64, f64)], near: f64, most: usize) -> Vec<usize> {
     if line.len() <= 2 {
         return (0..line.len()).collect();
     }
-    let mut near = if near.is_finite() && near > 0.0 {
+    let near = if near.is_finite() && near > 0.0 {
         near
     } else {
         1e-6
     };
-    loop {
-        let mut keep = vec![false; line.len()];
-        keep[0] = true;
-        keep[line.len() - 1] = true;
-        let mut todo = vec![(0, line.len() - 1)];
-        while let Some((a, b)) = todo.pop() {
-            let ((x0, y0), (x1, y1)) = (line[a], line[b]);
-            let off = |i: usize| {
-                let (x, y) = line[i];
-                let along = if x1 > x0 { (x - x0) / (x1 - x0) } else { 0.0 };
-                (y - (y0 + (y1 - y0) * along)).abs()
-            };
-            let far = (a + 1..b)
-                .map(|i| (i, off(i)))
-                .max_by(|p, q| p.1.total_cmp(&q.1));
-            if let Some((i, _)) = far.filter(|(_, d)| *d > near) {
-                keep[i] = true;
-                todo.push((a, i));
-                todo.push((i, b));
-            }
+    let last = line.len() - 1;
+    let mut kept = vec![0, last];
+    let mut todo = std::collections::BinaryHeap::new();
+    todo.extend(Chord::new(line, (0, last)));
+    while let Some(c) = todo.pop() {
+        // Not above, so a number that isn't one ends it too.
+        if c.off.is_nan() || c.off <= near || kept.len() >= most {
+            break;
         }
-        let kept: Vec<usize> = (0..line.len()).filter(|&i| keep[i]).collect();
-        if kept.len() <= most.max(2) || near > 1e12 {
-            return kept;
-        }
-        near *= 1.5;
+        kept.push(c.far);
+        todo.extend(Chord::new(line, (c.ends.0, c.far)));
+        todo.extend(Chord::new(line, (c.far, c.ends.1)));
     }
+    kept.sort_unstable();
+    kept
 }
 
 #[cfg(test)]
