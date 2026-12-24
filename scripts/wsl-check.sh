@@ -86,11 +86,19 @@ if [ "$mode" = ui ] || [ "$mode" = window ]; then
     exit 0
   fi
   # Optimised, and apart from build/, which the tests use. The Rust side
-  # first, for the reason under `app` below.
+  # first, for the reason under `app` below. One launcher builds at a time:
+  # two would write the same files.
+  mkdir -p build-release
+  exec 9> build-release/.launcher.lock
+  if ! flock -n 9; then
+    echo "  another window is building it; waiting for that one"
+    flock 9
+  fi
   { cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo > /dev/null \
     && cmake --build build-release --parallel "${BL_JOBS:-2}" --target cargo-build_bl_bridge \
     && cmake --build build-release --parallel "${BL_JOBS:-2}" --target Backline; } \
     || hold "The build failed (the errors are above)."
+  exec 9>&- # or the lock would last as long as the app is open
   step 3 "Opening Backline"
   build-release/app/Backline_artefacts/RelWithDebInfo/Backline "${@:2}" \
     || hold "Backline closed with an error."
