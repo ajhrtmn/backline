@@ -12,8 +12,8 @@ changing (so others stay out), traps found, results others can use.
 ## Who's working where
 
 - Nobody. M6 pieces 1 to 7 are built (Dec 23, 2026; reports in
-  `docs/milestones/M6.md`). Next is piece 8, writing and shaping automation, then 8a, zoom and track order
-  (ADR-0014). One piece per chat, in order; read M6.md's piece and
+  `docs/milestones/M6.md`). Next is piece 8, writing and shaping automation, then 8a, zoom and track order,
+  and 8b, blend, sends and quick cuts (ADR-0014; plan §2v). One piece per chat, in order; read M6.md's piece and
   its ADR first.
   Still waiting for AJ: the Logic loops licence, and fonts for Chinese and
   Arabic names.

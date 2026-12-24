@@ -261,9 +261,9 @@ The desktop app is the full studio. Three more ways in, sharing the same song
 
 | Version | What it does | How | When |
 |---|---|---|---|
-| **Backline Web** (browser) | Open any project; play, mix (faders, pan, mute, solo, sends, built-in effects), sketch and make beats (step sequencer, piano roll, built-in drum kits and instruments), record from the mic, comment, browse and compare Versions. Runs on Chromebooks and school lab machines with nothing to install, and offline once loaded | Rust core compiled to WASM (bl-model, Versions, sync); audio in Web Audio with an AudioWorklet running Rust DSP compiled to WASM; UI in the browser using the same design tokens. Third-party plugins and Stripline stay desktop-only; tracks using them play a frozen proxy | Foundations in M8b (with the web companion); playback + mixer first, then sketching and beats; full Backline Web is a v1.x deliverable |
-| **Tablet** (iPad, Android) | Most of the desktop app with touch editing; AUv3 plugins on iPad | JUCE and Tracktion support iOS and Android; Stripline needs an AUv3 build | after v1 |
-| **Phone companion** | Capture ideas and voice memos into a project, Lyrics pad, transport and mixer remote, comments, record a take into the song | Shares the web stack (installable web app first, native later if needed) | after v1, starting from Backline Web |
+| **Backline Web** (browser) | Open any project; play, mix (faders, pan, mute, solo, sends, built-in effects), sketch and make beats (step sequencer, piano roll, built-in drum kits and instruments), record from the mic, comment, browse and compare Versions. Runs on Chromebooks and school lab machines with nothing to install, and offline once loaded | Rust core compiled to WASM (bl-model, Versions, sync); audio in Web Audio with an AudioWorklet running Rust DSP compiled to WASM; UI in the browser using the same design tokens. Third-party plugins and Stripline stay desktop-only; tracks using them play a frozen proxy | **M6b**, right after M6 (AJ, Dec 24, 2026; §2z). Working together on it comes with the sync server, M8b |
+| **Tablet** (iPad, Android) | Most of the desktop app with touch editing; AUv3 plugins on iPad | JUCE and Tracktion support iOS and Android; Stripline needs an AUv3 build. App Store licences first (§2z) | the touch web app in M6b; native after v1 |
+| **Phone companion** | Capture ideas and voice memos into a project, Lyrics pad, transport and mixer remote, comments, record a take into the song | Shares the web stack (installable web app first, native later if needed) | the touch web app in M6b; the companion's extras after v1 |
 
 Backline Web matters most for teaching: a student's band song is the same
 project in class (desktop) and at home (browser).
@@ -338,7 +338,7 @@ instrument; the web version is how we look at things early.
 - **Use view.** Tracks and stacks, mute/solo, faders, Versions, undo/redo, the
   command bar (Ctrl/Cmd+K), the command log, stream-safe mode and the action
   overlay (§2i). The song is kept in the browser's storage. No audio yet:
-  sound in the browser comes with the browser version (§2f).
+  sound in the browser comes with the browser version (§2f, M6b).
 - **Dev view.** The desktop app's whole layout in concept, drawn from the
   same song: what's built (solid) and what's planned (dashed, with its
   milestone). Each new screen appears here first as a sketch, then becomes
@@ -471,7 +471,7 @@ being shared under GPLv3.
   - Preset effect sends: e.g. a plate reverb and a quarter-note delay on aux tracks, wired and named, added in one go.
   - Saved track, strip, stack and whole-session templates, including routing, colours and inserts.
   Presets are versioned like songs, and saving over one asks first.
-- **Plugin management in the left pane (M3–M4).** The Plugins tab manages plugins as well as browsing them: scan and rescan (out of process, with the crash list), enable or hide a plugin, favourites, and your own groups and folders by type, maker or tag (stock, Stripline and third-party alike). It's all searchable, and you drag from it onto a track or a slot.
+- **Plugin management in the left pane (M3–M4).** The Plugins tab manages plugins as well as browsing them: scan and rescan (out of process, with the crash list), enable or hide a plugin, favourites, and your own groups and folders by type, maker or tag (stock, Stripline and third-party alike). It's all searchable, and you drag from it onto a track or a slot. *Not built yet; the full manager is §2x (M7).*
 - **Every pane collapses.** Left, right, the command bar and each inspector section can be folded away, and stay that way between sessions.
 - **Start browser (M5).** Opening Backline shows a browser, as Logic does: templates (yours and stock), recent projects with their artwork and length, and each project's Versions to open directly. Search across all of it. Opening never blocks on a missing plugin; the song opens with that slot marked. *Built in M5, without artwork (songs have none yet); it shows when there is no song to come back to (§2e) and is one click away otherwise.*
 
@@ -788,6 +788,232 @@ Working name **House Band** (an original name; AJ to confirm).
 - **M7**, replacing the drummer and bass players row item; the score view
   (§2t) shows each part for players to read.
 
+## 2v. Blend, sends and quick cuts (Dec 24, 2026, AJ)
+
+"Parallel blend knobs for all plugin slots", "level knob for how much signal
+to give to a send", "snip clips partway through at any arbitrary position",
+"automation and take lane vertical resizing", "split and copy automation".
+All of it is in M6 (decided by AJ, Dec 24, 2026): pieces 8, 8a and 8b.
+
+- **A blend knob on every insert** (M6 piece 8b): 0% is the sound going in,
+  100% (the default) is the plugin alone. It works the same on stock,
+  Airwindows and installed plugins, beside any mix control of their own.
+  - The dry side is delayed by what the plugin reports, so the two line up. A
+    plugin that reports it wrongly will sound hollow when blended.
+  - An EQ or filter shifts phase, so blending one changes its curve as well as
+    its amount; the knob's explainer says so.
+  - Order in the slot: plugin, blend, then gain-match (§2l), so a match and
+    delta listen judge what the slot really does.
+  - At 100% nothing runs and the sound is the same to the bit. Instruments have
+    no input, so they have no knob. It can be automated and modulated.
+  - `insert.mix <track> <slot> <percent>`.
+- **Send levels where you mix** (M6 piece 8b). The inspector has a level knob
+  per send (`send.set`) and lanes can ride it (M6 piece 7); the mixer's strips
+  show no sends at all. They get the same knob, with pre/post, on/off and "add
+  a send". Pan on a send is in §2y.
+- **Cut a clip anywhere** (M6 piece 8b). Today `clip.split` cuts the selected
+  clip at the playhead. Also: a scissors tool that cuts where you click, a cut
+  at both ends of a time selection, and a cut through every selected track at
+  once. Snapping follows the edit mode; a modifier turns it off, down to the
+  sample. No click at the cut: the two halves play as the whole did.
+- **Lanes have their own heights** (M6 piece 8a). Take lanes and automation
+  lanes are one fixed height each today. Each gets the track header's own
+  behaviour (§2m): drag its bottom edge, standard heights to snap to,
+  double-click to reset, kept between sessions.
+- **Split and copy automation** (M6 piece 8). A split adds a point where the
+  line already is, so nothing changes until you move it. A range of a lane can
+  be cut, copied, pasted, duplicated and moved: along the song, to the same
+  setting on another track, or to another setting (by its place on the control
+  law, §2p). **Automation follows clips** is a switch: on, moving, copying or
+  cutting a clip takes the lanes under it along.
+- **Any track or stack, anywhere, any time** is already M6 piece 8a: dragged in
+  the track view and the mixer, in and out of stacks, while playing.
+
+## 2w. Quick controls and plugin views (Dec 24, 2026, AJ)
+
+"Customize what knobs exist for the quick controls for the plugin strip, with
+easy ways to open the full plugin interface", for third-party plugins too, and
+"some sort of parametric EQ skin for plugins like Pro-Q". This is what the
+micro strips of §1 and M3 become (they were never built). First piece of M7.
+
+- **Quick controls.** Every insert shows up to eight knobs or switches in the
+  inspector, the mixer's strip and tall track headers. Right-click a control to
+  change what it moves, "learn" it by moving something in the plugin's own
+  window, drag to reorder, rename it. One click, or a double-click on the slot's
+  name, opens the full window.
+  - Kept per plugin (every use of it), with a song's own changes on top.
+    Plain files in the library folder, so they can be shared.
+  - Stock plugins come with a good set. An installed plugin starts with the
+    first settings it lists until you choose.
+  - Each control is a lane target and takes a modulator, by the paths M6 piece 7
+    built. Values are read in the plugin's own words ("3.2 kHz").
+- **Views: a picture for what a plugin does,** drawn by Backline above the
+  quick controls, our own design. A view never replaces the plugin's window and
+  is always optional.
+  - **EQ:** the curve with a handle per band, and the spectrum behind it, before
+    and after. Drag a handle for frequency and gain, wheel for width. For an
+    installed EQ a small **map** says which settings are a band's frequency,
+    gain, width, type and on/off; maps are plain files, a few written by us,
+    and anyone can make one by learning.
+  - *The curve must be true.* For a stock EQ it's worked out from its own
+    filters. For an installed one it's measured, by sending a test sound
+    through a second copy of the plugin away from the audio thread, and is
+    marked as approximate where the plugin reacts to level (a dynamic EQ).
+  - **Dynamics** (compressors, limiters, gates): the waveform scrolling by, going
+    in and coming out, with the gain reduction as a line over it. Measured from
+    the sound itself, so it works for any plugin.
+  - **Clippers and saturation:** input against output as a curve, with the peaks
+    that were shaved marked on the waveform.
+  - **Reverb and delay:** the decay or the repeats along time (stock ones).
+- **Drawing needs no new library.** The canvas draws curves already, and
+  Catmull-Rom is in use for clip gain lines and figures. The spectrum is shared
+  with the utility shelf's (§2k).
+- **Costs nothing when unseen:** a view that isn't on screen measures nothing.
+  Budget: 16 views on screen under 4 ms a frame; the audio thread only copies
+  samples to a queue.
+- **Hostile:** a map or preset file from someone else is untrusted; a plugin
+  whose settings change count, names or order between versions keeps the
+  controls that still match and marks the rest.
+- **ADR first:** how a setting is recognised across plugin versions and formats,
+  and how a second copy is measured without upsetting a licence check.
+
+## 2x. The plugin manager (Dec 24, 2026, AJ)
+
+"Better plugin management (hide/show, kinda like Logic's plugin manager, but
+better UX)." §2l has the idea; this is the whole of it, in place of JUCE's plugin
+list window. Second piece of M7.
+
+- **One searchable list** of everything found: name, maker, kind, formats,
+  version, when last used and in how many songs, and how it did in the scan.
+- **Hide and show,** one or many at once, by maker or format too. Hidden means
+  out of menus and search; songs that use it still open and play. Nothing is
+  ever uninstalled or moved.
+- **One entry per plugin.** VST3, AU and CLAP copies are one row, with the
+  format to prefer chosen once and changeable per plugin.
+- **Your own order:** favourites, tags and folders, several per plugin; insert
+  menus follow them, with "recent" and "often used" on top. Type to find in
+  every menu.
+- **Trouble is explained.** A plugin that crashed or hung in the scan says so in
+  plain words, with "try again" and "leave it out". One that fails never blocks
+  the others or the start.
+- **Scanning:** only what's new or changed, in the background, out of process as
+  now; extra folders; a full rescan on request.
+- **Defaults:** a preset and a set of quick controls (§2w) to start each plugin
+  with.
+- **Exit test:** 2,000 plugins search in under 50 ms; hiding one that a song
+  uses changes nothing in that song's sound.
+
+## 2y. What every professional DAW has (Dec 24, 2026)
+
+AJ asked for the basics he might have missed. Checked against the plan and the
+code on Dec 24, 2026; AJ took all four groups. They're milestone **M7b**, one
+piece per group, except where the table says otherwise. Any of them can be
+pulled forward on its own.
+
+| Group | Feature | Today |
+|---|---|---|
+| **Audio editing** | Join clips into one (`clip.join`; **M6 piece 8b**) | The key answers "later in M2" |
+| | Reverse a clip | Nothing |
+| | Strip silence: threshold, shortest gap, room before and after | Nothing |
+| | Ripple edit: delete or insert time and close the gap, on some tracks or all | Shuffle mode, one track at a time |
+| | Find hits, slice at them, quantize audio; warp markers and tempo detection | "After M6" in M6's table, no piece of its own |
+| | Half-speed and varispeed recording | Nothing |
+| **Mixing** | VCA tracks that move their members, and edit and mix groups | A VCA track can be added and does nothing |
+| | Solo safe | §2a names it |
+| | Pan on a send, or following the track's | Nothing |
+| | Hide tracks, find a track by name, saved views | Hidden tracks come with M6 piece 9 |
+| | Reference track: outside the master chain, level-matched, one key to compare | Nothing |
+| | A/B settings per plugin, copy a slot to another track, plugin presets (theirs and yours) | Strip presets only |
+| | Input trim and polarity on the strip | In the utility plugin |
+| **MIDI and tempo** | Controller lanes: mod wheel, sustain, pitch bend, pressure; recorded, drawn and played | Not stored with the song |
+| | MPE: recorded, played and edited per note | Nothing |
+| | MIDI file in and out | Planned in the project folder (§1) and M8 |
+| | Groove templates, taken from a clip or a player | §2u has the groove track |
+| | Tap tempo | Nothing |
+| **Everyday basics** | Change any key, with clashes shown; export and share a set | Three fixed sets |
+| | Find missing files: search a folder, match by content, fix them all at once | `doctor` lists them |
+| | Notes on a track and on the song | Lyrics & Notes for the song |
+| | Tuner, on any input | Nothing |
+| | Export MP3 and FLAC, dither when going to 16 or 24 bits | Export has its wizard in M8 |
+
+- **Controller lanes come first in M7b**: a sustain pedal that isn't recorded is
+  the one gap here that loses something the player did.
+- **Encoders:** check MP3 and FLAC licences for `deny.toml` before choosing.
+- **Left out on purpose:** surround and Atmos, notation beyond §2t, and
+  anything that needs generative AI.
+
+## 2z. A free studio in the browser (Dec 24, 2026, AJ)
+
+"With BandLab going paid, having some level of feature parity for the web
+versions", and "iOS, iPadOS, and Android versions?" Decided by AJ, Dec 24, 2026:
+the web version becomes a real studio **right after M6** (milestone **M6b**),
+and phones and tablets get it first as a web app.
+
+**Why now.** BandLab's help centre says its Studio leaves the free plan on
+January 22, 2027, on web, iOS and Android
+([notice](https://help.bandlab.com/hc/en-us/articles/63415042774553-An-update-to-BandLab-s-Free-Plan);
+read through search results, the page itself refuses automated readers).
+M6 still has pieces 8 to 17 to go, so M6b won't be ready by that date. The aim
+is a free place to go, not a race. Free means free: no account, no limit on
+tracks but the machine's.
+
+**What parity means.** The BandLab column comes from its App Store pages and
+reviews; try the real thing before M6b starts, and correct this.
+
+| BandLab Studio | Backline Web | When |
+|---|---|---|
+| Record from the mic, 16 tracks | Record with measured latency; tracks up to what the machine plays | M6b |
+| Import audio, cut, move, fade | The same clip editing as the desktop (same core) | M6b |
+| Mixer, effects, automation with effect blend | The same mixer, lanes and blend (§2v); Backline's own effects | M6b |
+| Virtual instruments, MIDI editor | Synth, Keys and Drums, the piano roll, musical typing and pads | M6b |
+| Drum machine | The step sequencer, moved here from M7 | M6b |
+| Loops and packs | Your own folders and files, plus a small set we may share (licences checked) | M6b, set later |
+| Metronome, tuner, tempo and key | The metronome and tempo map the app has; tuner from §2y | M6b |
+| Export a mix and stems | WAV mix and stems; MP3 with §2y | M6b |
+| Work with others, cloud storage | Songs stay on the device and as a file you can share; live work with the sync server | M8b |
+| Sampler, looper | After M6b, with The Riser | M7 |
+| AutoPitch | Pitch correction by rule, not a model; after v1 with Contour | after v1 |
+| Mastering presets | A master chain from templates, every setting visible | M7 |
+| AI tools (song starters, stem splitting, voices) | **No.** The rule in `CLAUDE.md` stands | never |
+
+- **Coming from BandLab:** a guide, and an import that takes a folder of stems
+  and lines them up at 0:00 at the song's tempo.
+- **M6b, in order,** each a piece of its own:
+  1. **ADR and spike: sound in the browser.** The Rust DSP in WebAssembly on an
+     AudioWorklet. Tracktion can't run there, so the web needs its own small
+     engine behind the engine port, and both must null on the same song.
+     Shared memory needs two headers (COOP and COEP) that GitHub Pages doesn't
+     send, so the spike also settles where it's hosted. Measure on a
+     Chromebook, an iPhone and a cheap Android phone.
+  2. Songs with audio kept in the browser's storage, with a clear warning and
+     an easy way to save a copy: browsers may delete it.
+  3. Play and mix, with automation, tempo and stretched clips. Stretching uses
+     our own stretcher (ADR-0012).
+  4. Record: latency measured, takes and comping.
+  5. Instruments, step sequencer, effects.
+  6. Export and import; opening the same song on the desktop.
+  7. Touch and install (below), and the closing UX pass.
+- **Done when:** on a Chromebook, a new user records two takes over a beat they
+  made, comps, mixes and exports without an account; the song opens on the
+  desktop and its mix nulls below -90 dB for what both can play; 16 audio tracks
+  play for 10 minutes without a dropout there.
+
+**Phones and tablets: the web app first.** The same page, laid out for touch,
+installed from the browser on iPhone, iPad and Android.
+- **Touch layout:** one view at a time on a phone (tracks, mixer, instrument,
+  lyrics); the desktop's panes on a tablet. Controls at least 44 points, no
+  hover, no right-click: a long press opens every menu. Pinch zooms both ways.
+- **To find out in the spike:** background audio, a screen lock during a take,
+  Bluetooth delay, MIDI (Safari has had none), storage limits, and how low
+  latency gets on each.
+- **Never on the web:** third-party plugins. They play from a frozen copy (§2f).
+- **Native apps after v1, licence decision first.** JUCE 8 (AGPLv3), Tracktion
+  (GPLv3) and Rubber Band (GPL) are widely held to clash with the App Store's
+  terms. The ways out are commercial licences for all three, a native app around
+  our own web engine and stretcher, or no App Store. An ADR, with proper legal
+  advice, before any native work. Google Play is less of a problem. AUv3
+  plugins on iPad need native.
+
 ## 3. Repo layout (git repo `backline`; on AJ's PC at `~/backline` in WSL Ubuntu)
 
 ```
@@ -831,13 +1057,15 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M5** | Browser: library index (SQLite) over Logic's loops where installed plus any folders (§2g), aubio analysis, in-key/in-tempo preview (follows song key, tempo and bar; `song.key`), drag-and-drop, patches, channel-strip presets, track/strip/session templates and the start browser (templates, recent projects, Versions; §2l) | Preview follows project key and tempo; 20k-file library searches in < 200 ms |
 | **= Alpha** | | |
 | **M6** | *Pieces and decisions: `docs/milestones/M6.md`.* Takes/playlists and comping, cycle, punch, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, drawing out clicks, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
-| **M7** | Macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, step sequencer, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
+| **M6b** | **Backline Web as a free studio** (§2z): sound in the browser, recording, mixing, instruments, the step sequencer, export, a touch layout for phones and tablets | On a Chromebook, two takes over a beat, comped, mixed and exported with no account; the song nulls below -90 dB against the desktop; 16 tracks for 10 minutes with no dropout |
+| **M7** | Quick controls and plugin views (§2w), the plugin manager (§2x), macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
+| **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
 | **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
 | **M8b** | Sync server, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |
 
-After v1: **Video (§2h)**: picture tracks in the same timeline, film-style editing, titles and compositing, render, all as commands; Contour native pitch editor, Circuits synths, AAF/OMF, full Backline Web (sketching, beats, recording), tablet apps, phone companion.
+After v1: **Video (§2h)**: picture tracks in the same timeline, film-style editing, titles and compositing, render, all as commands; Contour native pitch editor, Circuits synths, AAF/OMF, native tablet and phone apps (licences first, §2z), the phone companion's extras.
 
 **M1 status, Dec 19, 2026.** Done: transport, record/play with arming and takes, metronome, count-in, save/load, undo, autosave and recovery, Versions, the command layer and CLI, out-of-process VST3/AU scan, ASIO on Windows (Steinberg SDK, GPLv3 option). Left: CLAP hosting (not in JUCE 8 / Tracktion 3.2; revisit when either adds it, or host it through a CLAP-to-JUCE wrapper), and the exit tests that need a real audio device (one hour at 64 samples, a recorded take placed correctly in another DAW).
 
