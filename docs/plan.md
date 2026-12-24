@@ -654,7 +654,12 @@ on processing power and RAM."
 users", and "a way to let people easily script their own additions and
 macros... let people tailor it to their own liking."
 
-- **Multiple windows (M5).** Off by default. The edit window and the mixer
+- **Multiple windows (planned for M5, not built yet; no milestone set).**
+  Asked for again by AJ on Dec 23, 2026: the mixer and the panels of
+  Backline's own plugins should pop out of the main window, onto a second
+  screen too. Today they're drawn inside one canvas (ADR-0005) and stop at
+  its edge; only installed plugins, the plugin list and Audio Settings have
+  windows of their own. Off by default. The edit window and the mixer
   can each open in a window of their own (several of each, for two
   screens), all on the same song and selection. Window layouts are saved
   per user and recalled per screen setup; closing a window never loses

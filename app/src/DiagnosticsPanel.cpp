@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "DiagnosticsPanel.h"
+#include "Folders.h"
 #include "RealtimeGuard.h"
 
 namespace bl
 {
 
 using namespace tokens;
-
-juce::File getLogDirectory(); // Main.cpp
 
 DiagnosticsPanel::DiagnosticsPanel (tracktion::Engine& e) : engine (e)
 {

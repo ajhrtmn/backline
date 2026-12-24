@@ -1339,16 +1339,7 @@ pub(super) fn during_take(
                     x.values.clone_from(&y.values);
                 }
             }
-            let dest = |s: &EngineSong, x: &BridgeSend| {
-                let to = usize::try_from(x.to).ok()?;
-                Some((s.nodes.get(to)?.id.clone(), x.pre))
-            };
-            if a.sends.len() == b.sends.len()
-                && a.sends
-                    .iter()
-                    .zip(&b.sends)
-                    .all(|(x, y)| dest(old, x) == dest(wanted, y))
-            {
+            if same_sends(old, a, wanted, b) {
                 for (x, y) in n.sends.iter_mut().zip(&b.sends) {
                     x.level_db = y.level_db;
                 }
@@ -1399,19 +1390,26 @@ fn same_places(old: &[BridgeInsert], new: &[BridgeInsert]) -> bool {
 /// nothing made or taken away.
 fn lanes_fit(old: &EngineSong, o: usize, new: &EngineSong, w: usize) -> bool {
     let (a, b) = (&old.nodes[o], &new.nodes[w]);
-    let dest = |s: &EngineSong, x: &BridgeSend| {
-        let to = usize::try_from(x.to).ok()?;
-        Some((s.nodes.get(to)?.id.clone(), x.pre))
-    };
     a.active == b.active
         && same_places(&a.inserts, &b.inserts)
         && keep_instrument(a, b) == (true, true)
-        && a.sends.len() == b.sends.len()
+        && same_sends(old, a, new, b)
+        && (0..a.sends.len()).all(|s| old.rides(o, s) == new.rides(w, s))
+}
+
+/// Whether two tracks' sends go to the same places from the same side of the
+/// fader; their levels may differ.
+fn same_sends(old: &EngineSong, a: &BridgeNode, new: &EngineSong, b: &BridgeNode) -> bool {
+    let to = |s: &'_ EngineSong, x: &BridgeSend| {
+        let node = usize::try_from(x.to).ok().and_then(|n| s.nodes.get(n));
+        node.map(|n| n.id.clone())
+    };
+    // A send to nowhere has a side too: what rides it depends on it.
+    a.sends.len() == b.sends.len()
         && a.sends
             .iter()
             .zip(&b.sends)
-            .enumerate()
-            .all(|(s, (x, y))| dest(old, x) == dest(new, y) && old.rides(o, s) == new.rides(w, s))
+            .all(|(x, y)| x.pre == y.pre && to(old, x) == to(new, y))
 }
 
 /// Take the values of the same plugins in the same order; anything else

@@ -579,6 +579,32 @@ fn a_ridden_send_is_put_in_the_chain_once() {
     assert_eq!(whats(&plan(&a, &held)), [StepKind::Fader]);
 }
 
+/// Found by the nightly: the side of the fader was only looked at for a send
+/// that goes somewhere.
+#[test]
+fn during_a_take_a_send_to_nowhere_keeps_its_side_of_the_fader() {
+    let mut p = song(BAND);
+    run(&mut p, &["track.add aux Verb", "send.set A Verb -6 --pre"]);
+    let nowhere = |s: Box<EngineSong>, pre: bool| {
+        let mut nodes = s.nodes.clone();
+        (nodes[0].sends[0].to, nodes[0].sends[0].pre) = (99, pre);
+        let lanes = (s.lanes.clone(), s.master_lanes.clone());
+        EngineSong::build(
+            s.settings.clone(),
+            s.rate,
+            s.tempo.clone(),
+            nodes,
+            s.clips.clone(),
+            lanes,
+        )
+    };
+    let a = nowhere(p.engine_song(&engine_song_blank()), true);
+    run(&mut p, &["auto.draw A mute 0s=on"]);
+    let b = nowhere(p.engine_song(&engine_song_blank()), false);
+    let held = during_take(&a, &b, &[]);
+    assert_eq!(plan(&a, &held).steps, []);
+}
+
 #[test]
 fn during_a_take_only_what_is_safe_goes_in() {
     let mut p = song(BAND);

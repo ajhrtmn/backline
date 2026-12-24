@@ -11,7 +11,9 @@
 #     watch rebuild on every save: the web page (an open page on
 #           localhost reloads itself) and the same GUI as a native window,
 #           which opens on the Windows desktop through WSLg
-#     ui    just open the native window once
+#     ui    build and open the full app, with its sound engine (the Start
+#           menu shortcut); a song's folder after it opens that song
+#     window  just open the native window once: no engine, no sound
 #     test  tests with the rest of the arguments, e.g. `test -p bl-edit`
 #     changed [BASE]  only what this change touches (against BASE, default
 #           the merge base with origin/main, plus uncommitted and new files):
@@ -65,7 +67,7 @@ if [ "$mode" = changed ]; then
   echo "wsl-check changed: PASS"
   exit 0
 fi
-if [ "$mode" = ui ]; then
+if [ "$mode" = ui ] || [ "$mode" = window ]; then
   # The launcher the Start menu shortcut runs: say each step, show cargo's
   # own progress bar while it rebuilds, and keep the window open on errors.
   step() { printf '\n\033[1;35m[%s/3]\033[0m \033[1m%s\033[0m\n' "$1" "$2"; }
@@ -76,10 +78,22 @@ if [ "$mode" = ui ]; then
   fi
   echo "  last commit: $(git log -1 --format='%h %s' 2>/dev/null)"
   step 2 "Building Backline (only what changed; a first build takes a few minutes)"
-  cargo build --release --color always -p bl-webui --features window --bin backline-ui \
+  if [ "$mode" = window ]; then
+    cargo build --release --color always -p bl-webui --features window --bin backline-ui \
+      || hold "The build failed (the errors are above)."
+    step 3 "Opening the window"
+    target/release/backline-ui || hold "Backline closed with an error."
+    exit 0
+  fi
+  # Optimised, and apart from build/, which the tests use. The Rust side
+  # first, for the reason under `app` below.
+  { cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo > /dev/null \
+    && cmake --build build-release --parallel "${BL_JOBS:-2}" --target cargo-build_bl_bridge \
+    && cmake --build build-release --parallel "${BL_JOBS:-2}" --target Backline; } \
     || hold "The build failed (the errors are above)."
-  step 3 "Opening the window"
-  target/release/backline-ui || hold "Backline closed with an error."
+  step 3 "Opening Backline"
+  build-release/app/Backline_artefacts/RelWithDebInfo/Backline "${@:2}" \
+    || hold "Backline closed with an error."
   exit 0
 fi
 if [ "$mode" = watch ]; then

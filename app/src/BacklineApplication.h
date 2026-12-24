@@ -9,6 +9,7 @@
 #include "CanvasWindow.h"
 #include "CrashReporter.h"
 #include "EditBinder.h"
+#include "Folders.h"
 #include "MidiInputs.h"
 #include "MainComponent.h"
 #include "Recorder.h"
@@ -24,18 +25,6 @@ namespace te = tracktion;
 
 namespace bl
 {
-
-inline juce::File getAppDataDirectory()
-{
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory).getChildFile ("Backline");
-}
-
-inline juce::File getLogDirectory()  { return getAppDataDirectory().getChildFile ("Logs"); }
-
-inline juce::File defaultProjectsFolder()
-{
-    return juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Backline");
-}
 
 static constexpr int autosaveIntervalMs = 2 * 60 * 1000;
 

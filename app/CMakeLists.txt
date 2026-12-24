@@ -11,6 +11,7 @@ juce_add_gui_app(Backline
 target_sources(Backline PRIVATE
     src/Main.cpp
     src/BacklineApplication.h
+    src/Folders.h
     src/SmokeTest.h
     src/SmokeTest.cpp
     src/Tour.cpp

@@ -175,7 +175,13 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   happens on CI, or only once here: run with
   an empty home, `HOME=$(mktemp -d)`. JUCE never reads `XDG_CONFIG_HOME`.
 - AJ's Start menu launcher builds from this same folder: keep the tree
-  compiling between edits, not only at commits.
+  compiling between edits, not only at commits. Since Dec 23, 2026 it opens
+  the full app from `build-release/` (`wsl-check.sh ui`); it was the window
+  without an engine before (`wsl-check.sh window`).
+- Sound under WSLg needs Ubuntu's `libasound2-plugins`: without it the app
+  finds no audio device and says so in its log when you press play.
+- An `inline` function declared again in another .cpp links in Debug and not
+  in an optimised build. Include the header (`app/src/Folders.h`).
 - A build started in the background inside WSL dies when WSL goes idle. Run
   it as a background task from Windows.
 - `juce::String ("…")` asserts on anything but ASCII: use

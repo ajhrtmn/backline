@@ -57,6 +57,11 @@ fn new_run_script_info_and_a_healthy_doctor() {
         r.out
     );
 
+    // Notes have no file, and nothing is wrong with that.
+    let notes = "track.add instrument Keys\nclip.new Keys 0s 2s\n";
+    let r = cli(&["script", p(&song), "-"], notes);
+    assert_eq!(r.code, OK, "{}", r.err);
+
     let r = cli(&["doctor", p(&song)], "");
     assert_eq!(r.code, OK, "{}", r.out);
     assert!(r.out.trim_end().ends_with("healthy"), "{}", r.out);
