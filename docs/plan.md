@@ -809,8 +809,8 @@ All of it is in M6 (decided by AJ, Dec 24, 2026): pieces 8, 8a and 8b.
   - `insert.mix <track> <slot> <percent>`.
 - **Send levels where you mix** (M6 piece 8b). The inspector has a level knob
   per send (`send.set`) and lanes can ride it (M6 piece 7); the mixer's strips
-  show no sends at all. They get the same knob, with pre/post, on/off and "add
-  a send". Pan on a send is in §2y.
+  only list the first three sends as text. They get the same knob, with pre/post,
+  on/off and "add a send", and show every send. Pan on a send is in §2y.
 - **Cut a clip anywhere** (M6 piece 8b). Today `clip.split` cuts the selected
   clip at the playhead. Also: a scissors tool that cuts where you click, a cut
   at both ends of a time selection, and a cut through every selected track at
@@ -820,6 +820,8 @@ All of it is in M6 (decided by AJ, Dec 24, 2026): pieces 8, 8a and 8b.
   lanes are one fixed height each today. Each gets the track header's own
   behaviour (§2m): drag its bottom edge, standard heights to snap to,
   double-click to reset, kept between sessions.
+- **The inspector scrolls** (M6 piece 8a). A track with many inserts runs off the
+  bottom of a short window today, and its lower controls can't be reached.
 - **Split and copy automation** (M6 piece 8). A split adds a point where the
   line already is, so nothing changes until you move it. A range of a lane can
   be cut, copied, pasted, duplicated and moved: along the song, to the same
@@ -883,6 +885,49 @@ micro strips of §1 and M3 become (they were never built). First piece of M7.
   - **Hostile:** settings with empty, repeated or very long names; a plugin that
     moves its own settings all the time while learning (they're left out after
     a moment); one that crashes, updates or is removed with the editor open.
+- **The mixer as a desk** (AJ, Dec 24, 2026: "almost like an analogue channel
+  strip with all the physical controls at your fingertips"). The mixer shows the
+  same quick controls as real knobs and switches, so a mix can be made without
+  opening a plugin.
+  - **Top to bottom, as the sound goes:** input with trim and polarity, each
+    insert as a module, sends with their knobs, pan, then the fader and meter.
+    A module has its name, on/off, its quick controls, the blend knob (§2v), a
+    light for gain reduction or clipping, and its view if there's room.
+  - **Three sizes for a module:** name only (as today), small (its first two
+    controls), and full (all eight, with the view). Set for the whole mixer, or
+    for one strip or one module; kept between sessions.
+  - **Two strip widths:** narrow (two knobs across) and wide (four). The selected
+    strip can open wide by itself while the others stay narrow.
+  - **Rows line up across the desk.** The same kind of plugin sits at the same
+    height on every strip where the order of inserts allows it, so you can run
+    along the EQs. **One kind across the desk** goes further: show only the EQs,
+    or only the compressors or sends, large, on every strip at once.
+  - **The fader never moves.** Modules scroll up and down above it; faders,
+    meters, names and the master stay put. All strips scroll together, so rows
+    stay lined up. The wheel turns a knob only when you moved onto it (M6
+    piece 8a).
+  - **Several strips at once:** with strips selected, turning a control turns the
+    same one on every selected strip that has it, keeping their differences.
+    One undo step.
+  - **A double-click on a module's name** opens the plugin's own window; "Edit
+    controls" is in its menu, so the desk is laid out from the desk.
+  - **It must look like Backline.** Console feel comes from order, spacing and
+    controls that are always there, not from wood, screws or anyone's faceplate
+    (§2a). Knobs are the one knob (BL-KNB-01).
+  - **Same controls everywhere:** the inspector, the mixer and tall track headers
+    show one layout. A hardware controller (M8) follows it too, so its knobs
+    match the strip on screen.
+  - **Exit test:** a rough mix of 16 tracks (EQ, compression, sends, pan, levels)
+    without opening a plugin window or the inspector. Every control reads the
+    same in the mixer, the inspector and the plugin's own window, also while
+    automation moves it.
+  - **Budget:** 24 strips on screen with eight controls on each of three modules
+    (576 controls) under 4 ms a frame on the Intel Mac mini, playing, with
+    automation; only strips and modules in view are laid out, and a value is read
+    again only when it changed.
+  - **Hostile:** 12 inserts on every strip; a window too short for a single
+    module; a plugin that fails to load (its module stays, marked, with its
+    controls greyed); 300 strips scrolled fast.
 - **Views: a picture for what a plugin does,** drawn by Backline above the
   quick controls, our own design. A view never replaces the plugin's window and
   is always optional.
@@ -1094,7 +1139,7 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **= Alpha** | | |
 | **M6** | *Pieces and decisions: `docs/milestones/M6.md`.* Takes/playlists and comping, cycle, punch, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, drawing out clicks, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
 | **M6b** | **Backline Web as a free studio** (§2z): sound in the browser, recording, mixing, instruments, the step sequencer, export, a touch layout for phones and tablets | On a Chromebook, two takes over a beat, comped, mixed and exported with no account; the song nulls below -90 dB against the desktop; 16 tracks for 10 minutes with no dropout |
-| **M7** | Quick controls with their editor, and plugin views (§2w), the plugin manager (§2x), macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
+| **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
 | **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
 | **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
 | **M8b** | Sync server, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
