@@ -151,7 +151,7 @@ can be a mailbox:
 | **A shared folder** (Dropbox, Drive, iCloud, a school's network drive) | Pick the folder | Bands who already share one. Everyone needs the folder |
 | **Your own cloud storage** through a serverless function | A "Deploy" button, then "Connect Backline" | The best of them: always on, nothing to look after, nearly free |
 | **One PHP file** on Apache or nginx | Backline saves `mailbox.php` with your key already in it; upload it anywhere on your site. No database, no settings | Ordinary web hosting |
-| **WordPress plugin** | Install, activate, press "Connect Backline" | Anyone with a WordPress site |
+| **WordPress plugin** | Install, activate, press "Connect Backline" | Anyone with a WordPress site. Comes with the song viewer, below |
 | **One small program** (Rust; also a container) | Run it. It pushes changes at once instead of being asked | A home server, studio or school |
 
 - **Guests never set anything up:** the invite link carries the mailbox's address.
@@ -188,6 +188,79 @@ arrives in under 200 ms directly and 5 s through a mailbox.
 huge changes, or edits with a listen-only link; a stand-in that isn't the
 recording it claims to be; a link that got out; a removed person coming back;
 two devices with one key; a clock that's wrong by years.
+
+### The song viewer: every song, Version and sound (Dec 24, 2026, AJ; M6b, then M8b)
+
+"A repo and version graph and media library viewer": "if we have to serve, then
+let's serve something useful", and "even if that tool is just local too, it feels
+necessary". One viewer, built once from the web core (`bl-web`), that opens
+without starting a session and works the same everywhere it runs.
+
+**What it shows**
+- **Songs:** all of them, with length, key, tempo, who's in them, when they last
+  changed and whether everything is backed up. Search across the lot.
+- **The Version graph:** Alternates as rows and Versions as marks along them, as in
+  the History lane, but the whole song's life on one page: who, when and what
+  changed, exports ("Sent to mix engineer, Jan 4") and where parts were brought
+  over. Pick two to compare: the list and the picture (M6 piece 12).
+- **Listen to any Version.** Each named Version keeps a small mixdown (about 4 MB
+  for 3 minutes), made in the background when it's saved. Switch between two at the
+  same place, loudness-matched. Comments sit at a time in the song.
+- **The media library:** every recording, sample and bounce, with waveform, length,
+  rate, who recorded it and where it's used: in the song now, in an old Version, in
+  a take, or nowhere. Filter by those, find doubles (same content hash), see what
+  takes up space and what's on one computer only. Listen, tag, download.
+- **Mostly for looking.** It adds comments, tags, names for Versions and links.
+  Everything that changes the song ("Bring over", restore, Clean up) opens Backline
+  at that place, so there's one way to edit a song.
+
+**Where it runs**
+
+| Place | How | Reads |
+|---|---|---|
+| **In Backline** | "All songs" on the start page, and a song's own History and Media pages | Your folders, no server and no internet |
+| **From a terminal** | `backline view`, opens it in your browser from this computer only | The same |
+| **WordPress** | The mailbox's plugin (below) | Songs kept there |
+| **Any other mailbox host** | A page beside the mailbox, as plain files | Songs kept there |
+
+**The WordPress plugin** is a mailbox and the viewer in one:
+- **Install, activate, "Connect Backline".** Then a Backline menu in the dashboard:
+  songs, Version graph, media library, who has access, space used, links to cancel.
+- **Songs stay sealed on the site.** WordPress can't read them. The viewer unlocks
+  them in your browser, with a key it gets when you connect it from Backline once
+  per browser. WordPress users see a song only if they have its key, too, whatever
+  their role.
+- **Publishing is a separate, deliberate step.** "Publish this Version" puts an
+  ordinary, unsealed mix in WordPress's own media library, with title, artwork and
+  credits. It never happens by syncing. Taking it down removes the file.
+- **Blocks for your pages:** a player for a published Version; "from demo to
+  master", which plays chosen Versions at the same place; stems to download, if you
+  tick it; and a private page for a client or band to listen and comment at a time
+  in the song, which come back into Backline.
+- **A good guest:** no account elsewhere, no tracking, nothing loaded from other
+  sites, nothing on pages that don't use it, plain blocks that follow the theme.
+  Removing the plugin asks what to do with the songs, and says what's only there.
+
+**Honest limit:** a page served by a website is only as safe as that website.
+Someone who takes over the site could change the viewer and catch a key as it's
+used. The viewer in Backline doesn't have that risk, so it's the one to use for
+songs that must not leak; the plugin's page says so.
+
+**When.** The local viewer in **M6b**: it needs M6's Alternates, Compare and History
+lane and is worth having with no sharing at all. The WordPress plugin and the page
+for other hosts in **M8b**, right after the PHP file, which is the plugin's mailbox.
+
+**Exit test:** a song with 5 Alternates, 200 Versions and 2,000 sounds reads the same
+in Backline, in the terminal's page and in WordPress. Every sound marked unused is
+unused in every Version. On ordinary shared hosting, a new user has the plugin
+connected and a Version published on a page in under five minutes, and a search of
+the site's files and database finds no title, name or sound that wasn't published.
+**Budget:** that song's graph opens in under 500 ms and scrolls in under 4 ms a frame;
+100 songs list in under 300 ms; WordPress's memory never holds a whole recording.
+**Hostile:** a song folder from a stranger opened to look at; names and comments with
+markup in them, in the dashboard and on public pages; a subscriber asking for an
+editor's songs; hosts that cut uploads and time short; two sites with one song; the
+plugin updated, or removed, half-way through a sync.
 
 ## 2a. Design goals: three "paradise" targets
 
@@ -1196,7 +1269,8 @@ reviews; try the real thing before M6b starts, and correct this.
   4. Record: latency measured, takes and comping.
   5. Instruments, step sequencer, effects.
   6. Export and import; opening the same song on the desktop.
-  7. Touch and install (below), and the closing UX pass.
+  7. The song viewer, local (§2): it shares the web build, playback and touch.
+  8. Touch and install (below), and the closing UX pass.
 - **Done when:** on a Chromebook, a new user records two takes over a beat they
   made, comps, mixes and exports without an account; the song opens on the
   desktop and its mix nulls below -90 dB for what both can play; 16 audio tracks
@@ -1261,11 +1335,11 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M5** | Browser: library index (SQLite) over Logic's loops where installed plus any folders (§2g), aubio analysis, in-key/in-tempo preview (follows song key, tempo and bar; `song.key`), drag-and-drop, patches, channel-strip presets, track/strip/session templates and the start browser (templates, recent projects, Versions; §2l) | Preview follows project key and tempo; 20k-file library searches in < 200 ms |
 | **= Alpha** | | |
 | **M6** | *Pieces and decisions: `docs/milestones/M6.md`.* Takes/playlists and comping, cycle, punch, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, drawing out clicks, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
-| **M6b** | **Backline Web as a free studio** (§2z): sound in the browser, recording, mixing, instruments, the step sequencer, export, a touch layout for phones and tablets | On a Chromebook, two takes over a beat, comped, mixed and exported with no account; the song nulls below -90 dB against the desktop; 16 tracks for 10 minutes with no dropout |
+| **M6b** | **Backline Web as a free studio** (§2z): sound in the browser, recording, mixing, instruments, the step sequencer, export, a touch layout for phones and tablets; the **song viewer**, local (§2) | On a Chromebook, two takes over a beat, comped, mixed and exported with no account; the song nulls below -90 dB against the desktop; 16 tracks for 10 minutes with no dropout |
 | **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
 | **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
 | **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
-| **M8b** | Sharing a song (§2, ADR-0016; spike first): sealed packets, change files, stand-ins, direct connections, the mailbox and its hosts, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
+| **M8b** | Sharing a song (§2, ADR-0016; spike first): sealed packets, change files, stand-ins, direct connections, the mailbox and its hosts, the **WordPress plugin** with the song viewer, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |
 

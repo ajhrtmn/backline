@@ -88,6 +88,10 @@ Three facts shape the rest:
   It can't take back what they have.
 - If every device with the key is lost, so is the copy in the mailbox. The song
   on disk isn't sealed, so nobody loses a song they still have.
+- A host can show songs (the viewer, plan §2) without being able to read them:
+  the page unlocks them in the browser. That's only as safe as the site that
+  serves the page, so the viewer inside Backline is the one for secret work.
+  Publishing a mix unsealed is its own step, never a side effect of syncing.
 - More hosts, more to keep working: the shared tests run against each in CI.
 
 ## Open points, for the spike
