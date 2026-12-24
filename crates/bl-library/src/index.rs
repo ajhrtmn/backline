@@ -335,22 +335,38 @@ impl Index {
             .db
             .prepare_cached(&format!("SELECT count(*) FROM sounds{wh}"))?
             .query_row(params_from_iter(values.iter()), |r| r.get(0))?;
+        let total = total as usize;
+        if total <= q.offset {
+            return Ok(SoundPage {
+                total,
+                sounds: Vec::new(),
+            });
+        }
         let mut page = values;
         page.push(Value::Integer(q.limit.min(MAX_PAGE) as i64));
         page.push(Value::Integer(i64::try_from(q.offset).unwrap_or(i64::MAX)));
+        // Walking the names in order stops as soon as the page is full, but
+        // each sound it looks at is somewhere else in the file: five times as
+        // slow as reading straight through. So few are read and then sorted
+        // (the pluses keep SQLite off the index of names).
+        let order = if total <= FEW {
+            "+sorted, +id"
+        } else {
+            "sorted, id"
+        };
         let sounds = self
             .db
             .prepare_cached(&format!(
-                "SELECT {COLUMNS} FROM sounds{wh} ORDER BY sorted, id LIMIT ? OFFSET ?"
+                "SELECT {COLUMNS} FROM sounds{wh} ORDER BY {order} LIMIT ? OFFSET ?"
             ))?
             .query_map(params_from_iter(page.iter()), sound)?
             .collect::<Sql<Vec<Sound>>>()?;
-        Ok(SoundPage {
-            total: total as usize,
-            sounds,
-        })
+        Ok(SoundPage { total, sounds })
     }
 }
+
+/// Up to this many found sounds are sorted instead of read in order.
+const FEW: usize = 2_000;
 
 /// The query's `WHERE`, with a `?` for every value: nothing typed ever
 /// becomes part of the SQL.
