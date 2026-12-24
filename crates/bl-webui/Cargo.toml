@@ -30,7 +30,7 @@ wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = ["HtmlCanvasElement", "Window", "Document", "Storage", "Element"] }
-base64 = "0.22"
+base64.workspace = true
 
 # The same GUI as a native window (Linux under WSLg, macOS, Windows): the
 # `backline-ui` binary, with `--features window`. Same code as the page; only

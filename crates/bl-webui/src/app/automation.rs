@@ -24,8 +24,12 @@ impl App {
         at.unwrap_or(self.edit.cursor) as f64
     }
 
-    /// Where a setting's lane has it now; `None` when none is moving it.
+    /// Where a hand left a setting, or its lane has it now; `None` when it
+    /// stands where the song says.
     pub(super) fn moved_to(&self, n: &NodeView, t: &LaneTarget) -> Option<f64> {
+        if let Some(v) = self.stands(n, t) {
+            return Some(v);
+        }
         let lane = n.lane(t).filter(|l| l.plays())?;
         Some(lane.now(&self.view.tempo, self.place_now()))
     }
@@ -215,12 +219,20 @@ impl<'a> Automated<'a> {
 
     /// A setting as its lane has it now, if one moves it.
     pub fn moved(&self, p: &ParamView) -> Option<ParamView> {
-        if self.node.lanes.is_empty() {
+        if self.node.lanes.is_empty() && self.app.standing.is_empty() {
             return None;
         }
         let target = LaneTarget::plugin(self.uid, p.id);
         let value = self.app.moved_to(self.node, &target)?;
         Some(ParamView { value, ..p.clone() })
+    }
+
+    /// A hand is on a setting.
+    pub fn held(&self, ui: &egui::Ui, p: &ParamView, value: f64) {
+        if !self.uid.is_empty() {
+            let target = LaneTarget::plugin(self.uid, p.id);
+            super::hands::on(ui, self.node, &target, value, p.value);
+        }
     }
 
     /// Right-click a setting: its lane.

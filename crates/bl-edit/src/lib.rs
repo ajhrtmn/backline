@@ -16,6 +16,7 @@
 //! | [`roll`] | The piano roll: ticks and pitches on screen, hit-testing, and the `note.*` command each gesture writes |
 //! | [`step`] | Step input: a cursor in a MIDI clip, chords written a step at a time, rests and ties |
 //! | [`lanes`] | Automation lanes: which setting each moves and its law, a lane made ready to draw and play, a drawn line thinned to points |
+//! | [`writer`] | Whose hands are on what, in which mode, and what's written when |
 //! | [`writing`] | What a hand did to a control while the song played, as points in its lane |
 //! | [`pads`] | Chord pads: the song key's chords on eight pads, voiced as triads or sevenths |
 
@@ -32,6 +33,7 @@ pub mod roll;
 pub mod step;
 pub mod timeline;
 pub mod timing;
+pub mod writer;
 pub mod writing;
 pub mod zones;
 

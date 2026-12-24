@@ -366,6 +366,13 @@ impl Instr {
             }
             let mut at = self.at.load(Ordering::Relaxed);
             let rolls = self.rolls.load(Ordering::Relaxed);
+            follower.reader.hold(set, at, |k| {
+                let (slot, i) = fx_and_setting(k);
+                let own = self.fx_values.get(slot).and_then(|v| v.get(i));
+                if let Some(v) = own {
+                    chain.set(slot, i, f32::from_bits(v.load(Ordering::Relaxed)));
+                }
+            });
             let moving = rolls && !set.lanes.is_empty();
             let (mut lost, mut made, mut next, mut done) = (false, 0, 0, 0);
             loop {
@@ -492,9 +499,10 @@ impl Instr {
                     }
                 }
             }
-            let held = !set.lanes.is_empty();
             let rolls = self.rolls.load(Ordering::Relaxed);
             let mut at = self.at.load(Ordering::Relaxed);
+            follower.reader.hold(set, at, |i| inst.set(i, knob(i)));
+            let held = follower.reader.follows(set);
             if release_first {
                 rack.notes_off(); // already applied to the instrument
             }

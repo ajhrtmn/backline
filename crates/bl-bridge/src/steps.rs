@@ -13,8 +13,10 @@ use super::ffi::{
     BridgeNote, BridgePlan, BridgeSend, BridgeSettings, BridgeStep, BridgeTempo, StepKind,
 };
 use super::lanes::{same_curve, Place, Played, RowLanes};
+use bl_dsp::automation::{Curve, LaneSet};
+use bl_dsp::hands::{Key, Table};
 use bl_dsp::StripGains;
-use bl_model::TempoMap;
+use bl_model::{LaneTarget, Strip, TempoMap};
 use bl_project::copies::{asset_of, is_quick, Copies, Have, Want};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -101,6 +103,9 @@ pub struct EngineSong {
     /// Where stretched copies come from, and which version of them `clips`
     /// was made with.
     copies: Option<(Copies, u64)>,
+    /// Where its controls look for a hand on them; none for a file.
+    pub(super) hands: Table,
+    pub(super) stamping: Option<Arc<super::hands::Stamping>>,
 }
 
 pub(super) fn engine_song_blank() -> Box<EngineSong> {
@@ -216,6 +221,8 @@ impl EngineSong {
             busses,
             by_id,
             copies: None,
+            hands: Table::default(),
+            stamping: None,
         }
     }
 
@@ -399,6 +406,63 @@ impl EngineSong {
             pan_lane,
             mute,
             rate: f64::from(self.rate),
+            hands: self.hands.clone(),
+            keys: self.strip_id(row).map_or_else(Default::default, |id| {
+                ["fader", "pan", "mute"].map(|t| control_key(id, t))
+            }),
+        }
+    }
+    /// The song's time is about to change in the engine: nothing hands do
+    /// is noted until it has (`engine_has`).
+    pub(super) fn hush_hands(&self) {
+        if let Some(h) = &self.hands.0 {
+            h.hush(true);
+        }
+    }
+    /// While `on`, what's rendered here is the song, whatever hands do.
+    pub(super) fn hands_away(&self, on: bool) {
+        if let Some(h) = &self.hands.0 {
+            h.set_away(on);
+        }
+    }
+    /// The node a row is; "" for the master.
+    fn strip_id(&self, row: i32) -> Option<&str> {
+        match usize::try_from(row) {
+            Ok(r) => self.nodes.get(r).map(|n| n.id.as_str()),
+            Err(_) => Some(""),
+        }
+    }
+    pub(super) fn insert(&self, row: i32, slot: usize) -> impl Iterator<Item = &BridgeInsert> {
+        let inserts = match usize::try_from(row) {
+            Ok(r) => self.nodes.get(r).map(|n| &n.inserts),
+            Err(_) => Some(&self.settings.master_inserts),
+        };
+        inserts.and_then(|i| i.get(slot)).into_iter()
+    }
+    pub(super) fn instrument(&self, row: i32) -> impl Iterator<Item = &BridgeInsert> {
+        let n = usize::try_from(row).ok().and_then(|r| self.nodes.get(r));
+        n.into_iter().flat_map(|n| n.instrument.first())
+    }
+    pub(super) fn midi_fx(&self, row: i32) -> impl Iterator<Item = &BridgeInsert> {
+        let n = usize::try_from(row).ok().and_then(|r| self.nodes.get(r));
+        n.into_iter().flat_map(|n| n.midi_fx.iter())
+    }
+    /// What the settings of these plugins follow, one after the other.
+    pub(super) fn lane_set<'a>(
+        &self,
+        lanes: Vec<(usize, Arc<Curve>)>,
+        plugins: impl Iterator<Item = &'a BridgeInsert>,
+    ) -> LaneSet {
+        let keys = |(n, i): (usize, &BridgeInsert)| {
+            let many = super::spec_of(&i.kind).map_or(0, |s| s.params.len());
+            let key = bl_edit::writer::plugin_key(&i.uid);
+            (key, super::lanes::fx_setting(n, 0), many)
+        };
+        LaneSet {
+            rate: f64::from(self.rate),
+            lanes,
+            hands: self.hands.clone(),
+            plugins: plugins.enumerate().map(keys).collect(),
         }
     }
     /// Whether lanes have a say in a send: its own, or before the fader the
@@ -419,6 +483,20 @@ impl EngineSong {
             level: lanes.at(&Place::Send(send)).cloned(),
             mute: lanes.at(&Place::Mute).filter(|_| s.pre).cloned(),
             rate: f64::from(self.rate),
+            hands: self.hands.clone(),
+            keys: self
+                .strip_id(row as i32)
+                .map_or_else(Default::default, |id| {
+                    let mute = if s.pre {
+                        control_key(id, "mute")
+                    } else {
+                        Key::NONE
+                    };
+                    let to = usize::try_from(s.to).ok().and_then(|r| self.nodes.get(r));
+                    let level =
+                        to.map_or(Key::NONE, |to| control_key(id, &format!("send/{}", to.id)));
+                    [level, Key::NONE, mute]
+                }),
             ..StripGains::fixed(s.level_db, 0.0)
         }
     }
@@ -454,6 +532,16 @@ impl EngineSong {
 }
 
 static NO_LANES: RowLanes = RowLanes::NONE;
+
+/// The key of a strip's own control: the node's id ("" the master's) and the
+/// lane's target as stored. A plugin's settings go by its `uid` instead.
+fn control_key(node: &str, target: &str) -> Key {
+    let strip = match node.parse() {
+        Ok(id) => Strip::Node(id),
+        Err(_) => Strip::Master,
+    };
+    LaneTarget::parse(target).map_or(Key::NONE, |t| bl_edit::writer::control_key(strip, &t))
+}
 
 fn same_strip(a: &RowLanes, b: &RowLanes) -> bool {
     a.strip()

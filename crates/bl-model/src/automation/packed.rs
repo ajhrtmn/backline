@@ -29,7 +29,7 @@ const LONG_VALUE: u8 = 1 << 4;
 const LONG_BEND: u8 = 1 << 5;
 const STEPS: u8 = 1 << 6;
 
-fn put_whole(out: &mut Vec<u8>, mut n: u64) {
+pub(super) fn put_whole(out: &mut Vec<u8>, mut n: u64) {
     while n >= 0x80 {
         out.push(n as u8 | 0x80);
         n >>= 7;
@@ -79,7 +79,7 @@ pub(super) fn pack(points: &[LanePoint]) -> Vec<u8> {
     out
 }
 
-struct Bytes<'a>(&'a [u8]);
+pub(super) struct Bytes<'a>(pub(super) &'a [u8]);
 
 impl Bytes<'_> {
     fn some<const N: usize>(&mut self) -> Option<[u8; N]> {
@@ -88,7 +88,7 @@ impl Bytes<'_> {
         Some(*first)
     }
 
-    fn whole(&mut self) -> Option<u64> {
+    pub(super) fn whole(&mut self) -> Option<u64> {
         let mut n = 0u64;
         for shift in (0..64).step_by(7) {
             let [b] = self.some()?;

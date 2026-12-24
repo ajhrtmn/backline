@@ -614,6 +614,7 @@ private:
             transport->stop();
             recorder->flush();
         }
+        project->finish_writing (nowMs());
         if (auto r = std::exchange (recovering, {}))
             bringIn (std::move (*r));
         keepPluginStates(); // what was turned since the last autosave
@@ -788,6 +789,7 @@ private:
         if (now != transportState)
             project->copies_playhead (now.position, now.playing);
         followCopies (now);
+        followHands (now);
         followExport();
         if (now == transportState)
             return;
@@ -805,6 +807,22 @@ private:
             if (std::exchange (rebindWanted, false))
                 rebind();
         }
+    }
+
+    /** Hands on controls (ADR-0014): what they did is written into the lanes
+        when they let go or the song stops. With no hand on anything and no
+        strip writing, this is a few numbers read. */
+    void followHands (const Transport::State& now)
+    {
+        if (project->follow_hands (now.playing, now.position, waitingSince == 0 && ! rebindWanted, nowMs()))
+            rebind();
+    }
+
+    /** What hands wrote so far goes into the song, before it's rendered. */
+    void finishWriting()
+    {
+        if (project->finish_writing (nowMs()))
+            rebind();
     }
 
     /** Stretched copies come in as they're made (ADR-0012), and a freeze
@@ -1336,6 +1354,7 @@ private:
     {
         if (binder == nullptr || exporter != nullptr)
             return;
+        finishWriting();
         try
         {
             // Never from quick copies: it waits for the good ones.
@@ -1403,6 +1422,7 @@ private:
             log_warn ("save the song to a folder before freezing");
             return;
         }
+        finishWriting();
         waitingSince = 0;
         if (project->stop_listening())
             bindEngine (false); // it freezes what's on the track

@@ -21,7 +21,8 @@ pub use view::{
 };
 
 use bl_commands::{library::SoundLibrary, start::RecentSong, CommandLog, Context};
-use bl_model::Project;
+use bl_edit::writing::WriteMode;
+use bl_model::{LaneTarget, Project};
 use bl_templates::{MemoryStore, TemplateStore};
 
 /// What a GUI needs from a song: run a command line, and a view to draw.
@@ -35,6 +36,39 @@ pub trait Song {
     /// Hear a take (its track's node id) in place of the track's playlist,
     /// or, with `None`, the playlist again. Nothing in the song changes.
     fn listen(&mut self, _track: &str, _take: Option<&bl_model::TakeId>) {}
+    /// A hand is on a control of a strip (its node id, or [`MASTER`]) and
+    /// has it at `value`; it took hold of it at `base`. False where it can't
+    /// be heard as it moves: then only its command counts.
+    fn touch(&mut self, _strip: &str, _what: &LaneTarget, _value: f64, _base: f64) -> bool {
+        false
+    }
+    /// The hand let go. True when what it did is, or will be, written: then
+    /// the control's own command isn't to be run.
+    fn let_go(&mut self, _strip: &str, _what: &LaneTarget, _now_ms: i64) -> Result<bool, String> {
+        Ok(false)
+    }
+    /// A control was moved at once, with no hand that stays. True as above.
+    fn tap(&mut self, _strip: &str, _what: &LaneTarget, _value: f64, _base: f64) -> bool {
+        false
+    }
+    /// What a strip's controls do to its lanes while the song plays.
+    /// Only those not in Read.
+    fn write_modes(&self) -> Vec<(String, WriteMode)> {
+        Vec::new()
+    }
+    fn set_write_mode(
+        &mut self,
+        _strip: &str,
+        _mode: WriteMode,
+        _now_ms: i64,
+    ) -> Result<(), String> {
+        Err("nothing plays here to write automation with".into())
+    }
+    /// Controls nobody's hand is on that stand somewhere else than the song
+    /// says: strip, setting, value.
+    fn standing(&self) -> Vec<(String, LaneTarget, f64)> {
+        Vec::new()
+    }
     /// Look something up in the sound library, where there is one.
     fn with_library(&mut self, _look: &mut dyn FnMut(&mut dyn SoundLibrary)) -> bool {
         false

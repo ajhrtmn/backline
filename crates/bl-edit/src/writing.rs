@@ -227,12 +227,17 @@ impl Ride {
         }
     }
 
-    pub fn travel(&self) -> Travel {
-        self.travel
+    pub fn travel(&self) -> &Travel {
+        &self.travel
     }
 
     pub fn is_trim(&self) -> bool {
         self.trim
+    }
+
+    /// Whether `run` is the one it was last seen in.
+    pub fn is_in(&self, run: u32) -> bool {
+        self.run == Some(run)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -398,13 +403,131 @@ fn looser(
         .collect()
 }
 
-/// A stretch of a lane to draw anew, as `Project::draw_lane` does: what was
-/// from `from` up to and with `to` goes.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Span {
-    pub from: i64,
-    pub to: i64,
-    pub points: Vec<LanePoint>,
+pub use bl_model::WrittenSpan as Span;
+
+/// How a line gets to a value and back again.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Transition {
+    pub shape: LineShape,
+    /// For stairs.
+    pub steps: u8,
+    /// How long it takes, in grains; not at all for a jump.
+    pub over: i64,
+}
+
+impl Transition {
+    /// As quick as a line goes back after a ride, from a place on.
+    pub fn quick(at: i64, map: &TempoMap) -> Transition {
+        let by = RETURN * f64::from(map.rate());
+        Transition {
+            shape: LineShape::Linear,
+            steps: 0,
+            over: (grain(map, frame(map, at) + by) - at).max(1),
+        }
+    }
+}
+
+/// A stretch of a lane set to one value, from `from` to `to` or, without,
+/// to the lane's next point. The transitions are inside it, so nothing
+/// outside changes. `fixed` is the setting's own value, for a lane with no
+/// points.
+pub fn fill(
+    lane: &[LanePoint],
+    travel: Travel,
+    fixed: f64,
+    (from, to): (i64, Option<i64>),
+    value: f64,
+    by: Transition,
+    map: &TempoMap,
+) -> Span {
+    let line = Line::new(lane, travel, fixed, map);
+    let from = from.clamp(0, MAX_LANE_PLACE - 1);
+    let next = || lane.iter().map(|p| p.at).find(|at| *at > from);
+    let to = to.or_else(next).map(|t| t.clamp(from + 1, MAX_LANE_PLACE));
+    let jump = travel.is_stepped() || by.shape == LineShape::Hold || by.over <= 0;
+    let pos = travel.to_pos(value);
+    let most = to.map_or(MAX_LANE_PLACE - from, |t| (t - from) / 2);
+    let over = if jump { 0 } else { by.over.min(most) };
+    let turn = |at: i64, pos: f64| LanePoint {
+        shape: by.shape,
+        steps: by.steps,
+        ..line.point(at, pos, by.shape)
+    };
+    let mut span = line.begin(from);
+    if over > 0 {
+        span.points.push(turn(from, line.pos(from)));
+    }
+    let there = from + over;
+    span.points.push(line.point(there, pos, LineShape::Linear));
+    span.to = there;
+    if let Some(to) = to {
+        if over > 0 {
+            span.points.push(turn(to - over, pos));
+        } else if to - 1 > from {
+            span.points.push(line.point(to - 1, pos, LineShape::Hold));
+        }
+        span = line.end(span, to);
+    }
+    tidy(&mut span);
+    span
+}
+
+/// What to do to the values of some points, along the setting's travel, so
+/// that a fader's go as far as a hand would push them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Reshape {
+    /// How far from `around` they are, times this.
+    pub scale: f64,
+    pub around: f64,
+    /// All up by this.
+    pub offset: f64,
+    /// The first down by this and the last up by it, those between in
+    /// proportion.
+    pub tilt: f64,
+}
+
+impl Default for Reshape {
+    fn default() -> Self {
+        Reshape {
+            scale: 1.0,
+            around: 0.0,
+            offset: 0.0,
+            tilt: 0.0,
+        }
+    }
+}
+
+impl Reshape {
+    /// Where a point goes that's this far along them all (0 to 1).
+    pub fn pos(&self, pos: f64, along: f64) -> f64 {
+        let y = self.around + (pos - self.around) * self.scale;
+        let y = y + self.offset + self.tilt * (2.0 * along - 1.0);
+        if y.is_nan() {
+            pos
+        } else {
+            y.clamp(0.0, 1.0)
+        }
+    }
+
+    /// Points in order; their places, shapes and ids stay.
+    pub fn apply(&self, points: &mut [LanePoint], travel: Travel, map: &TempoMap) {
+        let (Some(first), Some(last)) = (points.first(), points.last()) else {
+            return;
+        };
+        let (a, b) = (frame(map, first.at), frame(map, last.at));
+        for p in points {
+            let along = if b > a {
+                (frame(map, p.at) - a) / (b - a)
+            } else {
+                0.5
+            };
+            let was = travel.to_pos(p.value);
+            let pos = self.pos(was, along);
+            if (pos - was).abs() > 1e-9 {
+                p.value = f64::from(stored(travel, pos) as f32);
+            }
+        }
+    }
 }
 
 /// A lane as it is, to be laid into.
@@ -651,14 +774,8 @@ impl<'a> Line<'a> {
                 now = Some(span);
                 continue;
             }
-            span.to = back;
             if !self.curved(back) {
-                let shape = match self.before(back) {
-                    i @ Some(_) if self.held(i) => LineShape::Hold,
-                    _ => LineShape::Linear,
-                };
-                span.points.push(self.point(back, self.pos(back), shape));
-                spans.push(span);
+                spans.push(self.end(span, back));
                 continue;
             }
             let after = self.before(back).map_or(back, |i| self.points[i + 1].at);
@@ -669,15 +786,32 @@ impl<'a> Line<'a> {
                 now = Some(span);
                 continue;
             }
-            self.again(back, after, &[], &mut span.points);
-            span.to = after - 1;
-            spans.push(span);
+            spans.push(self.end(span, back));
         }
         spans.extend(now);
         for s in &mut spans {
             tidy(s);
         }
         spans
+    }
+
+    /// The end of a span: from `back` the lane goes on as it did.
+    fn end(&self, mut span: Span, back: i64) -> Span {
+        let before = self.before(back);
+        if self.curved(back) {
+            let after = before.map_or(back, |i| self.points[i + 1].at);
+            self.again(back, after, &[], &mut span.points);
+            span.to = after - 1;
+            return span;
+        }
+        let shape = if self.held(before) {
+            LineShape::Hold
+        } else {
+            LineShape::Linear
+        };
+        span.points.push(self.point(back, self.pos(back), shape));
+        span.to = back;
+        span
     }
 
     /// The start of a span whose ride starts at `first`: what the lane did

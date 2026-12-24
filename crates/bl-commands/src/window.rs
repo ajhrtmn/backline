@@ -68,6 +68,12 @@ pub enum WindowChange {
         track: String,
         on: Option<bool>,
     },
+    /// What a strip's controls write while the song plays ("master" and
+    /// "all" too); `None` asks.
+    AutoMode {
+        track: String,
+        mode: Option<bl_edit::writing::WriteMode>,
+    },
     /// The start page open, closed or flipped.
     Start(Option<bool>),
     /// Begin a new song, from a template if one is named.
@@ -263,6 +269,20 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
             "auto.lanes" => Ok(WindowChange::AutoLanes {
                 track: a.at(0).to_owned(),
                 on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
+            }),
+            "auto.mode" => Ok(WindowChange::AutoMode {
+                track: a.at(0).to_owned(),
+                mode: match a.get(1) {
+                    None => None,
+                    Some(w) => Some(bl_edit::writing::WriteMode::parse(w).ok_or_else(|| {
+                        CommandError::Usage {
+                            message: format!(
+                                "a mode is read, touch, latch, write or trim, not \"{w}\""
+                            ),
+                            usage: spec.usage.into(),
+                        }
+                    })?),
+                },
             }),
             "track.freeze" => Ok(WindowChange::Freeze {
                 track: a.at(0).to_owned(),
@@ -741,6 +761,19 @@ CommandSpec {
     run: |_, _, _| {
         Err(CommandError::Failed(
             "listening to a take is for a Backline window; comp.promote puts one on the track".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "auto.mode",
+    aliases: &[],
+    usage: "auto.mode <track|master|all> [read|touch|latch|write|trim]",
+    summary: "What a strip's controls write into its lanes while the song plays. With no mode it says which one it's in.",
+    positional: (1, 2),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "automation is written in Backline's window, while the song plays".into(),
         ))
     },
 },

@@ -4,12 +4,24 @@
 //! (`"Lead Vox"`); inside quotes, `\"` and `\\` are a literal quote and
 //! backslash. A `#` at the start of a line makes it a comment.
 
-use crate::{CommandError, Result, MAX_LINE, MAX_WORDS};
+use crate::{
+    CommandError, Result, MAX_FILLED, MAX_FILLED_WORDS, MAX_LINE, MAX_WORDS, MAX_WRITTEN,
+    MAX_WRITTEN_WORDS,
+};
 
 pub fn tokenize(line: &str) -> Result<Vec<String>> {
-    if line.len() > MAX_LINE {
+    // Written automation is long, and nobody types it.
+    let (longest, most) = if line.starts_with("auto.write ") {
+        (MAX_WRITTEN, MAX_WRITTEN_WORDS + 1)
+    } else if line.starts_with("auto.fill ") {
+        // And four flags with their values.
+        (MAX_FILLED, MAX_FILLED_WORDS + 9)
+    } else {
+        (MAX_LINE, MAX_WORDS)
+    };
+    if line.len() > longest {
         return Err(CommandError::Syntax(format!(
-            "that line is too long ({} bytes; the most is {MAX_LINE})",
+            "that line is too long ({} bytes; the most is {longest})",
             line.len()
         )));
     }
@@ -47,7 +59,7 @@ pub fn tokenize(line: &str) -> Result<Vec<String>> {
                 in_word = true;
             }
         }
-        if words.len() > MAX_WORDS {
+        if words.len() > most {
             break;
         }
     }
@@ -59,9 +71,9 @@ pub fn tokenize(line: &str) -> Result<Vec<String>> {
     if in_word {
         words.push(word);
     }
-    if words.len() > MAX_WORDS {
+    if words.len() > most {
         return Err(CommandError::Syntax(format!(
-            "that line has too many words (the most is {MAX_WORDS})"
+            "that line has too many words (the most is {most})"
         )));
     }
     Ok(words)

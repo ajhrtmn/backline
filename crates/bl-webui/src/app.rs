@@ -20,6 +20,7 @@ mod automation;
 mod bar;
 mod export;
 mod files;
+mod hands;
 mod inputs;
 mod inserts;
 mod menus;
@@ -160,6 +161,11 @@ pub struct App {
     reductions: std::collections::HashMap<String, Vec<f32>>,
     /// Where modulated settings stand now; the shell sets it.
     modulation: modulators::Positions,
+    /// Controls held in the last frame, those that stand where a hand left
+    /// them, and the strips that write.
+    held: Vec<hands::HeldNow>,
+    standing: Vec<(String, bl_model::LaneTarget, f64)>,
+    modes: Vec<(String, bl_edit::writing::WriteMode)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -232,6 +238,7 @@ impl App {
         self.fader_hits.push((key.to_owned(), f.response.rect));
         if f.response.dragged() {
             self.dragging.insert(key.to_owned(), (id, db));
+            hands::on(ui, n, &fader, db, stored_db);
         } else if self.dragging.get(key).is_some_and(|d| d.0 == id) {
             self.dragging.remove(key);
         }
@@ -380,6 +387,9 @@ impl App {
             plugin_windows: Vec::new(),
             reductions: Default::default(),
             modulation: Default::default(),
+            held: Vec::new(),
+            standing: Vec::new(),
+            modes: Vec::new(),
         }
     }
 
@@ -589,6 +599,9 @@ impl App {
                 }
                 Ok(bl_commands::WindowChange::TakeLanes { track, on }) => {
                     self.take_lanes(&track, on)
+                }
+                Ok(bl_commands::WindowChange::AutoMode { track, mode }) => {
+                    self.set_mode(song, &track, mode, now_ms)
                 }
                 Ok(bl_commands::WindowChange::AutoLanes { track, on }) => {
                     self.auto_lanes(&track, on)
@@ -1178,6 +1191,7 @@ impl App {
             self.installed = true;
         }
         self.note_selected();
+        self.see_hands(song);
         self.fader_hits.clear();
         self.width = ctx.content_rect().width();
         let mut commands: Vec<String> = std::mem::take(&mut self.menu_lines);
@@ -1295,7 +1309,7 @@ impl App {
             self.prefs_dirty = true;
         }
 
-        for c in commands {
+        for c in self.follow_hands(ctx, song, commands, now_ms) {
             self.run(song, &c, now_ms);
         }
         self.bring_in(song, now_ms);
@@ -1855,6 +1869,7 @@ impl App {
         k.response = k.response.explains("mixer.pan");
         if k.response.dragged() {
             self.turning.insert(n.id.clone(), (id, v));
+            hands::on(ui, n, &target, v, stands);
         } else if self.turning.get(&n.id).is_some_and(|d| d.0 == id) {
             self.turning.remove(&n.id);
         }
@@ -1963,6 +1978,9 @@ impl App {
                 );
                 let r = got.response.explains("mixer.sends");
                 if let Some(target) = &target {
+                    if let Some(v) = got.held {
+                        hands::on(ui, n, target, v, moved.unwrap_or(s.level_db));
+                    }
                     r.context_menu(|ui| Self::automate_menu(ui, n, target, out));
                 }
                 let pre = if s.pre { " --pre" } else { "" };
@@ -2704,6 +2722,9 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 self.switches(ui, n, kinds, out);
+                if kinds.contains(&Kind::Power) {
+                    self.mode_button(ui, n, out);
+                }
             });
         }
     }

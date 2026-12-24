@@ -52,7 +52,7 @@ mod versions;
 mod window;
 
 pub use args::Args;
-pub use automation::{lane_name, moved_by, plugin_setting_name};
+pub use automation::{lane_name, moved_by, moved_to, plugin_setting_name, write_line};
 pub use comping::find_take;
 pub use edit::clip_ids;
 pub use log::{CommandLog, ReplayError};
@@ -81,6 +81,13 @@ use bl_project::{ProjectBundle, ProjectError};
 
 /// Longest command line accepted, in bytes.
 pub const MAX_LINE: usize = 8 * 1024;
+/// The same for a line of written automation: 256 controls with all the
+/// points they may have.
+pub const MAX_WRITTEN: usize = 48 << 20;
+pub const MAX_WRITTEN_WORDS: usize = 3 * 256;
+/// The same for a snapshot, which names as many controls and their values.
+pub const MAX_FILLED: usize = 128 * 1024;
+pub const MAX_FILLED_WORDS: usize = 3 * 256;
 /// Most words in one command line.
 pub const MAX_WORDS: usize = 64;
 

@@ -396,6 +396,7 @@ void EditBinder::carryOut (rust::Box<EngineSong> next, const BridgePlan& plan, c
     }
     was.clear();
     const auto last = std::exchange (song, std::move (next)); // the steps read the new song
+    preview->hands->follow (*song);
 
     for (const auto& s : plan.steps)
     {
@@ -436,7 +437,7 @@ void EditBinder::carryOut (rust::Box<EngineSong> next, const BridgePlan& plan, c
             case StepKind::Output:     valuesOnly = false; routesChanged = true; break;
             case StepKind::Key:        setKey (i, (size_t) juce::jmax (0, (int) s.slot), s.other); valuesOnly = false; break;
             case StepKind::Clips:      changeClips (i, s.clips, resolve); break;
-            case StepKind::Tempo:      setTempo(); break;
+            case StepKind::Tempo:      song->hush_hands(); setTempo(); break;
             case StepKind::Click:
                 edit.clickTrackEnabled = song->settings().click != 0;
                 edit.clickTrackRecordingOnly = song->settings().click == 1;
@@ -1472,8 +1473,9 @@ bool EditBinder::renderFreeze (size_t index, const juce::File& out, double rate,
     {
         EditBinder& b;
         size_t row;
-        ~PutBack() { b.setFader (row); b.setOutput (row, b.song->output_row (row)); }
+        ~PutBack() { b.setFader (row); b.setOutput (row, b.song->output_row (row)); b.song->hands_away (false); }
     } putBack { *this, index };
+    song->hands_away (true);
     if (auto* g = dynamic_cast<GainPlugin*> (rows[index].fader.get()))
         g->getGains().unity();
     if (auto* o = te::getTrackOutput (*at))

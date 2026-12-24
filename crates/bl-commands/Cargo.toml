@@ -18,6 +18,7 @@ bl-assets.workspace = true
 bl-privacy.workspace = true
 bl-templates.workspace = true
 thiserror.workspace = true
+base64.workspace = true
 
 [dev-dependencies]
 proptest.workspace = true

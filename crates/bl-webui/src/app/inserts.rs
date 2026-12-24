@@ -576,6 +576,9 @@ fn one_knob(
         out.push((panel.set)(p.id, format!("{v:.4}")));
     }
     if let Some(l) = &panel.lanes {
+        if let Some(v) = k.held {
+            l.held(ui, p, v);
+        }
         l.menu(&k.response, p, out);
     }
 }

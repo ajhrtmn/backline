@@ -17,6 +17,8 @@ struct PreviewDeck
     /** The song's time, for everything that keeps to it: one for the app. */
     rust::Box<SongClock> clock;
     rust::Box<Preview> deck;
+    /** What hands do to controls, noted after everything has played. */
+    rust::Box<HandStamper> hands { hand_stamper_new() };
 };
 
 class PreviewPlugin : public tracktion::Plugin

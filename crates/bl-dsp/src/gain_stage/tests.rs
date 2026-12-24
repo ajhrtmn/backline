@@ -228,3 +228,48 @@ fn nothing_odd_comes_out_whatever_goes_in() {
         }
     }
 }
+
+/// A hand on a control goes before its lane: heard at once, and gone when
+/// it's let go. One that trims moves the lane it finds.
+#[test]
+fn a_hand_goes_before_the_lane() {
+    use crate::hands::{Hands, How, Key, Table};
+    let hands = Arc::new(Hands::default());
+    let key = Key::of("vox fader");
+    let g = StripGains {
+        hands: Table(Some(hands.clone())),
+        keys: [key, Key::of("vox pan"), Key::of("vox mute")],
+        level: lane(LEVEL, &[(0.0, -20.0, Shape::Linear)]),
+        rate: 48_000.0,
+        ..Default::default()
+    };
+    let level = |db: f64| crate::db_to_gain(db as f32);
+    let mut s = GainStage::new(48_000.0);
+    let mut at = 0;
+    let mut settled = |s: &mut GainStage| {
+        at += 4_800;
+        play(s, &g, at, 4_800, 512).last().unwrap()[0]
+    };
+    let near = |a: f32, b: f32| (a / b - 1.0).abs() < 1e-3;
+    assert!(near(settled(&mut s), level(-20.0)));
+    let pos = |db: f64| LEVEL.to_pos(db) as f32;
+    let grip = hands.hold(key, How::default(), (pos(-6.0), -6.0)).unwrap();
+    assert!(near(settled(&mut s), level(-6.0)));
+    hands.move_to(grip, (pos(-3.0), -3.0));
+    assert!(near(settled(&mut s), level(-3.0)));
+    hands.let_go(grip);
+    assert!(near(settled(&mut s), level(-20.0)));
+    let trims = How {
+        trims: true,
+        ..How::default()
+    };
+    let up = pos(-10.0) - pos(-20.0);
+    let grip = hands.hold(key, trims, (up, -10.0)).unwrap();
+    assert!(near(settled(&mut s), level(-10.0)));
+    // A mute under a hand is a mute.
+    let mute = hands.hold(g.keys[2], How::default(), (1.0, 1.0)).unwrap();
+    assert_eq!(settled(&mut s), 0.0);
+    hands.let_go(mute);
+    hands.let_go(grip);
+    assert!(near(settled(&mut s), level(-20.0)));
+}

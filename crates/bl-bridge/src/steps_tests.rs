@@ -668,7 +668,7 @@ fn routes_that_loop_or_lead_nowhere_still_build() {
         }];
     }
     nodes[1].parent = 77;
-    let bad = EngineSong::build(
+    let mut bad = EngineSong::build(
         s.settings.clone(),
         s.rate,
         s.tempo.clone(),
@@ -676,6 +676,7 @@ fn routes_that_loop_or_lead_nowhere_still_build() {
         s.clips.clone(),
         Default::default(),
     );
+    bad.hands = s.hands.clone(); // still the same song's
     assert_eq!(bad.order.len(), 3, "every track is somewhere");
     let mut e = Engine::default();
     e.apply(&s);

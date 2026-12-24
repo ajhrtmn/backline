@@ -48,8 +48,8 @@ mod takes;
 mod tempo;
 mod versions;
 pub use automation::{
-    find_lane, Lane, LanePoint, LaneTarget, LineShape, PointId, MAX_LANES, MAX_LANE_PLACE,
-    MAX_LANE_POINTS, MAX_STAIRS,
+    find_lane, spans_from_bytes, spans_to_bytes, Lane, LanePoint, LaneTarget, LineShape, PointId,
+    Written, WrittenSpan, MAX_LANES, MAX_LANE_PLACE, MAX_LANE_POINTS, MAX_STAIRS,
 };
 pub use changes::TempoEdit;
 pub use clips::{

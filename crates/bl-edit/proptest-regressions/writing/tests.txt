@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc c089644da6c35c3e328ac242bcf91877eac966c612a763cccf86203a210e81de # shrinks to lane = [LanePoint { id: PointId(""), at: 94371840, value: -45.81172421464969, shape: Fast, bend: 0.0, steps: 2 }, LanePoint { id: PointId(""), at: 408944640, value: -106.49398698620969, shape: Linear, bend: 0.0, steps: 2 }], from = 248176344, long = None, db = 0.0, shape = 0, over = 0, moves = false

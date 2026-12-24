@@ -312,6 +312,8 @@ pub fn mod_ring(ui: &Ui, t: &Theme, rect: egui::Rect, stands: f32, ring: &ModRin
 /// its response (for its place, hovering and drops).
 pub struct LawKnob {
     pub value: Option<f64>,
+    /// While it's dragged, where the hand has it.
+    pub held: Option<f64>,
     pub response: egui::Response,
 }
 
@@ -351,6 +353,7 @@ pub fn law_knob(
     }
     LawKnob {
         value: k.committed.then(|| (travel.from_pos)(pos)),
+        held: k.response.dragged().then(|| (travel.from_pos)(pos)),
         response: k.response,
     }
 }

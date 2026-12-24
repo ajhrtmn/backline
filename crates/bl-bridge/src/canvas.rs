@@ -21,6 +21,8 @@ fn reading(r: &MeterReading) -> bl_canvas::MeterReading {
 use crate::ffi::{CanvasEvent, CanvasFrame};
 use crate::Project;
 use bl_canvas::{Input, Mods};
+use bl_edit::writing::WriteMode;
+use bl_model::LaneTarget;
 use std::ffi::{c_char, c_void};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -56,6 +58,30 @@ impl bl_web::Song for Project {
         if let Ok(track) = track.parse() {
             self.listen_to(track, take.cloned());
         }
+    }
+
+    fn touch(&mut self, strip: &str, what: &LaneTarget, value: f64, base: f64) -> bool {
+        self.touch_control(strip, what, value, base)
+    }
+
+    fn let_go(&mut self, strip: &str, what: &LaneTarget, now_ms: i64) -> Result<bool, String> {
+        self.let_go_of(strip, what, now_ms)
+    }
+
+    fn tap(&mut self, strip: &str, what: &LaneTarget, value: f64, base: f64) -> bool {
+        self.tap_control(strip, what, value, base)
+    }
+
+    fn write_modes(&self) -> Vec<(String, WriteMode)> {
+        self.modes()
+    }
+
+    fn set_write_mode(&mut self, strip: &str, mode: WriteMode, now_ms: i64) -> Result<(), String> {
+        self.set_mode_of(strip, mode, now_ms).map(|_| ())
+    }
+
+    fn standing(&self) -> Vec<(String, LaneTarget, f64)> {
+        self.standing_controls()
     }
 
     fn with_library(

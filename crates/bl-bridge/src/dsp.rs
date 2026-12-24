@@ -262,9 +262,10 @@ impl Dsp {
                     }
                 }
             }
-            let held = !set.lanes.is_empty();
             let rolls = self.rolls.load(Ordering::Relaxed);
             let mut at = self.at.load(Ordering::Relaxed);
+            follower.reader.hold(set, at, |i| p.set(i, knob(i)));
+            let held = follower.reader.follows(set);
             // SAFETY: as `proc`.
             let gm = unsafe { &mut *self.matcher.get() };
             // SAFETY: as `proc`.

@@ -8,6 +8,7 @@
 //! one allocates; reading it doesn't, and can be done from the audio
 //! thread.
 
+use crate::hands::{Hand, Key, Table};
 use crate::taper::{db_text, db_to_pos, pan_text, pos_to_db, value_text, SILENT_DB};
 use crate::{Law, ParamSpec, MOD_STEP};
 use std::sync::Arc;
@@ -404,7 +405,14 @@ pub struct LaneSet {
     pub rate: f64,
     /// Which setting each holds, in the plugin's own numbering.
     pub lanes: Vec<(usize, Arc<Curve>)>,
+    /// Where the hands on its settings are found, and by which keys: each
+    /// plugin's, the number of its first setting here, and how many it has.
+    pub hands: Table,
+    pub plugins: Vec<(Key, usize, usize)>,
 }
+
+/// The most of one plugin's settings held at once.
+const MAX_HELD: usize = 32;
 
 /// The most lanes read for one plugin.
 pub const MAX_READ: usize = 256;
@@ -416,6 +424,10 @@ pub struct LaneReader {
     rate: f64,
     hints: [usize; MAX_READ],
     values: [f32; MAX_READ],
+    /// The settings a hand is on in this block, and the last value said of
+    /// each.
+    held: [(usize, Hand, f32); MAX_HELD],
+    hands: usize,
 }
 
 impl LaneReader {
@@ -424,31 +436,100 @@ impl LaneReader {
             rate: f64::from(crate::clamp_rate(rate)),
             hints: [0; MAX_READ],
             values: [f32::NAN; MAX_READ],
+            held: [(0, Hand::Off(0.0), f32::NAN); MAX_HELD],
+            hands: 0,
+        }
+    }
+
+    /// First in a block that starts at `at`: see whose hands are on what.
+    /// `gone` gets the settings that were let go and that no lane holds:
+    /// they're back at their own value.
+    pub fn hold(&mut self, set: &LaneSet, at: i64, mut gone: impl FnMut(usize)) {
+        let count = set.hands.0.as_ref().map_or(0, |h| h.rt_count());
+        if count == 0 && self.hands == 0 {
+            return;
+        }
+        let had = self.held;
+        let had = &had[..self.hands];
+        self.hands = 0;
+        if let Some(h) = set.hands.0.as_ref().filter(|_| count > 0) {
+            // Where it's heard from, not the step line before it.
+            let at = at as f64 * self.scale(set);
+            for (key, first, many) in &set.plugins {
+                h.rt_on_plugin(*key, *many, at, |n, hand| {
+                    let i = first + n;
+                    let lane = set.lanes.iter().take(MAX_READ).any(|l| l.0 == i);
+                    if self.hands < MAX_HELD && (lane || matches!(hand, Hand::At(_))) {
+                        let said = had.iter().find(|x| x.0 == i).map_or(f32::NAN, |x| x.2);
+                        self.held[self.hands] = (i, hand, said);
+                        self.hands += 1;
+                    }
+                });
+            }
+        }
+        for (i, ..) in had {
+            if self.held[..self.hands].iter().any(|x| x.0 == *i) {
+                continue;
+            }
+            match set.lanes.iter().take(MAX_READ).position(|l| l.0 == *i) {
+                // The lane says it again.
+                Some(k) => self.values[k] = f32::NAN,
+                None => gone(*i),
+            }
+        }
+    }
+
+    /// Whether there's anything to follow: lanes, or hands.
+    pub fn follows(&self, set: &LaneSet) -> bool {
+        self.hands > 0 || !set.lanes.is_empty()
+    }
+
+    fn scale(&self, set: &LaneSet) -> f64 {
+        if set.rate > 0.0 {
+            set.rate / self.rate
+        } else {
+            1.0
         }
     }
 
     /// Everything is said again at the next step.
     pub fn forget(&mut self) {
         self.values = [f32::NAN; MAX_READ];
+        self.held.iter_mut().for_each(|h| h.2 = f32::NAN);
     }
 
     /// The frame of the song, in the lanes' own, that counts for `at` (one
     /// of the reader's): the step line it's on or after.
     fn line(&self, set: &LaneSet, at: i64) -> f64 {
         let line = at - at.rem_euclid(MOD_STEP as i64);
-        let scale = if set.rate > 0.0 {
-            set.rate / self.rate
-        } else {
-            1.0
-        };
-        line as f64 * scale
+        line as f64 * self.scale(set)
     }
 
     /// Be at a frame of the song. `set` gets the settings that aren't what
     /// they were.
     pub fn step(&mut self, set: &LaneSet, at: i64, mut put: impl FnMut(usize, f32)) {
         let frame = self.line(set, at);
+        let held = &mut self.held[..self.hands];
+        for h in held.iter_mut() {
+            if let (i, Hand::At(v), said) = h {
+                if v != said {
+                    *said = *v;
+                    put(*i, *v);
+                }
+            }
+        }
         for (k, (i, c)) in set.lanes.iter().take(MAX_READ).enumerate() {
+            if let Some((_, hand, said)) = held.iter_mut().find(|h| h.0 == *i) {
+                if let Hand::Off(by) = hand {
+                    let pos = c.pos(frame, &mut self.hints[k]) + f64::from(*by);
+                    let v = c.travel().from_pos(pos).max(-1e9) as f32;
+                    if v != *said {
+                        *said = v;
+                        put(*i, v);
+                    }
+                }
+                continue;
+            }
             // Silence is a level like any other to a plugin.
             let v = c.value(frame, &mut self.hints[k]).max(-1e9) as f32;
             if v != self.values[k] {
@@ -485,8 +566,17 @@ impl LaneReader {
         left.min(frames as usize)
     }
 
-    /// What a setting was last said to be; `None` if no lane holds it.
+    /// What a setting was last said to be; `None` if neither a hand nor a
+    /// lane holds it.
     pub fn value(&self, set: &LaneSet, setting: usize) -> Option<f32> {
+        let held = self.held[..self.hands].iter().find(|h| h.0 == setting);
+        if let Some((_, hand, said)) = held {
+            return Some(match hand {
+                Hand::At(v) => *v,
+                Hand::Off(_) => *said,
+            })
+            .filter(|v| !v.is_nan());
+        }
         let k = set
             .lanes
             .iter()

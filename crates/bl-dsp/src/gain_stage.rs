@@ -9,9 +9,11 @@
 //! over the next 5 ms, so a jump in a lane becomes a short fade that is over
 //! when the jump comes (to within a step). What starts on it is heard whole. A fader moved by
 //! hand glides there in 50 ms, as it always did, and a jump of the playhead
-//! in 5 ms.
+//! in 5 ms. While a hand is on a control that's written, or heard as it moves
+//! (see [`crate::hands`]), its place counts as the lane's.
 
 use crate::automation::{Curve, SILENCE_DB};
+use crate::hands::{Hand, Key, Table};
 use crate::MOD_STEP;
 use std::sync::Arc;
 
@@ -35,7 +37,13 @@ pub struct StripGains {
     pub mute: Option<Arc<Curve>>,
     /// The rate the lanes' frames are counted at.
     pub rate: f64,
+    /// Where the hands on the level, the pan and the mute are found.
+    pub hands: Table,
+    pub keys: [Key; 3],
 }
+
+/// The hands on the level, the pan and the mute.
+type Held = [Option<Hand>; 3];
 
 fn gain(db: f64) -> f32 {
     if db > SILENCE_DB {
@@ -58,19 +66,31 @@ impl StripGains {
         self.level.is_some() || self.pan_lane.is_some() || self.mute.is_some()
     }
 
-    fn at(&self, frame: f64, hints: &mut [usize; 3]) -> Gains {
-        let [level, pan, mute] = hints;
-        if let Some(m) = &self.mute {
-            if m.value(frame, mute) >= 0.5 {
-                return [0.0; 3];
-            }
+    /// Whose hands are on it, for a block from `frame`.
+    fn held(&self, frame: f64) -> Held {
+        match &self.hands.0 {
+            Some(h) if h.rt_count() > 0 => self.keys.map(|k| h.rt_on(k, frame)),
+            _ => [None; 3],
         }
-        let read = |c: &Option<Arc<Curve>>, fixed: f64, hint: &mut usize| match c {
-            Some(c) => c.value(frame, hint),
-            None => fixed,
+    }
+
+    fn at(&self, frame: f64, held: &Held, hints: &mut [usize; 3]) -> Gains {
+        let [level, pan, mute] = hints;
+        let read = |c: &Option<Arc<Curve>>, held: Option<Hand>, fixed: f64, hint: &mut usize| match (
+            held, c,
+        ) {
+            (Some(Hand::At(v)), _) => f64::from(v),
+            (Some(Hand::Off(by)), Some(c)) => {
+                c.travel().from_pos(c.pos(frame, hint) + f64::from(by))
+            }
+            (_, Some(c)) => c.value(frame, hint),
+            (_, None) => fixed,
         };
-        let g = gain(read(&self.level, self.level_db, level));
-        let p = read(&self.pan_lane, self.pan, pan);
+        if read(&self.mute, held[2], 0.0, mute) >= 0.5 {
+            return [0.0; 3];
+        }
+        let g = gain(read(&self.level, held[0], self.level_db, level));
+        let p = read(&self.pan_lane, held[1], self.pan, pan);
         // Too little to hear is the centre, as on the knob.
         let p = if p.abs() <= 0.005 || p.is_nan() {
             0.0
@@ -94,6 +114,7 @@ pub struct GainStage {
     /// The last block followed the lanes.
     moved: bool,
     hints: [usize; 3],
+    held: Held,
     /// The gain at this step and the next.
     from: Gains,
     to: Gains,
@@ -134,6 +155,7 @@ impl GainStage {
             step: None,
             moved: false,
             hints: [0; 3],
+            held: [None; 3],
             from: [0.0; 3],
             to: [0.0; 3],
             last: None,
@@ -173,7 +195,8 @@ impl GainStage {
         } else {
             1.0
         };
-        g.at((step * MOD_STEP as i64) as f64 * scale, &mut self.hints)
+        let frame = (step * MOD_STEP as i64) as f64 * scale;
+        g.at(frame, &self.held, &mut self.hints)
     }
 
     /// Be at `step`, with the gains on either side of it.
@@ -218,18 +241,19 @@ impl GainStage {
         if changed {
             self.step = None;
         }
-        let moves = g.moves() && rolls;
+        let scale = if g.rate > 0.0 {
+            g.rate / self.rate
+        } else {
+            1.0
+        };
+        self.held = g.held(at as f64 * scale);
+        let moves = rolls && (g.moves() || self.held != [None; 3]);
         let start = if moves {
             self.go_to(g, at.div_euclid(MOD_STEP as i64));
             self.along(at.rem_euclid(MOD_STEP as i64) as f32)
         } else {
             self.step = None;
-            let scale = if g.rate > 0.0 {
-                g.rate / self.rate
-            } else {
-                1.0
-            };
-            g.at(at as f64 * scale, &mut self.hints)
+            g.at(at as f64 * scale, &self.held, &mut self.hints)
         };
         // Go on from what was heard last, wherever that was.
         if let Some(last) = self.last {

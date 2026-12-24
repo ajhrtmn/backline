@@ -797,6 +797,33 @@ mod ffi {
         fn follow(self: &SongClock, song: &EngineSong);
         fn describe(self: &SongClock) -> String;
 
+        /// Notes what hands do to controls as the song plays.
+        type HandStamper;
+        fn hand_stamper_new() -> Box<HandStamper>;
+        fn follow(self: &HandStamper, song: &EngineSong);
+        /// Audio thread, once a block after everything has played: where in
+        /// the song the block starts (seconds, under 0 while it stands) and
+        /// how long it is.
+        fn rt_stamp(self: &HandStamper, start: f64, length: f64);
+        /// The song's time is about to change in the engine.
+        fn hush_hands(self: &EngineSong);
+        /// While `on`, no hand on a control is heard: what's rendered is
+        /// the song.
+        fn hands_away(self: &EngineSong, on: bool);
+        /// As often as the window looks: whether the song plays, the frame
+        /// it's at, and whether the engine has the song as it is. True when
+        /// automation was written, so the engine is to follow.
+        fn follow_hands(
+            self: &mut Project,
+            playing: bool,
+            frame: i64,
+            settled: bool,
+            now_ms: i64,
+        ) -> bool;
+        fn is_writing(self: &Project) -> bool;
+        /// Write what there is now and take every hand off.
+        fn finish_writing(self: &mut Project, now_ms: i64) -> bool;
+
         type Preview;
         /// `clock` is the song's, for its bars.
         fn preview_new(clock: &SongClock) -> Box<Preview>;
@@ -1103,6 +1130,7 @@ mod clock;
 mod dress;
 mod dsp;
 mod export;
+mod hands;
 mod instrument;
 mod lanes;
 mod loops;
@@ -1127,6 +1155,7 @@ use ffi::{
     BridgeClip, BridgeInsert, BridgeLine, BridgeNode, BridgePlan, BridgeSettings, BridgeVersion,
     MetricsSnapshot,
 };
+use hands::{hand_stamper_new, HandStamper};
 use instrument::{instrument_new, midi_fx_new, Instr};
 use lanes::{fader_new, gains_new, setting_lanes_new, Fader, Gains, SettingLanes};
 use matcher::{matcher_new, Matcher};
@@ -1159,6 +1188,8 @@ pub struct Project {
     /// Takes heard in place of their tracks' playlists. Not in the song:
     /// nothing saves, exports or freezes it.
     listening: Listening,
+    /// The hands on its controls, and what's written of them.
+    desk: hands::Desk,
 }
 
 type Listening = std::collections::HashMap<bl_model::NodeId, bl_model::TakeId>;
@@ -1302,10 +1333,14 @@ fn on_disk(mut b: bl_project::ProjectBundle) -> Session {
 }
 
 impl Project {
-    fn memory(p: bl_model::Project) -> Box<Project> {
+    fn over(session: Session, report: bl_project::OpenReport) -> Box<Project> {
+        let map = match &session {
+            Session::Memory(p) => p.tempo_map(),
+            Session::Disk(b) => b.project().tempo_map(),
+        };
         Box::new(Project {
-            session: Session::Memory(p),
-            report: Default::default(),
+            session,
+            report,
             log: Default::default(),
             kept: None,
             wanted: Default::default(),
@@ -1313,7 +1348,12 @@ impl Project {
             playing: Default::default(),
             ahead: Default::default(),
             listening: Default::default(),
+            desk: hands::Desk::new(map),
         })
+    }
+
+    fn memory(p: bl_model::Project) -> Box<Project> {
+        Project::over(Session::Memory(p), Default::default())
     }
 
     fn model(&self) -> &bl_model::Project {
@@ -1357,17 +1397,7 @@ fn project_create_at(path: &str, title: &str) -> BridgeResult<Box<Project>> {
     bl_commands::start_song(b.project_mut())?;
     b.save()?;
     tracing::info!("created project at {path}");
-    Ok(Box::new(Project {
-        session: on_disk(b),
-        report: Default::default(),
-        log: Default::default(),
-        kept: None,
-        wanted: Default::default(),
-        playhead: Default::default(),
-        playing: Default::default(),
-        ahead: Default::default(),
-        listening: Default::default(),
-    }))
+    Ok(Project::over(on_disk(b), Default::default()))
 }
 
 fn project_open_at(path: &str) -> BridgeResult<Box<Project>> {
@@ -1377,17 +1407,7 @@ fn project_open_at(path: &str) -> BridgeResult<Box<Project>> {
         report.previous_session_unclean,
         report.newer_autosave.is_some()
     );
-    Ok(Box::new(Project {
-        session: on_disk(b),
-        report,
-        log: Default::default(),
-        kept: None,
-        wanted: Default::default(),
-        playhead: Default::default(),
-        playing: Default::default(),
-        ahead: Default::default(),
-        listening: Default::default(),
-    }))
+    Ok(Project::over(on_disk(b), report))
 }
 
 fn parse_kind(kind: &str) -> Option<bl_model::NodeKind> {
@@ -1665,7 +1685,10 @@ impl Project {
             .collect()
     }
     fn engine_song(&self, last: &EngineSong) -> Box<EngineSong> {
-        self.song_for(last, &self.listening)
+        let mut song = self.song_for(last, &self.listening);
+        song.hands = self.desk.table();
+        song.stamping = Some(self.desk.stamping.clone());
+        song
     }
 
     fn engine_song_kept(&self, last: &EngineSong) -> Box<EngineSong> {
@@ -1731,6 +1754,7 @@ impl Project {
         Box::new(song)
     }
     fn engine_has(&self, song: &EngineSong) {
+        self.desk.engine_has(self.model(), song);
         if let Session::Disk(b) = &self.session {
             self.ahead.take();
             self.want_copies(b, [song, song]);

@@ -13,11 +13,14 @@ use crate::mixer::switch;
 use crate::registry::CommandSpec;
 use crate::time::song_place;
 use crate::{Args, CommandError, Outcome, Result, Workspace};
+use base64::engine::general_purpose::STANDARD_NO_PAD as BASE64;
+use base64::Engine as _;
 use bl_dsp::automation::Travel;
+use bl_edit::writing::{fill, Reshape, Transition};
 use bl_edit::{lanes, Division, Grid};
 use bl_model::{
-    find_lane, grain_quarters, to_grain, Insert, Lane, LanePoint, LaneTarget, LineShape,
-    ProjectSnapshot, Strip, TempoMap,
+    find_lane, grain_quarters, spans_from_bytes, spans_to_bytes, to_grain, Insert, Lane, LanePoint,
+    LaneTarget, LineShape, ProjectSnapshot, Strip, TempoMap, Written,
 };
 use std::sync::Arc;
 
@@ -170,20 +173,28 @@ pub fn lane_name<'a>(
 /// commands take them: `insert.set Vox 2 ratio 4` is `("Vox", "2.ratio")`.
 /// `None` when it moves nothing a lane could.
 pub fn moved_by(line: &str) -> Option<(String, String)> {
+    moved_to(line).map(|(who, what, _)| (who, what))
+}
+
+/// The same with what it moves it to, as typed; without for a flip.
+pub fn moved_to(line: &str) -> Option<(String, String, Option<String>)> {
     let words = crate::tokenize(line).ok()?;
     let at = |i: usize| words.get(i).map(String::as_str);
-    let setting = match crate::find_command(at(0)?)?.name {
-        "master.fader" => return Some(("master".into(), "fader".into())),
-        "fader.set" => "fader".into(),
-        "pan.set" => "pan".into(),
-        "mute" => "mute".into(),
-        "send.set" => format!("send:{}", at(2)?),
-        "insert.set" => format!("{}.{}", at(2)?, at(3)?),
-        "instrument.param" => format!("instrument.{}", at(2)?),
-        "midifx.param" => format!("midi{}.{}", at(2)?, at(3)?),
+    let (setting, to) = match crate::find_command(at(0)?)?.name {
+        "master.fader" => {
+            let to = at(1).map(str::to_owned);
+            return Some(("master".into(), "fader".into(), to));
+        }
+        "fader.set" => ("fader".into(), 2),
+        "pan.set" => ("pan".into(), 2),
+        "mute" => ("mute".into(), 2),
+        "send.set" => (format!("send:{}", at(2)?), 3),
+        "insert.set" => (format!("{}.{}", at(2)?, at(3)?), 4),
+        "instrument.param" => (format!("instrument.{}", at(2)?), 3),
+        "midifx.param" => (format!("midi{}.{}", at(2)?, at(3)?), 4),
         _ => return None,
     };
-    Some((at(1)?.to_owned(), setting))
+    Some((at(1)?.to_owned(), setting, at(to).map(str::to_owned)))
 }
 
 /// "Compressor Ratio"; a setting of an installed plugin by its id.
@@ -303,10 +314,21 @@ fn point(a: &Args, text: &str, map: &Arc<TempoMap>, travel: Option<&Travel>) -> 
     }
 }
 
-/// The points a word names: `#2`, `#2,#5`, ids, or `all`.
-fn named_points(a: &Args, l: &Lane, words: &str) -> Result<Vec<LanePoint>> {
+/// The points a word names: `#2`, `#2,#5`, ids, `5.1..9.1` for those from
+/// one place up to and with another, or `all`.
+fn named_points(a: &Args, l: &Lane, words: &str, map: &Arc<TempoMap>) -> Result<Vec<LanePoint>> {
     if words.trim().eq_ignore_ascii_case("all") {
         return Ok(l.points.to_vec());
+    }
+    if let Some((from, to)) = words.split_once("..") {
+        let stretch = place(a, from, map)?..=place(a, to, map)?;
+        let inside = l.points.iter().filter(|p| stretch.contains(&p.at));
+        let out: Vec<LanePoint> = inside.cloned().collect();
+        return if out.is_empty() {
+            Err(a.wrong(format!("the lane has no points in {words}")))
+        } else {
+            Ok(out)
+        };
     }
     let mut out: Vec<LanePoint> = Vec::new();
     for w in words.split(',').map(str::trim).filter(|w| !w.is_empty()) {
@@ -326,7 +348,7 @@ fn named_points(a: &Args, l: &Lane, words: &str) -> Result<Vec<LanePoint>> {
         }
     }
     if out.is_empty() {
-        return Err(a.wrong("say which points: #2, or #2,#5, or all"));
+        return Err(a.wrong("say which points: #2, or #2,#5, or 5.1..9.1, or all"));
     }
     Ok(out)
 }
@@ -336,6 +358,21 @@ fn count(n: usize) -> String {
         1 => "1 point".into(),
         n => format!("{n} points"),
     }
+}
+
+/// The command that writes this, as `auto.write` takes it.
+pub fn write_line(all: &[Written]) -> String {
+    let mut line = String::from("auto.write");
+    for w in all {
+        let strip = match w.strip {
+            Strip::Node(id) => id.to_string(),
+            Strip::Master => "master".into(),
+        };
+        let what = crate::quote(&w.target.to_string());
+        let moves = BASE64.encode(spans_to_bytes(&w.spans));
+        line.extend([" ", &strip, " ", &what, " ", &moves]);
+    }
+    line
 }
 
 const STRIP_AND_SETTING: &str = "say whose lane it is and for what, like: Vox fader";
@@ -509,14 +546,14 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "auto.point",
         aliases: &["auto.point.set"],
-        usage: "auto.point <track|master> <setting> <#n|id|all>[,…] [--at <place>] [--value <value>] [--shape <shape>] [--bend <-100..100>]",
+        usage: "auto.point <track|master> <setting> <#n|place..place|all>[,…] [--at <place>] [--value <value>] [--shape <shape>] [--bend <-100..100>]",
         summary: "Change points of a lane: move one, or give one or more a value, a shape (linear, fast, slow, s-curve, hold, stairs) or a bend. One moved onto another takes its place.",
         positional: (3, 3),
         flags: &[("at", true), ("value", true), ("shape", true), ("bend", true)],
         run: |ws, a, _| {
             let o = on(ws, a)?;
             let travel = o.at.travel(&o.target);
-            let mut points = named_points(a, o.at.lane(a, &o.s, &o.target)?, a.at(2))?;
+            let mut points = named_points(a, o.at.lane(a, &o.s, &o.target)?, a.at(2), &o.s.tempo)?;
             let was = points.clone();
             if let Some(t) = a.flag("at") {
                 let to = place(a, t, &o.s.tempo)?;
@@ -550,7 +587,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "auto.point.remove",
         aliases: &["auto.erase"],
-        usage: "auto.point.remove <track|master> <setting> <#n|id|all>[,…]",
+        usage: "auto.point.remove <track|master> <setting> <#n|place..place|all>[,…]",
         summary: "Take points out of a lane. The lane stays.",
         positional: (3, 3),
         flags: &[],
@@ -560,9 +597,143 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             if l.points.is_empty() {
                 return Ok(Outcome::said(format!("{}: no points", o.name)));
             }
-            let ids: Vec<_> = named_points(a, l, a.at(2))?.into_iter().map(|p| p.id).collect();
+            let ids: Vec<_> = named_points(a, l, a.at(2), &o.s.tempo)?.into_iter().map(|p| p.id).collect();
             let gone = ws.project_mut().remove_lane_points(o.at.strip, &o.target, &ids)?;
             Ok(Outcome::changed(format!("{}: {} removed", o.name, count(gone))))
+        },
+    },
+    CommandSpec {
+        name: "auto.transform",
+        aliases: &["auto.shape"],
+        usage: "auto.transform <track|master> <setting> <#n|place..place|all>[,…] [--offset <percent>] [--tilt <percent>] [--scale <percent> [--around <value>]]",
+        summary: "Push points of a lane up or down (offset), lower the first and raise the last (tilt), or make what they do larger or smaller (scale, 100 as it is) around a value, or around their middle. In percent of the control's travel, as a hand would move it.",
+        positional: (3, 3),
+        flags: &[("offset", true), ("tilt", true), ("scale", true), ("around", true)],
+        run: |ws, a, _| {
+            let o = on(ws, a)?;
+            let map = &o.s.tempo;
+            let travel = o.at.travel(&o.target).ok_or_else(|| {
+                CommandError::Failed(format!("{}: the lane waits for its plugin", o.name))
+            })?;
+            let mut points = named_points(a, o.at.lane(a, &o.s, &o.target)?, a.at(2), map)?;
+            points.sort_by_key(|p| p.at);
+            let percent = |f: &str, most: f64| match a.flag(f) {
+                None => Ok(None),
+                Some(t) => crate::args::parse_number(t.trim_end_matches('%'))
+                    .filter(|v| v.abs() <= most)
+                    .map(|v| Some(v / 100.0))
+                    .ok_or_else(|| a.wrong(format!("--{f} is from -{most} to {most} percent, not \"{t}\""))),
+            };
+            let mut by = Reshape::default();
+            if let Some(v) = percent("offset", 100.0)? {
+                by.offset = v;
+            }
+            if let Some(v) = percent("tilt", 100.0)? {
+                by.tilt = v;
+            }
+            if let Some(v) = percent("scale", 10_000.0)? {
+                let all = || points.iter().map(|p| travel.to_pos(p.value));
+                by.scale = v;
+                by.around = match a.flag("around") {
+                    Some(t) => travel.to_pos(value(a, t, Some(&travel))?),
+                    None => 0.5 * (all().fold(1.0, f64::min) + all().fold(0.0, f64::max)),
+                };
+            }
+            let was = points.clone();
+            by.apply(&mut points, travel, map);
+            points.retain(|p| !was.iter().any(|w| w.id == p.id && w.value == p.value));
+            if points.is_empty() {
+                return Ok(Outcome::said(format!("{}: nothing to change", o.name)));
+            }
+            ws.project_mut().edit_lane_points(o.at.strip, &o.target, &points)?;
+            Ok(Outcome::changed(format!("{}: {} changed", o.name, count(points.len()))))
+        },
+    },
+    CommandSpec {
+        name: "auto.fill",
+        aliases: &[],
+        usage: "auto.fill <track|master> <setting> <value> … --from <place> [--to <place>] [--shape <shape>] [--over <beats>]",
+        summary: "Set a stretch of a lane to one value, of one setting or many at once. It gets there and back inside the stretch, over a tenth of a second or as many beats as you say, by a shape (hold jumps). Without --to it goes to each lane's next point.",
+        positional: (3, crate::MAX_FILLED_WORDS),
+        flags: &[("from", true), ("to", true), ("shape", true), ("over", true)],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let map = &s.tempo;
+            let end = |f: &str| a.flag(f).map(|t| place(a, t, map)).transpose();
+            let from = end("from")?.ok_or_else(|| a.wrong("say where: --from 5.1 --to 9.1"))?;
+            let to = end("to")?;
+            if to.is_some_and(|t| t <= from) {
+                return Err(a.wrong("--to has to be after --from"));
+            }
+            let mut by = Transition::quick(from, map);
+            if let Some(t) = a.flag("over") {
+                let beats = crate::args::parse_number(t).filter(|b| (0.0..=10_000.0).contains(b));
+                by.over = to_grain(beats.ok_or_else(|| a.wrong("--over is a number of beats"))?);
+            }
+            if let Some(t) = a.flag("shape") {
+                (by.shape, by.steps) = shape(t).ok_or_else(|| wrong_shape(a, t))?;
+            }
+            let mut all: Vec<Written> = Vec::new();
+            let mut names = Vec::new();
+            for i in (0..a.count()).step_by(3) {
+                let at = Place::find(ws, &s, a.at(i))?;
+                let what = a.get(i + 1).ok_or_else(|| a.wrong(STRIP_AND_SETTING))?;
+                let target = at.setting(a, &s, what)?;
+                let name = format!("\"{}\" {}", at.path, at.name(&s, &target));
+                let travel = at.travel(&target).ok_or_else(|| {
+                    CommandError::Failed(format!("{name}: the lane waits for its plugin"))
+                })?;
+                let v = a.get(i + 2).ok_or_else(|| a.wrong("say what value each gets"))?;
+                let v = value(a, v, Some(&travel))?;
+                if all.iter().any(|w| w.strip == at.strip && w.target == target) {
+                    return Err(a.wrong(format!("{name} is there twice")));
+                }
+                let points = find_lane(&at.lanes, &target).map_or(&[][..], |l| &l.points);
+                let own = bl_edit::writer::own_value(ws.project(), at.strip, &target).unwrap_or(v);
+                let span = fill(points, travel, own, (from, to), v, by, map);
+                names.push(format!("{name} {}", travel.text(v)));
+                all.push(Written { strip: at.strip, target, spans: vec![span] });
+            }
+            ws.project_mut().write_lanes(&all)?;
+            let place = match to {
+                Some(to) => format!("from {} to {}", said_place(from, map), said_place(to, map)),
+                None => format!("from {}", said_place(from, map)),
+            };
+            Ok(Outcome::changed(match &names[..] {
+                [one] => format!("{one} {place}"),
+                many => format!("{} settings written {place}", many.len()),
+            }))
+        },
+    },
+    CommandSpec {
+        name: "auto.write",
+        aliases: &[],
+        usage: "auto.write <track|master> <setting> <moves> …",
+        summary: "Moves you made on controls while the song played, as Backline keeps them in a song's log. Backline writes this one itself.",
+        positional: (3, crate::MAX_WRITTEN_WORDS),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let mut all = Vec::new();
+            let mut names = Vec::new();
+            for i in (0..a.count()).step_by(3) {
+                let at = Place::find(ws, &s, a.at(i))?;
+                let what = a.get(i + 1).ok_or_else(|| a.wrong(STRIP_AND_SETTING))?;
+                let target = at.setting(a, &s, what)?;
+                let bytes = a.get(i + 2).and_then(|w| BASE64.decode(w).ok());
+                let spans = bytes
+                    .and_then(|b| spans_from_bytes(&b))
+                    .ok_or_else(|| a.wrong("those aren't moves Backline wrote"))?;
+                names.push(format!("\"{}\" {}", at.path, at.name(&s, &target)));
+                all.push(Written { strip: at.strip, target, spans });
+            }
+            ws.project_mut().write_lanes(&all)?;
+            Ok(Outcome::changed(match &names[..] {
+                [one] => format!("wrote {one}"),
+                [one, two] => format!("wrote {one} and {two}"),
+                [one, more @ ..] => format!("wrote {one} and {} more", more.len()),
+                [] => return Err(a.wrong(STRIP_AND_SETTING)),
+            }))
         },
     },
     CommandSpec {

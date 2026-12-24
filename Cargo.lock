@@ -580,6 +580,7 @@ dependencies = [
 name = "bl-commands"
 version = "0.0.1"
 dependencies = [
+ "base64",
  "bl-assets",
  "bl-dsp",
  "bl-edit",

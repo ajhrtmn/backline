@@ -20,6 +20,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tracing-appender = "0.2"
 rtrb = "0.4"
+base64 = "0.22"
 cxx = "1.0.206"
 cxx-build = "1.0.206"
 tempfile = "3"

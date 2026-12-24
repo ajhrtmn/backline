@@ -166,3 +166,67 @@ fn what_cant_be_done_is_refused_with_a_way_on() {
     }
     assert_eq!(p.snapshot(), was);
 }
+
+#[test]
+fn a_stretch_is_set_and_points_are_shaped() {
+    let mut p = song();
+    say(&mut p, "auto.draw Vox fader 1.1=-10,9.1=-10");
+    let at = |p: &mut Project, place: &str| say(p, &format!("auto.value Vox fader {place}"));
+    let was = p.snapshot();
+    let said = say(
+        &mut p,
+        "auto.fill Vox fader -3 Vox pan L30 --from 3.1 --to 5.1",
+    );
+    assert!(
+        said.starts_with("2 settings written from 3.1 to 5.1"),
+        "{said}"
+    );
+    assert_eq!(at(&mut p, "4.1"), "-3.0 dB");
+    assert_eq!(
+        (at(&mut p, "2.4"), at(&mut p, "5.1")),
+        ("-10.0 dB".into(), "-10.0 dB".into())
+    );
+    assert!(
+        say(&mut p, "auto.value Vox pan 2.1").contains('C'),
+        "as its knob stands"
+    );
+    say(&mut p, "undo");
+    assert_eq!(p.snapshot(), was, "one undo step for both");
+    // Points by where they are; up by a tenth of the travel and back.
+    let said = say(&mut p, "auto.transform Vox fader 1.1..5.1 --offset 10");
+    assert!(said.ends_with("1 point changed"), "{said}");
+    assert_ne!(at(&mut p, "1.1"), "-10.0 dB");
+    assert_eq!(at(&mut p, "9.1"), "-10.0 dB");
+    say(&mut p, "auto.transform Vox fader #1 --offset -10");
+    assert_eq!(at(&mut p, "1.1"), "-10.0 dB");
+    let was = p.snapshot();
+    for (line, why) in [
+        (
+            "auto.transform Vox fader 20.1..30.1 --offset 1",
+            "no points in",
+        ),
+        ("auto.transform Vox fader all --offset 900", "percent"),
+        ("auto.transform Vox fader all --scale nan", "percent"),
+        ("auto.fill Vox fader -3", "say where"),
+        ("auto.fill Vox fader -3 --from 5.1 --to 5.1", "after --from"),
+        ("auto.fill Vox fader -3 Vox fader -4 --from 5.1", "twice"),
+        ("auto.fill Vox fader -3 Vox pan --from 5.1", "what value"),
+        ("auto.fill Vox fader loud --from 5.1", "isn't a value"),
+        (
+            "auto.fill Vox fader -3 --from 5.1 --over -1",
+            "number of beats",
+        ),
+        (
+            "auto.fill Vox fader -3 --from 5.1 --shape wobbly",
+            "a shape is",
+        ),
+    ] {
+        let said = say(&mut p, line);
+        assert!(
+            said.starts_with("refused") && said.contains(why),
+            "{line}: {said}"
+        );
+    }
+    assert!(say(&mut p, "auto.transform Vox fader all --offset 0").contains("nothing to change"));
+    assert_eq!(p.snapshot(), was);
+}

@@ -235,12 +235,14 @@ pub fn setting_lanes_new() -> Box<SettingLanes> {
     })
 }
 
-fn put(to: &Published<LaneSet>, rate: u32, lanes: Vec<(usize, Arc<Curve>)>) {
-    let new = LaneSet {
-        rate: f64::from(rate),
-        lanes,
+fn put(to: &Published<LaneSet>, new: LaneSet) {
+    let as_it_was = |now: &LaneSet| {
+        now.rate == new.rate
+            && same(&now.lanes, &new.lanes)
+            && now.hands == new.hands
+            && now.plugins == new.plugins
     };
-    if !to.rt_read(|now, _| now.rate == new.rate && same(&now.lanes, &new.lanes)) {
+    if !to.rt_read(|now, _| as_it_was(now)) {
         to.set(Arc::new(new));
     }
 }
@@ -257,15 +259,21 @@ impl SettingLanes {
     /// Not the audio thread: from here on, the lanes `song` has for the
     /// insert in `slot` of `row` (-1 the master).
     pub fn follow_insert(&self, song: &EngineSong, row: i32, slot: u32) {
-        let list = song.lanes_of(row).insert(slot as usize);
-        put(&self.own, song.rate(), list);
+        let lanes = song.lanes_of(row).insert(slot as usize);
+        put(
+            &self.own,
+            song.lane_set(lanes, song.insert(row, slot as usize)),
+        );
     }
 
     /// The same for the instrument of `row` and its MIDI FX.
     pub fn follow_instrument(&self, song: &EngineSong, row: i32) {
         let l = song.lanes_of(row);
-        put(&self.own, song.rate(), l.instrument());
-        put(&self.fx, song.rate(), l.midi_fx());
+        put(
+            &self.own,
+            song.lane_set(l.instrument(), song.instrument(row)),
+        );
+        put(&self.fx, song.lane_set(l.midi_fx(), song.midi_fx(row)));
     }
 
     /// In words, for comparing what the engine holds.

@@ -206,6 +206,107 @@ fn a_full_lane_takes_a_ride_with_fewer_points() {
 }
 
 #[test]
+fn a_selection_is_set_to_a_value_and_nothing_outside_moves() {
+    let map = steady();
+    let q = 65_536 * 960;
+    let lane = [
+        shaped(0.0, -20.0, LineShape::SCurve),
+        at(8.0, 0.0),
+        shaped(12.0, -6.0, LineShape::Hold),
+        at(16.0, -12.0),
+    ];
+    let by = Transition {
+        shape: LineShape::Fast,
+        steps: 0,
+        over: q / 2,
+    };
+    let span = fill(&lane, FADER, 0.0, (4 * q, Some(10 * q)), -3.0, by, &map);
+    let new = draw(&lane, &[span]);
+    let db = |lane: &[LanePoint], quarter: f64| value(lane, FADER, &map, map.frame(quarter));
+    for quarter in [4.5, 5.0, 8.0, 9.5] {
+        assert!((db(&new, quarter) + 3.0).abs() < 1e-3, "{quarter}");
+    }
+    for k in 0..200 {
+        let quarter = f64::from(k) * 0.1;
+        if !(3.99..=10.0).contains(&quarter) {
+            let off = db(&new, quarter) - db(&lane, quarter);
+            assert!(off.abs() < 0.1, "{off} at {quarter}");
+        }
+    }
+    let turn = new.iter().find(|p| p.at == 4 * q).unwrap();
+    assert_eq!(turn.shape, LineShape::Fast);
+}
+
+#[test]
+fn without_an_end_it_goes_to_the_next_point_or_stays() {
+    let map = steady();
+    let q = 65_536 * 960;
+    let by = Transition::quick(0, &map);
+    let lane = [at(0.0, -20.0), at(8.0, -10.0)];
+    let db = |lane: &[LanePoint], quarter: f64| value(lane, FADER, &map, map.frame(quarter));
+    let new = draw(
+        &lane,
+        &[fill(&lane, FADER, 0.0, (4 * q, None), 0.0, by, &map)],
+    );
+    assert!(db(&new, 7.0).abs() < 1e-3 && (db(&new, 8.0) + 10.0).abs() < 1e-3);
+    let new = draw(
+        &lane,
+        &[fill(&lane, FADER, 0.0, (9 * q, None), 0.0, by, &map)],
+    );
+    assert!((db(&new, 9.0) + 10.0).abs() < 1e-3 && db(&new, 90.0).abs() < 1e-3);
+    // In a lane with none: its own value before, and there from then on.
+    let new = draw(&[], &[fill(&[], FADER, -5.0, (9 * q, None), 0.0, by, &map)]);
+    assert!((db(&new, 8.0) + 5.0).abs() < 1e-3 && db(&new, 90.0).abs() < 1e-3);
+}
+
+#[test]
+fn points_are_pushed_scaled_and_tilted_along_the_travel() {
+    let map = steady();
+    let pan = |v: f64| v * 0.5 + 0.5;
+    let mut some = [at(0.0, 0.0), at(4.0, 0.5), at(8.0, 0.0)];
+    let ids: Vec<_> = some.iter().map(|p| p.at).collect();
+    let go = |r: Reshape, p: &mut [LanePoint]| r.apply(p, Travel::Pan, &map);
+    let near = |p: &[LanePoint], want: [f64; 3]| {
+        for (p, w) in p.iter().zip(want) {
+            assert!((Travel::Pan.to_pos(p.value) - w).abs() < 1e-4, "{p:?} {w}");
+        }
+    };
+    let start = Travel::Pan.to_pos(0.5);
+    let r = Reshape {
+        offset: 0.1,
+        ..Reshape::default()
+    };
+    go(r, &mut some);
+    near(&some, [pan(0.2), start + 0.1, pan(0.2)]);
+    let r = Reshape {
+        tilt: 0.1,
+        offset: -0.1,
+        ..Reshape::default()
+    };
+    go(r, &mut some);
+    near(&some, [0.4, start, 0.6]);
+    let r = Reshape {
+        scale: 0.0,
+        around: 0.25,
+        ..Reshape::default()
+    };
+    go(r, &mut some);
+    near(&some, [0.25; 3]);
+    assert_eq!(ids, some.iter().map(|p| p.at).collect::<Vec<_>>());
+    // As far as it goes, and never out of its mind.
+    for x in [f64::NAN, f64::INFINITY, -1e300] {
+        let r = Reshape {
+            scale: x,
+            around: x,
+            offset: x,
+            tilt: x,
+        };
+        go(r, &mut some);
+        assert!(some.iter().all(|p| (-1.0..=1.0).contains(&p.value)));
+    }
+}
+
+#[test]
 fn modes_have_names() {
     for m in WriteMode::ALL {
         assert_eq!(WriteMode::parse(&m.as_str().to_uppercase()), Some(m));
@@ -407,5 +508,48 @@ proptest! {
         let new = draw(&lane, &r.spans(&lane, f64::NAN, trim, &a, most));
         prop_assert!(new.len() <= most.max(lane.len()));
         prop_assert!(new.iter().all(|p| p.value.is_finite() && (0..=MAX_LANE_PLACE).contains(&p.at)));
+    }
+
+    /// Whatever the lane and wherever it's set: that value inside, the lane
+    /// outside.
+    #[test]
+    fn a_filled_stretch_is_the_value_inside_and_the_lane_outside(
+        lane in any_lane(),
+        from in 0i64..2_000_000_000,
+        long in proptest::option::of(1i64..2_000_000_000),
+        db in -60.0..12.0f64,
+        shape in 0usize..6,
+        over in 0i64..500_000_000,
+        moves in any::<bool>(),
+    ) {
+        let map = if moves { moving() } else { steady() };
+        let by = Transition { shape: LineShape::ALL[shape], steps: 4, over };
+        let to = long.map(|l| from + l);
+        let span = fill(&lane, FADER, -9.0, (from, to), db, by, &map);
+        prop_assert!(span.points.windows(2).all(|w| w[0].at < w[1].at));
+        prop_assert!(span.points.iter().all(|p| (span.from..=span.to).contains(&p.at)));
+        let new = draw(&lane, &[span]);
+        let next = lane.iter().map(|p| p.at).find(|a| *a > from);
+        let end = to.or(next);
+        let over = if by.shape == LineShape::Hold { 0 } else { over };
+        let over = end.map_or(over, |e| over.min((e - from) / 2));
+        let was = |g: i64| if lane.is_empty() { -9.0 } else {
+            value(&lane, FADER, &map, map.frame(bl_model::grain_quarters(g)))
+        };
+        let is = |g: i64| value(&new, FADER, &map, map.frame(bl_model::grain_quarters(g)));
+        for k in 0..60i64 {
+            let g = k * 70_000_001;
+            let want = if g >= from + over && end.is_none_or(|e| g < e - over - 1) {
+                db
+            } else if g < from - 1 || end.is_some_and(|e| g > e) {
+                was(g)
+            } else {
+                continue;
+            };
+            // The worst of 40,000 lanes was 2% further off than `near`.
+            let (got, line) = (FADER.to_pos(is(g)), FADER.to_pos(want));
+            let near = around(FADER, line, false) * 1.1;
+            prop_assert!(close(got, |_| line, 0.0, (0.0, &[]), near), "{} not {want} at {g}", is(g));
+        }
     }
 }

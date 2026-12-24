@@ -45,3 +45,17 @@ Try: Draw a slow wave on a pan lane and listen to the part move.
 Off, a lane keeps its points but lets go of the setting, which goes back to where its knob or fader stands. A quick way to compare.
 
 Try: Turn a lane off while the song plays, and on again.
+
+## modes: Automation modes
+
+What moving a control does to its lane while the song plays. Read plays the lanes and writes nothing. Touch writes while you hold a control, then goes back to the lane. Latch goes on from where you let go until you stop. Write writes over every lane from play to stop. Trim pushes the lane up or down by as much as you move.
+
+A cut corner means the track writes, and it fills while the song plays. One undo takes back the whole pass.
+
+```figure
+caption In Touch the line is yours while you hold on, then the lane's again
+line faint 6,36 94,36
+line 6,36 30,36 40,14 60,20 66,36 94,36
+```
+
+Try: Put a vocal in Touch, press play, and ride its fader through one line.

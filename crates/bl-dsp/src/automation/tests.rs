@@ -165,6 +165,8 @@ fn moving() -> LaneSet {
     let lane = |ks: Vec<Knot>| Arc::new(Curve::new(Travel::Share, ks).unwrap());
     LaneSet {
         rate: 48_000.0,
+        hands: Default::default(),
+        plugins: Vec::new(),
         lanes: vec![
             (
                 3,
@@ -323,4 +325,51 @@ fn lines_for_other_hosts_stay_close_to_the_curve() {
         &[knot(0.0, 0.0, Shape::Linear), knot(9.0, 1.0, Shape::Linear)],
     );
     assert_eq!(c.lines(0.001), [(0.0, 0.0), (9.0, 1.0)]);
+}
+
+/// The same for a plugin's settings, and those with no lane at all go back
+/// to their own value after.
+#[test]
+fn a_hand_goes_before_a_plugins_lanes() {
+    use crate::hands::{Hands, How, Key, Table};
+    let hands = Arc::new(Hands::default());
+    let comp = Key::of("7@1");
+    let set = LaneSet {
+        hands: Table(Some(hands.clone())),
+        plugins: vec![(comp, 0, 8)],
+        ..moving()
+    };
+    let mut r = LaneReader::new(48_000.0);
+    let now = std::cell::RefCell::new([f32::NAN; 8]);
+    let gone = std::cell::RefCell::new(Vec::new());
+    let block = |r: &mut LaneReader, at: i64| {
+        r.hold(&set, at, |i| gone.borrow_mut().push(i));
+        let mut done = 0;
+        while done < 512 {
+            r.step(&set, at + done, |i, v| now.borrow_mut()[i] = v);
+            done += r.run(&set, at + done, (512 - done) as usize) as i64;
+        }
+        let now = *now.borrow();
+        for (i, v) in now.iter().enumerate() {
+            assert!(r.value(&set, i).is_none_or(|x| x == *v), "{i}");
+        }
+        now
+    };
+    let lanes = block(&mut r, 9_216);
+    let how = How::default();
+    let a = hands.hold(comp.setting(3), how, (0.9, 0.9)).unwrap();
+    let b = hands.hold(comp.setting(5), how, (0.4, 0.4)).unwrap();
+    let held = block(&mut r, 9_728);
+    assert_eq!((held[3], held[5], held[1]), (0.9, 0.4, lanes[1]));
+    hands.move_to(a, (0.8, 0.8));
+    assert_eq!(block(&mut r, 10_240)[3], 0.8);
+    hands.let_go(a);
+    hands.let_go(b);
+    assert_eq!(block(&mut r, 10_752)[3], lanes[3], "the lane again");
+    assert_eq!(*gone.borrow(), [5], "and the one without is told");
+    let trims = How { trims: true, ..how };
+    let t = hands.hold(comp.setting(3), trims, (0.25, 0.0)).unwrap();
+    let up = block(&mut r, 11_264)[3];
+    assert!((up - lanes[3] - 0.25).abs() < 1e-6, "{up}");
+    hands.let_go(t);
 }

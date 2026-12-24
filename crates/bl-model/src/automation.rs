@@ -24,6 +24,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 mod packed;
+mod written;
+pub use written::{spans_from_bytes, spans_to_bytes, Written, WrittenSpan};
 
 /// Most points in one lane.
 pub const MAX_LANE_POINTS: usize = 20_000;

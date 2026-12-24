@@ -47,6 +47,7 @@ pub use midifx::{
 
 pub mod automation;
 mod gain_stage;
+pub mod hands;
 pub mod taper;
 pub use gain_stage::{GainStage, StripGains};
 mod modulate;
