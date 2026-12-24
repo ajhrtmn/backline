@@ -10,6 +10,7 @@ Backline is a free, open-source DAW: Logic's flow, Pro Tools' edit window, Ablet
 - `design/tokens.json`, `design/screens/`, `docs/design/` — the Stripline design system Backline uses, plus Backline's own `accent` (fuchsia, chosen by AJ over brass) for the wordmark, focus, selection and pressed controls. No literal design values in GUI code: use `bl/Tokens.h`, which is generated from the JSON.
 
 ## Hard rules
+- **Safety, security and privacy come first** (AJ, Dec 24, 2026; plan §0), before easy, fast and cheap. Nothing goes online without the user saying so, sharing sends the least that does the job, nothing from outside is trusted, and no home-made cryptography.
 - **Licenses:** our code is GPL-3.0-or-later; the app binary is AGPLv3 because of JUCE 8 (ADR-0001). Check every new dependency's license, add it to `THIRD_PARTY.md`, and keep `cargo deny check` green.
 - **Stripline** is a separate product with a different license. It is only loaded as a plugin, never compiled in. Say "Stripline" for the plugin and "Backline" for the DAW.
 - **Audio thread:** no allocation, locks, logging, I/O or panics. From C++, only `rt_*` bridge functions. Debug builds trap allocations inside `bl::rt::ScopedNoAlloc`.

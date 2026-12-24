@@ -9,6 +9,27 @@ This plan folds together two sources:
 
 When they conflict, the stack and license come from the brief. The product and UX detail comes from the spec, wherever the spec is more specific.
 
+## 0. Safety, security and privacy come first
+
+AJ, Dec 24, 2026: "I want safety and security and privacy to come first." When this
+plan has to choose, the order is: **your work is safe, your work is private, then
+easy, fast and cheap.** An easier way that's less safe can be offered, never as the
+default, and it says what it gives up in one plain sentence.
+
+- **Nothing leaves the computer until you say so.** No tracking, no accounts, no
+  network use in the background. Each feature that goes online says so and asks
+  once, update checks included.
+- **Share the least that does the job,** and show what will be sent before it goes.
+- **Private from the start.** Whatever is shared is sealed on your computer, for
+  named people. Whoever stores or carries it can't open it.
+- **Nothing from outside is trusted:** songs, presets, plugin settings, packets and
+  hosts (the hardening checklist in `CLAUDE.md`). Opening a song never runs anything
+  it brought along.
+- **Your work can't be lost by a mistake, ours or yours:** the last copy is never
+  deleted, and a failed sync, merge or update leaves the song as it was.
+- **No home-made cryptography.** Known methods from reviewed libraries.
+- **Honest about limits.** What a feature can't protect is said in the app.
+
 ## 1. What changes from each source
 
 | Topic | Decision | Source |
@@ -93,8 +114,8 @@ runs no service of any kind, now or later: no mailbox, relay, accounts or cloud.
 
 | | What you get | Set up | Cost |
 |---|---|---|---|
-| **1. Straight between computers** | Edits, stand-ins and full recordings, whenever both are on. They find each other on the same Wi-Fi, or anywhere through the public directory BitTorrent uses, which nobody has to host. Change files for the rest | Nothing | Free |
-| **2. A home for the song** (the best one) | The same, and it works when you're not on together, on strict networks, and from a browser with nothing to install. Full recordings and every Version kept: a backup, too | One person, once, a few minutes; nobody else does anything | Free on what you have: a shared folder, your website, WordPress. Or your own cloud storage: about 10 GB free, then around 1.5 cents a GB a month, paid to them |
+| **1. Straight between computers** | Edits, stand-ins and full recordings, whenever both are on. They find each other on the same Wi-Fi, or anywhere, if you say yes, through the public directory BitTorrent uses, which nobody has to host. Change files for the rest | One question, the first time | Free |
+| **2. A home for the song** (the best one) | The same, and it works when you're not on together, on strict networks, without the public directory, and from a browser if you allow it. Full recordings and every Version kept: a backup, too | One person, once, a few minutes; nobody else does anything | Free on what you have: a shared folder, your website, WordPress. Or your own cloud storage: about 10 GB free, then around 1.5 cents a GB a month, paid to them |
 
 **Asked once, at the first Share:** "Where should this song live?" with *Just between
 our computers* first, then the homes, each with what it costs and how long it takes,
@@ -106,13 +127,15 @@ One person in a band, class or studio setting it up is enough for everybody.
 waited two days for the full recordings. Keep them in your Dropbox?"
 
 **What people see**
-- **You:** Share → the link is copied, for "can edit" or "can listen". When
-  someone new opens it: "Sam wants to join" and one Allow button. A listen-only
-  link needs no Allow. Until you press it they can listen, but not edit.
-- **They:** click the link. The song opens in Backline. If they don't have it and
-  the song has a home, it opens in the browser from there (M6b); without a home,
-  a plain page says how to get Backline, and the link works from then on. They
-  type a name, once ever. No account.
+- **You:** Share → pick "Invite someone" or "Listen link", and it's copied. When an
+  invited person opens theirs: "Sam wants to join", three words to match, and one
+  Allow button, for editing or only looking. Anyone you've trusted to invite can
+  press it, so it needn't be you.
+- **They:** click the link. A listen link plays at once, in Backline or in the
+  browser if the song has a home (M6b). An invite opens the song in Backline once
+  it's allowed; a plain page says how to get Backline if they don't have it. The
+  whole song opens in a browser only if you ticked that for this song, since a page
+  is only as safe as the site it comes from. They type a name, once ever. No account.
 - **They hear it in seconds:** a mixdown first, then the edits, then stand-ins
   from the playhead on, then the full recordings.
 - **One word of status:** "Up to date", "Syncing", "Waiting for Sam". How it's
@@ -138,7 +161,37 @@ nothing gets through:
 - **Nothing to lose:** keys live in the system's password store, a second device
   joins by scanning a code, and a recovery sheet can be printed. The song on
   your disk opens without any key.
-- **A link that got out** is cancelled in one click, and a new one made.
+- **A link that got out** is cancelled in one click, and a new one made. An invite
+  that's been used is already worthless.
+
+**Safe and private means** (§0)
+- **An invite is for one person.** The link is a ticket, not the key: it works once,
+  for a week. Allow shows a name and three words that must match on both screens;
+  only then is the song's key sealed for that person's device. A forwarded or leaked
+  ticket opens nothing by itself.
+- **A listen link is a different thing:** it opens one mixdown, never the song, for as
+  long as you choose. Anyone who has it can listen, and it says so when you make it.
+- **The past stays home.** Sharing starts from the song as it is now: no old Versions,
+  deleted takes, undo or removed comments. Before the first share you see what goes,
+  with unused takes and muted clips listed (talk between takes is the usual surprise)
+  and unticked. The whole history is a separate tick.
+- **Your internet address is yours.** The public directory is off until you say yes to
+  "Strangers' computers will see your internet address, not your name or your song".
+  Direct connections are only made with people you've let in, who then see your
+  address; "only through the song's home" turns those off, too.
+- **Plugins in someone else's song stay off until you turn them on.** It opens and
+  plays from the audio that came with it. "Sam's song uses 4 plugins you have. Turn
+  them on?" is asked per person. Backline never fetches or installs a plugin for a
+  song, and scripts never travel in one. A plugin isn't sandboxed, so settings made
+  to attack one are a real risk: that's why it's a question. This holds for any song
+  from someone else, however it came, so it's built with the plugin manager (M7).
+- **Personal traces are taken out** of what's shared, published or exported: computer
+  and user names, folder paths, and the origin stamps in audio files.
+- **Taking someone off** gives everyone else a new key at once. They keep what they
+  already had, and Backline says so.
+- **Checked by someone else.** A written threat model comes before the code, and a
+  security review from outside the project before M8b is called done. Until then,
+  sharing is marked as a preview.
 
 **Fast means**
 - Edits first, then stand-ins, then full recordings, what's under the playhead
@@ -155,11 +208,13 @@ can be a mailbox:
 |---|---|---|
 | **A shared folder** (Dropbox, Drive, iCloud, a school's network drive) | Pick the folder | Bands who already share one. Everyone needs the folder |
 | **Your own cloud storage** through a serverless function | A "Deploy" button, then "Connect Backline" | The best of them: always on, nothing to look after, nearly free |
-| **One PHP file** on Apache or nginx | Backline saves `mailbox.php` with your key already in it; upload it anywhere on your site. No database, no settings | Ordinary web hosting |
+| **One PHP file** on Apache or nginx | Backline saves `mailbox.php` with your *public* key already in it, so the file gives nothing away; upload it anywhere on your site. No database, no settings | Ordinary web hosting |
 | **WordPress plugin** | Install, activate, press "Connect Backline" | Anyone with a WordPress site. Comes with the song viewer, below |
 | **One small program** (Rust; also a container) | Run it. It pushes changes at once instead of being asked | A home server, studio or school |
 
 - **Guests never set anything up:** the invite link carries the mailbox's address.
+- **What a home's owner can see:** internet addresses, times and rough sizes. Never
+  titles, names or sounds. Packets are padded, so sizes say little.
 - **Easy means Backline does it with you.** Each home has a guide in the app that
   makes the file or opens the right page, waits, then tests it for real (writes,
   reads and deletes a packet) and says in plain words what's wrong and how to fix
@@ -182,8 +237,9 @@ invite link can open. If even that went away, links, homes and songs would go on
 working in every Backline already installed.
 
 **Exit test:** someone who has never seen Backline goes from a link in a message
-to hearing the song in two clicks and under 20 seconds from a home, with the
-owner's computer off. With no home, two computers on different home networks that
+to hearing the song in two clicks and under 20 seconds with a listen link, from a
+home, with the owner's computer off, and from an invite to editing in one more
+click after Allow. With no home, two computers on different home networks that
 were both restarted find each other again by themselves in under 30 seconds. The
 same scripted session ends in the same song by every way of
 carrying it and any mix of them, with the connection cut at random and packets
@@ -193,6 +249,11 @@ shared hosting in under two minutes.
 **Budget:** a stand-in for a 3-minute take is made in under a second, in the
 background; a day apart (5,000 edits each side) merges in under a second; an edit
 arrives in under 200 ms directly and 5 s through a mailbox.
+**Private, tested:** a search of everything sent, stored and exported finds no
+title, name, path or computer name, and nothing deleted before the first share. A
+used, expired or cancelled invite opens nothing. With everything online switched
+off, a day's session makes no network request. A song with a plugin in it loads
+none before the question is answered.
 **Hostile:** a mailbox that lies, fills up or vanishes; a guest who sends broken or
 huge changes, or edits with a listen-only link; a stand-in that isn't the
 recording it claims to be; a link that got out; a removed person coming back;
@@ -1351,7 +1412,7 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
 | **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
 | **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
-| **M8b** | Sharing a song (§2, ADR-0016; spike first): sealed packets, change files, stand-ins, direct connections, the mailbox and its hosts, the **WordPress plugin** with the song viewer, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
+| **M8b** | Sharing a song (§2, ADR-0016; threat model and spike first, outside security review last): sealed packets, change files, stand-ins, direct connections, the mailbox and its hosts, the **WordPress plugin** with the song viewer, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |
 
