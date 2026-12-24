@@ -1048,7 +1048,8 @@ impl Project {
         Ok((f.track, c))
     }
 
-    /// Change a clip and write it back in place (one undo step).
+    /// Change a clip and write it back in place: one undo step, or none at
+    /// all if it's as it was.
     fn update_clip(
         &mut self,
         id: &ClipId,
@@ -1056,11 +1057,15 @@ impl Project {
     ) -> Result<Clip> {
         let time = self.song_time();
         let f = self.find_clip(id)?;
-        let mut c = read_clip(&f.map, &time)
+        let was = read_clip(&f.map, &time)
             .ok_or_else(|| ModelError::Invalid(format!("clip {id} is damaged")))?;
+        let mut c = was.clone();
         change(&mut c, &time.map)?;
         c.keep_shape(&time.map);
         check(&c)?;
+        if c == was {
+            return Ok(c);
+        }
         write_clip(&f.map, &c)?;
         self.doc.commit();
         Ok(c)

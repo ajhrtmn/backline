@@ -641,6 +641,24 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
     Ok(())
 }
 
+/// Found by the nightly: a stretch that changed nothing wasn't logged, but
+/// wrote the clip again, and what came after it got other ids.
+#[test]
+fn a_command_that_changes_nothing_writes_nothing() {
+    let mut p = Project::new(Some(1)).unwrap();
+    for line in [
+        "track.add audio Bass",
+        "clip.add Bass take 0s 2.088s",
+        "song.tempo 20",
+    ] {
+        assert!(run(&mut p, line, &CTX).unwrap().changed);
+    }
+    let was = p.save().unwrap();
+    let out = run(&mut p, "clip.stretch Bass#1 off", &CTX).unwrap();
+    assert!(!out.changed);
+    assert_eq!(p.save().unwrap(), was);
+}
+
 proptest! {
     // 64 sequences per push; `PROPTEST_CASES` raises it (nightly).
     #![proptest_config(ProptestConfig::with_cases(
