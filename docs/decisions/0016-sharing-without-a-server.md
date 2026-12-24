@@ -8,7 +8,8 @@
 AJ wants sharing a song to be as close to one click as possible, free or nearly
 so, private, and "as relayless as possible", with a host of your own as an
 option on whatever people already have: plain PHP on Apache or nginx,
-WordPress, serverless functions, or a small program.
+WordPress, serverless functions, or a small program. And: "I don't want to host
+anything. Let people host it themselves, just make it easy to."
 
 What's there already (checked in the code): the song keeps its whole history
 and can export and merge changes (`export_updates` and `import` in `bl-model`),
@@ -59,31 +60,29 @@ Three facts shape the rest:
    without asking.
    A packet says what kind of file it stands in for, and a file may have more
    than one stand-in, so video's proxies (plan §2h) need no new format.
-9. **Free from the start.** The project runs one mailbox with limits, for
-   hellos, edits and stand-ins, never full recordings. AJ asked for the easiest
-   free start and left the way open (Dec 24, 2026). It can be switched off or
-   pointed elsewhere, and nothing depends on it for good.
+9. **The project hosts nothing.** No mailbox, relay, directory or accounts. Only
+   plain files on GitHub: downloads, the hosts' code and a static page.
+10. **Finding each other without a mailbox** uses the public BitTorrent directory
+    (Mainline DHT): each computer leaves a small signed, sealed note under a key
+    made from the song's secret, saying where it can be reached now. Notes hold up
+    to 1,000 bytes and fade within hours, so they're renewed while Backline runs.
+    On the same network it's found by local discovery instead.
 
 ## Consequences
 
 - With no host at all, sharing works on the same network and by change file.
-  For the internet something must pass the first hello: the project's mailbox,
-  or one of your own.
-- What waits in a mailbox is about a twelfth of the full recordings, which is
-  what makes a free one affordable. A change file with a take fits in an email.
+  For the internet the public directory passes the hello, for desktops only: a
+  browser can't use it. So guests with nothing installed need a song with a home.
+- Without a home, both must be on at once, and strict networks can't connect.
+  Backline says which it is, and offers a home or a change file.
+- Using the directory shows your internet address to strangers' computers, as
+  any BitTorrent program does, though not the song or your name. Said once, and
+  it can be switched off. Some schools and offices block it.
+- Stand-ins are about a twelfth of the full recordings, so a small free host goes
+  a long way, and a change file with a take fits in an email.
 - A lossy copy is on people's screens for a while. It's marked, and exports
   wait for the originals. Analysis that must be exact (loudness, null listen)
   waits, too, and stretched copies are made again when the original arrives.
-- The project looks after a public service, however small: a spending cap, limits
-  against abuse, a privacy note and an address for complaints. It can't look
-  inside a packet, only remove it.
-- Through a mailbox, changes arrive in seconds, not instantly. Two people
-  editing at once is fine; watching each other's playhead isn't.
-- Packets are at most 1 MB, because simple PHP hosts refuse large uploads. A
-  recording is many packets, so it resumes where it stopped.
-- The mailbox's owner sees internet addresses, times and sizes. The other
-  person in a direct connection sees your address, too. Both are said in the
-  app, and "only through my mailbox" is a setting.
 - Taking someone off a song stops future changes (a new key for everyone else).
   It can't take back what they have.
 - If every device with the key is lost, so is the copy in the mailbox. The song
@@ -103,11 +102,12 @@ Three facts shape the rest:
    hold connections open, which PHP can't, and its browser support wasn't
    confirmed. Measure on real networks how often each connects directly, how
    fast a 1 GB song goes, and from a browser. Check every licence.
-2. **Limits of the project's mailbox:** size per song, days kept, and how to
-   tell real devices from a flood without accounts. Measure requests, not only
-   storage. Who holds the hosting account is AJ's to decide.
-3. **Finding your own public address** needs a STUN server. Free public ones
-   exist and see only your address. The Rust host can be one, too.
+2. **The public directory:** how fast a note is found, how often both computers get
+   through from ordinary home routers with nothing else helping, and whether it
+   tells each one its own public address, which would save asking a STUN server.
+   `mainline` and `pkarr` are the Rust crates to try; check their licences.
+3. **If a STUN server is needed,** use public ones run by others, several, and let
+   people name their own. The Rust host can be one, too.
 4. **Licences for the hosts.** ADR-0001 made the sync server AGPLv3. That still
    suits the Rust host; the PHP file and the WordPress plugin should be GPLv2 or
    later, as WordPress is.
@@ -118,12 +118,13 @@ Three facts shape the rest:
 
 ## Alternatives
 
-- **A central server:** simplest to build, but it costs more as people come, and
-  everything stops if it does.
+- **A central server, or a small free mailbox run by the project:** the easiest
+  start for guests, but it costs more as people come, needs looking after, and
+  AJ doesn't want to host anything.
 - **A relay as a requirement (iroh as it comes):** live everywhere, but needs a
   real server with a public address, which most people can't set up.
 - **Full recordings only:** simpler, but the first listen takes minutes, email is
-  too small for one take, and a free mailbox would cost twelve times as much.
+  too small for one take, and a home would fill twelve times as fast.
 - **Lossless compression only (FLAC):** often about half the size, not a twelfth.
   Worth using for the full recordings on their way.
 - **A blockchain:** solves agreement between strangers. Here everyone is

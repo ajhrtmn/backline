@@ -71,7 +71,9 @@ Rules:
 
 "BitTorrent meets git": files go straight between people, and Backline does the
 reconciling locally. "As easy, as performant, as foolproof and as cheap or free
-as possible." AJ left the how open; this is the design.
+as possible." AJ left the how open, with one rule: **"I don't want to host
+anything. Let people host it themselves, just make it easy to."** So the project
+runs no service of any kind, now or later: no mailbox, relay, accounts or cloud.
 
 **Three ideas carry it**
 1. **One sealed packet, many ways to carry it.** Edits, audio and Versions all
@@ -87,27 +89,30 @@ as possible." AJ left the how open; this is the design.
 3. **Everyone has the song.** Work goes on offline as long as you like. The history
    is the ledger, and each entry is signed by the device that made it.
 
-**Three levels. The first is on by itself, and free.**
+**Two ways to share. Neither needs anything from the project.**
 
-| Level | What you get | Set up | Cost |
+| | What you get | Set up | Cost |
 |---|---|---|---|
-| **1. Just share** | A link. Edits and stand-ins reach everyone, also when you're not on at the same time; full recordings go straight between computers when both are on | Nothing | Free. The project's own small mailbox holds packets for 30 days, up to a limit per song |
-| **2. Keep everything** (the best one) | Full recordings and every Version kept in a place of your own, for everyone in the song, at any time. A backup, too | One button, once, by one person | Free on what you have: a shared folder, your website, WordPress. Or your own cloud storage: about 10 GB free, then around 1.5 cents a GB a month, paid to them and not to us |
-| **3. Kept for you** (maybe, later) | Level 2 with nothing to look after | Sign up | At cost. Only if people ask for it |
+| **1. Straight between computers** | Edits, stand-ins and full recordings, whenever both are on. They find each other on the same Wi-Fi, or anywhere through the public directory BitTorrent uses, which nobody has to host. Change files for the rest | Nothing | Free |
+| **2. A home for the song** (the best one) | The same, and it works when you're not on together, on strict networks, and from a browser with nothing to install. Full recordings and every Version kept: a backup, too | One person, once, a few minutes; nobody else does anything | Free on what you have: a shared folder, your website, WordPress. Or your own cloud storage: about 10 GB free, then around 1.5 cents a GB a month, paid to them |
 
-**And under all three, always:** the same Wi-Fi and change files work with no
-internet, no account and no Backline project. If the project's mailbox closed
-tomorrow, no song would be lost and sharing would go on.
+**Asked once, at the first Share:** "Where should this song live?" with *Just between
+our computers* first, then the homes, each with what it costs and how long it takes,
+and any home you already have ticked. It's remembered, and a song can move later.
+**A home can be lent:** whoever has one can give bandmates room in it, with a limit.
+One person in a band, class or studio setting it up is enough for everybody.
 
-**Backline suggests the next level, and only when it would have helped:** "Sam
+**Backline suggests a home only when it would have helped:** "Sam
 waited two days for the full recordings. Keep them in your Dropbox?"
 
 **What people see**
 - **You:** Share → the link is copied, for "can edit" or "can listen". When
   someone new opens it: "Sam wants to join" and one Allow button. A listen-only
-  link needs no Allow.
-- **They:** click the link. The song opens in Backline, or in the browser with
-  nothing to install (M6b). They type a name, once ever. No account.
+  link needs no Allow. Until you press it they can listen, but not edit.
+- **They:** click the link. The song opens in Backline. If they don't have it and
+  the song has a home, it opens in the browser from there (M6b); without a home,
+  a plain page says how to get Backline, and the link works from then on. They
+  type a name, once ever. No account.
 - **They hear it in seconds:** a mixdown first, then the edits, then stand-ins
   from the playhead on, then the full recordings.
 - **One word of status:** "Up to date", "Syncing", "Waiting for Sam". How it's
@@ -143,7 +148,7 @@ nothing gets through:
   gentle on metered connections (stand-ins only, unless you say otherwise).
 - An opt-in helper goes on syncing after the window is closed.
 
-**Where level 2 can live.** One small protocol, so anything that can store a file
+**Homes.** One small protocol, so anything that can store a file
 can be a mailbox:
 
 | Host | Setting it up | Good for |
@@ -155,10 +160,15 @@ can be a mailbox:
 | **One small program** (Rust; also a container) | Run it. It pushes changes at once instead of being asked | A home server, studio or school |
 
 - **Guests never set anything up:** the invite link carries the mailbox's address.
-- **Order to build:** packets, change files and the same Wi-Fi; stand-ins; the
-  mailbox protocol with its tests, and the serverless host, which is also what
-  the project runs for level 1; direct connections; the shared folder; the PHP
-  file, then WordPress around it; the Rust program. Each step is useful alone.
+- **Easy means Backline does it with you.** Each home has a guide in the app that
+  makes the file or opens the right page, waits, then tests it for real (writes,
+  reads and deletes a packet) and says in plain words what's wrong and how to fix
+  it: "your site isn't on HTTPS", "uploads stop at 512 KB, so I'll send smaller
+  pieces". Later it says when a home is full, offline or needs an update.
+- **Order to build:** packets, change files and the same Wi-Fi; stand-ins; direct
+  connections; the mailbox protocol with its tests, and the shared folder; the
+  PHP file, then WordPress around it; serverless; the Rust program. Each step is
+  useful alone.
 - **Kept small and safe:** only songs the owner adds are taken; packets of at most
   1 MB; a size limit per song and a date each packet goes; old packets are
   cleared as new ones come, so no scheduled job is needed. Random names, HTTPS
@@ -166,17 +176,16 @@ can be a mailbox:
 - **Moving house:** change the mailbox at any time; Backline copies what's waiting
   and tells the others.
 
-**What level 1 costs the project.** Storage: 1,000 songs with a whole song's
-stand-ins waiting (65 MB each) are 65 GB, under a dollar a month at the prices of
-December 2026; most would hold far less. Requests may cost more than storage, so
-Backline asks the mailbox less often when nothing happens and not at all while
-connected directly. Limits per song and per device keep it from becoming free
-storage for strangers. A spending cap is set from the first day: when it's
-reached, level 1 pauses with a plain message and everything else goes on.
+**What the project does put out** are plain files on GitHub, which cost nothing and
+hold nobody's data: the downloads, the hosts themselves, and a static page an
+invite link can open. If even that went away, links, homes and songs would go on
+working in every Backline already installed.
 
 **Exit test:** someone who has never seen Backline goes from a link in a message
-to hearing the song in two clicks and under 20 seconds, with the owner's
-computer off. The same scripted session ends in the same song by every way of
+to hearing the song in two clicks and under 20 seconds from a home, with the
+owner's computer off. With no home, two computers on different home networks that
+were both restarted find each other again by themselves in under 30 seconds. The
+same scripted session ends in the same song by every way of
 carrying it and any mix of them, with the connection cut at random and packets
 lost, repeated and out of order. A full recording replaces its stand-in while
 playing, on the same sample, with no click. The PHP file is set up on ordinary
@@ -488,7 +497,7 @@ AJ: video editing in the spirit of DaVinci Resolve's open approach, with the han
 - **Commands and CLI.** `video.import`, `clip.cut "Cam A" 1:02.5`, `clip.fade`, `title.add "Night Drive" --at 0:05 --for 4s`, `render --to film.mp4 --preset 1080p`. The fuzzer and replayable logs cover picture edits like everything else, and `backline render` makes a film headlessly.
 - **Engine.** Tracktion has no video, so this is new: decoding through FFmpeg (LGPL build, dynamically linked), with frames cached and scaled to proxies. Playback is driven by the audio clock (audio is the master; picture drops frames before sound ever glitches). Compositing runs on the GPU (wgpu, which also runs in the browser). Rendering goes through FFmpeg's encoders. Sync is checked by tests that render a flash-and-beep clip and measure the offset to the sample.
 - **Project folder.** `Video Files/` and `Graphics/` join the readable folder; proxies go in `Project/Cache/`. Exchange: FCP XML / OTIO import and export so a cut can move to Resolve or Premiere for colour.
-- **Proxies are stand-ins** (AJ, Dec 24, 2026; §2, Sharing a song). The small copies that make picture smooth to edit are the same ones that make it possible to share: cut together on proxies, with the camera files staying where they were shot until the render, which asks for them by name. The gain is far larger than for sound: camera files at 100 Mbit/s are 750 MB a minute, a 2 Mbit/s proxy is 15. A proxy keeps every frame's time, also for phones that record at an uneven rate, so a cut lands on the same frame in both. Ten minutes of proxies is still 150 MB, too much for the project's free mailbox: they go directly or through a mailbox of your own (level 2), and level 1 carries the edits and a few still frames.
+- **Proxies are stand-ins** (AJ, Dec 24, 2026; §2, Sharing a song). The small copies that make picture smooth to edit are the same ones that make it possible to share: cut together on proxies, with the camera files staying where they were shot until the render, which asks for them by name. The gain is far larger than for sound: camera files at 100 Mbit/s are 750 MB a minute, a 2 Mbit/s proxy is 15. A proxy keeps every frame's time, also for phones that record at an uneven rate, so a cut lands on the same frame in both. Ten minutes of proxies is still 150 MB, so they go directly between computers, or through a home with room for them.
 - **When.** After v1, once the audio engine, mixer and command layer are solid. A spike before then: decode a clip, show its strip on the timeline, play it against audio in sync.
 
 ## 2i. Live-stream friendly
@@ -1260,8 +1269,11 @@ reviews; try the real thing before M6b starts, and correct this.
      AudioWorklet. Tracktion can't run there, so the web needs its own small
      engine behind the engine port, and both must null on the same song.
      Shared memory needs two headers (COOP and COEP) that GitHub Pages doesn't
-     send, so the spike also settles where it's hosted. Measure on a
-     Chromebook, an iPhone and a cheap Android phone.
+     send, so the spike finds a way without them or around them: the studio must
+     be plain files that work from any web host, since the project runs no server.
+     It comes with every home too (the PHP file, the WordPress plugin and the
+     rest), so people can run their own copy. Measure on a Chromebook, an iPhone
+     and a cheap Android phone.
   2. Songs with audio kept in the browser's storage, with a clear warning and
      an easy way to save a copy: browsers may delete it.
   3. Play and mix, with automation, tempo and stretched clips. Stretching uses
