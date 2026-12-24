@@ -185,6 +185,23 @@ nothing gets through:
   song, and scripts never travel in one. A plugin isn't sandboxed, so settings made
   to attack one are a real risk: that's why it's a question. This holds for any song
   from someone else, however it came, so it's built with the plugin manager (M7).
+- **Plugin settings are kept apart from the song** (AJ, Dec 24, 2026; ADR-0006). The
+  song says which plugin sits where and the fingerprint of its settings; the
+  settings are a file of their own that only the plugin can read. So:
+  - A song opens, plays and merges without them, and they're never handed to a
+    plugin before you've turned it on.
+  - They travel as their own packets, fetched when someone turns that plugin on.
+    Until they're there the slot says "Waiting for Sam's settings" and plays the
+    audio that came with the song, not the plugin at its defaults.
+  - They have their own line in what's about to be shared ("Settings for 4 plugins,
+    12 MB") and can be unticked. Backline can't look inside them, so it can't take
+    out a name, a folder path or a sample a plugin put there, and says so.
+  - Two people changing one plugin can't be merged: the later one plays, the other
+    is kept, and the slot offers "Use Sam's" or "Use yours".
+  - Settings that are missing, late, damaged or switched off are never replaced by
+    a plugin's defaults when the song is saved.
+  Backline's own plugins are different: their settings are plain numbers in the
+  song, checked and limited like everything else in it.
 - **Personal traces are taken out** of what's shared, published or exported: computer
   and user names, folder paths, and the origin stamps in audio files.
 - **Taking someone off** gives everyone else a new key at once. They keep what they
@@ -253,7 +270,9 @@ arrives in under 200 ms directly and 5 s through a mailbox.
 title, name, path or computer name, and nothing deleted before the first share. A
 used, expired or cancelled invite opens nothing. With everything online switched
 off, a day's session makes no network request. A song with a plugin in it loads
-none before the question is answered.
+none before the question is answered. With its settings held back, saved a
+hundred times and sent on, it still names the same settings, and they load when
+they come.
 **Hostile:** a mailbox that lies, fills up or vanishes; a guest who sends broken or
 huge changes, or edits with a listen-only link; a stand-in that isn't the
 recording it claims to be; a link that got out; a removed person coming back;

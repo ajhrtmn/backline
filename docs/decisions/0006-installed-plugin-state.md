@@ -82,3 +82,24 @@ and incremental binding that would keep instances alive across edits
 - Tests can't load a real installed plugin in CI, so the keep-and-restore
   path is also run with a Tracktion effect marked as stateful by a test
   hook, and the file, hash and merge rules are tested in Rust.
+
+## Added Dec 24, 2026: settings that aren't there
+
+AJ: assume plugin settings are stored separately from the song. For installed
+plugins they are (point 2), and sharing (ADR-0016) builds on it: a song will
+often be open while a plugin's settings are missing, late or switched off.
+
+**To fix before that, and a flaw today** (found by reading the code, not yet
+reproduced): when a state file is missing or damaged, the plugin opens at its
+defaults (point 5), and the next save or autosave asks it for its state like
+any other (`keepPluginStates` → `collectPluginStates`) and puts the hash of
+those defaults in the slot. The song then no longer names the real settings,
+even if the file comes back; only an older Version does.
+
+- A slot whose settings didn't load is marked, and saving leaves its hash alone
+  until they load or the person changes the plugin on purpose.
+- The slot says so, with "Try again" and "Start from defaults".
+- Test first: a missing, a damaged and a late state file, each through an
+  autosave; the slot's hash is unchanged, and the settings load once they're there.
+- When two people change one plugin (point 4), the settings that lost are kept
+  and offered, not only left in the folder.

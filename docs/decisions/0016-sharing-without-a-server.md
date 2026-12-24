@@ -79,6 +79,10 @@ Three facts shape the rest:
 11. **Sharing starts without the past.** Guests get the song as it is now, not its
     history, unless the owner ticks it.
 12. **A song from someone else loads no plugins** until the person says yes.
+    Installed plugins' settings are already apart from the song, by hash
+    (ADR-0006). They're a kind of packet of their own, listed before sharing and
+    fetched when a plugin is turned on. They're opaque, so personal traces inside
+    them can't be removed, only pointed out.
 
 ## Consequences
 
