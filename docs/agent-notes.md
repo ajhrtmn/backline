@@ -136,6 +136,9 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   does (`Carried::by_time`). A setting a hand holds must be let go when it
   leaves the screen, or its strip stays in write. The writer is told of a
   jump by the place it's given, so give it every frame's.
+- Never remember something by an address (`as_ptr`): after an undo a new
+  list can lie where the old one was. Keep the `Arc` and compare with
+  `ptr_eq`, as `bl_dsp::automation::Which` does.
 - A cargo test program's path as `perf-*` also matches its `.d` file, which
   then counts as a filter: everything "passes" with 0 tests.
 - Local `wsl-check.sh app`: the smoke test can hang under xvfb while JUCE

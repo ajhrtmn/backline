@@ -12,7 +12,7 @@ use crate::edit::{EditState, TimeRange};
 use crate::explain::Explains;
 use crate::theme::Theme;
 use bl_commands::quote;
-use bl_dsp::automation::{Curve, Knot, Shape as Way, Travel};
+use bl_dsp::automation::{Curve, Knot, Shape as Way, Travel, Which};
 use bl_edit::modes::EditMode;
 use bl_edit::writing::WriteMode;
 use bl_edit::{lanes, Action, Timeline, Tool};
@@ -94,7 +94,7 @@ pub struct Lane {
 }
 
 /// All a traced line depends on.
-type Key = (usize, u64, u64, u32, u32);
+type Key = (Which, u64, u64, u32, u32);
 
 /// What a drag does.
 #[derive(Clone, Debug)]
@@ -812,7 +812,7 @@ impl AutoLanes {
     /// A line as traced last frame, if it's still the same one.
     fn line(&mut self, c: &Curve, a: &Axes) -> Vec<Pos2> {
         let key = (
-            c.knots().as_ptr() as usize ^ c.knots().len().rotate_left(40),
+            c.which(),
             a.tl.sample_at(0.0).to_bits(),
             a.tl.samples_per_px.to_bits(),
             a.body.width().to_bits(),
@@ -1726,6 +1726,27 @@ mod tests {
                 let y = a.y(c.pos(a.frame(mid.x), &mut 0));
                 assert!((mid.y - y).abs() < 1.0, "{shape:?} at {mid:?}: {y}");
             }
+        }
+    }
+
+    /// After an undo the new line can come to lie where the old one was in
+    /// memory, with as many points. Found by CI on Windows (Dec 25, 2026).
+    #[test]
+    fn a_line_in_an_old_ones_place_in_memory_is_traced_anew() {
+        let a = axes(20.0);
+        let mut all = AutoLanes::default();
+        for k in 0..200 {
+            let knot = |i: usize| Knot {
+                frame: i as f64 * 1_000.0,
+                pos: (i * 37 + k * 13) as f64 % 101.0 / 100.0,
+                shape: Way::Linear,
+                bend: 0.0,
+                part: None,
+            };
+            let c = Curve::new(Travel::Share, (0..5).map(knot)).unwrap();
+            assert_eq!(all.line(&c, &a), trace(&c, &a), "line {k}");
+            let last = all.traced.len() - 1;
+            all.traced.drain(..last);
         }
     }
 

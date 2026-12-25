@@ -87,7 +87,7 @@ pub(super) struct Boxed {
 }
 
 /// All that a box's points depend on.
-pub(super) type Known = ((usize, usize, i64, i64), Option<(usize, usize, f64, f64)>);
+pub(super) type Known = ((Which, i64, i64), Option<(usize, usize, f64, f64)>);
 
 impl Boxed {
     /// Where what a drag does is said.
@@ -136,12 +136,13 @@ pub(super) fn boxed(
     a: &Axes,
 ) -> Option<Boxed> {
     let (from, to) = stretch(st, n, lane).map(|r| (r.from, r.to))?;
-    let k = curve?.knots();
+    let curve = curve?;
+    let k = curve.knots();
     if st.tool == Tool::Pencil {
         return None;
     }
-    let key = (k.as_ptr() as usize, k.len(), from, to);
-    let known = st.auto.boxed.filter(|b| b.0 == key).map(|b| b.1);
+    let key = (curve.which(), from, to);
+    let known = st.auto.boxed.take().filter(|b| b.0 == key).map(|b| b.1);
     let found = known.unwrap_or_else(|| {
         let first = k.partition_point(|k| k.frame < from as f64 - 0.5);
         let end = k.partition_point(|k| k.frame <= to as f64 + 0.5);

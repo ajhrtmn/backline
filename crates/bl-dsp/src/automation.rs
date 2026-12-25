@@ -269,10 +269,22 @@ impl Knot {
     }
 }
 
+/// Tells whether a curve is still the one something was worked out for,
+/// without comparing its points. It holds on to them: by address alone, a new
+/// curve in an old one's place in memory would pass for it.
+#[derive(Debug, Clone)]
+pub struct Which(Arc<[Knot]>);
+
+impl PartialEq for Which {
+    fn eq(&self, other: &Which) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
 /// A lane ready to be read. Never empty.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Curve {
-    knots: Box<[Knot]>,
+    knots: Arc<[Knot]>,
     travel: Travel,
 }
 
@@ -283,7 +295,7 @@ impl Curve {
     pub fn new(travel: Travel, knots: impl IntoIterator<Item = Knot>) -> Option<Curve> {
         let mut last = f64::NEG_INFINITY;
         let sound = |k: &Knot| k.frame.is_finite() && k.pos.is_finite();
-        let knots: Box<[Knot]> = knots
+        let knots: Arc<[Knot]> = knots
             .into_iter()
             .filter(sound)
             .map(|mut k| {
@@ -309,6 +321,11 @@ impl Curve {
 
     pub fn knots(&self) -> &[Knot] {
         &self.knots
+    }
+
+    /// Which line it is, for what's kept about it.
+    pub fn which(&self) -> Which {
+        Which(self.knots.clone())
     }
 
     /// Where along the setting's travel it is. `hint` is where the last

@@ -239,4 +239,5 @@
 - **Lanes follow clips,** a switch over the tracks: move, copy, duplicate or cut a clip and what the lanes do under it goes along, in the same undo step. It's on until you turn it off.
 - `auto.mode`, `.write`, `.fill`, `.transform`, `.split`, `.cut`, `.copy`, `.move`, `.duplicate`, `.paste`, `.snapshot` and `.follow` do the same by command, and `--lanes` on the clip and range commands.
 - Fixed: a clip edit that changed nothing (moved to where it was) still wrote to the song and made an undo step.
+- Fixed: after an undo, a lane could be drawn as it was before, until something else changed.
 - A command that's refused is no longer written to the log whole when it's very long.
