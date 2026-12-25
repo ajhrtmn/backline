@@ -28,6 +28,7 @@ fn patch<'a>(from: f64, to: f64, of: Option<(&'a Laid<'a>, f64, f64)>) -> Patch<
         from: g(from),
         to: g(to),
         of: of.map(|(l, a, b)| (l, g(a), g(b))),
+        by_time: false,
     }
 }
 
@@ -198,6 +199,7 @@ proptest! {
         let patches: Vec<Patch> = all.iter().map(|&(a, long, of)| Patch {
             from: a,
             to: a + long,
+            by_time: false,
             of: of.map(|(x, own, how)| {
                 // As long, or a bit longer or shorter.
                 let far = match how { 0 => long + long / 3, _ => long };
@@ -223,7 +225,7 @@ proptest! {
                     prop_assert!(far < 0.0101, "outside at {}: {} is {}", x, plays(&l, x), now);
                 }
                 Some(Patch { of: None, .. }) => prop_assert!(gaps_only || (0.0..=1.0).contains(&t.to_pos(now))),
-                Some(Patch { from, to, of: Some((s, a, b)) }) => {
+                Some(Patch { from, to, of: Some((s, a, b)), .. }) => {
                     // In another tempo a line between the same points runs a
                     // bit otherwise, and stretched its places are rounded.
                     if slows || b - a != to - from {
@@ -246,7 +248,7 @@ proptest! {
         let cut = taken(&l, (a, a + long), &t);
         prop_assert!(!cut.is_empty() && cut[0].at == 0 && cut.last().unwrap().at < long);
         let c = whole(&cut, t, &map);
-        let new = [Patch { from: a, to: a + long, of: Some((&c, 0, long)) }];
+        let new = [Patch { from: a, to: a + long, of: Some((&c, 0, long)), by_time: false }];
         let new = draw(&lane, &patched(&l, &new));
         let n = whole(&new, t, &map);
         for x in (0..46 * 32).map(|k| k * Q / 32 + 77) {

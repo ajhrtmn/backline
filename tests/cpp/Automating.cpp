@@ -482,7 +482,7 @@ static void theirNames()
         CHECK (s.binder->pluginSettings (id, 1).empty() && s.binder->pluginSettings ("nobody", 0).empty());
 
         juce::StringArray told;
-        s.binder->onTouched = [&] (const juce::String& node, int slot, const juce::String& p) { told.add (node + " " + juce::String (slot) + " " + p); };
+        s.binder->onTouched = [&] (const juce::String& node, int slot, const juce::String& p, float) { told.add (node + " " + juce::String (slot) + " " + p); };
         auto* const plugin = s.binder->insertPlugin (0, 0);
         auto* const ext = dynamic_cast<te::ExternalPlugin*> (plugin);
         CHECK (ext != nullptr);

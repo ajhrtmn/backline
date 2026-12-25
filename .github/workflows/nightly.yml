@@ -66,7 +66,7 @@ jobs:
           PROPTEST_CASES: "1000"
       - name: Performance budgets
         if: matrix.part != 'bl-project'
-        run: cargo test --release -p bl-model -p bl-project -p bl-edit -p bl-library -p bl-dsp -p bl-canvas -p bl-stretch --test perf -- --ignored --nocapture --test-threads=1
+        run: cargo test --release -p bl-model -p bl-project -p bl-edit -p bl-commands -p bl-library -p bl-dsp -p bl-canvas -p bl-stretch --test perf -- --ignored --nocapture --test-threads=1
         env:
           BL_PERF_SLACK: ${{ matrix.os == 'windows-2022' && '3' || '2' }}
       # proptest saves the smallest failing input; keep it so the case can be
@@ -115,6 +115,10 @@ jobs:
       # BL_FUZZ_SEED=<it> BL_FUZZ_CASES=1 plays that run again.
       - name: Any run of edits ends at the same engine as a rebuild
         run: BL_FUZZ_SEED=$(( GITHUB_RUN_NUMBER * 1000 )) BL_FUZZ_CASES=400 build/tests/cpp/BacklineTests --only "any run of edits"
+      # Hands on controls while the song plays, stops, jumps and cycles, in
+      # real time: about a second and a half each.
+      - name: Whatever is done while automation is written
+        run: BL_FUZZ_SEED=$(( GITHUB_RUN_NUMBER * 1000 )) BL_FUZZ_WRITING=400 build/tests/cpp/BacklineTests --only "whatever is done mid-write"
 
   advisories:
     name: Dependency advisories

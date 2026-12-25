@@ -154,6 +154,7 @@ impl Range {
             to: self.to,
             goes: copied.map(|end| (*track, self.to, end)),
             stays: copied.is_some(),
+            by_time: false,
         };
         let mut all: Vec<Carried> = self.tracks.iter().map(one).collect();
         all.sort_by_key(|c| c.track);

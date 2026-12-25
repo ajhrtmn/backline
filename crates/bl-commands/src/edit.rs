@@ -585,7 +585,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 let one = |i| {
                     let start = c.start + c.length * i;
                     let end = copies.iter().find(|x| x.start == start).map_or(start + c.length, |x| x.end());
-                    Carried { track, from: c.start, to: c.end(), goes: Some((track, start, end)), stays: true }
+                    Carried { track, from: c.start, to: c.end(), goes: Some((track, start, end)), stays: true, by_time: c.own_time.is_some() }
                 };
                 (1..=times).map(one).collect()
             };

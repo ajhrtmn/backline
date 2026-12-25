@@ -61,7 +61,7 @@ void EditBinder::changeListenerCallback (juce::ChangeBroadcaster*)
         }
     });
     if (node.isNotEmpty())
-        onTouched (node, slot, param->paramID);
+        onTouched (node, slot, param->paramID, param->getCurrentValue());
 }
 
 bool EditBinder::reallyMoved (te::Plugin& p, const te::AutomatableParameter& moved)

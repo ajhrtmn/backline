@@ -40,6 +40,9 @@ pub struct Patch<'a> {
     /// to fit. Without, what was there is taken out and the line goes
     /// straight across.
     pub of: Option<(&'a Laid<'a>, i64, i64)>,
+    /// What's laid in keeps its seconds, as under a clip that keeps its own
+    /// time; otherwise its beats. The same unless the tempo changes.
+    pub by_time: bool,
 }
 
 /// New points where the line is at these places already: nothing changes.
@@ -135,7 +138,11 @@ pub fn patched(lane: &Laid, patches: &[Patch]) -> Vec<Span> {
         match patches[k].of {
             Some((from, x, y)) => {
                 let p = &patches[k];
-                let there = Fit::new((p.from, p.to), (x, y));
+                let there = Fit {
+                    from: (x, y),
+                    to: (p.from, p.to),
+                    time: p.by_time.then_some(line.map),
+                };
                 let (x, y) = (there.back(a), there.back(b));
                 if x < y {
                     let mut new = from.0.part(x, y, &line.travel);
@@ -197,17 +204,24 @@ fn paint(all: &mut Vec<(i64, i64, usize)>, new: (i64, i64, usize)) {
 }
 
 /// Places of one stretch as those of another.
-struct Fit {
+struct Fit<'a> {
     from: (i64, i64),
     to: (i64, i64),
+    /// By seconds, and not by beats.
+    time: Option<&'a TempoMap>,
 }
 
-impl Fit {
-    fn new(to: (i64, i64), from: (i64, i64)) -> Fit {
-        Fit { from, to }
-    }
-
-    fn go(at: i64, from: (i64, i64), to: (i64, i64)) -> i64 {
+impl Fit<'_> {
+    fn go(&self, at: i64, from: (i64, i64), to: (i64, i64)) -> i64 {
+        if let Some(map) = self.time {
+            if at == from.0 || at == from.1 {
+                return if at == from.0 { to.0 } else { to.1 };
+            }
+            let f = |at: i64| super::frame(map, at);
+            let long = (f(from.1) - f(from.0)).max(1e-9);
+            let by = (f(at) - f(from.0)) * (f(to.1) - f(to.0)) / long;
+            return super::grain(map, f(to.0) + by);
+        }
         let (long, new) = (from.1.saturating_sub(from.0), to.1.saturating_sub(to.0));
         let by = at.saturating_sub(from.0);
         if long == new {
@@ -218,11 +232,11 @@ impl Fit {
     }
 
     fn on(&self, at: i64) -> i64 {
-        Fit::go(at, self.from, self.to)
+        self.go(at, self.from, self.to)
     }
 
     fn back(&self, at: i64) -> i64 {
-        Fit::go(at, self.to, self.from).clamp(0, MAX_LANE_PLACE)
+        self.go(at, self.to, self.from).clamp(0, MAX_LANE_PLACE)
     }
 }
 

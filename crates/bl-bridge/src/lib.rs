@@ -998,7 +998,7 @@ mod ffi {
             names: &[String],
         );
         /// Someone moved this setting in the plugin's own window.
-        fn note_touched(self: &mut Canvas, node_id: &str, slot: i32, setting: &str);
+        fn note_touched(self: &mut Canvas, node_id: &str, slot: i32, setting: &str, value: f64);
         /// Gain reduction of a node's insert (0-based slot), dB.
         fn set_reduction(self: &mut Canvas, node_id: &str, slot: u32, db: f32);
         /// Where a plugin's settings stand as its modulators move them, by

@@ -208,6 +208,8 @@ pub struct EditState {
     pub take_lanes: crate::take_lanes::TakeLanes,
     /// Automation lanes: the same.
     pub auto: crate::auto_lanes::AutoLanes,
+    /// Automation follows clips (plan §2v); kept between sessions.
+    pub lanes_follow: bool,
     /// A note drag in an in-place piano roll.
     pub roll: crate::roll::RollState,
     drag: Option<Drag>,
@@ -248,6 +250,7 @@ impl Default for EditState {
             lanes: Rect::NOTHING,
             take_lanes: Default::default(),
             auto: Default::default(),
+            lanes_follow: true,
             roll: Default::default(),
             drag: None,
             pulled: None,
@@ -512,12 +515,17 @@ impl EditState {
             {
                 return Some("that's a take: Use (U) puts it on the track".into());
             }
-            // A chosen lane keeps its keys to itself.
-            Action::Split | Action::Duplicate
-                if self.auto.chosen.is_some() && self.range.is_some() =>
+            Action::Copy | Action::Cut | Action::Paste | Action::Split | Action::Duplicate
+                if self.auto.chosen.is_some() =>
             {
-                return Some("that's a stretch of a lane: Delete clears it".into());
+                return self
+                    .auto
+                    .key(action, view, self.range.as_ref(), self.cursor, out);
             }
+            Action::Copy | Action::Cut | Action::Paste => {
+                return Some("choose an automation lane, and drag along a stretch of it".into());
+            }
+            Action::Snapshot => out.push("auto.snapshot".into()),
             Action::Delete if self.auto.chosen.is_some() => {
                 match self.auto.delete(view, self.range.as_ref()) {
                     Some(line) => out.push(line),
@@ -677,7 +685,13 @@ impl EditState {
     /// The toolbar above the edit window: tool, mode, grid, keys. On one
     /// line at any width (UX fix 14): tools, then modes, become menus when
     /// there isn't room to lay them out.
-    pub fn toolbar(&mut self, ui: &mut egui::Ui, t: &Theme) {
+    pub fn toolbar(
+        &mut self,
+        ui: &mut egui::Ui,
+        t: &Theme,
+        view: &SongView,
+        out: &mut Vec<String>,
+    ) {
         // About as wide as they're drawn; the grid and the keys always fit.
         let words = |n: usize, letters: usize| n as f32 * 11.0 + letters as f32 * t.size(1) * 0.56;
         let tools = words(
@@ -720,6 +734,13 @@ impl EditState {
                 })
                 .response
                 .explains("edit.division");
+            if view.nodes.iter().any(|n| !n.lanes.is_empty()) {
+                ui.add_space(t.gap(1));
+                let r = ui.selectable_label(self.lanes_follow, "Lanes follow clips");
+                if r.explains("automation.follow").clicked() {
+                    out.push("auto.follow".into());
+                }
+            }
             ui.add_space(t.gap(1));
             ui.menu_button("Keys ▾", |ui| self.keys_menu(ui))
                 .response

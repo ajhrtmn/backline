@@ -11,7 +11,8 @@ use crate::{
 
 pub fn tokenize(line: &str) -> Result<Vec<String>> {
     // Written automation is long, and nobody types it.
-    let (longest, most) = if line.starts_with("auto.write ") {
+    let written = ["auto.write ", "auto.paste "];
+    let (longest, most) = if written.iter().any(|w| line.starts_with(w)) {
         (MAX_WRITTEN, MAX_WRITTEN_WORDS + 1)
     } else if line.starts_with("auto.fill ") {
         // And four flags with their values.

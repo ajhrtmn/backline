@@ -74,6 +74,15 @@ pub enum WindowChange {
         track: String,
         mode: Option<bl_edit::writing::WriteMode>,
     },
+    /// Whether automation follows clips; `None` flips it.
+    AutoFollow(Option<bool>),
+    /// Write where controls stand into their lanes: one, a strip's, or all
+    /// that were moved. `rest` goes on to `auto.fill`.
+    Snapshot {
+        track: Option<String>,
+        setting: Option<String>,
+        rest: String,
+    },
     /// The start page open, closed or flipped.
     Start(Option<bool>),
     /// Begin a new song, from a template if one is named.
@@ -270,6 +279,20 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 track: a.at(0).to_owned(),
                 on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
             }),
+            "auto.follow" => Ok(WindowChange::AutoFollow(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
+            "auto.snapshot" => {
+                let word = |f: &str| match a.flag(f) {
+                    Some(v) => format!(" --{f} {}", crate::quote(v)),
+                    None => String::new(),
+                };
+                Ok(WindowChange::Snapshot {
+                    track: a.get(0).map(str::to_owned),
+                    setting: a.get(1).map(str::to_owned),
+                    rest: word("shape") + &word("over"),
+                })
+            }
             "auto.mode" => Ok(WindowChange::AutoMode {
                 track: a.at(0).to_owned(),
                 mode: match a.get(1) {
@@ -774,6 +797,32 @@ CommandSpec {
     run: |_, _, _| {
         Err(CommandError::Failed(
             "automation is written in Backline's window, while the song plays".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "auto.follow",
+    aliases: &[],
+    usage: "auto.follow [on|off]",
+    summary: "Automation follows clips: moving, copying or cutting a clip, or a time selection, takes the lanes under it along in the same undo step. Off, lanes stay where they are.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "that's a switch in Backline's window; here, add --lanes to the clip command".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "auto.snapshot",
+    aliases: &["snapshot"],
+    usage: "auto.snapshot [<track|master> [<setting>]] [--shape <shape>] [--over <beats>]",
+    summary: "Write where controls stand into their lanes: into the time selection, or from the playhead up to each lane's next point. With no control named, all you moved since the last one. It gets there and back over a tenth of a second or as many beats as you say, by a shape.",
+    positional: (0, 2),
+    flags: &[("shape", true), ("over", true)],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "a snapshot is of the controls in Backline's window; auto.fill writes values here".into(),
         ))
     },
 },

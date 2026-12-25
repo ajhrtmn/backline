@@ -232,6 +232,11 @@ fn grain(text: &str, map: &Arc<TempoMap>) -> Option<i64> {
     })
 }
 
+/// A place in the song as the lanes' commands take it, in grains.
+pub fn lane_place(text: &str, map: &Arc<TempoMap>) -> Option<i64> {
+    grain(text, map)
+}
+
 fn place(a: &Args, text: &str, map: &Arc<TempoMap>) -> Result<i64> {
     grain(text, map).ok_or_else(|| {
         a.wrong(format!(
@@ -468,8 +473,14 @@ fn lay(ws: &mut dyn Workspace, a: &Args, to_at: Option<&str>, goes: bool) -> Res
         from: start,
         to: start + (to - from),
         of: Some((&source, from, to)),
+        by_time: false,
     };
-    let gone = Patch { from, to, of: None };
+    let gone = Patch {
+        from,
+        to,
+        of: None,
+        by_time: false,
+    };
     let same = there.strip == o.at.strip && target == o.target;
     let mut all = Vec::new();
     let mut write = |strip, target: &LaneTarget, lane: &Laid, patches: &[Patch]| {
@@ -895,7 +906,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             o.at.lane(a, &o.s, &o.target)?;
             let travel = o.at.travel(&o.target).ok_or_else(|| waits(&o.name))?;
             let lane = laid(ws, &o.at, &o.target, travel, map, 0.0);
-            let spans = patched(&lane, &[Patch { from, to, of: None }]);
+            let spans = patched(&lane, &[Patch { from, to, of: None, by_time: false }]);
             if spans.is_empty() {
                 return Ok(Outcome::said(format!("{}: no points there", o.name)));
             }
@@ -956,7 +967,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let new = Laid::new(&points, travel, 0.0, map);
             let lane = laid(ws, &o.at, &o.target, travel, map, new.value_for(0, &travel));
             let to = start.saturating_add(long);
-            let patch = Patch { from: start, to, of: Some((&new, 0, long)) };
+            let patch = Patch { from: start, to, of: Some((&new, 0, long)), by_time: false };
             let spans = patched(&lane, &[patch]);
             if spans.is_empty() {
                 return Ok(Outcome::said(format!("{}: it's that already", o.name)));

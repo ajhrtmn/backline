@@ -168,7 +168,7 @@ public:
     std::vector<Setting> pluginSettings (const juce::String& nodeId, int slot) const;
     /** Told, on the message thread, which setting someone has just moved in
         an installed plugin's own window. */
-    std::function<void (const juce::String& nodeId, int slot, const juce::String& setting)> onTouched;
+    std::function<void (const juce::String& nodeId, int slot, const juce::String& setting, float value)> onTouched;
     /** Whether that window is open; anything moved without it (a song being
         loaded) isn't someone's hand. Tests have no windows. */
     std::function<bool (tracktion::Plugin&)> isWindowOpen;

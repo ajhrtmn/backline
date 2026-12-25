@@ -71,12 +71,12 @@ impl App {
     /// Before a frame: what the song's hands and modes are now.
     pub(super) fn see_hands(&mut self, song: &dyn Song) {
         self.standing = song.standing();
-        self.modes = song.write_modes();
+        self.edit.auto.modes = song.write_modes();
+        self.edit.auto.plays = self.transport.playing();
     }
 
     pub(super) fn mode_of(&self, id: &str) -> WriteMode {
-        let m = self.modes.iter().find(|m| m.0 == id);
-        m.map_or(WriteMode::Read, |m| m.1)
+        self.edit.auto.mode_of(id)
     }
 
     /// Where a control stands that was let go but not put back.
@@ -137,7 +137,7 @@ impl App {
                 ctx.request_repaint();
             }
         }
-        if self.transport.playing() && !self.modes.is_empty() {
+        if self.transport.playing() && !self.edit.auto.modes.is_empty() {
             commands.retain(|c| !self.tapped(song, c));
         }
         commands
@@ -237,73 +237,90 @@ impl App {
         self.dirty = true;
         (format!("{who} is in {}", mode.as_str()), false)
     }
+}
 
-    /// A strip's automation mode: its letter, and with it a corner cut off
-    /// for a mode that writes, filled while the song plays. So it reads
-    /// without its colour, and apart from record (M6 UX 8).
-    pub(super) fn mode_button(&self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
-        if !n.takes_lanes() {
-            return;
-        }
-        let t = &self.theme;
-        let mode = self.mode_of(&n.id);
-        let (rect, r) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
-        let says = format!("{} automation: {}", n.name, name(mode));
-        r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &says));
-        let r = r
-            .on_hover_text(what_it_does(mode))
-            .explains("automation.modes");
-        if ui.is_rect_visible(rect) {
-            let g = ui.painter();
-            let writes = mode != WriteMode::Read;
-            let now = writes && self.transport.playing();
-            let ink = match (writes, r.hovered()) {
-                (true, _) => t.modulation,
-                (_, true) => t.text,
-                _ => t.muted,
-            };
-            let b = rect.shrink(2.0);
-            let cut = if writes { 6.0 } else { 0.0 };
-            let outline = vec![
-                b.left_top(),
-                b.right_top(),
-                b.right_bottom() - vec2(0.0, cut),
-                b.right_bottom() - vec2(cut, 0.0),
-                b.left_bottom(),
-            ];
-            let fill = if now { ink } else { Color32::TRANSPARENT };
-            g.add(egui::Shape::convex_polygon(
-                outline,
-                fill,
-                Stroke::new(1.5, ink),
-            ));
-            let letter = &name(mode)[..1];
-            // Read and Trim have two letters' worth of company: R is record's.
-            let letter = if mode == WriteMode::Read { "A" } else { letter };
-            g.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                letter,
-                FontId::monospace(t.size(1)),
-                if now { Color32::BLACK } else { ink },
-            );
-            if r.has_focus() {
-                g.rect_stroke(
-                    rect.expand(1.0),
-                    CornerRadius::same(4),
-                    Stroke::new(2.0, t.accent_bright),
-                    egui::StrokeKind::Outside,
-                );
-            }
-        }
-        egui::Popup::menu(&r).show(|ui| {
-            for m in WriteMode::ALL {
-                if ui.selectable_label(m == mode, what_it_does(m)).clicked() {
-                    let who = quote(auto_lanes::whose(n));
-                    out.push(format!("auto.mode {who} {}", m.as_str()));
-                    ui.close();
-                }
-            }
-        });
+/// A strip's automation mode: its letter, and with it a corner cut off
+/// for a mode that writes, filled while the song plays. So it reads
+/// without its colour, and apart from record (M6 UX 8).
+pub(crate) fn mode_button(
+    ui: &mut egui::Ui,
+    t: &Theme,
+    n: &NodeView,
+    auto: &auto_lanes::AutoLanes,
+    out: &mut Vec<String>,
+) {
+    if !n.takes_lanes() {
+        return;
     }
+    let mode = auto.mode_of(&n.id);
+    let (rect, r) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+    let says = format!("{} automation: {}", n.name, name(mode));
+    r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &says));
+    let r = r
+        .on_hover_text(what_it_does(mode))
+        .explains("automation.modes");
+    if ui.is_rect_visible(rect) {
+        let g = ui.painter();
+        let writes = mode != WriteMode::Read;
+        let now = writes && auto.plays;
+        let ink = match (writes, r.hovered()) {
+            (true, _) => t.modulation,
+            (_, true) => t.text,
+            _ => t.muted,
+        };
+        let b = rect.shrink(2.0);
+        let cut = if writes { 6.0 } else { 0.0 };
+        let outline = vec![
+            b.left_top(),
+            b.right_top(),
+            b.right_bottom() - vec2(0.0, cut),
+            b.right_bottom() - vec2(cut, 0.0),
+            b.left_bottom(),
+        ];
+        let fill = if now { ink } else { Color32::TRANSPARENT };
+        g.add(egui::Shape::convex_polygon(
+            outline,
+            fill,
+            Stroke::new(1.5, ink),
+        ));
+        let letter = &name(mode)[..1];
+        // Read and Trim have two letters' worth of company: R is record's.
+        let letter = if mode == WriteMode::Read { "A" } else { letter };
+        g.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            letter,
+            FontId::monospace(t.size(1)),
+            if now { Color32::BLACK } else { ink },
+        );
+        if r.has_focus() {
+            g.rect_stroke(
+                rect.expand(1.0),
+                CornerRadius::same(4),
+                Stroke::new(2.0, t.accent_bright),
+                egui::StrokeKind::Outside,
+            );
+        }
+    }
+    egui::Popup::menu(&r).show(|ui| {
+        for m in WriteMode::ALL {
+            if ui.selectable_label(m == mode, what_it_does(m)).clicked() {
+                let who = quote(auto_lanes::whose(n));
+                out.push(format!("auto.mode {who} {}", m.as_str()));
+                ui.close();
+            }
+        }
+        ui.separator();
+        let mine = auto.moved.iter().filter(|m| m.0 == n.id).count();
+        let word = match mine {
+            0 => "Snapshot: move a control first".to_owned(),
+            1 => "Snapshot: write what you moved".to_owned(),
+            k => format!("Snapshot: write the {k} settings you moved"),
+        };
+        let b = ui.add_enabled(mine > 0, egui::Button::new(word).frame(false));
+        if b.explains("automation.snapshot").clicked() {
+            out.push(format!("auto.snapshot {}", quote(auto_lanes::whose(n))));
+            ui.close();
+        }
+    });
 }

@@ -273,8 +273,8 @@ impl Canvas {
         self.0.app_mut().set_plugin_settings(node_id, slot, list);
     }
 
-    pub fn note_touched(&mut self, node_id: &str, slot: i32, setting: &str) {
-        self.0.app_mut().note_touched(node_id, slot, setting);
+    pub fn note_touched(&mut self, node_id: &str, slot: i32, setting: &str, value: f64) {
+        self.0.app_mut().note_touched(node_id, slot, setting, value);
     }
 
     /// Plugins found on this computer by the scan: names, formats and

@@ -126,11 +126,11 @@ public:
 
         edit = createBindableEdit (*engine);
         binder = std::make_unique<EditBinder> (*edit);
-        binder->onTouched = [this] (const juce::String& node, int slot, const juce::String& setting)
+        binder->onTouched = [this] (const juce::String& node, int slot, const juce::String& setting, float value)
         {
             if (canvasWindow == nullptr)
                 return;
-            canvasWindow->view->gui().note_touched (toRust (node), slot, toRust (setting));
+            canvasWindow->view->gui().note_touched (toRust (node), slot, toRust (setting), value);
             canvasWindow->view->requestFrame();
         };
         binder->onHand = [this] (const EditBinder::WindowHand& h) { followWindow (h); };

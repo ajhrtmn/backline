@@ -93,7 +93,14 @@ impl Hand {
     }
 
     fn tap(&mut self, k: Key) {
-        self.step(vec![key(k)]);
+        let up = Event::Key {
+            key: k,
+            physical_key: None,
+            pressed: false,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        };
+        self.step(vec![key(k), up]);
         self.step(vec![]);
     }
 
@@ -499,7 +506,7 @@ fn an_installed_plugins_settings_are_asked_for_once_and_named_as_it_names_them()
     let names: Vec<&str> = named.iter().map(|x| x.1.as_str()).collect();
     assert_eq!(names, ["Pre-Delay", "Size", "8"]);
     // Moved in its own window: offered at once.
-    h.app.note_touched(&vox, 0, "7");
+    h.app.note_touched(&vox, 0, "7", 0.25);
     assert!(h.see("Big Verb Size").is_some());
     // Nonsense from the shell changes nothing.
     for (node, slot) in [
@@ -508,12 +515,265 @@ fn an_installed_plugins_settings_are_asked_for_once_and_named_as_it_names_them()
         (vox.as_str(), -7),
         ("master", 0),
     ] {
-        h.app.note_touched(node, slot, "8");
+        h.app.note_touched(node, slot, "8", f64::NAN);
         h.app
             .set_plugin_settings(node, slot, vec![("9".into(), "Nine".into())]);
     }
     assert!(h.see("Big Verb Size").is_some());
     assert_eq!(h.app.edit.auto.named.len(), 1);
+}
+
+/// Where a value is along a lane's travel.
+fn share(h: &Hand, v: f64) -> f64 {
+    h.lane(0, 0).travel.unwrap().to_pos(v)
+}
+
+/// The chosen stretch of the first lane shown, in bars, and its box.
+fn choose(h: &mut Hand, from: f64, to: f64) {
+    let (a, b) = (h.at(0, from, 0.98), h.at(0, to, 0.98));
+    h.drag(a, b);
+    assert!(h.app.edit.range.is_some());
+    h.step(vec![]);
+}
+
+#[test]
+fn the_handles_push_grow_and_tilt_a_stretch_as_one_undo_step_each() {
+    let mut h = window(&[
+        "auto.draw Vox pan 1.1=L60,2.1=R20,3.1=L60,4.1=R20,6.1=0",
+        "auto.lanes Vox on",
+    ]);
+    choose(&mut h, 0.5, 3.5);
+    let was = h.points(0, 0);
+    let pos = |v: f64| bl_dsp::automation::Travel::Pan.to_pos(v) as f32;
+    let (low, high) = (pos(-0.6), pos(0.2));
+    let mid = (low + high) / 2.0;
+    // The handle, how far it goes, and where the three points in it end up.
+    for (bar, at, by, want) in [
+        (2.0, mid, 0.2, [high + 0.2, low + 0.2, high + 0.2]),
+        (2.0, high, 0.2, [high + 0.2, low, high + 0.2]),
+        (2.0, low, 0.2, [high, low + 0.2, high]),
+        (3.5, mid, 0.2, [high, low + 0.1, high + 0.2]),
+        (0.5, mid, -0.2, [high - 0.2, low - 0.1, high]),
+    ] {
+        let (a, b) = (h.at(0, bar, at), h.at(0, bar, at + by));
+        h.drag(a, b);
+        let got = h.points(0, 0);
+        for (g, w) in got[1..4].iter().zip(want) {
+            assert!((pos(g.1) - w).abs() < 0.03, "{bar} {at}: {got:?}: {want:?}");
+        }
+        let places = |p: &[(f64, f64)]| p.iter().map(|p| p.0).collect::<Vec<_>>();
+        assert_eq!(places(&got), places(&was));
+        assert_eq!(
+            (got[0], got[4]),
+            (was[0], was[4]),
+            "outside it nothing moves"
+        );
+        h.app.run(&mut h.song, "undo", 0);
+        h.step(vec![]);
+        assert_eq!(h.points(0, 0), was, "one step");
+        assert!(h.app.edit.range.is_some(), "it's still chosen");
+    }
+}
+
+#[test]
+fn a_stretch_is_carried_along_by_its_middle_and_copied_with_ctrl() {
+    let mut h = window(&[
+        "auto.draw Vox pan 2.1=L60,2.3=R20,3.1=L60",
+        "auto.lanes Vox on",
+    ]);
+    choose(&mut h, 0.9, 2.1);
+    let was = h.points(0, 0);
+    let mid = |h: &Hand| {
+        let (l, r) = (share(h, -0.6), share(h, 0.2));
+        ((l + r) / 2.0) as f32
+    };
+    let (a, b) = (h.at(0, 1.5, mid(&h)), h.at(0, 4.5, mid(&h)));
+    h.drag(a, b);
+    let got = h.points(0, 0);
+    let high = got.iter().find(|p| p.1 > 0.15).unwrap();
+    assert!((high.0 - 4.5).abs() < 0.03, "{got:?}");
+    let r = h.app.edit.range.clone().unwrap();
+    assert!((r.from as f64 / BAR - 3.9).abs() < 0.03, "it goes along");
+    h.app.run(&mut h.song, "undo", 0);
+    h.step(vec![]);
+    assert_eq!(h.points(0, 0), was);
+    choose(&mut h, 0.9, 2.1);
+    let ctrl = |pos, pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::COMMAND,
+    };
+    h.step(vec![Event::ModifiersChanged(Modifiers::COMMAND)]);
+    h.step(vec![Event::PointerMoved(a)]);
+    h.step(vec![ctrl(a, true)]);
+    h.step(vec![Event::PointerMoved(a + (b - a) * 0.5)]);
+    h.step(vec![Event::PointerMoved(b)]);
+    h.step(vec![ctrl(b, false)]);
+    h.step(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+    let got = h.points(0, 0);
+    let high = got.iter().filter(|p| p.1 > 0.15).count();
+    assert_eq!(high, 2, "{got:?}");
+}
+
+#[test]
+fn a_stretch_is_cut_copied_and_pasted_with_the_keys() {
+    let mut h = window(&[
+        "auto.draw Vox pan 2.1=L60,2.3=R20,3.1=L60",
+        "auto.draw Gtr fader 1.1=-6",
+        "auto.lanes Vox on",
+        "auto.lanes Gtr on",
+        "clip.add Vox tone 0s 8s",
+    ]);
+    let clips = h.app.view.nodes[0].clips.clone();
+    choose(&mut h, 0.9, 2.1);
+    let was = h.points(0, 0);
+    h.step(vec![Event::Copy]);
+    assert_eq!(h.points(0, 0), was);
+    h.app.edit.cursor = (4.9 * BAR) as i64;
+    h.step(vec![Event::Paste("whatever was there".into())]);
+    h.step(vec![]);
+    let got = h.points(0, 0);
+    let high = got.iter().filter(|p| p.1 > 0.15);
+    let high: Vec<f64> = high.map(|p| p.0).collect();
+    assert_eq!(high.len(), 2, "{got:?}");
+    assert!((high[1] - high[0] - 4.0).abs() < 0.03, "{got:?}");
+    // What was pasted is chosen: cut it, and paste it in another's fader.
+    h.step(vec![Event::Cut]);
+    h.step(vec![]);
+    assert_eq!(h.points(0, 0).iter().filter(|p| p.1 > 0.15).count(), 1);
+    let on = h.at(1, 6.0, 0.02);
+    h.click(on);
+    h.app.edit.cursor = 0;
+    h.app.edit.range = None;
+    h.step(vec![Event::Paste(String::new())]);
+    h.step(vec![]);
+    let got = h.points(1, 0);
+    let top = got.iter().map(|p| p.1).fold(-200.0, f64::max);
+    let want = h.lane(1, 0).travel.unwrap().from_pos(share(&h, 0.2));
+    assert!((top - want).abs() < 0.1, "{got:?}: {want}");
+    // D copies on and on, X splits, and no clip was touched.
+    let n = h.app.view.nodes[0].clips.len();
+    choose(&mut h, 0.9, 2.1);
+    h.tap(Key::D);
+    h.tap(Key::D);
+    assert_eq!(h.points(0, 0).iter().filter(|p| p.1 > 0.15).count(), 3);
+    h.app.edit.range = None;
+    h.app.edit.cursor = (6.25 * BAR) as i64;
+    let many = h.points(0, 0).len();
+    h.tap(Key::X);
+    assert_eq!(h.points(0, 0).len(), many + 1);
+    assert_eq!((h.app.view.nodes[0].clips.len(), n), (1, 1));
+    assert_eq!(h.app.view.nodes[0].clips, clips);
+}
+
+#[test]
+fn a_snapshot_writes_what_was_moved_into_the_selection() {
+    let mut h = window(&[
+        "insert.add Vox compressor",
+        "auto.draw Vox fader 1.1=-6,9.1=-6",
+    ]);
+    h.app.edit.auto.moved.clear();
+    h.app.run(&mut h.song, "auto.snapshot", 0);
+    assert!(h.app.answer().unwrap().1, "nothing was moved yet");
+    h.run("fader.set Vox -3");
+    h.run("insert.set Vox 1 ratio 5");
+    h.run("pan.set Gtr R30");
+    h.run("pan.set Gtr R40");
+    h.run("select.range 3.1 5.1");
+    h.run("auto.snapshot Vox");
+    let now = |h: &Hand, t: usize, id: &str, bar: f64| {
+        let n = &h.app.view.nodes[t];
+        let target = n.setting(id).unwrap();
+        let l = n.lane(&target).cloned();
+        l.map(|l| l.now(&h.app.view.tempo, bar * BAR))
+    };
+    assert!((now(&h, 0, "fader", 3.0).unwrap() + 3.0).abs() < 0.01);
+    assert!((now(&h, 0, "fader", 1.9).unwrap() + 6.0).abs() < 0.01);
+    assert!((now(&h, 0, "fader", 4.1).unwrap() + 6.0).abs() < 0.01);
+    assert!((now(&h, 0, "1.ratio", 3.0).unwrap() - 5.0).abs() < 0.01);
+    assert_eq!(now(&h, 1, "pan", 3.0), None, "only Vox's");
+    h.app.run(&mut h.song, "undo", 0);
+    h.step(vec![]);
+    assert_eq!(now(&h, 0, "1.ratio", 3.0), None, "one step");
+    // One by name, with no selection: up to its next point.
+    h.run("select.clear");
+    h.app.edit.cursor = (4.0 * BAR) as i64;
+    h.run("auto.snapshot Vox fader --shape hold");
+    assert!((now(&h, 0, "fader", 7.9).unwrap() + 3.0).abs() < 0.01);
+    assert!((now(&h, 0, "fader", 3.9).unwrap() + 6.0).abs() < 0.01);
+    assert!((now(&h, 0, "fader", 8.1).unwrap() + 6.0).abs() < 0.01);
+    // A setting in a plugin's own window, by what it was moved to.
+    h.run("insert.add Vox ext:VST3:Thing");
+    let vox = h.app.view.nodes[0].id.clone();
+    h.app.note_touched(&vox, 1, "7", 0.25);
+    h.run("auto.snapshot");
+    let l = h.app.view.nodes[0].lanes.iter();
+    let l = l.clone().find(|l| l.id.ends_with("/7")).unwrap();
+    assert!((l.now(&h.app.view.tempo, 6.0 * BAR) - 0.25).abs() < 1e-4);
+}
+
+#[test]
+fn lanes_follow_clips_by_the_switch_and_only_when_there_are_lanes() {
+    let mut h = window(&["clip.add Vox tone 0s 2s"]);
+    assert!(h.see("Lanes follow clips").is_none());
+    h.run("auto.draw Vox pan 1.1=L60,1.3=R20,2.1=L60");
+    assert!(h.see("Lanes follow clips").is_some());
+    let clip = h.app.view.nodes[0].clips[0].id.clone();
+    let high = |h: &Hand| {
+        let p = h.points(0, 0);
+        p.iter().find(|p| p.1 > 0.15).unwrap().0
+    };
+    h.run(&format!("clip.move {clip} 8s"));
+    assert_eq!(high(&h), 4.5);
+    h.click_text("Lanes follow clips");
+    assert!(!h.app.edit.lanes_follow);
+    h.run(&format!("clip.move {clip} 0s"));
+    assert_eq!(high(&h), 4.5);
+    // Kept with the window's preferences.
+    let mut again = App::new(&h.song);
+    assert!(again.edit.lanes_follow, "on, until it's turned off");
+    again.apply_prefs(&h.app.prefs());
+    assert!(!again.edit.lanes_follow);
+}
+
+#[test]
+fn a_lanes_menu_has_what_a_stretch_can_have_done_to_it() {
+    let mut h = window(&[
+        "auto.draw Vox pan 1.1=L60,3.1=R20,5.1=L60",
+        "auto.lanes Vox on",
+    ]);
+    let at = h.at(0, 1.0, 0.98);
+    h.right_click(at);
+    h.click_text("Split here");
+    assert_eq!(h.points(0, 0).len(), 4);
+    choose(&mut h, 0.5, 2.5);
+    let at = h.at(0, 1.5, 0.98);
+    h.right_click(at);
+    for word in [
+        "Cut",
+        "Copy",
+        "Duplicate",
+        "Set it to where the control is",
+        "Shape its lines",
+    ] {
+        assert!(h.see(word).is_some(), "{word}");
+    }
+    assert!(h.see("Paste at the cursor").is_none());
+    h.click_text("Copy");
+    h.right_click(at);
+    assert!(h.see("Paste at the cursor").is_some());
+}
+
+#[test]
+fn a_tracks_mode_is_in_its_first_lanes_header() {
+    let mut h = window(&["auto.draw Vox pan 1.1=L60", "auto.lanes Vox on"]);
+    let head = h.app.edit.auto.shown[0].rect;
+    let at = pos2(h.app.edit.lanes.left() - 1.0 - 19.0 - 24.0, head.center().y);
+    h.click(at);
+    h.click_text("Latch: write from the first touch until you stop");
+    let (said, refused) = h.app.answer().unwrap().clone();
+    assert!(refused && said.contains("nothing plays here"), "{said}");
 }
 
 mod any_hand {
@@ -529,6 +789,11 @@ mod any_hand {
         Tool(u8, u8, bool),
         View(f64, f64),
         Line(u8, u8, f64, i64),
+        /// A stretch chosen in a lane, then pulled about where its handles
+        /// may be: how far along it, how high, how far, and with which keys.
+        Pull(i64, i64, f32, f32, f32, f32, u8),
+        /// The clipboard, and a snapshot.
+        Edit(u8),
         /// The song changed under a held button.
         Under(f32, f32, u8),
     }
@@ -542,9 +807,12 @@ mod any_hand {
             2 => (0u8..8).prop_map(Do::Key),
             2 => (0u8..5, 0u8..8, any::<bool>()).prop_map(|(t, s, g)| Do::Tool(t, s, g)),
             1 => (0.01f64..50_000.0, -1e6f64..1e8).prop_map(|(z, o)| Do::View(z, o)),
-            5 => (0u8..16, 0u8..6, prop_oneof![-2.0f64..2.0, Just(f64::NAN), Just(1e300)], 0i64..40)
+            5 => (0u8..20, 0u8..6, prop_oneof![-2.0f64..2.0, Just(f64::NAN), Just(1e300)], 0i64..40)
                 .prop_map(|(w, s, v, at)| Do::Line(w, s, v, at)),
-            1 => (at(), 0u8..16).prop_map(|((x, y), w)| Do::Under(x, y, w)),
+            4 => (0i64..500_000, 1i64..500_000, prop::sample::select(vec![0.0f32, 0.5, 1.0, 0.3]), 0.0f32..1.0, -400.0f32..400.0, -40.0f32..40.0, 0u8..8)
+                .prop_map(|(a, l, x, y, dx, dy, m)| Do::Pull(a, l, x, y, dx, dy, m)),
+            3 => (0u8..4).prop_map(Do::Edit),
+            1 => (at(), 0u8..20).prop_map(|((x, y), w)| Do::Under(x, y, w)),
         ]
     }
 
@@ -568,6 +836,21 @@ mod any_hand {
             12 => "redo".into(),
             13 => format!("track.delete {strip}"),
             14 => format!("auto.lanes {strip}"),
+            15 => format!(
+                "auto.fill {strip} {s} {v} --from {}g --to {}g",
+                at * 800_000,
+                at * 800_000 + 9_000_000
+            ),
+            16 => format!(
+                "auto.move {strip} {s} --from {at}g --to {}g --at {}g",
+                at + 40_000_000,
+                at * 3_000_000
+            ),
+            17 => format!(
+                "auto.copy {strip} {s} --from 0g --to 90000000g --at {}g --on Gtr --for pan",
+                at * 9_000_000
+            ),
+            18 => format!("auto.transform {strip} {s} all --scale {v} --tilt 20"),
             _ => format!("fader.set {strip} {v}"),
         }
     }
@@ -607,7 +890,7 @@ mod any_hand {
                 "auto.lanes Vox on", "auto.lanes master on",
             ]);
             let area = |x: f32, y: f32| pos2(x * 1280.0, 60.0 + y * 700.0);
-            let held = |m: u8| Modifiers { alt: m & 1 > 0, shift: m & 2 > 0, ..Modifiers::NONE };
+            let held = |m: u8| Modifiers { alt: m & 1 > 0, shift: m & 2 > 0, command: m & 4 > 0, ..Modifiers::NONE };
             let button = |pos, button, pressed, m| Event::PointerButton { pos, button, pressed, modifiers: held(m) };
             use PointerButton::{Primary, Secondary};
             for s in steps {
@@ -641,6 +924,33 @@ mod any_hand {
                     Do::View(zoom, origin) => h.app.edit.timeline = bl_edit::Timeline::new(origin, zoom),
                     Do::Line(w, s, v, at) => {
                         h.app.run(&mut h.song, &line(w, s, v, at), 0);
+                        h.step(vec![]);
+                    }
+                    Do::Pull(from, long, x, y, dx, dy, m) => {
+                        let Some(l) = h.app.edit.auto.shown.first().copied() else { continue };
+                        let n = crate::auto_lanes::strip(&h.app.view, l.node);
+                        let Some(lane) = n.lanes.get(l.lane) else { continue };
+                        let id = n.id.clone();
+                        h.app.edit.auto.chosen = Some((id.clone(), lane.id.clone()));
+                        let to = from + long;
+                        h.app.edit.range = Some(crate::edit::TimeRange { from, to, first: id.clone(), last: id });
+                        h.step(vec![]);
+                        let left = h.app.edit.lanes.left() + h.app.edit.timeline.x_of((from as f64) + x as f64 * long as f64) as f32;
+                        let at = pos2(left, l.rect.top() + y * l.rect.height());
+                        h.step(vec![Event::ModifiersChanged(held(m)), Event::PointerMoved(at)]);
+                        h.step(vec![button(at, Primary, true, m)]);
+                        h.step(vec![Event::PointerMoved(at + egui::vec2(dx, dy) * 0.5)]);
+                        h.step(vec![Event::PointerMoved(at + egui::vec2(dx, dy))]);
+                        h.step(vec![button(at + egui::vec2(dx, dy), Primary, false, m)]);
+                        h.step(vec![Event::ModifiersChanged(Modifiers::NONE)]);
+                        prop_assert!(!h.app.edit.auto.busy());
+                    }
+                    Do::Edit(k) => {
+                        let e = [Event::Copy, Event::Cut, Event::Paste("x".into()), Event::Copy][k as usize].clone();
+                        if k == 3 {
+                            h.app.run(&mut h.song, "auto.snapshot", 0);
+                        }
+                        h.step(vec![e]);
                         h.step(vec![]);
                     }
                     Do::Under(x, y, w) => {

@@ -59,3 +59,31 @@ line 6,36 30,36 40,14 60,20 66,36 94,36
 ```
 
 Try: Put a vocal in Touch, press play, and ride its fader through one line.
+
+## stretch: A stretch of a lane
+
+Drag along an empty part of a lane to choose a stretch. The box round its points has handles: the middle pushes them all up or down, or carries them along the song (with Ctrl, or Cmd on a Mac, it leaves a copy). The top and bottom make what they do larger or smaller, and the sides tilt it.
+
+Cut, copy, paste, duplicate and split work as they do on clips, with the same keys. A stretch can be pasted on another track or into another setting: it goes as far along that control as it did along its own.
+
+```figure
+caption The same moves, twice as large
+line faint 6,36 30,28 50,36 70,28 94,36
+line 6,36 30,20 50,36 70,20 94,36
+```
+
+Try: Choose a chorus in a vocal's fader lane and lift the middle a little.
+
+## snapshot: Snapshots
+
+Writes where controls stand into their lanes, without playing. Move what you like, then take one: it goes into the time selection, or from the playhead up to each lane's next point. What's before and after stays as it was.
+
+Try: Select a bridge, find a level, a pan and a reverb send that suit it, and press Shift+W.
+
+## follow: Lanes follow clips
+
+When a clip is moved, copied or cut, the automation under it goes with it, in the same undo step. Turn this off to move clips and leave the lanes where they are.
+
+If a clip goes to a track without the same plugin or send, that lane stays behind, and Backline says so.
+
+Try: Move a clip that has a fade drawn on its fader, then undo and do it with the switch off.

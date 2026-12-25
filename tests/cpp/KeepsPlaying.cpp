@@ -93,6 +93,13 @@ struct AnyEdit
         return any ({ "fader", "fader", "pan", "mute", "send:Verb", "send:Echo", "1.threshold", "1.gain", "1.midGain1", "2.length", "1.wet", "2.mix",
                       "instrument.cutoff", "instrument.level", "midi1.rate", "midi1.semitones" });
     }
+    /** With or without the lanes under it. */
+    juce::String follow()  { return any ({ "", " --lanes" }); }
+    juce::String stretch()
+    {
+        const int from = upTo (40);
+        return " --from " + juce::String (from * 0.25, 2) + "s --to " + juce::String ((from + 1 + upTo (12)) * 0.25, 2) + "s";
+    }
     juce::String points()
     {
         juce::StringArray all;
@@ -160,10 +167,10 @@ struct AnyEdit
             case 40: return any ({ "midifx.remove ", "midifx.bypass " }) + keys() + " 1";
             case 41: return "midifx.param " + keys() + " 1 " + any ({ "semitones", "rate", "amount", "octaves" }) + " " + juce::String (upTo (4));
             case 42: case 43: return "clip.add " + any ({ "Kick", "Snare", "Vox", "Bass" }) + " " + any ({ "tone", "quiet" }) + " " + place() + " " + place();
-            case 44: case 45: return "clip.move " + clip() + " " + place() + any ({ "", "", " --to Bass", " --to Vox" });
+            case 44: case 45: return "clip.move " + clip() + " " + place() + any ({ "", "", " --to Bass", " --to Vox" }) + follow();
             case 46: return "clip.trim " + clip() + " " + any ({ "start", "end" }) + " " + place();
             case 47: return "clip.split " + clip() + " " + place();
-            case 48: return any ({ "clip.delete ", "clip.mute " }) + clip();
+            case 48: return any ({ "clip.delete " + clip() + follow(), "clip.mute " + clip() });
             case 49: return "clip.fade " + clip() + " " + any ({ "in", "out" }) + " 0.5s --shape " + any ({ "linear", "convex", "s-curve" });
             case 50: return "clip.gain " + clip() + " " + db();
             case 51: return "clip.line " + clip() + any ({ "", " 0=0 1s=-12", " 0=-6" });
@@ -192,7 +199,13 @@ struct AnyEdit
             case 80: return "auto.point " + track() + " " + setting() + " " + any ({ "#1", "#2", "all" }) + " " + any ({ "--value -3", "--at " + place(), "--shape stairs", "--bend 40" });
             case 81: return "auto.point.remove " + track() + " " + setting() + " " + any ({ "#1", "#2", "all" });
             case 82: return "auto.remove " + any ({ track(), "master" }) + " " + setting();
-            case 83: case 84: return "auto.on " + any ({ track(), "master" }) + " " + setting() + " " + onOff();
+            case 83: return any ({ "auto.split " + track() + " " + setting() + " " + place(),
+                                   "auto.cut " + track() + " " + setting() + stretch(),
+                                   "auto.duplicate " + track() + " " + setting() + stretch(),
+                                   "auto.transform " + track() + " " + setting() + " all --tilt 20 --scale 60",
+                                   "auto.fill " + track() + " " + setting() + " -9" + stretch(),
+                                   any ({ "auto.copy ", "auto.move " }) + track() + " " + setting() + stretch() + " --at " + place() + any ({ "", " --on Bass", " --for pan" }) });
+            case 84: return "auto.on " + any ({ track(), "master" }) + " " + setting() + " " + onOff();
             default: return any ({ "undo", "redo", "redo" });
         }
     }

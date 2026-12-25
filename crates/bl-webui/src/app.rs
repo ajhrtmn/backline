@@ -20,7 +20,7 @@ mod automation;
 mod bar;
 mod export;
 mod files;
-mod hands;
+pub(crate) mod hands;
 mod inputs;
 mod inserts;
 mod menus;
@@ -161,11 +161,10 @@ pub struct App {
     reductions: std::collections::HashMap<String, Vec<f32>>,
     /// Where modulated settings stand now; the shell sets it.
     modulation: modulators::Positions,
-    /// Controls held in the last frame, those that stand where a hand left
-    /// them, and the strips that write.
+    /// Controls held in the last frame, and those that stand where a hand
+    /// left them.
     held: Vec<hands::HeldNow>,
     standing: Vec<(String, bl_model::LaneTarget, f64)>,
-    modes: Vec<(String, bl_edit::writing::WriteMode)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -389,7 +388,6 @@ impl App {
             modulation: Default::default(),
             held: Vec::new(),
             standing: Vec::new(),
-            modes: Vec::new(),
         }
     }
 
@@ -405,6 +403,17 @@ impl App {
                           // A range command with no range means the time selection.
         let filled = self.fill_range(line);
         let line = filled.as_deref().unwrap_or(line);
+        let along = self.with_lanes(line);
+        let line = along.as_deref().unwrap_or(line);
+        let kept = match self.auto_stretch(line) {
+            automation::Stretch::Not => None,
+            automation::Stretch::Run(line) => Some(line),
+            automation::Stretch::Said(said, refused) => {
+                self.answer = Some((said, refused));
+                return;
+            }
+        };
+        let line = kept.as_deref().unwrap_or(line);
         // Window commands change this window, not the song.
         if let Some(r) = bl_commands::window_command(line) {
             self.answer = Some(match r {
@@ -603,6 +612,22 @@ impl App {
                 Ok(bl_commands::WindowChange::AutoMode { track, mode }) => {
                     self.set_mode(song, &track, mode, now_ms)
                 }
+                Ok(bl_commands::WindowChange::AutoFollow(on)) => self.follow_clips(on),
+                Ok(bl_commands::WindowChange::Snapshot {
+                    track,
+                    setting,
+                    rest,
+                }) => match self.snapshot(track.as_deref(), setting.as_deref(), &rest) {
+                    Ok(line) => {
+                        self.run_now(song, &line, now_ms);
+                        if self.answer.as_ref().is_some_and(|a| !a.1) {
+                            // A new one starts.
+                            self.edit.auto.moved.clear();
+                        }
+                        return;
+                    }
+                    Err(e) => (e, true),
+                },
                 Ok(bl_commands::WindowChange::AutoLanes { track, on }) => {
                     self.auto_lanes(&track, on)
                 }
@@ -626,7 +651,9 @@ impl App {
                 self.note_moved(line);
                 self.edit.waves.song_changed();
                 self.dirty = true;
-                if filled.is_some_and(|l| l.starts_with("range.duplicate")) {
+                if filled.is_some_and(|l| {
+                    l.starts_with("range.duplicate") || l.starts_with("auto.duplicate")
+                }) {
                     // On to the copy, so doing it again copies again.
                     if let Some(r) = &mut self.edit.range {
                         (r.from, r.to) = (r.to, r.to + (r.to - r.from));
@@ -731,11 +758,20 @@ impl App {
         let name = bl_commands::find_command(words.first()?)?.name;
         let said = |f: &str| words.iter().any(|w| w == f);
         let place_only = matches!(name, "cycle.set" | "punch.set");
-        let fills = place_only || name == "comp.promote" || name.starts_with("range.");
+        let stretch = matches!(
+            name,
+            "auto.cut" | "auto.copy" | "auto.move" | "auto.duplicate" | "auto.fill"
+        );
+        let fills = place_only || stretch || name == "comp.promote" || name.starts_with("range.");
         if !fills || said("--from") || said("--to") {
             return None;
         }
         let r = self.edit.range.as_ref()?;
+        if stretch {
+            let map = &self.view.tempo;
+            let (from, to) = (map.grain_at(r.from), map.grain_at(r.to));
+            return Some(format!("{line} --from {from}g --to {to}g"));
+        }
         if r.first == MASTER && !place_only {
             return None; // a stretch of its automation: no track to edit
         }
@@ -1026,7 +1062,11 @@ impl App {
                 f.sort();
                 format!("take_lanes={}\n", f.join(","))
             }
-            + &format!("auto_lanes={}\n", self.open_autos())
+            + &format!(
+                "auto_lanes={}\nlanes_follow={}\n",
+                self.open_autos(),
+                self.edit.lanes_follow
+            )
             + &{
                 let mut hs: Vec<_> = e.heights.iter().collect();
                 hs.sort_by(|a, b| a.0.cmp(b.0));
@@ -1120,6 +1160,7 @@ impl App {
                         self.budget_set = true;
                     }
                 }
+                ("lanes_follow", Some(b)) => self.edit.lanes_follow = b,
                 ("folded", _) => self.edit.folded = ids(v),
                 ("take_lanes", _) => self.edit.take_lanes.open = ids(v),
                 ("auto_lanes", _) => {
@@ -1352,6 +1393,10 @@ impl App {
                     {
                         Some((*key, *modifiers))
                     }
+                    // A window says these by themselves, not as keys.
+                    egui::Event::Copy => Some((egui::Key::C, egui::Modifiers::COMMAND)),
+                    egui::Event::Cut => Some((egui::Key::X, egui::Modifiers::COMMAND)),
+                    egui::Event::Paste(_) => Some((egui::Key::V, egui::Modifiers::COMMAND)),
                     _ => None,
                 })
                 .collect()
@@ -1428,7 +1473,7 @@ impl App {
         let t = self.theme.clone();
         let view = self.view.clone();
         self.edit.settle(&view, self.transport.state());
-        self.edit.toolbar(ui, &t);
+        self.edit.toolbar(ui, &t, &view, out);
         self.edit.rows.clear();
         ui.add_space(t.gap(0));
         // Never wider than the middle pane, however wide its contents ask to be.
@@ -2723,7 +2768,7 @@ impl App {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 self.switches(ui, n, kinds, out);
                 if kinds.contains(&Kind::Power) {
-                    self.mode_button(ui, n, out);
+                    hands::mode_button(ui, &self.theme, n, &self.edit.auto, out);
                 }
             });
         }

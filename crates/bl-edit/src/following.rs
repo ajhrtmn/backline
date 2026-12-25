@@ -27,6 +27,8 @@ pub struct Carried {
     pub goes: Option<(NodeId, i64, i64)>,
     /// It's a copy that went.
     pub stays: bool,
+    /// It keeps its seconds there, and not its beats.
+    pub by_time: bool,
 }
 
 /// What became of the clips between two states of a song: those that were
@@ -57,6 +59,7 @@ pub fn moved(before: &ProjectSnapshot, after: &ProjectSnapshot) -> Vec<Carried> 
             to: c.end(),
             goes,
             stays: false,
+            by_time: c.own_time.is_some(),
         });
     }
     out
@@ -163,6 +166,7 @@ pub fn follow(p: &Project, s: &ProjectSnapshot, all: &[Carried]) -> Followed {
                     from: x,
                     to: y,
                     of: None,
+                    by_time: false,
                 };
                 put((c.track, target.clone()), 0, gone);
             }
@@ -171,6 +175,7 @@ pub fn follow(p: &Project, s: &ProjectSnapshot, all: &[Carried]) -> Followed {
                     from: grain(a),
                     to: grain(b),
                     of: Some((&f.laid, x, y)),
+                    by_time: c.by_time,
                 };
                 put(key, 1, laid);
             }
@@ -209,3 +214,6 @@ fn first(laid: &[Patch], travel: &Travel) -> f64 {
         .and_then(|p| p.of)
         .map_or(0.0, |(l, a, _)| l.value_for(a, travel))
 }
+
+#[cfg(test)]
+mod tests;

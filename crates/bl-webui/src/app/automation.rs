@@ -4,9 +4,10 @@
 
 use super::{quote, App, MASTER};
 use crate::auto_lanes;
+use crate::edit::TimeRange;
 use crate::explain::Explains;
 use bl_model::LaneTarget;
-use bl_web::{InsertView, NodeView, ParamView, SongView};
+use bl_web::{InsertView, LaneView, NodeView, ParamView, SongView};
 use std::sync::Arc;
 
 impl App {
@@ -51,8 +52,20 @@ impl App {
             out.extend(auto_lanes::automate(n, target));
             ui.close();
         }
+        let who = quote(auto_lanes::whose(n));
+        let write = ui
+            .button("Write it here")
+            .on_hover_text("Into the time selection, or up to its lane's next point")
+            .explains("automation.snapshot");
+        if write.clicked() {
+            out.push(format!(
+                "auto.snapshot {who} {}",
+                quote(&target.to_string())
+            ));
+            ui.close();
+        }
         let Some(lane) = lane else { return };
-        let on = format!("{} {}", quote(auto_lanes::whose(n)), lane.id);
+        let on = format!("{who} {}", lane.id);
         let word = if lane.off {
             "Turn its lane on"
         } else {
@@ -75,7 +88,11 @@ impl App {
             self.track_called(&who).ok()
         };
         if let Some((n, target)) = n.and_then(|n| Some((n, n.setting(&word)?))) {
-            self.edit.auto.touched = Some((n.id.clone(), target));
+            // As the song has it, now that it has run.
+            let own = n
+                .lane(&target)
+                .map_or_else(|| n.blank(&target).stands, |l| l.stands);
+            self.remember(n.id.clone(), target, Some(own));
         }
     }
 
@@ -193,13 +210,15 @@ impl App {
         }
     }
 
-    /// Someone moved a setting in an installed plugin's own window.
-    pub fn note_touched(&mut self, node: &str, slot: i32, setting: &str) {
+    /// Someone moved a setting in an installed plugin's own window, to this
+    /// share of its travel.
+    pub fn note_touched(&mut self, node: &str, slot: i32, setting: &str, value: f64) {
         let Some((n, i)) = self.plugin_in(node, slot) else {
             return;
         };
         if let Some(target) = lane_for(&i.uid, setting) {
-            self.edit.auto.touched = Some((n.id.clone(), target));
+            let value = value.is_finite().then(|| value.clamp(0.0, 1.0));
+            self.remember(n.id.clone(), target, value);
         }
     }
 }
@@ -296,5 +315,217 @@ impl App {
         if let Some(s) = self.transport.state() {
             line(s.position, 2.0, if s.recording { t.clip } else { t.text });
         }
+    }
+}
+
+/// Settings remembered as moved, for a snapshot.
+const MAX_MOVED: usize = 256;
+
+/// What the window made of a line about a stretch of a lane.
+pub(super) enum Stretch {
+    /// It isn't one, or it has all it needs.
+    Not,
+    Run(String),
+    Said(String, bool),
+}
+
+impl App {
+    /// A strip by the name a command has for it.
+    fn strip_called(&self, who: &str) -> Result<&NodeView, String> {
+        if who.trim().eq_ignore_ascii_case("master") {
+            Ok(&self.view.master)
+        } else {
+            self.track_called(who)
+        }
+    }
+
+    fn lane_called(&self, who: &str, what: &str) -> Result<(&NodeView, LaneView), String> {
+        let n = self.strip_called(who)?;
+        let t = n.setting(what);
+        let t = t.ok_or_else(|| format!("{} has no setting called {what}", n.name))?;
+        let lane = n.lane(&t).cloned().unwrap_or_else(|| n.blank(&t));
+        Ok((n, lane))
+    }
+
+    /// Cut, copy and paste in a window: what's cut or copied is kept, and
+    /// what's pasted comes from there, to where the edit cursor is.
+    pub(super) fn auto_stretch(&mut self, line: &str) -> Stretch {
+        let about = ["auto.cut", "auto.clear", "auto.copy", "auto.paste"];
+        if !about.iter().any(|w| line.trim_start().starts_with(w)) {
+            return Stretch::Not;
+        }
+        let Ok(words) = bl_commands::tokenize(line) else {
+            return Stretch::Not;
+        };
+        let name = words.first().and_then(|w| bl_commands::find_command(w));
+        let Some(name) = name.map(|c| c.name) else {
+            return Stretch::Not;
+        };
+        let flag = |f: &str| {
+            let i = words.iter().position(|w| w == f)?;
+            words.get(i + 1)
+        };
+        let plain = words[1..].iter().take_while(|w| !w.starts_with("--"));
+        let plain: Vec<&String> = plain.collect();
+        let map = self.view.tempo.clone();
+        let place = |f: &str| flag(f).and_then(|t| bl_commands::lane_place(t, &map));
+        match (name, &plain[..]) {
+            ("auto.cut", [who, what]) | ("auto.copy", [who, what])
+                if name == "auto.cut" || flag("--at").is_none() =>
+            {
+                let (Some(from), Some(to)) = (place("--from"), place("--to")) else {
+                    let said = "drag along a stretch of the lane first".to_owned();
+                    return if flag("--from").or(flag("--to")).is_some() {
+                        Stretch::Not // the command says what's wrong with it
+                    } else {
+                        Stretch::Said(said, true)
+                    };
+                };
+                let (n, lane) = match self.lane_called(who, what) {
+                    Ok(x) => x,
+                    Err(e) => return Stretch::Said(e, true),
+                };
+                let copied = auto_lanes::Copied::of(&lane, (from, to), &map);
+                let Some(copied) = copied else {
+                    let said = format!("{}'s {} has no points to copy", n.name, lane.name);
+                    return Stretch::Said(said, true);
+                };
+                let said = format!("copied a stretch of {}'s {}", n.name, lane.name);
+                self.edit.auto.copied = Some(copied);
+                if name == "auto.cut" {
+                    Stretch::Not
+                } else {
+                    Stretch::Said(said, false)
+                }
+            }
+            ("auto.paste", [who, what]) => {
+                let Some(copied) = &self.edit.auto.copied else {
+                    let said = "nothing was cut or copied from a lane yet".to_owned();
+                    return Stretch::Said(said, true);
+                };
+                let (n, lane) = match self.lane_called(who, what) {
+                    Ok(x) => x,
+                    Err(e) => return Stretch::Said(e, true),
+                };
+                let Some(travel) = &lane.travel else {
+                    return Stretch::Said("the lane waits for its plugin".into(), true);
+                };
+                let at = match flag("--at") {
+                    None => map.grain_at(self.edit.cursor),
+                    Some(_) => match place("--at") {
+                        Some(at) => at,
+                        None => return Stretch::Not,
+                    },
+                };
+                let line = format!(
+                    "auto.paste {} {} {} --at {at}g",
+                    quote(auto_lanes::whose(n)),
+                    quote(&lane.id),
+                    copied.word(travel, &map)
+                );
+                // What was pasted is the stretch chosen now.
+                let range = TimeRange {
+                    from: map.grain_sample(at),
+                    to: map.grain_sample(at.saturating_add(copied.long())),
+                    first: n.id.clone(),
+                    last: n.id.clone(),
+                };
+                self.edit.auto.chosen = Some((n.id.clone(), lane.id.clone()));
+                self.edit.range = Some(range);
+                Stretch::Run(line)
+            }
+            _ => Stretch::Not,
+        }
+    }
+
+    /// The clip and range commands take the automation along when it
+    /// follows clips and there is some (plan §2v).
+    pub(super) fn with_lanes(&self, line: &str) -> Option<String> {
+        if !self.edit.lanes_follow || line.contains("--lanes") {
+            return None;
+        }
+        let first = line.split_whitespace().next()?;
+        let name = bl_commands::find_command(first)?.name;
+        let moves = matches!(
+            name,
+            "clip.move"
+                | "clip.nudge"
+                | "clip.delete"
+                | "clip.duplicate"
+                | "range.delete"
+                | "range.duplicate"
+        );
+        let any = |n: &NodeView| n.lanes.iter().any(|l| !l.points.is_empty());
+        (moves && self.view.nodes.iter().any(any)).then(|| format!("{line} --lanes"))
+    }
+
+    /// `auto.follow`: whether automation follows clips.
+    pub(super) fn follow_clips(&mut self, on: Option<bool>) -> (String, bool) {
+        let on = on.unwrap_or(!self.edit.lanes_follow);
+        self.edit.lanes_follow = on;
+        self.prefs_dirty = true;
+        let said = if on {
+            "automation follows clips: moving, copying or cutting one takes it along"
+        } else {
+            "automation stays where it is when clips move"
+        };
+        (said.into(), false)
+    }
+
+    /// A setting was moved, and to what if that's known.
+    pub(super) fn remember(&mut self, strip: String, what: LaneTarget, value: Option<f64>) {
+        let moved = &mut self.edit.auto.moved;
+        moved.retain(|m| m.0 != strip || m.1 != what);
+        if moved.len() == MAX_MOVED {
+            moved.remove(0);
+        }
+        moved.push((strip.clone(), what.clone(), value));
+        self.edit.auto.touched = Some((strip, what));
+    }
+
+    /// `auto.snapshot`: the command that writes where controls stand into
+    /// the time selection, or up to each lane's next point. With no control
+    /// named, all that were moved since the last one.
+    pub(super) fn snapshot(
+        &self,
+        track: Option<&str>,
+        setting: Option<&str>,
+        rest: &str,
+    ) -> Result<String, String> {
+        let mut all: Vec<(&NodeView, LaneView, Option<f64>)> = Vec::new();
+        if let (Some(who), Some(what)) = (track, setting) {
+            let (n, lane) = self.lane_called(who, what)?;
+            let mine = |m: &&(String, LaneTarget, Option<f64>)| m.0 == n.id && m.1 == lane.target;
+            let moved = self.edit.auto.moved.iter().find(mine);
+            all.push((n, lane.clone(), moved.and_then(|m| m.2)));
+        } else {
+            let only = track.map(|who| self.strip_called(who)).transpose()?;
+            for (id, t, v) in &self.edit.auto.moved {
+                let n = self.view.strips().find(|n| n.id == *id);
+                if let Some(n) = n.filter(|n| only.is_none_or(|o| o.id == n.id)) {
+                    all.push((n, n.lane(t).cloned().unwrap_or_else(|| n.blank(t)), *v));
+                }
+            }
+        }
+        let mut line = String::from("auto.fill");
+        for (n, lane, v) in all {
+            let Some(travel) = lane.travel else { continue };
+            let v = v.or_else(|| self.stands(n, &lane.target));
+            let v = auto_lanes::typed(&travel, v.unwrap_or(lane.stands));
+            line += &format!(" {} {} {v}", quote(auto_lanes::whose(n)), quote(&lane.id));
+        }
+        if line.len() == "auto.fill".len() {
+            return Err("move a control first: a snapshot writes what was moved".into());
+        }
+        let map = &self.view.tempo;
+        line += &match &self.edit.range {
+            Some(r) => format!(
+                " --from {}g --to {}g",
+                map.grain_at(r.from),
+                map.grain_at(r.to)
+            ),
+            None => format!(" --from {}g", map.grain_at(self.place_now().round() as i64)),
+        };
+        Ok(line + rest)
     }
 }

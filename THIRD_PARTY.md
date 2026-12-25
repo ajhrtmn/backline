@@ -19,6 +19,7 @@ Every dependency must be compatible with GPLv3. Add each new one here when you a
 | Rubber Band Library | 4.0.0 (commit 1d95888) | GPL-2.0-or-later | Time stretching and pitch (`bl-stretch`, ADR-0012) | source in `crates/bl-stretch/vendor/rubberband`, with one change listed in `CHANGES-BACKLINE.md` there |
 | KissFFT | as in Rubber Band 4.0.0 | BSD-3-Clause | Rubber Band's FFT on Windows and Linux (Apple's vDSP on a Mac) | inside Rubber Band's source, `src/ext/kissfft` |
 | BLAKE3 | 1.8 | CC0-1.0 or Apache-2.0 | Asset content hashes | crates.io |
+| base64 | 0.22 | MIT or Apache-2.0 | Written automation as one word of a command (`bl-commands`), pictures in the web page (`bl-webui`) | crates.io |
 | serde, serde_json | 1 | MIT or Apache-2.0 | Manifest and snapshots | crates.io |
 | thiserror | 2 | MIT or Apache-2.0 | Error types | crates.io |
 | Inter | latest (fontsource) | SIL OFL 1.1 | UI font | `design/fonts/` |

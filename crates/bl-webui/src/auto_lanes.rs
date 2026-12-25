@@ -14,12 +14,16 @@ use crate::theme::Theme;
 use bl_commands::quote;
 use bl_dsp::automation::{Curve, Knot, Shape as Way, Travel};
 use bl_edit::modes::EditMode;
-use bl_edit::{lanes, Timeline, Tool};
+use bl_edit::writing::WriteMode;
+use bl_edit::{lanes, Action, Timeline, Tool};
 use bl_model::{LanePoint, LaneTarget, LineShape, PointId};
 use bl_web::{LaneView, NodeView, SongView, MASTER};
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
+
+mod selection;
+pub(crate) use selection::Copied;
 
 /// How high a lane is.
 pub const LANE: f32 = 52.0;
@@ -45,6 +49,16 @@ pub struct AutoLanes {
     pub point: Option<PointId>,
     /// The setting moved by hand last, and whose.
     pub touched: Option<(String, LaneTarget)>,
+    /// Settings moved since the last snapshot, and to what if that's known.
+    pub(crate) moved: Vec<(String, LaneTarget, Option<f64>)>,
+    /// What was cut or copied from a lane.
+    pub(crate) copied: Option<Copied>,
+    /// What each strip's controls write (the ones not in Read), and whether
+    /// they do now: the song plays.
+    pub(crate) modes: Vec<(String, WriteMode)>,
+    pub(crate) plays: bool,
+    /// The points in the chosen stretch, as found last.
+    boxed: Option<selection::Known>,
     /// What the Pencil draws: a shape from press to release, or freely.
     pub draws: Option<LineShape>,
     /// What installed plugins call their settings, by the plugin's lasting
@@ -64,6 +78,8 @@ pub struct AutoLanes {
     made: Option<PointId>,
     /// What was right-clicked: a point, or the one a stretch starts at.
     menu: Option<(usize, bool)>,
+    /// And where.
+    menu_at: Option<i64>,
     /// The lines as traced last frame, for the ones that are the same.
     traced: Vec<(Key, Vec<Pos2>)>,
 }
@@ -108,6 +124,8 @@ enum Kind {
     Line { from: (f64, f64), to: (f64, f64) },
     /// Choosing a stretch of time.
     Stretch { from: i64 },
+    /// A handle of the chosen stretch.
+    Pull(selection::Pull),
 }
 
 /// The strip a lane belongs to.
@@ -116,6 +134,11 @@ pub(crate) fn strip(view: &SongView, node: usize) -> &NodeView {
 }
 
 impl AutoLanes {
+    pub(crate) fn mode_of(&self, id: &str) -> WriteMode {
+        let m = self.modes.iter().find(|m| m.0 == id);
+        m.map_or(WriteMode::Read, |m| m.1)
+    }
+
     pub(crate) fn is_open(&self, n: &NodeView) -> bool {
         self.open.contains(&n.id) && n.takes_lanes()
     }
@@ -219,6 +242,47 @@ impl AutoLanes {
         Some((n, n.lanes.iter().find(|x| x.id == *l)?))
     }
 
+    /// Keys about a stretch, with a lane chosen.
+    pub(crate) fn key(
+        &self,
+        action: Action,
+        view: &SongView,
+        range: Option<&TimeRange>,
+        cursor: i64,
+        out: &mut Vec<String>,
+    ) -> Option<String> {
+        let no = || Some("drag along a stretch of the lane first".to_owned());
+        // One nobody has drawn in can be pasted into.
+        let (s, l) = self.chosen.as_ref()?;
+        let Some(n) = view.strips().find(|n| n.id == *s) else {
+            return no();
+        };
+        let on = format!("{} {}", quote(whose(n)), quote(l));
+        if action == Action::Paste {
+            out.push(format!("auto.paste {on}"));
+            return None;
+        }
+        let map = &view.tempo;
+        let r = range.filter(|r| r.first == n.id);
+        let r = r.map(|r| (map.grain_at(r.from), map.grain_at(r.to)));
+        let verb = match (action, r) {
+            (Action::Split, Some((a, b))) => {
+                out.push(format!("auto.split {on} {a}g,{b}g"));
+                return None;
+            }
+            (Action::Split, None) => {
+                out.push(format!("auto.split {on} {}g", map.grain_at(cursor)));
+                return None;
+            }
+            (_, None) => return no(),
+            (Action::Copy, _) => "copy",
+            (Action::Cut, _) => "cut",
+            _ => "duplicate",
+        };
+        out.push(format!("auto.{verb} {on}"));
+        None
+    }
+
     /// Delete, with a lane chosen: its chosen point, or what's in the
     /// stretch. `None` when there's nothing of it to delete.
     pub(crate) fn delete(&self, view: &SongView, range: Option<&TimeRange>) -> Option<String> {
@@ -243,7 +307,7 @@ pub(crate) fn whose(n: &NodeView) -> &str {
 }
 
 /// A value as a command takes it, and no finer than anyone can hear.
-fn typed(travel: &Travel, v: f64) -> String {
+pub(crate) fn typed(travel: &Travel, v: f64) -> String {
     match travel {
         Travel::Level { .. } if v <= -100.0 => "-inf".into(),
         Travel::Level { .. } => format!("{:.2}", v),
@@ -604,7 +668,17 @@ fn lane_body(
     let curve = lane.curve(&view.tempo);
     let stands = travel.to_pos(lane.stands);
 
-    let held = gesture(ui, view, st, (n, lane), &travel, &a, &resp, out);
+    let round = selection::boxed(st, n, lane, curve, &a);
+    let held = gesture(
+        ui,
+        view,
+        st,
+        (n, lane),
+        &travel,
+        (&a, round.as_ref()),
+        &resp,
+        out,
+    );
     let preview = st.auto.grab.as_ref().filter(|_| held);
     let changed = preview
         .and_then(|g| g.preview.as_ref())
@@ -639,7 +713,8 @@ fn lane_body(
     if let Some(line) = freehand {
         p.add(Shape::line(line, Stroke::new(2.0, t.accent_bright)));
     }
-    let hover = resp.hover_pos().filter(|_| !held);
+    let hot = selection::over(round.as_ref(), resp.hover_pos().filter(|_| !held));
+    let hover = resp.hover_pos().filter(|_| !held && hot.is_none());
     let at = hover.map(|q| (q, over(curve, &a, q, stands)));
     if let Some(c) = drawn {
         let k = c.knots();
@@ -665,7 +740,7 @@ fn lane_body(
         st.auto
             .grab
             .as_ref()
-            .and_then(|g| said(g, view, st, &travel, &a))
+            .and_then(|g| said(g, view, st, &travel, &a, round.as_ref()))
     } else {
         at.map(|(q, over)| {
             let pos = match (over, curve) {
@@ -699,18 +774,32 @@ fn lane_body(
         let band = Rect::from_x_y_ranges(x(r.from)..=x(r.to), shown.y_range());
         p.rect_filled(band, CornerRadius::ZERO, t.accent.gamma_multiply(0.18));
     }
-    let resp = resp.explains("automation.lanes");
+    if let Some(b) = round.filter(|_| !held) {
+        selection::draw(&p, t, &b, hot);
+    }
+    let resp = match hot {
+        Some(h) => {
+            ui.ctx().set_cursor_icon(selection::cursor(h));
+            let stepped = travel.is_stepped();
+            resp.on_hover_text(selection::hint(h, stepped))
+                .explains("automation.stretch")
+        }
+        None => resp.explains("automation.lanes"),
+    };
     if resp.secondary_clicked() {
         let at = resp.interact_pointer_pos();
+        let place = |q: Pos2| snapped(view, st, a.frame(q.x), false);
+        st.auto.menu_at = at.map(|q| view.tempo.grain_at(place(q) as i64));
         st.auto.menu = at.and_then(|q| match over(curve, &a, q, stands) {
             Over::Point(i) => Some((i, true)),
             Over::Line(i) | Over::Space(i) => i.map(|i| (i, false)),
         });
         choose(st, n, lane, None);
     }
-    let menu = st.auto.menu;
+    let (menu, menu_at) = (st.auto.menu, st.auto.menu_at);
     resp.context_menu(|ui| {
         point_items(ui, t, n, lane, menu, out);
+        selection::items(ui, t, view, st, (n, lane), menu_at, out);
         lane_items(ui, &mut st.auto, n, lane, out);
     });
 }
@@ -861,6 +950,7 @@ fn said(
     st: &EditState,
     travel: &Travel,
     a: &Axes,
+    round: Option<&selection::Boxed>,
 ) -> Option<(Pos2, String)> {
     let at = |k: Knot| pos2(a.x(k.frame), a.y(k.pos));
     let text = |k: &Knot| travel.text(travel.from_pos(k.pos));
@@ -885,6 +975,10 @@ fn said(
             Some((at(k), format!("bend {:.0}", bend * 100.0)))
         }
         Kind::Stretch { .. } => None,
+        Kind::Pull(p) => {
+            let b = round?;
+            Some((b.top(), p.said(view, st, b, travel)))
+        }
     }
 }
 
@@ -896,12 +990,12 @@ fn gesture(
     st: &mut EditState,
     (n, lane): (&NodeView, &LaneView),
     travel: &Travel,
-    a: &Axes,
+    (a, round): (&Axes, Option<&selection::Boxed>),
     resp: &egui::Response,
     out: &mut Vec<String>,
 ) -> bool {
-    let (fine, alt, press) =
-        ui.input(|i| (i.modifiers.shift, i.modifiers.alt, i.pointer.press_origin()));
+    let (keys, press) = ui.input(|i| (i.modifiers, i.pointer.press_origin()));
+    let (fine, alt) = (keys.shift, keys.alt);
     let curve = lane.curve(&view.tempo);
     let stands = travel.to_pos(lane.stands);
     let on = format!("{} {}", quote(whose(n)), lane.id);
@@ -946,7 +1040,9 @@ fn gesture(
             choose(st, n, lane, None);
             st.auto.added = None;
             let place = (a.frame(q.x), a.pos_near(travel, a.pos(q.y)));
+            let pull = round.and_then(|b| selection::grab(b, q));
             let kind = match over {
+                _ if pull.is_some() => pull.map(Kind::Pull),
                 _ if st.tool == Tool::Pencil && st.auto.draws.is_none() => {
                     let x = (q.x - a.body.left()).round() as i32;
                     Some(Kind::Free {
@@ -1048,6 +1144,7 @@ fn gesture(
                 *last = x;
             }
             Kind::Line { to, .. } => *to = (a.frame(q.x), a.pos_near(travel, a.pos(q.y))),
+            Kind::Pull(p) => p.by(by, a, slow, keys.command),
             Kind::Stretch { from } => {
                 let to = snapped(view, st, a.frame(q.x), fine) as i64;
                 st.range = (to != *from).then(|| TimeRange {
@@ -1079,6 +1176,7 @@ fn gesture(
                     k.splice(i..i, [p, q]);
                     Curve::new(*travel, k)
                 }),
+                Kind::Pull(p) => round.and_then(|b| p.preview(view, st, (n, lane), b, fine)),
                 Kind::Free { .. } | Kind::Stretch { .. } => None,
             };
             g.preview = made.map(|c| (g.kind.clone(), Arc::new(c)));
@@ -1131,6 +1229,9 @@ fn gesture(
                 }
                 Kind::Free { line, .. } => out.extend(stroke(line, travel, a, &grain, &on)),
                 Kind::Stretch { .. } => {}
+                Kind::Pull(p) => {
+                    out.extend(round.and_then(|b| p.done(view, st, (n, lane), b, fine)));
+                }
             }
         } else {
             st.auto.grab = Some(g);
@@ -1407,6 +1508,8 @@ fn header(
         .chosen
         .as_ref()
         .is_some_and(|(s, l)| *s == n.id && *l == lane.id);
+    // What its controls write, once for all its lanes.
+    let first = n.lanes.first().is_none_or(|l| l.id == lane.id);
     let r = ui.interact(
         head,
         ui.scope_id().with(("auto header", &n.id, &lane.id)),
@@ -1435,9 +1538,10 @@ fn header(
     p.rect_filled(chip, CornerRadius::same(1), ink);
     let power =
         Rect::from_center_size(pos2(head.right() - 19.0, head.center().y), vec2(22.0, 22.0));
+    let mode = power.translate(vec2(-24.0, 0.0));
     let words = Rect::from_min_max(
         pos2(left + 9.0, head.top()),
-        pos2(power.left() - 4.0, head.bottom()),
+        pos2(if first { mode } else { power }.left() - 4.0, head.bottom()),
     );
     let clipped = ui.painter_at(words.intersect(ui.clip_rect()));
     let bright = if lane.plays() { t.text } else { t.muted };
@@ -1468,6 +1572,11 @@ fn header(
     r.on_hover_text(&name)
         .explains("automation.lanes")
         .context_menu(|ui| lane_items(ui, &mut st.auto, n, lane, out));
+    if first {
+        ui.scope_builder(egui::UiBuilder::new().max_rect(mode), |ui| {
+            crate::app::hands::mode_button(ui, t, n, &st.auto, out);
+        });
+    }
     if lane.blank {
         return;
     }
