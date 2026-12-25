@@ -11,6 +11,7 @@
 
 use crate::edit::{EditState, TimeRange};
 use crate::explain::Explains;
+use crate::heights::LaneKind;
 use crate::theme::Theme;
 use bl_commands::quote;
 use bl_edit::modes::EditMode;
@@ -19,7 +20,7 @@ use bl_web::{NodeView, SongView};
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Stroke};
 use std::collections::HashSet;
 
-/// How high a lane is.
+/// How high a lane is to begin with; its bottom edge sizes it.
 pub const LANE: f32 = 36.0;
 /// The buttons in a lane's header.
 const BUTTON: f32 = 22.0;
@@ -65,15 +66,6 @@ pub(crate) struct Placed {
 impl TakeLanes {
     pub(crate) fn is_open(&self, n: &NodeView) -> bool {
         !n.takes.is_empty() && self.open.contains(&n.id)
-    }
-
-    /// How much room a track's lanes take under it.
-    pub(crate) fn height(&self, n: &NodeView) -> f32 {
-        if self.is_open(n) {
-            n.takes.len() as f32 * LANE
-        } else {
-            0.0
-        }
     }
 
     pub(crate) fn busy(&self) -> bool {
@@ -167,8 +159,9 @@ pub(crate) fn place(
         if let Some((n, k)) = st.take_lanes.chosen(view) {
             let above = shown.iter().take_while(|&&i| view.nodes[i].id != n.id);
             let above: f32 = above.map(|&i| st.whole_height(&view.nodes[i])).sum();
-            let top = above + st.height_of(&n.id) + k as f32 * LANE;
-            let most = top + LANE - body.height();
+            let tall = |k| st.lane_tall(n, LaneKind::Take, k);
+            let top = above + st.height_of(&n.id) + (0..k).map(tall).sum::<f32>();
+            let most = top + tall(k) - body.height();
             st.scroll_y = st.scroll_y.max(most).min(top);
         }
     }
@@ -187,32 +180,24 @@ pub(crate) fn place(
         if seen(&own) {
             out.rows.push((i, own));
         }
-        // Straight to the ones that show: there can be 200.
-        let takes = st.take_lanes.is_open(n).then_some(n.takes.len());
-        let first = ((body.top() - y) / LANE).floor().max(0.0) as usize;
-        for take in first..takes.unwrap_or(0) {
-            let rect = row(y + take as f32 * LANE, LANE);
-            if rect.top() > body.bottom() {
-                break;
+        // Only the ones that show: there can be 200.
+        for kind in [LaneKind::Take, LaneKind::Auto] {
+            for (k, rect) in st.lanes_at(n, kind, y, body, row) {
+                match kind {
+                    LaneKind::Take => out.lanes.push(Lane {
+                        node: i,
+                        take: k,
+                        rect,
+                    }),
+                    LaneKind::Auto => out.autos.push(crate::auto_lanes::Lane {
+                        node: i,
+                        lane: k,
+                        rect,
+                    }),
+                }
             }
-            out.lanes.push(Lane {
-                node: i,
-                take,
-                rect,
-            });
+            y += st.lanes_height(n, kind);
         }
-        y += st.take_lanes.height(n);
-        let tall = crate::auto_lanes::LANE;
-        let first = ((body.top() - y) / tall).floor().max(0.0) as usize;
-        for lane in first..st.auto.many(n) {
-            let rect = row(y + lane as f32 * tall, tall);
-            if rect.top() > body.bottom() {
-                break;
-            }
-            let node = i;
-            out.autos.push(crate::auto_lanes::Lane { node, lane, rect });
-        }
-        y += st.auto.height(n);
     }
     out
 }
@@ -659,6 +644,7 @@ fn header(
     ) {
         use_take(n, take, range, out);
     }
+    crate::heights::lane_edge(ui, st, LaneKind::Take, head, (&n.id, &take.id.0));
 }
 
 /// The time selection is this track's, and no other's.

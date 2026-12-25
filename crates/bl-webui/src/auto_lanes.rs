@@ -25,7 +25,7 @@ use std::sync::Arc;
 mod selection;
 pub(crate) use selection::Copied;
 
-/// How high a lane is.
+/// How high a lane is to begin with; its bottom edge sizes it.
 pub const LANE: f32 = 52.0;
 /// Room above and below the line at the ends of its travel.
 const PAD: f32 = 6.0;
@@ -160,11 +160,6 @@ impl AutoLanes {
         } else {
             0
         }
-    }
-
-    /// How much room a strip's lanes take under it.
-    pub(crate) fn height(&self, n: &NodeView) -> f32 {
-        self.many(n) as f32 * LANE
     }
 
     /// The settings of an installed plugin; asked for once when they
@@ -1584,6 +1579,8 @@ fn header(
     if lane.blank {
         return;
     }
+    let kind = crate::heights::LaneKind::Auto;
+    crate::heights::lane_edge(ui, st, kind, head, (&n.id, &lane.id));
     let b = ui
         .interact(
             power,
@@ -1661,10 +1658,14 @@ pub(crate) fn count(
     }
 }
 
+/// What the Pencil draws, as its menu's button says it.
+pub(crate) fn draws(auto: &AutoLanes) -> String {
+    format!("Draws: {} ▾", auto.draws.map_or("Freehand", shape_name))
+}
+
 /// What the Pencil draws in a lane, by the tools.
 pub(crate) fn pencil_menu(ui: &mut egui::Ui, t: &Theme, auto: &mut AutoLanes) {
-    let name = auto.draws.map_or("Freehand", shape_name);
-    ui.menu_button(format!("Draws: {name} ▾"), |ui| {
+    ui.menu_button(draws(auto), |ui| {
         if ui
             .selectable_label(auto.draws.is_none(), "Freehand")
             .clicked()

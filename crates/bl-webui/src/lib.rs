@@ -14,11 +14,13 @@ mod explain;
 pub mod fader;
 mod fades;
 mod fold;
+pub mod heights;
 pub mod knob;
 pub mod law;
 pub mod live;
 pub mod meter;
 pub mod midi;
+mod order;
 pub mod pads;
 mod ranges;
 pub mod roll;
@@ -28,7 +30,9 @@ mod tempo_row;
 pub mod theme;
 mod toggle;
 pub mod transport;
+pub mod usage;
 pub mod waves;
+mod zoom;
 
 pub use app::App;
 

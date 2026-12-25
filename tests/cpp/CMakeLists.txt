@@ -1,5 +1,5 @@
 add_executable(BacklineTests TestMain.cpp KeepsPlaying.cpp TempoMap.cpp Following.cpp Taking.cpp
-    Exporting.cpp Comping.cpp Automating.cpp Writing.cpp)
+    Exporting.cpp Comping.cpp Automating.cpp Writing.cpp Usage.cpp)
 target_link_libraries(BacklineTests PRIVATE backline_engine)
 # JUCE and Tracktion headers compiled once, not on every test edit.
 target_precompile_headers(BacklineTests PRIVATE "${CMAKE_SOURCE_DIR}/engine/src/EnginePch.h")

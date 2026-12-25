@@ -46,6 +46,19 @@ pub(super) fn on(ui: &egui::Ui, n: &NodeView, what: &LaneTarget, value: f64, sto
     ui.data_mut(|d| d.get_temp_mut_or_default::<Vec<Now>>(list()).push(now));
 }
 
+/// A control inside a scrolled pane that's no longer in sight: whoever held
+/// it lets go. `all` is the pane's whole content, `seen` the part in view.
+pub(super) fn let_go_unseen(ctx: &egui::Context, seen: egui::Rect, all: egui::Rect) {
+    let Some(r) = ctx.dragged_id().and_then(|id| ctx.read_response(id)) else {
+        return;
+    };
+    let inside = all.contains_rect(r.rect) && r.rect.is_positive();
+    if inside && !seen.intersects(r.rect) {
+        ctx.stop_dragging();
+        ctx.request_repaint();
+    }
+}
+
 /// What a mode does, in a line.
 fn what_it_does(m: WriteMode) -> &'static str {
     match m {

@@ -254,6 +254,19 @@ impl Canvas {
         self.0.app_mut().set_live_load(playing.then_some(load));
     }
 
+    pub fn set_usage_load(&mut self, load: f32, worst: f32, dropouts: u64, playing: bool) -> bool {
+        let usage = &mut self.0.app_mut().usage;
+        usage.set_load(load, worst, dropouts, playing)
+    }
+
+    pub fn set_usage_memory(&mut self, used: u64, total: u64, is_short: bool) -> bool {
+        self.0.app_mut().usage.set_memory(used, total, is_short)
+    }
+
+    pub fn usage_hidden(&self) -> bool {
+        self.0.app().usage.hidden()
+    }
+
     pub fn set_modulation(&mut self, node_id: &str, slot: i32, positions: &[f32]) {
         self.0.app_mut().set_modulation(node_id, slot, positions);
     }

@@ -35,9 +35,19 @@ pub(crate) trait Explains: Sized {
     fn explains(self, topic: &str) -> Self {
         self.explains_with(|| topic.to_owned())
     }
+    /// Only for the ? key: something the pointer often rests on, where a
+    /// hint would keep covering what's under it.
+    fn explains_when_asked(self, topic: &str) -> Self;
 }
 
 impl Explains for egui::Response {
+    fn explains_when_asked(self, topic: &str) -> Self {
+        if self.contains_pointer() {
+            here(&self.ctx, topic);
+        }
+        self
+    }
+
     fn explains_with(self, topic: impl FnOnce() -> String) -> Self {
         let pointed = self.contains_pointer();
         if !pointed && !self.has_focus() {

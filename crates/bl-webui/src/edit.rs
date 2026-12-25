@@ -108,12 +108,7 @@ pub fn snap_height(h: f32) -> f32 {
     if !h.is_finite() {
         return SNAP_HEIGHTS[2];
     }
-    let h = h.clamp(ROW_MIN, ROW_MAX);
-    SNAP_HEIGHTS
-        .iter()
-        .copied()
-        .find(|s| (s - h).abs() <= SNAP_REACH)
-        .unwrap_or(h)
+    crate::heights::snapped(h.clamp(ROW_MIN, ROW_MAX), &SNAP_HEIGHTS)
 }
 
 /// The height that makes `count` tracks share `space` points (after the
@@ -168,10 +163,26 @@ pub struct EditState {
     pub mode: EditMode,
     pub division: Division,
     pub keymap: Keymap,
-    /// The height of every track without a height of its own.
+    /// The height of every track without a height of its own, before the
+    /// zoom (`tall`).
     pub row_height: f32,
-    /// Heights set by hand, by track id (kept between sessions).
+    /// Heights set by hand, by track id (kept between sessions), the same.
     pub heights: std::collections::HashMap<String, f32>,
+    /// And those of take and automation lanes.
+    pub lane_heights: crate::heights::LaneHeights,
+    /// How far heights are zoomed: every track and lane together.
+    pub tall: f32,
+    /// The height the tracks have to show in, last frame.
+    pub(crate) window_height: f32,
+    /// Where the pointer rests over the tracks, if it does: what a key's
+    /// zoom leaves where it is.
+    pub(crate) pointer: Option<Pos2>,
+    /// A track a key is moving, to scroll to when it has moved, and then in
+    /// the next frame.
+    pub(crate) show_track: Option<String>,
+    pub(crate) reveal_now: Option<String>,
+    /// Fit the tracks to the window in the next frame.
+    pub(crate) fit_now: bool,
     /// Keep the rows filling the window as it resizes.
     pub keep_fitting: bool,
     /// Stacks folded away (by id), Logic-style; kept between sessions.
@@ -229,8 +240,15 @@ impl Default for EditState {
             mode: EditMode::Slip,
             division: Division::Quarter,
             keymap: Keymap::default(),
-            row_height: 56.0,
+            row_height: crate::heights::ROW,
             heights: Default::default(),
+            lane_heights: Default::default(),
+            tall: 1.0,
+            window_height: 0.0,
+            pointer: None,
+            fit_now: false,
+            show_track: None,
+            reveal_now: None,
             keep_fitting: false,
             folded: Default::default(),
             scroll_y: 0.0,
@@ -367,11 +385,6 @@ impl EditState {
         self.playhead.map_or(self.cursor, |s| s.position) as f64
     }
 
-    /// A track's row with all its lanes.
-    pub(crate) fn whole_height(&self, n: &NodeView) -> f32 {
-        self.height_of(&n.id) + self.take_lanes.height(n) + self.auto.height(n)
-    }
-
     /// The view was put somewhere on purpose: don't fit the song to it.
     pub(crate) fn keep_view(&mut self) {
         self.fitted = true;
@@ -423,28 +436,6 @@ impl EditState {
         self.selected_clip = None;
     }
 
-    /// A track's height: its own, or the shared one.
-    pub fn height_of(&self, id: &str) -> f32 {
-        self.heights.get(id).copied().unwrap_or(self.row_height)
-    }
-
-    /// Set a track's own height (snapped). Past the limit on kept heights,
-    /// the new one still applies; the oldest aren't tracked, so just refuse.
-    pub fn set_height(&mut self, id: &str, h: f32) {
-        if self.heights.len() < MAX_HEIGHTS || self.heights.contains_key(id) {
-            self.heights.insert(id.to_string(), snap_height(h));
-        }
-    }
-
-    /// Share `space` between the tracks without heights of their own.
-    pub fn fit_rows(&mut self, ids: &[&str], space: f32) {
-        let own: Vec<f32> = ids
-            .iter()
-            .filter_map(|i| self.heights.get(*i).copied())
-            .collect();
-        self.row_height = fit_height(space, own.iter().sum(), ids.len() - own.len());
-    }
-
     /// Where a sound let go at `x` starts: on the grid, unless `free`.
     pub fn drop_at(&self, view: &SongView, x: f32, free: bool) -> i64 {
         let at = sample_at(&self.timeline, self.lanes.left(), x).max(0);
@@ -482,6 +473,23 @@ impl EditState {
     pub fn fit(&mut self, view: &SongView, width: f32) {
         let end = Self::song_end(view).max(view.sample_rate as i64 * 30);
         self.timeline.fit(0, end, width as f64);
+    }
+
+    /// Zoom time by a key, a menu item or the control in the corner: what's
+    /// under the pointer stays there, or else the middle.
+    pub(crate) fn zoom_time(&mut self, factor: f64) {
+        let over = self.pointer.map(|p| p.x - self.lanes.left());
+        let at = over.filter(|x| *x >= 0.0);
+        let at = at.unwrap_or(self.lanes.width().max(100.0) / 2.0);
+        self.timeline.zoom_at(f64::from(at), factor);
+    }
+
+    /// The same for height.
+    pub(crate) fn zoom_height(&mut self, view: &SongView, factor: f32) {
+        let top = self.lanes.top() + self.ruler;
+        let over = self.pointer.map(|p| p.y - top).filter(|y| *y >= 0.0);
+        let at = over.unwrap_or(self.window_height / 2.0);
+        self.zoom_tall(view, factor, at);
     }
 
     /// What a key press does. Returns command lines to run, and a note to show
@@ -564,18 +572,33 @@ impl EditState {
             Action::SetMode(m) => self.mode = m,
             Action::GridFiner => self.division = self.division.finer(),
             Action::GridCoarser => self.division = self.division.coarser(),
-            Action::ZoomIn => self.timeline.zoom_at(width / 2.0, 1.5),
-            Action::ZoomOut => self.timeline.zoom_at(width / 2.0, 1.0 / 1.5),
+            Action::ZoomIn => self.zoom_time(1.5),
+            Action::ZoomOut => self.zoom_time(1.0 / 1.5),
             Action::ZoomToFit => self.fit(view, width as f32),
-            Action::ZoomToSelection => match &sel {
-                _ if self.range.is_some() => {
-                    if let Some(r) = &self.range {
-                        self.timeline.fit(r.from, r.to, width);
+            // Both ways: the stretch across the window, its tracks down it.
+            Action::ZoomToSelection => {
+                let (from, to, first, last) = match (&self.range, &sel) {
+                    (Some(r), _) => (r.from, r.to, r.first.clone(), r.last.clone()),
+                    (None, Some((n, c))) => (c.start, c.end(), n.id.clone(), n.id.clone()),
+                    (None, None) => return Some(need.into()),
+                };
+                self.timeline.fit(from, to, width);
+                self.fit_tall(view, &first, &last);
+            }
+            Action::TallerTracks => self.zoom_height(view, crate::heights::STEP),
+            Action::ShorterTracks => self.zoom_height(view, 1.0 / crate::heights::STEP),
+            Action::FitTracks => self.fit_now = true,
+            Action::StandardTracks => self.reset_heights(),
+            Action::MoveTrackUp | Action::MoveTrackDown => {
+                let down = action == Action::MoveTrackDown;
+                match crate::order::step(view, &self.folded, self.selected_track.as_deref(), down) {
+                    Ok(line) => {
+                        out.push(line);
+                        self.show_track = self.selected_track.clone();
                     }
+                    Err(why) => return Some(why.into()),
                 }
-                Some((_, c)) => self.timeline.fit(c.start, c.end(), width),
-                None => return Some(need.into()),
-            },
+            }
             Action::CheatSheet => self.cheat_sheet = !self.cheat_sheet,
             Action::LowLatency => out.push("lowlatency".into()),
             Action::Settings => out.push("settings".into()),
@@ -692,27 +715,44 @@ impl EditState {
         view: &SongView,
         out: &mut Vec<String>,
     ) {
-        // About as wide as they're drawn; the grid and the keys always fit.
-        let words = |n: usize, letters: usize| n as f32 * 11.0 + letters as f32 * t.size(1) * 0.56;
-        let tools = words(
-            Tool::ALL.len(),
-            Tool::ALL.iter().map(|x| x.as_str().len()).sum(),
-        );
-        let modes = words(
-            EditMode::ALL.len(),
-            EditMode::ALL.iter().map(|x| x.as_str().len()).sum(),
-        );
-        let rest = ui.available_width() - 210.0;
-        let wide = crate::fold::fitting(&[tools, modes], &[2, 1], t.gap(2), 84.0, rest);
+        const FOLLOW: &str = "Lanes follow clips";
+        const GRID: f32 = 56.0;
+        const KEYS: &str = "Keys ▾";
+        // As wide as they're drawn; the grid, the switch and the keys always
+        // show.
+        let font = egui::TextStyle::Button.resolve(ui.style());
+        let apart = 2.0;
+        let pad = 2.0 * ui.spacing().button_padding.x + apart;
+        let button = |word: String| {
+            let word = ui.painter().layout_no_wrap(word, font.clone(), t.text);
+            word.size().x + pad
+        };
+        let tools = Tool::ALL.iter().map(|x| button(capital(x.as_str()))).sum();
+        let modes = EditMode::ALL.iter().map(|x| button(capital(x.as_str())));
+        let modes = modes.sum();
+        let has_lanes = view.nodes.iter().any(|n| !n.lanes.is_empty());
+        let draws = self.tool == Tool::Pencil && !self.auto.open.is_empty();
+        let grid = button("GRID".into()) + GRID + apart;
+        let mut rest = ui.available_width() - grid - t.gap(1) - button(KEYS.into());
+        if has_lanes {
+            rest -= button(FOLLOW.into()) + t.gap(1);
+        }
+        if draws {
+            rest -= button(crate::auto_lanes::draws(&self.auto));
+        }
+        const MENU: f32 = 84.0;
+        let wide = crate::fold::fitting(&[tools, modes], &[2, 1], t.gap(2), MENU, rest);
+        // With both folded and still no room, the grid goes without its word.
+        let says_grid = wide[0] || wide[1] || rest >= 2.0 * (MENU + t.gap(2));
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = apart;
             if wide[0] {
                 self.tools(ui);
             } else {
                 let now = format!("{} ▾", capital(self.tool.as_str()));
                 ui.menu_button(now, |ui| self.tools(ui));
             }
-            if self.tool == Tool::Pencil && !self.auto.open.is_empty() {
+            if draws {
                 crate::auto_lanes::pencil_menu(ui, t, &mut self.auto);
             }
             ui.add_space(t.gap(2));
@@ -723,10 +763,12 @@ impl EditState {
                 ui.menu_button(now, |ui| self.modes(ui));
             }
             ui.add_space(t.gap(2));
-            ui.label(egui::RichText::new("GRID").size(t.size(0)).color(t.muted));
+            if says_grid {
+                ui.label(egui::RichText::new("GRID").size(t.size(0)).color(t.muted));
+            }
             egui::ComboBox::from_id_salt("grid")
                 .selected_text(self.division.as_str())
-                .width(56.0)
+                .width(GRID)
                 .show_ui(ui, |ui| {
                     for d in Division::ALL {
                         ui.selectable_value(&mut self.division, d, d.as_str());
@@ -734,15 +776,15 @@ impl EditState {
                 })
                 .response
                 .explains("edit.division");
-            if view.nodes.iter().any(|n| !n.lanes.is_empty()) {
+            if has_lanes {
                 ui.add_space(t.gap(1));
-                let r = ui.selectable_label(self.lanes_follow, "Lanes follow clips");
+                let r = ui.selectable_label(self.lanes_follow, FOLLOW);
                 if r.explains("automation.follow").clicked() {
                     out.push("auto.follow".into());
                 }
             }
             ui.add_space(t.gap(1));
-            ui.menu_button("Keys ▾", |ui| self.keys_menu(ui))
+            ui.menu_button(KEYS, |ui| self.keys_menu(ui))
                 .response
                 .on_hover_text("Which keys do what (? shows them)");
         });
@@ -832,7 +874,7 @@ fn capital(s: &str) -> String {
 /// Wheel input over the edit window: Ctrl/Cmd+wheel (or a pinch) zooms time
 /// around the pointer, Alt+wheel changes track height, Shift+wheel or a
 /// sideways wheel scrolls time, and the wheel alone scrolls the tracks.
-pub fn wheel(ui: &egui::Ui, st: &mut EditState, area: Rect, lanes_left: f32, content_height: f32) {
+pub fn wheel(ui: &egui::Ui, view: &SongView, st: &mut EditState, area: Rect, lanes_left: f32) {
     let Some(p) = ui.input(|i| i.pointer.hover_pos()) else {
         return;
     };
@@ -851,15 +893,15 @@ pub fn wheel(ui: &egui::Ui, st: &mut EditState, area: Rect, lanes_left: f32, con
         st.timeline
             .zoom_at((p.x - lanes_left).max(0.0) as f64, zoom as f64);
     }
+    if !(scroll.x.is_finite() && scroll.y.is_finite()) {
+        return;
+    }
     if alt && scroll.y != 0.0 {
-        let factor = 1.0 + scroll.y * 0.004;
+        let factor = (scroll.y * 0.004).clamp(-2.0, 2.0).exp();
         match st.selected_track.clone() {
             // The selected track only; with none selected, every track.
-            Some(id) => {
-                let h = st.height_of(&id);
-                st.heights.insert(id, (h * factor).clamp(ROW_MIN, ROW_MAX));
-            }
-            None => st.row_height = (st.row_height * factor).clamp(ROW_MIN, ROW_MAX),
+            Some(id) => st.drag_height(&id, st.height_of(&id) * factor),
+            None => st.zoom_tall(view, factor, p.y - area.top() - st.ruler),
         }
     } else if shift && scroll.y != 0.0 {
         st.timeline.scroll(-scroll.y as f64);
@@ -871,8 +913,6 @@ pub fn wheel(ui: &egui::Ui, st: &mut EditState, area: Rect, lanes_left: f32, con
             st.scroll_y -= scroll.y;
         }
     }
-    let max = (content_height - (area.height() - st.ruler)).max(0.0);
-    st.scroll_y = st.scroll_y.clamp(0.0, max);
 }
 
 /// Draw the ruler and the lanes, and turn gestures into commands. Track
@@ -2568,12 +2608,6 @@ mod tests {
         assert_eq!(fit_height(f32::INFINITY, 0.0, 3), 56.0);
         let mut st = EditState::default();
         st.set_height("a", 118.0);
-        assert_eq!(st.height_of("a"), 120.0);
-        st.fit_rows(&["a", "b", "c"], 400.0);
-        assert_eq!(
-            st.row_height, 140.0,
-            "hand-set heights stay; the rest share"
-        );
         assert_eq!(st.height_of("a"), 120.0);
     }
 

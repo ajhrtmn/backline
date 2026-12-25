@@ -559,7 +559,11 @@ fn one_knob(
         from_pos: &|q| law.from_pos(q),
         text: &|v| value_text(v, p.unit),
     };
-    let id = ui.scope_id().with(("setting", p.id));
+    // What it sets says whose it is: in another track's pane the same place
+    // is another knob.
+    let id = ui
+        .scope_id()
+        .with(("setting", (panel.set)(p.id, String::new())));
     let look = if p.min < 0.0 && p.max > 0.0 {
         Look::Bipolar
     } else {

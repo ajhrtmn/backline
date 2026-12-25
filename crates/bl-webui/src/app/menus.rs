@@ -20,7 +20,6 @@ pub(super) enum Do {
     Track(&'static str),
     DeleteTrack,
     Show(&'static str),
-    FitRows,
     Close,
 }
 
@@ -66,6 +65,8 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         None,
         Some(("Solo", Do::Key(Action::Solo))),
         Some(("Mute", Do::Key(Action::Mute))),
+        Some(("Move Up", Do::Key(Action::MoveTrackUp))),
+        Some(("Move Down", Do::Key(Action::MoveTrackDown))),
         Some(("Delete Track", Do::DeleteTrack)),
     ]),
     ("Transport", &[
@@ -88,13 +89,18 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Left Pane", Do::Show("left"))),
         Some(("Right Pane", Do::Show("right"))),
         Some(("Command Bar", Do::Show("command"))),
+        Some(("Processor and Memory", Do::Show("usage"))),
         Some(("Piano Roll", Do::Line("roll"))),
         None,
         Some(("Zoom In", Do::Key(Action::ZoomIn))),
         Some(("Zoom Out", Do::Key(Action::ZoomOut))),
         Some(("Zoom to Selection", Do::Key(Action::ZoomToSelection))),
         Some(("Zoom to Fit the Song", Do::Key(Action::ZoomToFit))),
-        Some(("Fit Tracks to the Window", Do::FitRows)),
+        None,
+        Some(("Taller Tracks", Do::Key(Action::TallerTracks))),
+        Some(("Shorter Tracks", Do::Key(Action::ShorterTracks))),
+        Some(("Fit Tracks to the Window", Do::Key(Action::FitTracks))),
+        Some(("Standard Track Heights", Do::Key(Action::StandardTracks))),
     ]),
     ("Help", &[
         Some(("Keys", Do::Key(Action::CheatSheet))),
@@ -202,6 +208,7 @@ impl App {
             Do::Show("left") => self.panes_seen().0,
             Do::Show("right") => self.panes_seen().1,
             Do::Show("command") => self.panes.command,
+            Do::Show("usage") => !self.usage.hidden,
             Do::Line("transport.follow") => self.transport.follow,
             Do::Line("start") => self.saved.open,
             Do::Line("roll") => self.roll_open,
@@ -229,14 +236,15 @@ impl App {
             return Some("Playback and recording run in the desktop app");
         }
         let covered = matches!(what, Do::Key(a) if a != Action::Settings && a != Action::CheatSheet)
-            || matches!(what, Do::Track(_) | Do::DeleteTrack | Do::FitRows);
+            || matches!(what, Do::Track(_) | Do::DeleteTrack);
         if covered && self.saved.open {
             return Some("Close the start page first");
         }
         if what == Do::Line("punch") && self.view.punch.is_none() {
             return Some("Set the punch range first");
         }
-        if what == Do::DeleteTrack && self.selected_path().is_none() {
+        let moves = matches!(what, Do::Key(Action::MoveTrackUp | Action::MoveTrackDown));
+        if (moves || what == Do::DeleteTrack) && self.selected_path().is_none() {
             return Some("Select a track first");
         }
         None
@@ -289,6 +297,7 @@ impl App {
                 "left" => self.toggle_pane(false),
                 "right" => self.toggle_pane(true),
                 "command" => self.panes.command = !self.panes.command,
+                "usage" => self.usage.hidden = !self.usage.hidden,
                 tab => {
                     self.saved.open = false;
                     self.tab = if tab == "mixer" {
@@ -298,7 +307,6 @@ impl App {
                     };
                 }
             },
-            Do::FitRows => self.fit_now = true,
             Do::Close => {}
         }
     }

@@ -3,7 +3,7 @@
 //! asks for no frames at all when nothing moves. Run by the budget step:
 //! `cargo test --release -p bl-canvas --test perf -- --ignored --test-threads=1`.
 
-use bl_canvas::{Canvas, TransportState};
+use bl_canvas::{Canvas, Input, Mods, TransportState};
 use bl_edit::overview::{Ask, Made, Outliner};
 use bl_web::Session;
 use std::time::Instant;
@@ -90,6 +90,69 @@ fn big_midi_song() -> Session {
         }
     }
     s
+}
+
+/// 64 tracks with eight lanes of 1,000 points each, of every shape.
+fn lanes_song() -> Session {
+    let mut s = Session::empty().unwrap();
+    s.run("track.add aux Room", 0).unwrap();
+    let shapes = ["linear", "fast", "slow", "s-curve", "hold", "stairs"];
+    for t in 0..64 {
+        s.run(&format!("track.add audio T{t}"), 0).unwrap();
+        s.run(&format!("send.set T{t} Room -12"), 0).unwrap();
+        s.run(&format!("insert.add T{t} compressor"), 0).unwrap();
+        for (k, setting) in [
+            "fader",
+            "pan",
+            "mute",
+            "send:Room",
+            "1.threshold",
+            "1.ratio",
+            "1.attack",
+            "1.release",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for part in 0..5 {
+                let point = |i: usize| {
+                    let i = part * 200 + i;
+                    let v = match setting {
+                        "fader" | "send:Room" => format!("-{}", i * 7 % 40),
+                        "pan" => format!("L{}", i * 13 % 100),
+                        "mute" => ["on", "off"][i % 2].into(),
+                        "1.threshold" => format!("-{}", i * 11 % 50),
+                        "1.ratio" => format!("{}", 1 + i * 3 % 9),
+                        _ => format!("{}", 5 + i * 17 % 90),
+                    };
+                    let shape = shapes[(i + k) % 6];
+                    format!("{}g={v}:{shape}", i * 40_000)
+                };
+                let points: Vec<String> = (0..200).map(point).collect();
+                let line = format!("auto.draw T{t} {setting} {}", points.join(","));
+                s.run(&line, 0).unwrap_or_else(|e| panic!("{setting}: {e}"));
+            }
+        }
+    }
+    s
+}
+
+/// All its lanes open, 16 of them in view.
+fn lanes_open(s: &mut Session) -> Canvas {
+    let view = s.view();
+    assert_eq!(view.nodes[1].lanes.len(), 8);
+    assert_eq!(view.nodes[1].lanes[0].points.len(), 1_000);
+    let mut c = canvas(s);
+    for t in 0..64 {
+        c.app_mut().run(s, &format!("auto.lanes T{t} on"), 0);
+    }
+    // All their points across the window, which is the most there is to draw.
+    let end = view.tempo.grain_sample(40_000_000) as f64;
+    c.app_mut().edit.timeline = bl_edit::Timeline::new(0.0, end / 1_600.0);
+    c.run(s, 1920, 1080, 1.0, 0);
+    let shown = c.app().edit.auto.shown.len();
+    assert!(shown >= 15, "{shown} lanes in view");
+    c
 }
 
 /// Lay out 200 frames as the song plays: the typical one, so one stall on a
@@ -223,59 +286,10 @@ fn a_promoted_stretch_is_on_screen_in_under_8_ms_with_20_takes_on_64_tracks() {
 #[test]
 #[ignore = "timing: run by the budget step"]
 fn a_frame_while_playing_with_automation_lanes_open_is_under_4_ms() {
-    let mut s = Session::empty().unwrap();
-    s.run("track.add aux Room", 0).unwrap();
-    let shapes = ["linear", "fast", "slow", "s-curve", "hold", "stairs"];
-    for t in 0..64 {
-        s.run(&format!("track.add audio T{t}"), 0).unwrap();
-        s.run(&format!("send.set T{t} Room -12"), 0).unwrap();
-        s.run(&format!("insert.add T{t} compressor"), 0).unwrap();
-        for (k, setting) in [
-            "fader",
-            "pan",
-            "mute",
-            "send:Room",
-            "1.threshold",
-            "1.ratio",
-            "1.attack",
-            "1.release",
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            for part in 0..5 {
-                let point = |i: usize| {
-                    let i = part * 200 + i;
-                    let v = match setting {
-                        "fader" | "send:Room" => format!("-{}", i * 7 % 40),
-                        "pan" => format!("L{}", i * 13 % 100),
-                        "mute" => ["on", "off"][i % 2].into(),
-                        "1.threshold" => format!("-{}", i * 11 % 50),
-                        "1.ratio" => format!("{}", 1 + i * 3 % 9),
-                        _ => format!("{}", 5 + i * 17 % 90),
-                    };
-                    let shape = shapes[(i + k) % 6];
-                    format!("{}g={v}:{shape}", i * 40_000)
-                };
-                let points: Vec<String> = (0..200).map(point).collect();
-                let line = format!("auto.draw T{t} {setting} {}", points.join(","));
-                s.run(&line, 0).unwrap_or_else(|e| panic!("{setting}: {e}"));
-            }
-        }
-    }
-    let view = s.view();
-    assert_eq!(view.nodes[1].lanes.len(), 8);
-    assert_eq!(view.nodes[1].lanes[0].points.len(), 1_000);
-    let mut c = canvas(&mut s);
-    for t in 0..64 {
-        c.app_mut().run(&mut s, &format!("auto.lanes T{t} on"), 0);
-    }
-    // All their points across the window, which is the most there is to draw.
-    let end = view.tempo.grain_sample(40_000_000) as f64;
-    c.app_mut().edit.timeline = bl_edit::Timeline::new(0.0, end / 1_600.0);
-    c.run(&mut s, 1920, 1080, 1.0, 0);
+    let mut s = lanes_song();
+    let mut c = lanes_open(&mut s);
     let shown = c.app().edit.auto.shown.len();
-    assert!(shown >= 15, "{shown} lanes in view");
+    let end = s.view().tempo.grain_sample(40_000_000) as f64;
     let time = |c: &mut Canvas, s: &mut Session, zoom: bool| {
         let mut ms: Vec<f64> = (0..200)
             .map(|k| {
@@ -302,4 +316,119 @@ fn a_frame_while_playing_with_automation_lanes_open_is_under_4_ms() {
     let (folded, slow) = time(&mut c, &mut s, false);
     println!("the same, folded: {folded:.2} ms typical, {slow:.2} ms at the 90th percentile");
     assert!(typical < 4.0 * slack() && zooming < 4.0 * slack());
+}
+
+/// Heights, by Alt and the wheel with no track selected: 16 lanes of 1,000
+/// points with 7 more tracks' behind them, and 1,000 waveforms.
+#[test]
+#[ignore = "timing: run by the budget step"]
+fn a_frame_while_zooming_heights_is_under_4_ms_with_lanes_and_16_with_waveforms() {
+    let taller = |c: &mut Canvas, s: &mut Session| {
+        c.app_mut().edit.selected_track = None;
+        c.push(&Input::Move { x: 900.0, y: 500.0 }, Mods::default());
+        c.run(s, 1920, 1080, 1.0, 0);
+        let mut heights = Vec::new();
+        let mut ms: Vec<f64> = (0..200)
+            .map(|k| {
+                let alt = Mods {
+                    alt: true,
+                    ..Mods::default()
+                };
+                let dy = if k / 10 % 2 == 0 { 6.0 } else { -6.0 };
+                c.push(&Input::Wheel { dx: 0.0, dy }, alt);
+                let t = Instant::now();
+                c.run(s, 1920, 1080, 1.0, 0);
+                let took = t.elapsed().as_secs_f64() * 1000.0;
+                heights.push(c.app().edit.height_of("any"));
+                took
+            })
+            .collect();
+        heights.dedup();
+        assert!(heights.len() > 150, "{} heights", heights.len());
+        ms.sort_by(f64::total_cmp);
+        (ms[100], ms[180])
+    };
+    let mut s = lanes_song();
+    let mut c = lanes_open(&mut s);
+    let (lanes, slow) = taller(&mut c, &mut s);
+    let shown = c.app().edit.auto.shown.len();
+    println!("frame while zooming heights, {shown} lanes: {lanes:.2} ms typical, {slow:.2} ms at the 90th percentile");
+    let mut s = big_song();
+    let mut c = canvas(&mut s);
+    let (waves, slow) = taller(&mut c, &mut s);
+    println!(
+        "the same with 1,000 waveforms: {waves:.2} ms typical, {slow:.2} ms at the 90th percentile"
+    );
+    assert!(shown >= 12, "{shown} lanes in view");
+    assert!(lanes < 4.0 * slack() && waves < 16.0 * slack());
+}
+
+/// A track held by its header over a song of 1,024, scrolling at the edge;
+/// then let go.
+#[test]
+#[ignore = "timing: run by the budget step"]
+fn a_frame_while_dragging_a_track_among_1024_is_under_4_ms_and_the_drop_under_100() {
+    let mut s = Session::empty().unwrap();
+    for t in 0..1_024 {
+        let line = match t % 16 {
+            0 => format!("track.add stack S{t}"),
+            _ => format!("track.add audio T{t} --in S{}", t / 16 * 16),
+        };
+        s.run(&line, 0).unwrap();
+        if t % 16 != 0 {
+            s.run(&format!("clip.add T{t} take.wav {}s 4s", t % 7), 0)
+                .unwrap();
+        }
+    }
+    let mut c = canvas(&mut s);
+    assert_eq!(c.app().view.nodes.len(), 1_024);
+    let one = Mods::default();
+    let run = |c: &mut Canvas, s: &mut Session| {
+        let t = Instant::now();
+        c.run(s, 1920, 1080, 1.0, 0);
+        t.elapsed().as_secs_f64() * 1000.0
+    };
+    let held = c.app().edit.rows[5].clone();
+    let (x, y) = (held.1.left() + 100.0, held.1.center().y);
+    let at = |y: f32| Input::Move { x, y };
+    let button = |y: f32, down: bool| Input::Button {
+        x,
+        y,
+        button: 0,
+        down,
+    };
+    c.push(&at(y), one);
+    run(&mut c, &mut s);
+    c.push(&button(y, true), one);
+    run(&mut c, &mut s);
+    let bottom = c.app().edit.lanes.bottom();
+    let mut ms: Vec<f64> = (0..300)
+        .map(|k| {
+            // Up and down the window, and a while at its edge.
+            let to = if k < 150 {
+                y + (k as f32 * 7.0) % (bottom - y - 60.0)
+            } else {
+                bottom - 4.0 - (k % 2) as f32
+            };
+            c.push(&at(to), one);
+            run(&mut c, &mut s)
+        })
+        .collect();
+    ms.sort_by(f64::total_cmp);
+    let (typical, slow) = (ms[150], ms[270]);
+    println!("frame while dragging a track among 1,024: {typical:.2} ms typical, {slow:.2} ms at the 90th percentile");
+    let place = |c: &Canvas| {
+        let nodes = &c.app().view.nodes;
+        nodes.iter().position(|n| n.id == held.0).unwrap()
+    };
+    let before = place(&c);
+    let to = bottom - 200.0;
+    c.push(&at(to), one);
+    run(&mut c, &mut s);
+    c.push(&button(to, false), one);
+    let drop = run(&mut c, &mut s) + run(&mut c, &mut s);
+    println!("the drop, on screen: {drop:.1} ms");
+    assert!(place(&c) > before + 16, "it moved");
+    assert!(typical < 4.0 * slack(), "{typical:.2} ms");
+    assert!(drop < 100.0 * slack(), "{drop:.1} ms");
 }

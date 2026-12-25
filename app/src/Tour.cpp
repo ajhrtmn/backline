@@ -7,6 +7,7 @@
 //   run <command>     run on the song, with nothing shown
 //   prefs <key>=<v>   the window's own settings (tab=mixer, command=false)
 //   point/click <x> <y>, drag <x> <y> <x> <y>, key <name>, wait <ms>
+//   hold <x> <y> <x> <y>, drop <x> <y>    a drag in two parts
 //   hear <wav>        what the inputs get from now on
 //   picture <name>    into BL_SCREENSHOT_DIR
 // SPDX-License-Identifier: GPL-3.0-or-later
@@ -64,15 +65,18 @@ void SmokeTest::addTour (const juce::File& file)
             step (line, [view, rest] { view->gui().apply_prefs (toRust (rest + "\n")); }, {});
         else if (what == "point" || what == "click")
             step (line, [this, x, y, what] { mouse ({ x, y }, what == "click" ? Press::click : Press::none); }, {});
-        else if (what == "drag")
+        else if (what == "drag" || what == "hold")
         {
             const auto n = juce::StringArray::fromTokens (rest, " ", {});
             const juce::Point<float> from (n[0].getFloatValue(), n[1].getFloatValue()), to (n[2].getFloatValue(), n[3].getFloatValue());
             step (line, [this, from] { mouse (from, Press::down); }, {});
             step (line, [this, from, to] { mouse ((from + to) / 2.0f, Press::held); }, {});
             step (line, [this, to] { mouse (to, Press::held); }, {});
-            step (line, [this, to] { mouse (to, Press::up); }, {});
+            if (what == "drag")
+                step (line, [this, to] { mouse (to, Press::up); }, {});
         }
+        else if (what == "drop")
+            step (line, [this, x, y] { mouse ({ x, y }, Press::up); }, {});
         else if (what == "key")
             step (line, [view, rest]
             {

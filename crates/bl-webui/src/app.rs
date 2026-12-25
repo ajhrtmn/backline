@@ -26,6 +26,7 @@ mod inserts;
 mod menus;
 pub use menus::MenuItem;
 mod modulators;
+mod moving;
 mod plugins;
 mod saved;
 mod settings;
@@ -60,6 +61,8 @@ pub struct App {
     /// Where each fader was drawn this frame (node id, rect): for tests and
     /// hit-testing from outside.
     pub(crate) fader_hits: Vec<(String, egui::Rect)>,
+    /// The same for the mixer's strips.
+    pub(crate) strip_hits: Vec<(String, egui::Rect)>,
     /// Latest meter readings by node id, and the master's; the shell sets
     /// them before each frame (the page has no engine, so none).
     meters: std::collections::HashMap<String, Reading>,
@@ -120,6 +123,8 @@ pub struct App {
     installed: bool,
     /// The edit window's tool, mode, grid, zoom and selection.
     pub edit: EditState,
+    /// A track held by its header or its strip, to move it.
+    order: Option<crate::order::Held>,
     left: Left,
     right: Right,
     /// The library, its previews and drags (the Loops tab).
@@ -145,13 +150,13 @@ pub struct App {
     pub panes: Panes,
     /// Set when a window preference changed and should be saved.
     pub prefs_dirty: bool,
-    /// Fit the rows to the window on the next frame (Alt+F).
-    fit_now: bool,
     /// How each track's pan knob pans and looks (by node id).
     pan_modes: std::collections::HashMap<String, PanMode>,
     /// Pan levels while a knob is being turned, by node id.
     /// A pan turn in progress: node, owning knob, live value (as `dragging`).
     turning: std::collections::HashMap<String, (egui::Id, f64)>,
+    /// How busy the processor and memory are (§2q).
+    pub usage: crate::usage::Usage,
     /// The insert whose settings the inspector shows (node id, slot).
     open_insert: Option<(String, usize)>,
     /// Plugin windows the shell should open: node id ("master") and slot
@@ -335,6 +340,7 @@ impl App {
             answer: None,
             dragging: Default::default(),
             fader_hits: Vec::new(),
+            strip_hits: Vec::new(),
             meters: Default::default(),
             master_meter: None,
             readout: Readout::default(),
@@ -367,6 +373,7 @@ impl App {
             dirty: false,
             installed: false,
             edit: EditState::default(),
+            order: None,
             left: Left::Inspector,
             right: Right::Loops,
             browser: Default::default(),
@@ -379,9 +386,9 @@ impl App {
             transport: Transport::default(),
             panes: Panes::default(),
             prefs_dirty: false,
-            fit_now: false,
             pan_modes: Default::default(),
             turning: Default::default(),
+            usage: Default::default(),
             open_insert: None,
             plugin_windows: Vec::new(),
             reductions: Default::default(),
@@ -1039,7 +1046,10 @@ impl App {
                 "low_latency_auto={}\nfollow={}\n",
                 self.low_latency_auto, self.transport.follow
             )
-            + &format!("big_song_seen={}\n", self.big_song_seen)
+            + &format!(
+                "big_song_seen={}\nusage={}\n",
+                self.big_song_seen, !self.usage.hidden
+            )
             + &format!(
                 "browser_width={}\npreview_level={}\npreview_key={}\npreview_tempo={}\n",
                 self.browser.width.round(),
@@ -1074,6 +1084,8 @@ impl App {
                     .map(|(id, h)| format!("height.{id}={h}\n"))
                     .collect::<String>()
             }
+            + &format!("tall={}\n", e.tall)
+            + &e.lane_heights.prefs()
     }
 
     /// Where the window is in this song: the view, zoom, scroll and cursor.
@@ -1122,7 +1134,7 @@ impl App {
 
     /// Apply saved preferences; anything unknown or damaged is skipped.
     pub fn apply_prefs(&mut self, text: &str) {
-        for line in text.lines().take(64 + edit::MAX_HEIGHTS) {
+        for line in text.lines().take(64 + 2 * edit::MAX_HEIGHTS) {
             let Some((k, v)) = line.split_once('=') else {
                 continue;
             };
@@ -1136,6 +1148,7 @@ impl App {
                 ("low_latency_auto", Some(b)) => self.low_latency_auto = b,
                 ("follow", Some(b)) => self.transport.follow = b,
                 ("big_song_seen", Some(b)) => self.big_song_seen = b,
+                ("usage", Some(b)) => self.usage.hidden = !b,
                 ("preview_key", Some(b)) => self.browser.follow.key = b,
                 ("preview_tempo", Some(b)) => self.browser.follow.tempo = b,
                 ("preview_level", _) => {
@@ -1173,18 +1186,26 @@ impl App {
                 (k, _) if k.starts_with("height.") => {
                     let id = &k["height.".len()..];
                     if let Ok(h) = v.trim().parse::<f32>() {
+                        // As kept: before the zoom, which comes in a line
+                        // of its own.
                         if h.is_finite() && !id.is_empty() && id.len() <= 64 {
-                            self.edit.set_height(id, h);
+                            self.edit.keep_height(id, h);
                         }
                     }
                 }
                 ("row_height", _) => {
                     if let Ok(h) = v.trim().parse::<f32>() {
                         if h.is_finite() {
-                            self.edit.row_height = h.clamp(edit::ROW_MIN, edit::ROW_MAX);
+                            self.edit.row_height = crate::heights::kept(h);
                         }
                     }
                 }
+                ("tall", _) => {
+                    let fitting = self.edit.keep_fitting;
+                    self.edit.set_tall(v.trim().parse().unwrap_or(1.0));
+                    self.edit.keep_fitting = fitting;
+                }
+                ("lane_height", _) => self.edit.lane_heights.apply(v),
                 ("tempo_row", _) => {
                     self.edit.tempo_row.shown = v.trim().parse().unwrap_or(true);
                 }
@@ -1231,9 +1252,11 @@ impl App {
             self.theme.install(ctx);
             self.installed = true;
         }
+        crate::knob::watch_wheel(ctx);
         self.note_selected();
         self.see_hands(song);
         self.fader_hits.clear();
+        self.strip_hits.clear();
         self.width = ctx.content_rect().width();
         let mut commands: Vec<String> = std::mem::take(&mut self.menu_lines);
         let before = self.prefs();
@@ -1241,6 +1264,7 @@ impl App {
             .frame(ctx, &self.view, self.edit.selected_track.as_deref());
         commands.extend(self.live.take_commands());
         self.shortcuts(ctx, &mut commands);
+        self.edit.pointer = None;
         self.saved_frame(ctx, song, now_ms);
         let now = ctx.input(|i| i.time);
         self.browser.cursor = self.edit.cursor;
@@ -1349,9 +1373,26 @@ impl App {
         if self.prefs() != before {
             self.prefs_dirty = true;
         }
+        // Let go where there's nowhere to put it.
+        if !ctx.input(|i| i.pointer.any_down()) {
+            self.order = None;
+        }
+        // A fader or knob that went while it was held isn't held any more.
+        if !(self.dragging.is_empty() && self.turning.is_empty()) {
+            let held = ctx.dragged_id().and_then(|id| ctx.read_response(id));
+            if held.is_none() {
+                self.dragging.clear();
+                self.turning.clear();
+            }
+        }
 
         for c in self.follow_hands(ctx, song, commands, now_ms) {
             self.run(song, &c, now_ms);
+        }
+        // A track moved by key is scrolled to once it's where it goes.
+        if let Some(id) = self.edit.show_track.take() {
+            self.edit.reveal_now = Some(id);
+            ctx.request_repaint();
         }
         self.bring_in(song, now_ms);
     }
@@ -1369,6 +1410,11 @@ impl App {
     /// Keys go through the keymap (bl-edit): Backline's own, editor-first
     /// or arranger-first, with single-key mode. Cmd/Ctrl+1 and +2 switch views.
     fn shortcuts(&mut self, ctx: &egui::Context, out: &mut Vec<String>) {
+        if self.order.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            // The track that's held goes back.
+            self.order = None;
+            return;
+        }
         if ctx.egui_wants_keyboard_input() {
             return;
         }
@@ -1415,18 +1461,10 @@ impl App {
             if m.is_none() && self.browser.key(key, &self.view, &self.edit, out) {
                 continue;
             }
-            if m.alt && !m.command && key == egui::Key::F {
-                // Fit every track to the window; with Shift, keep fitting.
-                self.fit_now = true;
-                if m.shift {
-                    self.edit.keep_fitting = !self.edit.keep_fitting;
-                }
-                continue;
-            }
-            if m.alt && !m.command && key == egui::Key::Num0 {
-                self.edit.heights.clear();
-                self.edit.row_height = 56.0;
-                self.edit.keep_fitting = false;
+            if m.alt && m.shift && !m.command && key == egui::Key::F {
+                // Fit every track to the window, and keep them fitting.
+                self.edit.fit_now = true;
+                self.edit.keep_fitting = !self.edit.keep_fitting;
                 continue;
             }
             if m.command && key == egui::Key::Num1 {
@@ -1492,39 +1530,40 @@ impl App {
         // The master bus is pinned under the tracks, always in view, with a
         // lane for its automation (M3).
         let master_h = 40.0;
-        let room = (area.height() * 0.4).max(crate::auto_lanes::LANE);
-        let under = self.edit.auto.height(&view.master).min(room);
+        let kind = crate::heights::LaneKind::Auto;
+        let room = (area.height() * 0.4).max(kind.standard());
+        let under = self.edit.lanes_height(&view.master, kind).min(room);
         let bottom = area.with_min_y(area.bottom() - master_h - under);
         let (master, under) = bottom.split_top_bottom_at_y(bottom.top() + master_h);
         let area = Rect::from_min_max(area.min, egui::pos2(area.right(), master.top() - 1.0));
-        let tree: Vec<(&str, usize)> = view
-            .nodes
-            .iter()
-            .map(|n| (n.id.as_str(), n.depth))
-            .collect();
-        let shown = edit::visible_rows(&tree, &self.edit.folded);
-        let ids: Vec<&str> = shown.iter().map(|&i| view.nodes[i].id.as_str()).collect();
-        if self.edit.keep_fitting || std::mem::take(&mut self.fit_now) {
-            self.edit.fit_rows(&ids, area.height() - self.edit.ruler);
+        let shown = self.edit.shown_rows(&view);
+        self.edit.window_height = (area.height() - self.edit.ruler).max(0.0);
+        if self.edit.keep_fitting || std::mem::take(&mut self.edit.fit_now) {
+            self.edit.fit_rows(&view, &shown);
         }
-        // Each track's own height (Logic-style), its take lanes under it.
-        let tall = |i: &usize| self.edit.whole_height(&view.nodes[*i]);
-        let content: f32 = shown.iter().map(tall).sum();
         // Headers give way in a narrow window, so there's always song to see.
         let header_w = edit::HEADER.min(area.width() * 0.5).max(0.0);
         let lanes_left = area.left() + header_w;
-        edit::wheel(ui, &mut self.edit, area, lanes_left, content);
+        let over = ui.rect_contains_pointer(area);
+        let pointer = ui.input(|i| i.pointer.hover_pos());
+        self.edit.pointer = pointer.filter(|p| over && area.contains(*p));
+        edit::wheel(ui, &view, &mut self.edit, area, lanes_left);
         let body = Rect::from_min_max(
             egui::pos2(area.left(), area.top() + self.edit.ruler),
             area.max,
         );
+        self.scroll_with_track(ui, body);
+        if let Some(id) = self.edit.reveal_now.take() {
+            self.edit.reveal(&view, &shown, &id);
+        }
+        self.edit.keep_scroll(&view, &shown);
         let crate::take_lanes::Placed {
             rows,
             lanes: takes,
             mut autos,
         } = crate::take_lanes::place(&view, &mut self.edit, &shown, area, body);
         let lanes = Rect::from_min_max(egui::pos2(lanes_left, area.top()), area.max);
-        if !self.edit.busy() {
+        if !self.edit.busy() && self.order.is_none() {
             // Not under someone's hand.
             let width = f64::from(lanes.width());
             self.transport.follow_in(&mut self.edit.timeline, width);
@@ -1560,8 +1599,15 @@ impl App {
             CornerRadius::ZERO,
             t.raise,
         );
-        g.text(
-            egui::pos2(area.left() + 8.0, area.top() + self.edit.ruler / 2.0),
+        // The corner over the headers: the zoom controls, and how many
+        // tracks there are where there's room to say so.
+        let corner = Rect::from_min_max(
+            area.min,
+            egui::pos2(lanes_left - 4.0, area.top() + self.edit.ruler),
+        );
+        let words = g.with_clip_rect(corner.with_max_x(corner.right() - crate::zoom::WIDE - 4.0));
+        words.text(
+            egui::pos2(area.left() + 8.0, corner.center().y),
             Align2::LEFT_CENTER,
             format!(
                 "{} tracks",
@@ -1570,6 +1616,7 @@ impl App {
             FontId::proportional(t.size(0)),
             t.muted,
         );
+        crate::zoom::corner(ui, &t, &view, &mut self.edit, corner);
         for &(i, row) in &rows {
             let n = &view.nodes[i];
             let header = Rect::from_min_max(row.min, egui::pos2(lanes_left - 1.0, row.bottom()));
@@ -1607,20 +1654,21 @@ impl App {
                         t.accent,
                     );
                 }
+                let r = ui.interact(
+                    header,
+                    ui.scope_id().with(("header", &n.id)),
+                    Sense::click_and_drag(),
+                );
+                self.pick_up(&r, n);
                 // Drag the bottom edge to size this track; it snaps to the
                 // standard heights; double-click goes back to the shared one.
-                let edge = Rect::from_min_max(
-                    egui::pos2(header.left(), header.bottom() - 3.0),
-                    egui::pos2(header.right(), header.bottom() + 3.0),
-                );
-                let e = ui
-                    .interact(edge, ui.scope_id().with(("height", &n.id)), Sense::click_and_drag())
-                    .on_hover_cursor(egui::CursorIcon::ResizeRow)
-                    .on_hover_text("Drag to size this track (snaps to standard heights); double-click to reset");
+                let id = ui.scope_id().with(("height", &n.id));
+                let hint =
+                    "Drag to size this track (snaps to standard heights); double-click to reset";
+                let e = crate::heights::edge(ui, header, id, hint);
                 if e.dragged() {
                     let h = self.edit.height_of(&n.id) + e.drag_delta().y;
-                    self.edit.heights.insert(n.id.clone(), h.clamp(edit::ROW_MIN, edit::ROW_MAX));
-                    self.edit.keep_fitting = false;
+                    self.edit.drag_height(&n.id, h);
                 }
                 if e.drag_stopped() {
                     let h = self.edit.height_of(&n.id);
@@ -1629,18 +1677,16 @@ impl App {
                 if e.double_clicked() {
                     self.edit.heights.remove(&n.id);
                 }
-                let r = ui.interact(
-                    header,
-                    ui.scope_id().with(("header", &n.id)),
-                    Sense::click(),
-                );
                 {
                     let p = quote(&n.path);
                     r.context_menu(|ui| {
                         if n.kind == "audio_track" || n.kind == "instrument_track" {
                             let (label, line) = match n.frozen {
                                 1 => ("Unfreeze", format!("track.freeze {p} off")),
-                                2 => ("Freeze again (edited since)", format!("track.freeze {p} on")),
+                                2 => (
+                                    "Freeze again (edited since)",
+                                    format!("track.freeze {p} on"),
+                                ),
                                 _ => ("Freeze", format!("track.freeze {p} on")),
                             };
                             if ui.button(label).clicked() {
@@ -1648,8 +1694,14 @@ impl App {
                                 ui.close();
                             }
                         }
-                        if ui.button(if n.active { "Turn off" } else { "Turn on" }).clicked() {
-                            out.push(format!("track.active {p} {}", if n.active { "off" } else { "on" }));
+                        if ui
+                            .button(if n.active { "Turn off" } else { "Turn on" })
+                            .clicked()
+                        {
+                            out.push(format!(
+                                "track.active {p} {}",
+                                if n.active { "off" } else { "on" }
+                            ));
                             ui.close();
                         }
                         if n.takes_lanes() {
@@ -1664,7 +1716,11 @@ impl App {
                     ui.painter().text(
                         egui::pos2(header.right() - 8.0, header.bottom() - 4.0),
                         Align2::RIGHT_BOTTOM,
-                        if n.frozen == 1 { "FROZEN" } else { "FROZEN · EDITED" },
+                        if n.frozen == 1 {
+                            "FROZEN"
+                        } else {
+                            "FROZEN · EDITED"
+                        },
                         FontId::monospace(t.size(0) - 2.0),
                         if n.frozen == 1 { t.accent } else { t.muted },
                     );
@@ -1672,6 +1728,7 @@ impl App {
                 if r.clicked() {
                     self.edit.selected_track = Some(n.id.clone());
                 }
+                r.explains_when_asked("edit.order");
                 let inner = header.shrink2(vec2(6.0, 0.0));
                 let indent = 4.0 + n.depth as f32 * 12.0;
                 // Stacks fold like Logic's: the triangle folds this one,
@@ -1680,7 +1737,10 @@ impl App {
                 if stack {
                     let folded = self.edit.folded.contains(&n.id);
                     let tri = Rect::from_center_size(
-                        egui::pos2(inner.left() + indent + 4.0, header.top() + 20.0_f32.min(header.height() / 2.0)),
+                        egui::pos2(
+                            inner.left() + indent + 4.0,
+                            header.top() + 20.0_f32.min(header.height() / 2.0),
+                        ),
                         vec2(14.0, 14.0),
                     );
                     let tr = ui
@@ -1698,7 +1758,11 @@ impl App {
                     if tr.clicked() {
                         let alt = ui.input(|i| i.modifiers.alt);
                         if alt {
-                            let stacks = view.nodes.iter().filter(|m| m.kind.ends_with("_stack")).map(|m| m.id.clone());
+                            let stacks = view
+                                .nodes
+                                .iter()
+                                .filter(|m| m.kind.ends_with("_stack"))
+                                .map(|m| m.id.clone());
                             if folded {
                                 self.edit.folded.clear();
                             } else {
@@ -1714,7 +1778,9 @@ impl App {
                 let indent = if stack { indent + 14.0 } else { indent };
                 let inner = Rect::from_min_max(inner.min + vec2(indent, 0.0), inner.max);
                 // A summing stack is a bus: its children mix into its strip.
-                if n.kind == "summing_stack" {
+                // Not where it would run into the name.
+                let tight = header.height() < 40.0;
+                if n.kind == "summing_stack" && !tight {
                     ui.painter().text(
                         egui::pos2(inner.left(), header.bottom() - 4.0),
                         Align2::LEFT_BOTTOM,
@@ -1726,7 +1792,8 @@ impl App {
                 // How many takes it has: opens and folds their lanes.
                 let mut under = inner.left();
                 let short = header.height() <= 34.0;
-                let counts = !n.takes.is_empty() || !n.lanes.is_empty() || self.edit.auto.is_open(n);
+                let counts =
+                    !n.takes.is_empty() || !n.lanes.is_empty() || self.edit.auto.is_open(n);
                 if counts && !short {
                     let line = Rect::from_min_max(
                         egui::pos2(inner.left(), header.bottom() - 20.0),
@@ -1735,7 +1802,14 @@ impl App {
                     let made = ui.scope_builder(egui::UiBuilder::new().max_rect(line), |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            crate::take_lanes::count(ui, &t, &view, &mut self.edit.take_lanes, n, false);
+                            crate::take_lanes::count(
+                                ui,
+                                &t,
+                                &view,
+                                &mut self.edit.take_lanes,
+                                n,
+                                false,
+                            );
                             crate::auto_lanes::count(ui, &t, &view, &mut self.edit.auto, n);
                         });
                     });
@@ -1743,8 +1817,11 @@ impl App {
                 }
                 // An instrument track: what plays its notes (UX fix 7);
                 // its record button records MIDI.
-                if n.kind == "instrument_track" && !short {
-                    let what = n.instrument.as_ref().map_or("no instrument", |i| i.name.as_str());
+                if n.kind == "instrument_track" && !tight {
+                    let what = n
+                        .instrument
+                        .as_ref()
+                        .map_or("no instrument", |i| i.name.as_str());
                     ui.painter().text(
                         egui::pos2(under, header.bottom() - 4.0),
                         Align2::LEFT_BOTTOM,
@@ -1777,7 +1854,14 @@ impl App {
                                 self.header_switches(ui, n, below, out);
                                 if short {
                                     crate::auto_lanes::count(ui, &t, &view, &mut self.edit.auto, n);
-                                    crate::take_lanes::count(ui, &t, &view, &mut self.edit.take_lanes, n, true);
+                                    crate::take_lanes::count(
+                                        ui,
+                                        &t,
+                                        &view,
+                                        &mut self.edit.take_lanes,
+                                        n,
+                                        true,
+                                    );
                                 }
                                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                     // Not selectable: a selectable label takes the
@@ -1799,6 +1883,24 @@ impl App {
                 );
             });
         }
+        let ends = rows.iter().skip(1).map(|r| r.1.top());
+        let held: Vec<crate::order::Row> = rows
+            .iter()
+            .zip(ends.chain([f32::INFINITY]))
+            .map(|(&(node, r), next)| crate::order::Row {
+                node,
+                from: r.top(),
+                to: next.min(r.top() + self.edit.whole_height(&view.nodes[node])),
+            })
+            .collect();
+        self.carry(
+            ui,
+            &view,
+            &held,
+            body,
+            moving::Along::Down { split: lanes_left },
+            out,
+        );
         {
             let g = ui.painter_at(master);
             g.rect_filled(master, CornerRadius::ZERO, t.raise);
@@ -2148,51 +2250,80 @@ impl App {
                     ui.label(RichText::new("No track selected.").color(t.muted));
                     return;
                 };
-                ui.label(RichText::new(&n.name).strong().size(t.size(3)));
-                ui.label(RichText::new(&n.path).size(t.size(0)).color(t.muted));
-                if n.id != MASTER {
-                    self.patch_menu(ui, &n, out);
-                }
-                ui.add_space(t.gap(1));
-                self.instrument_sections(ui, &n, out);
-                section(ui, &t, "INSERTS").show(ui, |ui| {
-                    self.strip_menu(ui, &n, out);
-                    self.inspector_inserts(ui, &n, out);
-                });
-                if n.id == MASTER {
-                    // The master's fader, mono and loudness live on its strip.
-                    return;
-                }
-                section(ui, &t, "SENDS").show(ui, |ui| self.sends(ui, &n, out));
-                section(ui, &t, "CHANNEL").show(ui, |ui| {
-                    // Input and output first, as in a channel strip (UX fix 12).
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| self.input_picker(ui, &n, out));
-                        ui.add_space(t.gap(2));
-                        ui.vertical(|ui| self.output_picker(ui, &n, out));
-                    });
-                    ui.add_space(t.gap(1));
-                    ui.horizontal(|ui| {
-                        ui.vertical(|ui| {
-                            let height = (ui.available_height() - 60.0).clamp(140.0, 300.0);
-                            let db = self.level_fader(ui, &n, "inspector-fader", height, true, out);
-                            ui.label(RichText::new(db_text(db)).monospace().color(t.accent));
-                            self.readout_button(ui, &n.id);
-                            self.meter_point(ui, &n, out);
-                        });
-                        ui.vertical(|ui| {
-                            ui.horizontal(|ui| self.rms(ui, &n, out));
-                            self.monitor_row(ui, &n, out);
-                            ui.add_space(t.gap(1));
-                            ui.label(RichText::new("PAN").size(t.size(0) - 1.0).color(t.muted));
-                            self.pan_knob(ui, &n, 44.0, out);
-                            self.mono_switch(ui, &n, out);
-                        });
-                    });
-                });
+                let held = ui.ctx().dragged_id();
+                let room = ui.available_height();
+                // Under the tabs, which stay. What's held isn't scrolled away.
+                let r = egui::ScrollArea::vertical()
+                    .id_salt("inspector")
+                    .auto_shrink([false, false])
+                    .scroll_source(egui::scroll_area::ScrollSource {
+                        mouse_wheel: held.is_none(),
+                        ..Default::default()
+                    })
+                    .show(ui, |ui| self.inspector(ui, &n, room, out));
+                hands::let_go_unseen(ui.ctx(), r.inner_rect, r.inner);
             }
             Left::Plugins => self.plugins_tab(ui, out),
         }
+    }
+
+    /// The selected track's pane, `room` points of it in view. Gives the
+    /// controls in it that a hand can be on.
+    fn inspector(
+        &mut self,
+        ui: &mut egui::Ui,
+        n: &NodeView,
+        room: f32,
+        out: &mut Vec<String>,
+    ) -> Rect {
+        let t = self.theme.clone();
+        let top = ui.cursor().top();
+        ui.label(RichText::new(&n.name).strong().size(t.size(3)));
+        ui.label(RichText::new(&n.path).size(t.size(0)).color(t.muted));
+        if n.id != MASTER {
+            self.patch_menu(ui, n, out);
+        }
+        ui.add_space(t.gap(1));
+        self.instrument_sections(ui, n, out);
+        section(ui, &t, "INSERTS").show(ui, |ui| {
+            self.strip_menu(ui, n, out);
+            self.inspector_inserts(ui, n, out);
+        });
+        if n.id == MASTER {
+            // The master's fader, mono and loudness live on its strip.
+            return ui.min_rect();
+        }
+        section(ui, &t, "SENDS").show(ui, |ui| self.sends(ui, n, out));
+        section(ui, &t, "CHANNEL").show(ui, |ui| {
+            // Input and output first, as in a channel strip (UX fix 12).
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| self.input_picker(ui, n, out));
+                ui.add_space(t.gap(2));
+                ui.vertical(|ui| self.output_picker(ui, n, out));
+            });
+            ui.add_space(t.gap(1));
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    // From the pane and what's above it, not from where
+                    // it's scrolled to: it mustn't grow on the way.
+                    let above = ui.cursor().top() - top;
+                    let height = (room - above - 60.0).clamp(140.0, 300.0);
+                    let db = self.level_fader(ui, n, "inspector-fader", height, true, out);
+                    ui.label(RichText::new(db_text(db)).monospace().color(t.accent));
+                    self.readout_button(ui, &n.id);
+                    self.meter_point(ui, n, out);
+                });
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| self.rms(ui, n, out));
+                    self.monitor_row(ui, n, out);
+                    ui.add_space(t.gap(1));
+                    ui.label(RichText::new("PAN").size(t.size(0) - 1.0).color(t.muted));
+                    self.pan_knob(ui, n, 44.0, out);
+                    self.mono_switch(ui, n, out);
+                });
+            });
+        });
+        ui.min_rect()
     }
 
     fn right_panel(&mut self, ui: &mut egui::Ui, out: &mut Vec<String>) {
@@ -2365,9 +2496,13 @@ impl App {
                         // Under everything on it, so the faders and knobs get
                         // their own clicks.
                         let under = ui.scope_id().with(("strip", &n.id));
-                        if ui.interact(slot, under, Sense::click()).clicked() {
+                        let r = ui.interact(slot, under, Sense::click_and_drag());
+                        self.strip_hits.push((n.id.clone(), slot));
+                        self.pick_up(&r, n);
+                        if r.clicked() {
                             self.edit.selected_track = Some(n.id.clone());
                         }
+                        r.explains_when_asked("edit.order");
                         let frame = ui
                             .scope_builder(egui::UiBuilder::new().max_rect(slot), |ui| {
                                 egui::Frame::new()
@@ -2421,6 +2556,29 @@ impl App {
                                 t.track_colour(p),
                             );
                         }
+                    }
+                    if self.order.is_some() {
+                        let held: Vec<crate::order::Row> = shown
+                            .iter()
+                            .enumerate()
+                            .map(|(k, &node)| crate::order::Row {
+                                node,
+                                from: origin.x + xs[k] - gap / 2.0,
+                                to: origin.x + xs[k] + width(k) + gap / 2.0,
+                            })
+                            .filter(|r| r.to > strips_rect.left() && r.from < strips_rect.right())
+                            .collect();
+                        let along = moving::Along::Across;
+                        let nudge = self.edge_pull(ui, strips_rect, false);
+                        if nudge != 0.0 {
+                            let by = vec2(-nudge, 0.0);
+                            ui.scroll_with_delta_animation(
+                                by,
+                                egui::style::ScrollAnimation::none(),
+                            );
+                        }
+                        let view = self.view.clone();
+                        self.carry(ui, &view, &held, strips_rect, along, out);
                     }
                 });
         });
@@ -3012,9 +3170,13 @@ pub(crate) fn quote(s: &str) -> String {
 }
 
 #[cfg(test)]
+mod around_tests;
+#[cfg(test)]
 mod auto_tests;
 #[cfg(test)]
 mod fade_tests;
+#[cfg(test)]
+mod inspector_tests;
 #[cfg(test)]
 mod play_tests;
 #[cfg(test)]

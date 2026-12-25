@@ -47,6 +47,8 @@ add_library(backline_engine STATIC
     src/SongExport.cpp
     src/RealtimeGuard.h
     src/RealtimeGuard.cpp
+    src/Usage.h
+    src/Usage.cpp
     src/CrashReporter.h
     src/CrashReporter.cpp
     src/SessionState.h
@@ -131,5 +133,5 @@ add_dependencies(backline_engine cargo-build_bl_bridge)
 
 # Rust's getrandom (used by Loro) needs BCrypt on Windows.
 if(WIN32)
-    target_link_libraries(backline_engine PUBLIC bcrypt)
+    target_link_libraries(backline_engine PUBLIC bcrypt psapi)
 endif()

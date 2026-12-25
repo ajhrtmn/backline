@@ -141,6 +141,9 @@ impl Theme {
         v.widgets.hovered.fg_stroke = Stroke::new(1.0, self.text);
         v.widgets.active.fg_stroke = Stroke::new(1.0, self.accent_bright);
         ctx.set_visuals(v);
+        // Ctrl/Cmd with + and - zoom the song; egui would make every word
+        // and button in the window larger with it.
+        ctx.options_mut(|o| o.zoom_with_keyboard = false);
         ctx.all_styles_mut(|s| {
             s.spacing.item_spacing = egui::vec2(self.gap(1), self.gap(0));
             s.spacing.button_padding = egui::vec2(self.gap(1), self.gap(0) * 0.75);

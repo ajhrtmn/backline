@@ -160,6 +160,16 @@ to CI.
   and tempo changes), `packed` and `written` in `bl-model` (damaged bytes),
   `bl-commands/tests/sequences.rs` and `app/auto_tests.rs`. Budgets:
   `bl-commands/tests/perf.rs`.
+- **Getting around (M6 piece 8a):** `app/around_tests.rs` in `bl-webui` clicks
+  and drags the zoom controls, tracks, strips and lane edges with real events,
+  and compares with the key, the menu item or `track.move`; a random hand then
+  does all of it at window sizes from 1 to 10,000 points.
+  `app/inspector_tests.rs` scrolls the inspector past every knob and checks
+  that a hand lets go when its control leaves the screen. `usage.rs` has the
+  bars' own tests. In the engine, `tests/cpp/Usage.cpp`: a plugin that burns a
+  known share of each block, one block that's too long, a gigabyte taken and
+  let go, and tracks reordered while they play. Budgets: `bl-canvas`
+  `tests/perf.rs`.
 - **Blocks faster than real ones:** a test that asks for sound as fast as it
   can may outrun the disk, and what Tracktion hasn't read yet is silent.
   `played` in `Stage.h` asks the file cache whether that happened and plays

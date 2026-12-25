@@ -47,7 +47,7 @@ jobs:
       - name: Property and hostile-input tests
         # Run every test program even after one fails, so a failure never
         # hides the ones after it.
-        run: cargo test --release ${{ matrix.part == 'bl-project' && '-p bl-project' || matrix.part == 'most' && '--workspace --exclude bl-stretch --exclude bl-project' || '--workspace --exclude bl-stretch' }} --no-fail-fast -- --skip whatever_happens_the_song_ends_up_with_its_good_copies --skip any_hand_in_the_lanes_leaves_a_song_that_draws_and_saves
+        run: cargo test --release ${{ matrix.part == 'bl-project' && '-p bl-project' || matrix.part == 'most' && '--workspace --exclude bl-stretch --exclude bl-project' || '--workspace --exclude bl-stretch' }} --no-fail-fast -- --skip whatever_happens_the_song_ends_up_with_its_good_copies --skip any_hand_in_the_lanes_leaves_a_song_that_draws_and_saves --skip no_drag_or_zoom_loses_a_track_or_a_clip
       # These stretch real sound in every case, up to a quarter of a second
       # each, or draw a window dozens of times: 20,000 of them don't fit in
       # the job's time.
@@ -62,6 +62,7 @@ jobs:
         run: |
           cargo test --release -p bl-stretch --no-fail-fast
           cargo test --release -p bl-webui --lib any_hand_in_the_lanes_leaves_a_song_that_draws_and_saves
+          cargo test --release -p bl-webui --lib no_drag_or_zoom_loses_a_track_or_a_clip
         env:
           PROPTEST_CASES: "1000"
       - name: Performance budgets

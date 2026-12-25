@@ -1205,7 +1205,7 @@ fn panes_fold_and_preferences_survive_damage() {
     again.apply_prefs("folded=,,\u{0},");
     assert!(again.edit.folded.iter().all(|id| !id.is_empty()));
     other.apply_prefs("row_height=NaN\nrow_height=1e30\nleft=maybe\nkeys=nope\n=\n\u{0}\ngrid=1/7");
-    assert_eq!(other.edit.row_height, crate::edit::ROW_MAX);
+    assert_eq!(other.edit.height_of("any"), crate::edit::ROW_MAX);
     assert!(!other.panes.left);
     frame(&mut other, &mut song, &ctx, vec![]);
 }

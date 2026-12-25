@@ -1,0 +1,39 @@
+# Getting around: the zoom controls, taller tracks and lanes, a track on its
+# way, the bars for the processor and memory, and the scrolling inspector.
+scale 2
+window 1600 1000
+open @/Northern Lights.backline
+wait 1000
+say auto.draw "Hats" fader 5.1=-24:s-curve,9.1=-12:hold,13.1=-18:slow:40,17.1=-9
+say auto.draw "Hats" pan 5.1=C,9.1=L40:s-curve,13.1=R40:s-curve,17.1=C
+say auto.lanes "Hats" on
+prefs command=false
+prefs scroll=0
+wait 500
+picture 14-around
+hold 320 300 330 610
+wait 500
+picture 15-moving-a-track
+drop 330 610
+wait 300
+key ctrl + Z
+point 900 600
+window 1000 640
+prefs right=false
+prefs tall=0.6
+wait 700
+picture 16-around-narrow
+prefs command=true
+wait 300
+say auto.lanes "Hats" off
+prefs command=false
+prefs tab=mixer
+wait 500
+hold 420 600 700 420
+wait 500
+picture 17-moving-a-strip
+drop 640 30
+point 690 510
+window 700 520
+wait 700
+picture 18-around-small

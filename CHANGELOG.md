@@ -241,3 +241,12 @@
 - Fixed: a clip edit that changed nothing (moved to where it was) still wrote to the song and made an undo step.
 - Fixed: after an undo, a lane could be drawn as it was before, until something else changed.
 - A command that's refused is no longer written to the log whole when it's very long.
+- **Zoom from the screen.** Two small controls sit over the track names, one for time and one for height: drag, click - or +, double-click to fit. Everything grows together, take and automation lanes too, and what's under the pointer stays there. Zoom to Selection fills the window both ways.
+- **Keys for track height,** the same in all three key presets: Ctrl or Cmd+Down is taller, +Up is shorter, Alt+F fits every track in the window, Alt+0 goes back to the standard heights. In the arranger-first preset, Ctrl or Cmd+Up and +Down zoomed time before; Left and Right still do.
+- **Put tracks in order by dragging them,** by the name in the track view or by the strip in the mixer. A line shows where it lands, a stack lights up when the track would go into it, the view scrolls at the edges, and Escape puts it back. Alt+Up and Alt+Down move the selected track. It's one undo step, and the song plays on without a gap.
+- **Every take and automation lane has its own height:** drag its bottom edge, double-click to reset. Heights are kept.
+- **The inspector scrolls** when it's longer than the window, and its tabs stay put. A knob takes the wheel only once you've moved the pointer onto it, so scrolling never turns one.
+- **Processor and memory** in the transport bar: how hard the audio works with its highest in the last ten seconds, and Backline's memory out of the computer's. A dropout leaves a mark with a count until you click it, also when the bars don't fit. The numbers are in words when you point at them. View ▸ Processor and Memory hides them.
+- Fixed: if another track was selected while you held a fader or knob in the inspector, your hand went on to that track's.
+- Fixed: Ctrl or Cmd with + and - made the whole window's text larger along with zooming the song.
+- Fixed: with automation in the song, the toolbar was too wide for a narrow window and pushed the tracks past its edge.

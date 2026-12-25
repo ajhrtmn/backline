@@ -27,6 +27,7 @@ const GROUPS: &[(Group, u8)] = &[
     (Group::Notice, 2),
     // One group that folds first.
     (Group::Setup, 0),
+    (Group::Usage, 1),
     (Group::Panes, 9),
     (Group::StreamSafe, 10),
     (Group::Stretching, 8),
@@ -49,6 +50,7 @@ enum Group {
     Key,
     Notice,
     Setup,
+    Usage,
     Panes,
     StreamSafe,
     Stretching,
@@ -57,6 +59,8 @@ enum Group {
 
 /// Room kept for the More button.
 const MORE: f32 = 58.0;
+/// The same while it says there was a dropout.
+const MORE_DROPOUT: f32 = 78.0;
 /// A long song title takes at most this much of the bar.
 const TITLE: f32 = 150.0;
 /// Meters offered; any other is typed.
@@ -76,7 +80,9 @@ impl App {
         let shown = match &known {
             Some(w) => {
                 let p: Vec<u8> = GROUPS.iter().map(|g| g.1).collect();
-                fitting(w, &p, gap, MORE, space)
+                let dropout = !self.usage.hidden && self.usage.missed() > 0;
+                let more = if dropout { MORE_DROPOUT } else { MORE };
+                fitting(w, &p, gap, more, space)
             }
             None => vec![true; GROUPS.len()],
         };
@@ -145,6 +151,7 @@ impl App {
         self.stretching.to_string().len().hash(&mut h);
         (self.stretching > 0).hash(&mut h);
         self.exporting.is_some().hash(&mut h);
+        self.usage.hidden.hash(&mut h);
         self.low_latency_now().hash(&mut h);
         format!(
             "{:.1}{:.1}",
@@ -174,7 +181,11 @@ impl App {
     /// changes what you hear.
     fn more(&mut self, ui: &mut egui::Ui, t: &Theme, shown: &[bool], out: &mut Vec<String>) {
         let hidden = |g: Group| GROUPS.iter().zip(shown).any(|(x, s)| x.0 == g && !s);
-        let on = if !hidden(Group::Setup) {
+        let usage = !self.usage.hidden && hidden(Group::Usage);
+        let lost = usage && self.usage.missed() > 0;
+        let on = if lost {
+            Some("Dropout")
+        } else if !hidden(Group::Setup) {
             None
         } else if self.view.master_mono {
             Some("Mono")
@@ -185,7 +196,7 @@ impl App {
         };
         let label = match on {
             Some(w) => RichText::new(format!("{w} ▾"))
-                .color(t.accent_bright)
+                .color(if lost { t.clip } else { t.accent_bright })
                 .strong(),
             None => RichText::new("More ▾"),
         };
@@ -243,6 +254,11 @@ impl App {
             Group::Key => self.key_readout(ui, t, out),
             Group::Notice => self.budget_notice(ui, t, out),
             Group::Setup => self.setup_switches(ui, t, out),
+            Group::Usage => {
+                if !self.usage.hidden {
+                    self.usage.show(ui, t).explains("song.usage");
+                }
+            }
             Group::Panes => self.pane_switches(ui),
             Group::StreamSafe => {
                 if self.view.stream_safe {

@@ -103,6 +103,14 @@ How much of what this computer can play live the song needs. Near the limit, sou
 
 Try: Freeze the heaviest tracks first.
 
+## usage: Processor and memory
+
+How hard the computer is working on the song. CPU is the share of the time there is that playing takes; the bright line is its highest in the last ten seconds. MEM is Backline's memory, out of what the computer has.
+
+At 100% there's no time left, and the sound gets a gap: a dropout. A mark with a count stays until you click it, so you know even if you missed it. If it happens during a take, listen to that place again. LOW means the computer is running short of memory, whoever uses it.
+
+Try: Freeze the track with the most plugins and watch CPU go down.
+
 ## start: Start page
 
 Begins a new song from a template, or opens one you worked on lately. Each song's Versions open from here too.

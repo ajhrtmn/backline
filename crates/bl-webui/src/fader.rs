@@ -32,7 +32,10 @@ pub fn fader_with(
 ) -> FaderOutput {
     let [cap_w, cap_h] = theme.cap;
     let width = cap_w + if labels { 34.0 } else { 14.0 };
-    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click_and_drag());
+    // Known by its own id, not by its place in the pane: when another track's
+    // fader comes to stand here, a hand on this one isn't on that.
+    let (_, rect) = ui.allocate_space(vec2(width, height));
+    let response = ui.interact(rect, id, Sense::click_and_drag());
     let response = response.on_hover_cursor(egui::CursorIcon::ResizeVertical);
     let top = rect.top() + cap_h / 2.0;
     let bottom = rect.bottom() - cap_h / 2.0;

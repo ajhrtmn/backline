@@ -192,6 +192,39 @@ label 70,10 concave
 
 Try: Concave often sounds most natural at the end of a song.
 
+## zoom: Zoom and track height
+
+Shows more of the song, or more of its detail. Above the track names are two controls: the first zooms time, the second makes every track higher or lower. Drag one, click its - or +, or double-click its middle to fit everything in the window. Tracks and lanes you sized by hand grow in proportion.
+
+To size one track or one lane, drag the bottom edge of its header. It snaps to standard heights; double-click the edge to set it back.
+
+```figure
+caption The same track, low and high
+line faint 6,8 6,18 94,18 94,8 6,8
+wave faint 8,13 92,13 9 3
+line 6,24 6,46 94,46 94,24 6,24
+wave 8,35 92,35 9 9
+```
+
+Try: Drag along a verse on two tracks, then zoom to the selection. The verse fills the window both ways.
+
+## order: Move a track
+
+Drag a track by its name, or by its strip in the mixer. A line shows where it lands. Over the middle of a stack the whole stack lights up, and the track goes in it. Drag to the left of a stack's last track to go out below the stack. Escape puts it back.
+
+```figure
+caption Between two tracks it lands there; on a stack it goes in
+line 6,8 94,8
+label 20,4 Drums
+line faint 14,18 94,18
+label 26,13 Kick
+line 14,28 94,28
+line faint 14,38 94,38
+label 26,33 Snare
+```
+
+Try: Put the tracks you're working on next to each other. It changes nothing you hear, unless a track goes into or out of a stack that has plugins or a level of its own.
+
 ## crossfade: Crossfade
 
 Fades one clip out while the next fades in, so the join can't be heard.

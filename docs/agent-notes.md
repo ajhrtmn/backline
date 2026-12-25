@@ -11,10 +11,9 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nobody. M6 pieces 1 to 8 are built (Dec 25, 2026; reports in
-  `docs/milestones/M6.md`). Next is 7a, a small fix that keeps plugin
-  settings from being lost, then 8a, zoom and track order,
-  and 8b, blend, sends and quick cuts (ADR-0014; plan §2v). One piece per chat, in order; read M6.md's piece and
+- Nobody. M6 pieces 1 to 8 and 8a are built (Dec 25, 2026; reports in
+  `docs/milestones/M6.md`). Next is 8b, blend, sends and quick cuts (ADR-0014; plan §2v).
+  Still open: 7a, a small fix that keeps plugin settings from being lost. One piece per chat, in order; read M6.md's piece and
   its ADR first.
   Still waiting for AJ: the Logic loops licence, and fonts for Chinese and
   Arabic names.
@@ -136,6 +135,20 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   does (`Carried::by_time`). A setting a hand holds must be let go when it
   leaves the screen, or its strip stays in write. The writer is told of a
   jump by the place it's given, so give it every frame's.
+- Heights, learnt in piece 8a: `EditState` keeps heights as they were before
+  the zoom and multiplies by `tall` when drawing (`heights.rs`), so zooming in
+  and back returns exactly. Ask `height_of` and `lane_height`; don't read the
+  maps.
+- egui knows a widget by its place unless you give it an id, and a drag goes
+  on after its widget is gone. Whatever is dragged needs an id that says whose
+  it is (`ui.interact(rect, id, …)`), or the hand goes on to what stands there
+  next.
+- The wheel belongs to a knob only after `knob::take_wheel` gave it. Anything
+  new that takes the wheel inside a scrolled pane should ask the same way.
+- In a tour file, `say` types into the command line: after `prefs command=false`
+  the letters are shortcuts (`r` records). Hide it last.
+- `.explains()` also shows a hint on hover. For something large the pointer
+  rests on, use `.explains_when_asked()`, which only answers the ? key.
 - Never remember something by an address (`as_ptr`): after an undo a new
   list can lie where the old one was. Keep the `Arc` and compare with
   `ptr_eq`, as `bl_dsp::automation::Which` does.

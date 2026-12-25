@@ -97,6 +97,51 @@ fn arc(c: Pos2, r: f32, a0: f32, a1: f32, stroke: Stroke) -> Shape {
 
 pub use bl_dsp::taper::pan_text;
 
+/// How long the wheel must have been still before a knob takes it.
+const STILL: f64 = 0.3;
+
+/// Which knob has the wheel, and when it last turned. A knob takes it only
+/// once the pointer was moved onto it: one that a scrolling pane carries
+/// under a still pointer must not turn.
+#[derive(Clone, Copy, Default)]
+struct Wheel {
+    turned: Option<f64>,
+    knob: Option<(egui::Id, u64)>,
+}
+
+fn wheel_id() -> egui::Id {
+    egui::Id::unique("the wheel and the knobs")
+}
+
+/// Once a frame, before anything takes the wheel: when it turned.
+pub fn watch_wheel(ctx: &egui::Context) {
+    let (turns, now) = ctx.input(|i| (i.smooth_scroll_delta != egui::Vec2::ZERO, i.time));
+    if turns {
+        ctx.data_mut(|d| d.get_temp_mut_or_default::<Wheel>(wheel_id()).turned = Some(now));
+    }
+}
+
+/// The wheel's turn, if this knob under the pointer has it. Then nothing
+/// else gets it, and the pane around the knob stays still.
+fn take_wheel(ui: &Ui, id: egui::Id) -> f32 {
+    let pass = ui.ctx().cumulative_pass_nr();
+    let (moved, now) = ui.input(|i| (i.pointer.delta() != egui::Vec2::ZERO, i.time));
+    let mine = ui.data_mut(|d| {
+        let w = d.get_temp_mut_or_default::<Wheel>(wheel_id());
+        let had = w.knob.is_some_and(|(k, seen)| k == id && seen + 1 >= pass);
+        let still = w.turned.is_none_or(|t| now - t > STILL);
+        let mine = had || (moved && still);
+        if mine {
+            w.knob = Some((id, pass));
+        }
+        mine
+    });
+    if !mine {
+        return 0.0;
+    }
+    ui.input_mut(|i| std::mem::take(&mut i.smooth_scroll_delta).y)
+}
+
 /// A knob `size` points across, with its readout underneath.
 pub fn knob(
     ui: &mut Ui,
@@ -111,7 +156,9 @@ pub fn knob(
         *value = spec.default;
     }
     *value = value.clamp(spec.min, spec.max);
-    let (rect, response) = ui.allocate_exact_size(vec2(size, size + 14.0), Sense::click_and_drag());
+    // Known by its own id, as a fader is.
+    let (_, rect) = ui.allocate_space(vec2(size, size + 14.0));
+    let response = ui.interact(rect, id, Sense::click_and_drag());
     let response = response.on_hover_text(format!(
         "{}: drag, Shift for fine, double-click to reset",
         spec.name
@@ -138,7 +185,7 @@ pub fn knob(
         committed = true;
     }
     if response.hovered() {
-        let wheel = ui.input(|i| i.smooth_scroll_delta.y);
+        let wheel = take_wheel(ui, id);
         if wheel != 0.0 {
             *value = (*value + (wheel as f64).signum() * span / 100.0).clamp(spec.min, spec.max);
             committed = true;

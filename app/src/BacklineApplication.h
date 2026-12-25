@@ -19,6 +19,7 @@
 #include "SmokeTest.h"
 #include "SongExport.h"
 #include "Transport.h"
+#include "Usage.h"
 #include "VersionsPanel.h"
 
 namespace te = tracktion;
@@ -156,6 +157,7 @@ public:
         log_info (toRust ("demo project bound: " + juce::String ((int) binder->getNumBoundTracks()) + " tracks"));
 
         transport = std::make_unique<Transport> (*edit, *recorder);
+        loadReader = std::make_unique<LoadReader> (engine->getDeviceManager());
         transport->onLost = [this] (const juce::String& why) { tell ("Stopped", why); };
 
         if (classic)
@@ -213,6 +215,8 @@ public:
         transport = nullptr;
         recorder = nullptr; // stops listening to the transport before the edit goes
         midiInputs = nullptr; // stops listening to the engine's devices
+        loadReader = nullptr;
+        memoryWatch.watch (false);
         binder = nullptr;
         edit = nullptr;
         engine = nullptr;
@@ -443,6 +447,8 @@ private:
     bool restarting = false; // session already saved; the folder is closed
     bool smokeTest = false;
     std::unique_ptr<SmokeTest> smoke;
+    std::unique_ptr<LoadReader> loadReader;
+    MemoryWatch memoryWatch;
     double metersFedAt = 0;
     bool metersActive = false;
     // The Settings window's audio page (§2s): what was last sent; check
@@ -781,6 +787,7 @@ private:
         if (transport == nullptr)
             return;
         const auto now = transport->poll (songRate);
+        followUsage (now.playing);
         if (recovering && (*recovering)->is_done())
         {
             auto r = std::move (*recovering);
@@ -808,6 +815,26 @@ private:
             if (std::exchange (rebindWanted, false))
                 rebind();
         }
+    }
+
+    /** The bars for the processor and the memory (plan §2q): a frame only
+        when one of them would move. */
+    void followUsage (bool playing)
+    {
+        if (canvasWindow == nullptr)
+            return;
+        auto& view = *canvasWindow->view;
+        const bool shown = ! view.gui().usage_hidden();
+        memoryWatch.watch (shown);
+        if (! shown)
+            return;
+        bool moved = false;
+        if (const auto r = loadReader->read (playing, juce::Time::getMillisecondCounterHiRes()))
+            moved = view.gui().set_usage_load (r->load, r->worst, r->dropouts, r->playing);
+        if (const auto m = memoryWatch.take())
+            moved = view.gui().set_usage_memory (m->used, m->total, m->isShort) || moved;
+        if (moved)
+            view.requestFrame();
     }
 
     /** Hands on controls (ADR-0014): what they did is written into the lanes

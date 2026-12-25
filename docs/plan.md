@@ -771,7 +771,7 @@ being shared under GPLv3.
 - **Pre- and post-fader metering** toggles on every strip and in the inspector. **M3**.
 - **Mono / stereo switch** on every track and on the master (`mono <track>`, `master.mono`): one click, stored with the song now (M2), summing in the engine with the mixer (**M3**). The master's switch is the quick mono-compatibility check.
 - **One knob, many pan modes.** Every rotary setting uses the same knob (BL-KNB-01..03). Pan modes are balance, stereo pan (position and width), dual pan (L and R) and binaural, each drawn its own way and picked with a right-click. The drawings are in now; width, dual and binaural sound come with the mixer (**M3**).
-- **Track heights, Logic-style.** Each track has its own height: drag the bottom edge of its header, and it snaps to a set of standard heights (32 to 320 points) so tracks line up again; double-click resets it. Alt+wheel sizes the selected track (every track when none is selected). Alt+F shares the window's height between the tracks you haven't sized by hand; Alt+Shift+F keeps doing that as the window resizes; Alt+0 resets every height. Heights are kept between sessions. Done in M2. **Next (M6 piece 8a, AJ, Dec 23, 2026):** zoom controls on screen for time and height, keys for height, and tracks dragged into another order.
+- **Track heights, Logic-style.** Each track has its own height: drag the bottom edge of its header, and it snaps to a set of standard heights (32 to 320 points) so tracks line up again; double-click resets it. Alt+wheel sizes the selected track (every track when none is selected). Alt+F shares the window's height between the tracks you haven't sized by hand; Alt+Shift+F keeps doing that as the window resizes; Alt+0 resets every height. Heights are kept between sessions. Done in M2. Zoom controls on screen for time and height, keys for height, and tracks dragged into another order: done in M6 piece 8a.
 - **Clips keep to their kind.** Audio clips move freely between audio tracks, MIDI clips between instrument tracks; the model refuses a move across kinds (or onto a stack, bus or master) with a plain message, so a drag, a command and the fuzzer all meet the same rule. Done in M2.
 - **A view engine for any window.** Panes have priorities and fold in a set order as the window narrows (right first, then left; the edit window always keeps room), track heights can follow the window, and narrow windows will switch to compact strips. Your own pane choices always win. The first part is in M2; compact strips and density come with the M3 mixer.
 - **Busses and the master in the track view.** Aux and bus tracks show as rows by default, and the master is pinned under the tracks, so each has a lane for automation (lanes **M3**).
@@ -1124,11 +1124,11 @@ All of it is in M6 (decided by AJ, Dec 24, 2026): pieces 8, 8a and 8b.
   once. Snapping follows the edit mode; a modifier turns it off, down to the
   sample. No click at the cut: the two halves play as the whole did.
 - **Lanes have their own heights** (M6 piece 8a). Take lanes and automation
-  lanes are one fixed height each today. Each gets the track header's own
+  lanes were one fixed height each until then. Each has the track header's own
   behaviour (§2m): drag its bottom edge, standard heights to snap to,
   double-click to reset, kept between sessions.
 - **The inspector scrolls** (M6 piece 8a). A track with many inserts runs off the
-  bottom of a short window today, and its lower controls can't be reached.
+  bottom of a short window, and its lower controls couldn't be reached. Done.
 - **Split and copy automation** (M6 piece 8). A split adds a point where the
   line already is, so nothing changes until you move it. A range of a lane can
   be cut, copied, pasted, duplicated and moved: along the song, to the same

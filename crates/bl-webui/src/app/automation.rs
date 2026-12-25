@@ -278,9 +278,9 @@ impl App {
     ) {
         use egui::{pos2, Rect, Stroke};
         let t = self.theme.clone();
+        let kind = crate::heights::LaneKind::Auto;
+        let all = self.edit.lanes_height(&view.master, kind);
         let auto = &mut self.edit.auto;
-        let many = auto.many(&view.master);
-        let all = many as f32 * auto_lanes::LANE;
         if all > room.height() && ui.rect_contains_pointer(room) {
             let (by, plain) = ui.input(|i| (i.smooth_scroll_delta.y, i.modifiers.is_none()));
             auto.master_scroll -= if plain { by } else { 0.0 };
@@ -289,16 +289,16 @@ impl App {
             .master_scroll
             .clamp(0.0, (all - room.height()).max(0.0));
         let top = room.top() - auto.master_scroll;
-        let lanes: Vec<auto_lanes::Lane> = (0..many)
-            .map(|k| auto_lanes::Lane {
+        let lane =
+            |y: f32, h: f32| Rect::from_min_size(pos2(room.left(), y), egui::vec2(room.width(), h));
+        let lanes = self.edit.lanes_at(&view.master, kind, top, room, lane);
+        let lanes: Vec<auto_lanes::Lane> = lanes
+            .into_iter()
+            .map(|(lane, rect)| auto_lanes::Lane {
                 node: view.nodes.len(),
-                lane: k,
-                rect: Rect::from_min_size(
-                    pos2(room.left(), top + k as f32 * auto_lanes::LANE),
-                    egui::vec2(room.width(), auto_lanes::LANE),
-                ),
+                lane,
+                rect,
             })
-            .filter(|l| l.rect.intersects(room))
             .collect();
         let heads = room.with_max_x(lanes_left - 1.0);
         let panes = [heads, room.with_min_x(lanes_left)];

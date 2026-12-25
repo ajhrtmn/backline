@@ -947,6 +947,20 @@ mod ffi {
         /// The engine's measured load (0..1) and whether it's playing,
         /// for the machine budget's notice (§2q).
         fn set_live_load(self: &mut Canvas, load: f32, playing: bool);
+        /// The bars for the processor and the memory (§2q): the audio load,
+        /// its hardest block, the dropouts so far; Backline's memory, the
+        /// computer's, and whether that's running short. True when the bars
+        /// would look different, so a frame is worth drawing.
+        fn set_usage_load(
+            self: &mut Canvas,
+            load: f32,
+            worst: f32,
+            dropouts: u64,
+            playing: bool,
+        ) -> bool;
+        fn set_usage_memory(self: &mut Canvas, used: u64, total: u64, is_short: bool) -> bool;
+        /// The bars are switched off (View menu): nothing need be read.
+        fn usage_hidden(self: &Canvas) -> bool;
         /// The audio device, for the Settings window (§2s).
         fn set_audio_setup(self: &mut Canvas, setup: &BridgeAudioSetup);
         /// Open the Settings window (the shell's menu).

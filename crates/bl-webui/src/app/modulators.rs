@@ -279,7 +279,7 @@ fn targets(
     };
     for target in &m.targets {
         ui.horizontal(|ui| {
-            let id = ui.scope_id().with(("depth", &target.id));
+            let id = ui.scope_id().with(("depth", me, &target.id));
             let name = format!("How far it moves {}", target.name);
             let k = law_knob(
                 ui,

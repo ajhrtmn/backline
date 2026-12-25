@@ -14,6 +14,7 @@ void exportingTests();
 void compingTests();
 void automatingTests();
 void writingTests();
+void usageTests();
 
 int main (int argc, char** argv)
 {
@@ -2158,6 +2159,7 @@ int main (int argc, char** argv)
     compingTests();
     automatingTests();
     writingTests();
+    usageTests();
 
     std::cout << "\n" << checks << " checks, " << failures << " failed\n";
     return failures == 0 ? 0 : 1;
