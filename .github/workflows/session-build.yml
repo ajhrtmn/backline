@@ -127,5 +127,13 @@ jobs:
             if [ -n "$PREVIOUS" ]; then range="$PREVIOUS..HEAD"; else range="HEAD"; fi
             git log --no-merges --format='- %s' $range | head -100
           } > notes.md
+          # This job's token may not tag a commit whose workflow files aren't
+          # main's: GitHub answers 403 (Dec 25, 2026: one was pushed while this
+          # ran). The next session build has these changes too.
+          git fetch -q origin main
+          if ! git diff --quiet "$GITHUB_SHA" origin/main -- .github/workflows; then
+            echo "::warning::Not published: main's workflow files changed while this was building. The next session build will have everything."
+            exit 0
+          fi
           gh release create "$tag" "Backline-$tag-windows-$signed.zip" \
             --prerelease --target "$GITHUB_SHA" --title "Session build $tag" --notes-file notes.md
