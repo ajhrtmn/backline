@@ -232,3 +232,11 @@
 - Fixed: while recording, moving a send that goes nowhere to the other side of the fader, along with a new mute lane, changed the plugin chain in the middle of the take.
 - `backline doctor` no longer counts MIDI clips as pointing at missing files.
 - Fixed: an installed plugin that was on the list but couldn't be loaded never came back until the song was opened again. Mend it and close the plugin list, and it's back with your next edit, lanes and all.
+- **Write automation with your hands** (ADR-0014). Each strip has a mode: read, touch, latch, write or trim, on its lane and in the mixer. Move a fader, a knob, or a setting in an installed plugin's own window while the song plays; you hear it at once, and when you let go or stop it's in the lane as one undo step, within 0.1 dB of what your hand did. Trim moves what's there up or down and keeps its shape.
+- **Shape a stretch of a lane.** Drag over it and it gets handles: the middle moves it up, down or along the song (with Ctrl or Cmd, a copy), top and bottom make it larger or smaller, the sides tilt it.
+- **Split, cut, copy, paste, duplicate and move automation,** along the song, to another track, or to another setting, where a value keeps its place along the control's travel. A split curve stays exactly that curve. Ctrl or Cmd + X, C, V work on a selected stretch of a lane.
+- **Snapshot** (Shift+W, or the mode menu): writes where the controls are into the selected stretch, or from the edit cursor on. "Write it here" on a control's menu does one.
+- **Lanes follow clips,** a switch over the tracks: move, copy, duplicate or cut a clip and what the lanes do under it goes along, in the same undo step. It's on until you turn it off.
+- `auto.mode`, `.write`, `.fill`, `.transform`, `.split`, `.cut`, `.copy`, `.move`, `.duplicate`, `.paste`, `.snapshot` and `.follow` do the same by command, and `--lanes` on the clip and range commands.
+- Fixed: a clip edit that changed nothing (moved to where it was) still wrote to the song and made an undo step.
+- A command that's refused is no longer written to the log whole when it's very long.

@@ -147,6 +147,19 @@ to CI.
   `app/auto_tests.rs` in `bl-webui`, where a random hand clicks, drags,
   types and undoes in open lanes. Budgets: `bl-dsp` and `bl-canvas`
   `tests/perf.rs`, and "budget: 64 tracks" with `BL_BUDGET=1`.
+- **Writing automation (M6 piece 8):** `tests/cpp/Writing.cpp` has a scripted
+  hand ride a fader in touch, latch, write and trim in the real engine, and
+  compares what plays afterwards with where the *hand* was, step by step (not
+  with what was heard then: the fader comes 5 ms after a hand). Then it
+  plays on with no hand and checks that the lane has the same points. Also a
+  knob in a pretend installed plugin's window, Tracktion's own settings, and
+  "whatever is done mid-write": random hands with stops, jumps, cycling, undo
+  and deleted tracks, `BL_FUZZ_WRITING` runs from `BL_FUZZ_SEED`, 1.5 s each in
+  real time. Below it: `bl_edit`'s `writing`, `writing/cuts`, `writer` and
+  `following` (each compares curves at many places, over random lanes, laws
+  and tempo changes), `packed` and `written` in `bl-model` (damaged bytes),
+  `bl-commands/tests/sequences.rs` and `app/auto_tests.rs`. Budgets:
+  `bl-commands/tests/perf.rs`.
 - **Blocks faster than real ones:** a test that asks for sound as fast as it
   can may outrun the disk, and what Tracktion hasn't read yet is silent.
   `played` in `Stage.h` asks the file cache whether that happened and plays

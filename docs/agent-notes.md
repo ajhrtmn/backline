@@ -11,9 +11,9 @@ changing (so others stay out), traps found, results others can use.
 
 ## Who's working where
 
-- Nobody. M6 pieces 1 to 7 are built (Dec 23, 2026; reports in
+- Nobody. M6 pieces 1 to 8 are built (Dec 25, 2026; reports in
   `docs/milestones/M6.md`). Next is 7a, a small fix that keeps plugin
-  settings from being lost, then piece 8, writing and shaping automation, then 8a, zoom and track order,
+  settings from being lost, then 8a, zoom and track order,
   and 8b, blend, sends and quick cuts (ADR-0014; plan §2v). One piece per chat, in order; read M6.md's piece and
   its ADR first.
   Still waiting for AJ: the Logic loops licence, and fonts for Chinese and
@@ -129,6 +129,15 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   on the canvas (`pointermove` and `mousemove`, and so on); with `altKey` for
   an Alt-drag. Leave out the release to picture it halfway. Tests still drag
   with egui events in Rust, as roll.rs does.
+- Automation, learnt in piece 8: the fader comes 5 ms after a hand, so compare
+  what's played back with the hand and not with what was heard live. After a
+  move (`auto.move`) the old place is a straight line, not the lane's old
+  value. A point under a clip moves by seconds or by beats, whichever the clip
+  does (`Carried::by_time`). A setting a hand holds must be let go when it
+  leaves the screen, or its strip stays in write. The writer is told of a
+  jump by the place it's given, so give it every frame's.
+- A cargo test program's path as `perf-*` also matches its `.d` file, which
+  then counts as a filter: everything "passes" with 0 tests.
 - Local `wsl-check.sh app`: the smoke test can hang under xvfb while JUCE
   opens its windows (both tries, 5 min each) after all C++ checks pass;
   that is the documented flake, not a failure of the change.

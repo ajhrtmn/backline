@@ -39,6 +39,10 @@ This ADR follows the plan.
    queue stamped with the song position. When you let go or stop they are
    thinned and become one command, `auto.write`, and one undo step.
    While a hand is on a control the lane steps aside for it.
+   *Added Dec 25, 2026 (M6 piece 8):* written points are kept in chunks, many
+   to an entry, because the document takes 7 µs for each entry; and a point can
+   play only a part of its curve, so that splitting or cutting one changes
+   nothing. A song without either is stored as before.
 7. **A lane that is off, or in read-off, leaves the fixed value in charge.**
 
 ## Consequences
