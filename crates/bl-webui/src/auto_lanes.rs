@@ -781,8 +781,12 @@ fn lane_body(
         Some(h) => {
             ui.ctx().set_cursor_icon(selection::cursor(h));
             let stepped = travel.is_stepped();
-            resp.on_hover_text(selection::hint(h, stepped))
-                .explains("automation.stretch")
+            // One tip beside the pointer, and `?` still opens the card.
+            crate::explain::here(ui.ctx(), "automation.stretch");
+            resp.on_hover_ui_at_pointer(|ui| {
+                ui.label(selection::hint(h, stepped));
+                ui.weak("? explains");
+            })
         }
         None => resp.explains("automation.lanes"),
     };

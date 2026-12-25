@@ -61,7 +61,7 @@ pub use log::{CommandLog, ReplayError};
 pub use notes::note_ids;
 pub use registry::{all_commands, find_command, help_text, CommandSpec};
 pub use strips::stock_strips;
-pub use syntax::{quote, tokenize};
+pub use syntax::{brief, quote, tokenize};
 pub use taking::{
     plan_recording, playable_cycle, punch_window, record_onto, ruler_range, RecordPlan,
 };

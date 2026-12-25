@@ -178,9 +178,9 @@ pub fn patched(lane: &Laid, patches: &[Patch]) -> Vec<Span> {
             None => spans.push(line.end(span, b)),
         }
     }
-    for s in &mut spans {
-        tidy(s);
-        line.lean(s);
+    spans.iter_mut().for_each(tidy);
+    for n in 0..spans.len() {
+        spans[n].points = line.lean(&spans, n);
     }
     spans.retain(|s| !line.has(s));
     spans
@@ -334,14 +334,49 @@ impl Line<'_> {
         }
     }
 
-    /// Leave out points that say nothing: between two of the same value, or
-    /// holding what's held already.
-    fn lean(&self, s: &mut Span) {
+    /// The point after a span, in the lane as it will be: a later span's, if
+    /// that comes first.
+    fn next_after<'b>(&'b self, spans: &'b [Span], n: usize) -> Option<&'b LanePoint> {
+        let after = |to: i64| self.points.get(self.points.partition_point(|p| p.at <= to));
+        let mut next = after(spans[n].to);
+        for s in &spans[n + 1..] {
+            if next.is_some_and(|p| p.at < s.from) {
+                break;
+            }
+            if let Some(first) = s.points.first() {
+                return Some(first);
+            }
+            next = after(s.to);
+        }
+        next
+    }
+
+    /// The point before a span, likewise.
+    fn last_before<'b>(&'b self, spans: &'b [Span], n: usize) -> Option<&'b LanePoint> {
+        let before = |from: i64| {
+            let i = self.points.partition_point(|p| p.at < from);
+            i.checked_sub(1).map(|i| &self.points[i])
+        };
+        let mut last = before(spans[n].from);
+        for s in spans[..n].iter().rev() {
+            if last.is_some_and(|p| p.at > s.to) {
+                break;
+            }
+            if let Some(end) = s.points.last() {
+                return Some(end);
+            }
+            last = before(s.from);
+        }
+        last
+    }
+
+    /// A span's points without those that say nothing: between two of the
+    /// same value, or holding what's held already.
+    fn lean(&self, spans: &[Span], n: usize) -> Vec<LanePoint> {
+        let s = &spans[n];
         let same = |a: &LanePoint, b: &LanePoint| a.value as f32 == b.value as f32;
-        let before = self.points.partition_point(|p| p.at < s.from);
-        let after = self.points.partition_point(|p| p.at <= s.to);
-        let mut last = before.checked_sub(1).map(|i| self.points[i].clone());
-        let next = self.points.get(after);
+        let mut last = self.last_before(spans, n).cloned();
+        let next = self.next_after(spans, n);
         let mut out: Vec<LanePoint> = Vec::with_capacity(s.points.len());
         let hold = |p: &LanePoint| p.shape == LineShape::Hold || self.travel.is_stepped();
         for (n, p) in s.points.iter().enumerate() {
@@ -356,7 +391,7 @@ impl Line<'_> {
                 out.push(p.clone());
             }
         }
-        s.points = out;
+        out
     }
 
     /// Whether the lane is that already.

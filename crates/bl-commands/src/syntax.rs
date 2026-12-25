@@ -9,6 +9,20 @@ use crate::{
     MAX_WRITTEN_WORDS,
 };
 
+/// A line for a log or a message: whole if it's a normal one, else its start
+/// and how long it was. Written moves and pasted automation can be megabytes.
+pub fn brief(line: &str) -> std::borrow::Cow<'_, str> {
+    const MOST: usize = 1_000;
+    if line.len() <= MOST {
+        return line.into();
+    }
+    let mut end = 900;
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}… ({} bytes)", &line[..end], line.len()).into()
+}
+
 pub fn tokenize(line: &str) -> Result<Vec<String>> {
     // Written automation is long, and nobody types it.
     let written = ["auto.write ", "auto.paste "];
@@ -105,6 +119,19 @@ pub fn quote(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_line_is_cut_for_a_log_between_two_letters() {
+        assert_eq!(brief("fader.set Vox -3"), "fader.set Vox -3");
+        for by in 0..4 {
+            let long = format!("{}{}", "x".repeat(by), "ü€𝄞".repeat(200_000));
+            let b = brief(&long);
+            assert!(
+                b.len() < 1_000 && b.ends_with(&format!("({} bytes)", long.len())),
+                "{b}"
+            );
+        }
+    }
 
     #[test]
     fn words_quotes_and_comments() {

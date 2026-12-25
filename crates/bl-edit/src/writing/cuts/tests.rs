@@ -107,6 +107,53 @@ fn a_ramp_on_a_switch_or_a_choice_turns_where_it_crosses_over() {
     assert!((on.at as f64 / Q as f64 - crosses).abs() < 0.002);
 }
 
+/// Found by 80,000 random cuts (Dec 25, 2026).
+#[test]
+fn a_cut_that_takes_a_held_point_leaves_the_line_after_it_level() {
+    let map = steady();
+    let t = Travel::Share;
+    let place = |at, y, shape| LanePoint {
+        shape,
+        ..LanePoint::new(at, y)
+    };
+    let lane = [
+        place(377_487_360, 0.7, LineShape::Hold),
+        place(817_889_280, 0.7, LineShape::Linear),
+        place(817_889_281, 0.0, LineShape::Linear),
+    ];
+    let l = whole(&lane, t, &map);
+    let one = Patch {
+        from: 629_235_554,
+        to: 629_235_555,
+        of: Some((&l, 817_889_280, 817_889_281)),
+        by_time: false,
+    };
+    let cut = Patch {
+        from: 125_085_998,
+        to: 377_487_361,
+        of: None,
+        by_time: false,
+    };
+    for patches in [&[one, cut][..], &[one], &[cut]] {
+        let spans = patched(&l, patches);
+        let new = draw(&lane, &spans);
+        let n = whole(&new, t, &map);
+        for at in [
+            379_453_517,
+            500_000_000,
+            629_000_000,
+            700_000_000,
+            817_889_279,
+        ] {
+            let now = plays(&n, at);
+            assert!(
+                (now - 0.7).abs() < 1e-4,
+                "{now} at {at}: {spans:#?} {new:#?}"
+            );
+        }
+    }
+}
+
 fn laws() -> impl Strategy<Value = Travel> {
     let choice = bl_dsp::spec("compressor").and_then(|s| s.param("ratio"));
     prop_oneof![

@@ -2191,8 +2191,10 @@ impl Project {
         match ran {
             Ok(o) => Ok(o.message),
             Err(e) => {
-                tracing::info!("command refused: {line}: {e}");
-                Err(e.to_string().into())
+                let why = e.to_string();
+                let why = bl_commands::brief(&why);
+                tracing::info!("command refused: {}: {why}", bl_commands::brief(line));
+                Err(why.into_owned().into())
             }
         }
     }
