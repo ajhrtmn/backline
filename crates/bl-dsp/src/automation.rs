@@ -232,7 +232,7 @@ impl Part {
         }
         let low = shape.at(from, bend);
         let way = shape.at(to, bend) - low;
-        (way > 1e-12).then(|| Part {
+        (way > 1e-12).then_some(Part {
             from,
             long: to - from,
             low,
