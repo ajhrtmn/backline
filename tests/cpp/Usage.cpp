@@ -17,6 +17,8 @@ public:
     static const char* getPluginName() { return "BL test burn"; }
     static inline const char* xmlTypeName = "bl_test_burn";
     static inline std::atomic<double> share { 0.0 }, once { 0.0 };
+    /** In the middle of a block that's too long. */
+    static inline std::atomic<bool> overdoing { false };
 
     explicit BurnPlugin (te::PluginCreationInfo info) : te::Plugin (info) {}
     ~BurnPlugin() override { notifyListenersOfDeletion(); }
@@ -29,8 +31,11 @@ public:
 
     void applyToBuffer (const te::PluginRenderContext& fc) override
     {
-        const auto until = nowMs() + 1000.0 * fc.bufferNumSamples / rate * (share.load() + once.exchange (0.0));
+        const auto more = once.exchange (0.0);
+        const auto until = nowMs() + 1000.0 * fc.bufferNumSamples / rate * (share.load() + more);
+        overdoing = more > 0;
         while (nowMs() < until) {}
+        overdoing = false;
     }
 };
 
@@ -42,6 +47,10 @@ struct Burning
     std::atomic<bool> running { true };
     /** Blocks that took longer than they last, seen from outside. */
     std::atomic<int> late { 0 };
+    /** What everything but the burning took of each block, seen from outside
+        and evened out as the bar is. A busy machine changes this from one
+        moment to the next, so it's measured on the very same blocks. */
+    std::atomic<double> rest { 0 };
     std::thread device;
 
     Burning()
@@ -60,9 +69,13 @@ struct Burning
             auto next = std::chrono::steady_clock::now();
             while (running)
             {
+                const double burnt = BurnPlugin::share;
                 const auto began = std::chrono::steady_clock::now();
                 s.sound();
-                late += std::chrono::steady_clock::now() - began > length ? 1 : 0;
+                const auto took = std::chrono::steady_clock::now() - began;
+                late += took > length ? 1 : 0;
+                const double of = std::chrono::duration<double> (took) / std::chrono::duration<double> (length);
+                rest = rest + 0.2 * (of - burnt - rest);
                 next = std::max (next + length, std::chrono::steady_clock::now() - length);
                 std::this_thread::sleep_until (next);
             }
@@ -70,18 +83,23 @@ struct Burning
     }
     ~Burning() { running = false; device.join(); }
 
-    /** What the bar shows over this many readings: the middle one. */
-    float shown (int readings)
+    /** What the bar shows over this many readings, and that without what the
+        rest took: the middle ones. */
+    std::pair<double, double> shown (int readings)
     {
-        std::vector<float> all;
+        std::vector<double> all, burnt;
         while ((int) all.size() < readings)
         {
             juce::MessageManager::getInstance()->runDispatchLoopUntil (5);
             if (const auto r = reader.read (true, nowMs()))
+            {
                 all.push_back (r->load);
+                burnt.push_back (r->load - rest);
+            }
         }
         std::sort (all.begin(), all.end());
-        return all[all.size() / 2];
+        std::sort (burnt.begin(), burnt.end());
+        return { all[all.size() / 2], burnt[burnt.size() / 2] };
     }
 };
 
@@ -90,16 +108,13 @@ void theLoad()
     run ("a plugin that takes a known share of each block shows that share", []
     {
         Burning b;
-        b.shown (3);
-        const float bare = b.shown (12);
-        CHECK (bare < 0.5f);
-        for (const double share : { 0.2, 0.45 })
+        for (const double share : { 0.0, 0.2, 0.45 })
         {
             BurnPlugin::share = share;
             b.shown (4);
-            const float now = b.shown (12);
-            std::cout << "  " << juce::roundToInt (share * 100) << "% burnt shows " << now * 100.0f << "%, " << bare * 100.0f << "% without\n";
-            CHECK (std::abs (now - bare - (float) share) < 0.05f);
+            const auto [all, burnt] = b.shown (12);
+            std::cout << "  " << juce::roundToInt (share * 100) << "% burnt shows as " << burnt * 100.0 << "%, of " << all * 100.0 << "% in all\n";
+            CHECK (std::abs (burnt - share) < 0.05);
         }
     });
 
@@ -147,6 +162,33 @@ void theLoad()
         juce::Thread::sleep (20);
         const auto again = b.reader.read (true, nowMs());
         CHECK (again.has_value() && last.has_value() && again->dropouts == last->dropouts);
+    });
+}
+
+void theHardest()
+{
+    run ("a block that's too long shows, also when the bar is read in the middle of it", []
+    {
+        Burning b;
+        b.shown (3);
+        // Readings by a clock of the test's own, so one is always due.
+        double clock = nowMs() + 1000.0;
+        auto reading = [&] { return b.reader.read (true, clock += 1000.0); };
+        int lost = 0;
+        for (int i = 0; i < 20; ++i)
+        {
+            const int then = b.late;
+            BurnPlugin::once = 1.6;
+            while (! BurnPlugin::overdoing) {}
+            const auto during = reading();
+            while (b.late == then)
+                juce::Thread::sleep (1);
+            const auto after = reading();
+            lost += during && after && std::max (during->worst, after->worst) > 1.5f ? 0 : 1;
+            juce::Thread::sleep (20);
+        }
+        std::cout << "  " << lost << " of 20 not seen\n";
+        CHECK (lost == 0);
     });
 }
 
@@ -266,6 +308,7 @@ void theOrder()
 void usageTests()
 {
     theLoad();
+    theHardest();
     theMemory();
     theOrder();
 }

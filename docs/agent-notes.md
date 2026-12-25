@@ -145,6 +145,9 @@ Needs AJ's hardware, not code: M1's device exit tests (an hour at 64 samples, a 
   next.
 - The wheel belongs to a knob only after `knob::take_wheel` gave it. Anything
   new that takes the wheel inside a scrolled pane should ask the same way.
+- How busy a CI machine is changes within a second. Don't compare a load with
+  one measured before it: measure both on the same blocks (`Burning::rest` in
+  `tests/cpp/Usage.cpp`).
 - In a tour file, `say` types into the command line: after `prefs command=false`
   the letters are shortcuts (`r` records). Hide it last.
 - `.explains()` also shows a hint on hover. For something large the pointer

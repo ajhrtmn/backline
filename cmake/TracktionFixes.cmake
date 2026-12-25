@@ -223,3 +223,21 @@ bl_fix_tracktion(tracktion_engine tracktion_engine_plugins.cpp
     "plugins/effects/tracktion_Delay.cpp"
     "delayBuffer.bufferPos = (delayBuffer.bufferPos + fc.bufferNumSamples) % lengthInSamples;"
     "delayBuffer.bufferPos = (delayBuffer.bufferPos + fc.bufferNumSamples) % most;")
+
+# Asked to begin its CPU statistics again, it did so at the start of the next
+# block, and the block that was running by then was in neither count: most
+# likely the longest one. It's now the first of the new count.
+bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
+    "playback/tracktion_DeviceManager.cpp"
+    "        if (clearStatsFlag.exchange (false))
+            performanceMeasurement.getStatisticsAndReset();
+"
+    "        performanceMeasurement.getStatisticsAndReset(); // Backline: this block's own; added up below
+")
+bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
+    "playback/tracktion_DeviceManager.cpp"
+    "    performanceStats.store (performanceMeasurement.getStatistics());"
+    "    const auto own = performanceMeasurement.getStatistics();
+    auto all = clearStatsFlag.exchange (false) ? PerformanceMeasurement::Statistics() : performanceStats.load();
+    all.addResult (own.totalSeconds, own.totalCycles);
+    performanceStats.store (all);")
