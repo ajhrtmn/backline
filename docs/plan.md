@@ -929,6 +929,28 @@ on processing power and RAM."
   - Plugins with heavy, known costs (a convolution reverb, a large sampler)
     count more than a gain plugin, using the per-plugin time the engine
     measures.
+- **Processor and memory bars** (AJ, Dec 24, 2026: "like Logic"; the bars in
+  M6 piece 8a, the window behind them in M7). Two small bars in the transport
+  bar, always there unless you hide them, drawn in Backline's own style:
+  - **Processor:** how much of the time the audio has to be ready in is used,
+    since that's what makes dropouts, not the computer's overall figure. A
+    thin mark holds the recent peak. A dropout turns the end red and stays,
+    with a count, until you click it.
+  - **Memory:** what Backline uses, against what the computer has. It takes the
+    warning color when the *computer* runs short, not when Backline is merely
+    large.
+  - Hover for the numbers in words ("Audio 62%, peak 81%. Memory 3.1 of 16 GB").
+    Never color alone: a mark and the words say the same. In a narrow window
+    they go into "More" like the rest of the bar, and a dropout still shows.
+  - **Click for what's using it:** a window with one bar per processor core, disk
+    reading, and tracks and plugins with the heaviest first, each with what helps:
+    freeze, turn off, open. The notice above and this window offer the same
+    actions. Memory per plugin can't be measured while plugins run inside
+    Backline, and the window says so instead of guessing.
+  - *Today:* the audio load is measured and only feeds the notice. Memory isn't
+    measured. Per-track times have a place in `bl-metrics` (`rt_track_time`) that
+    the engine never fills, so the Diagnostics panel's "CPU per track and per
+    plugin" and the budget's per-plugin times need that first.
 - **The GUI never scales with song size:** the mixer lays out only the
   strips in view (300 strips: 0.4 ms a frame, M3) and the edit window
   only the visible rows.
@@ -1428,7 +1450,7 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **= Alpha** | | |
 | **M6** | *Pieces and decisions: `docs/milestones/M6.md`.* Takes/playlists and comping, cycle, punch, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, drawing out clicks, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
 | **M6b** | **Backline Web as a free studio** (§2z): sound in the browser, recording, mixing, instruments, the step sequencer, export, a touch layout for phones and tablets; the **song viewer**, local (§2) | On a Chromebook, two takes over a beat, comped, mixed and exported with no account; the song nulls below -90 dB against the desktop; 16 tracks for 10 minutes with no dropout |
-| **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
+| **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), what's using the processor and memory (§2q), macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
 | **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
 | **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
 | **M8b** | Sharing a song (§2, ADR-0016; threat model and spike first, outside security review last): sealed packets, change files, stand-ins, direct connections, the mailbox and its hosts, the **WordPress plugin** with the song viewer, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
