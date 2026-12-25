@@ -60,8 +60,52 @@ impl Played {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RowLanes(Vec<(Played, Arc<Curve>)>);
 
-/// Which lanes play, on a strip with these plugins (as the song has them;
-/// `live` ones run) and sends.
+/// Where the engine has a setting, on a strip with these plugins (as the
+/// song has them; `live` ones run) and sends, and how it travels.
+pub(crate) fn place_of<'a>(
+    t: &LaneTarget,
+    inserts: &[Insert],
+    instrument: Option<&Insert>,
+    midi_fx: impl Iterator<Item = &'a Insert> + Clone,
+    sends: &[bl_model::NodeId],
+) -> Option<(Place, Travel)> {
+    let simple = |p: Place| Some((p, lanes::travel(t, std::iter::empty())?));
+    let LaneTarget::Plugin { uid, param } = t else {
+        return simple(match t {
+            LaneTarget::Fader => Place::Fader,
+            LaneTarget::Pan => Place::Pan,
+            LaneTarget::Mute => Place::Mute,
+            LaneTarget::Send(to) => Place::Send(sends.iter().position(|s| s == to)?),
+            LaneTarget::Plugin { .. } => return None,
+        });
+    };
+    let own = |i: &Insert| Some(crate::spec_of(&i.kind)?.param(param)?.0);
+    if let Some((slot, i)) = inserts.iter().enumerate().find(|(_, i)| i.uid == *uid) {
+        let travel = lanes::plugin_travel(&i.kind, param)?;
+        let place = match crate::host_of(&i.kind) {
+            0 => Place::Insert(slot, own(i)?),
+            1 if bl_dsp::is_airwindows(&i.kind) => Place::Hosted(slot, format!("#{}", own(i)?)),
+            1 => Place::Hosted(slot, bl_dsp::engine_setting(&i.kind, param)?.into()),
+            2 => Place::Hosted(slot, param.clone()),
+            _ => return None,
+        };
+        return Some((place, travel));
+    }
+    if let Some(i) = instrument.filter(|i| i.uid == *uid) {
+        let travel = lanes::plugin_travel(&i.kind, param)?;
+        let place = match crate::host_of(&i.kind) {
+            0 => Place::Instrument(own(i)?),
+            2 => Place::HostedInstrument(param.clone()),
+            _ => return None,
+        };
+        return Some((place, travel));
+    }
+    let (n, i) = midi_fx.enumerate().find(|(_, i)| i.uid == *uid)?;
+    let travel = lanes::plugin_travel(&i.kind, param)?;
+    Some((Place::MidiFx(n, own(i)?), travel))
+}
+
+/// Which lanes play, on such a strip.
 pub(crate) fn played<'a>(
     list: &[Lane],
     inserts: &[Insert],
@@ -69,42 +113,7 @@ pub(crate) fn played<'a>(
     midi_fx: impl Iterator<Item = &'a Insert> + Clone,
     sends: &[bl_model::NodeId],
 ) -> Vec<Played> {
-    let place = |t: &LaneTarget| -> Option<(Place, Travel)> {
-        let simple = |p: Place| Some((p, lanes::travel(t, std::iter::empty())?));
-        let LaneTarget::Plugin { uid, param } = t else {
-            return simple(match t {
-                LaneTarget::Fader => Place::Fader,
-                LaneTarget::Pan => Place::Pan,
-                LaneTarget::Mute => Place::Mute,
-                LaneTarget::Send(to) => Place::Send(sends.iter().position(|s| s == to)?),
-                LaneTarget::Plugin { .. } => return None,
-            });
-        };
-        let own = |i: &Insert| Some(crate::spec_of(&i.kind)?.param(param)?.0);
-        if let Some((slot, i)) = inserts.iter().enumerate().find(|(_, i)| i.uid == *uid) {
-            let travel = lanes::plugin_travel(&i.kind, param)?;
-            let place = match crate::host_of(&i.kind) {
-                0 => Place::Insert(slot, own(i)?),
-                1 if bl_dsp::is_airwindows(&i.kind) => Place::Hosted(slot, format!("#{}", own(i)?)),
-                1 => Place::Hosted(slot, bl_dsp::engine_setting(&i.kind, param)?.into()),
-                2 => Place::Hosted(slot, param.clone()),
-                _ => return None,
-            };
-            return Some((place, travel));
-        }
-        if let Some(i) = instrument.filter(|i| i.uid == *uid) {
-            let travel = lanes::plugin_travel(&i.kind, param)?;
-            let place = match crate::host_of(&i.kind) {
-                0 => Place::Instrument(own(i)?),
-                2 => Place::HostedInstrument(param.clone()),
-                _ => return None,
-            };
-            return Some((place, travel));
-        }
-        let (n, i) = midi_fx.clone().enumerate().find(|(_, i)| i.uid == *uid)?;
-        let travel = lanes::plugin_travel(&i.kind, param)?;
-        Some((Place::MidiFx(n, own(i)?), travel))
-    };
+    let place = |t: &LaneTarget| place_of(t, inserts, instrument, midi_fx.clone(), sends);
     let playing = list.iter().filter(|l| l.plays());
     playing
         .filter_map(|l| {
@@ -292,9 +301,7 @@ fn said(c: &Curve) -> String {
     let k = c.knots();
     let sum: f64 = (1..)
         .zip(k)
-        .map(|(i, k)| {
-            f64::from(i % 97) * (k.frame * 1e-4 + k.pos + k.bend * 0.1 + k.shape.at(0.3, k.bend))
-        })
+        .map(|(i, k)| f64::from(i % 97) * (k.frame * 1e-4 + k.pos + k.bend * 0.1 + k.come(0.3)))
         .sum();
     format!("{} points {sum:.3}", k.len())
 }
@@ -458,10 +465,7 @@ pub(crate) fn lines(song: &EngineSong, row: i32, slot: Option<usize>) -> Vec<Bri
     let list = song.lanes_of(row).hosted(slot);
     list.into_iter()
         .map(|(param, c)| {
-            let (index, param) = match param.strip_prefix('#').and_then(|n| n.parse().ok()) {
-                Some(n) if song.is_airwindows(row, slot) => (n, String::new()),
-                _ => (-1, param),
-            };
+            let (index, param) = named(song, row, slot, param);
             // Nothing in a song is before its start.
             let at = |f: f64| (f / rate).max(0.0);
             let all = c.lines(NEAR).into_iter();
@@ -479,6 +483,19 @@ pub(crate) fn lines(song: &EngineSong, row: i32, slot: Option<usize>) -> Vec<Bri
             }
         })
         .collect()
+}
+
+/// A parameter as Tracktion finds it: by number (Airwindows) or by name.
+pub(crate) fn named(
+    song: &EngineSong,
+    row: i32,
+    slot: Option<usize>,
+    param: String,
+) -> (i32, String) {
+    match param.strip_prefix('#').and_then(|n| n.parse().ok()) {
+        Some(n) if song.is_airwindows(row, slot) => (n, String::new()),
+        _ => (-1, param),
+    }
 }
 
 pub(crate) fn is_airwindows(i: Option<&BridgeInsert>) -> bool {

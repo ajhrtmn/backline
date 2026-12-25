@@ -2,15 +2,20 @@
 //! deleted or copied. In a window the selection fills in `--from`, `--to`
 //! and `--tracks`; anywhere else they're typed.
 
+use crate::edit::{with_lanes, LANES};
 use crate::lookup::{node, with_paths};
 use crate::registry::CommandSpec;
 use crate::time::{format_position, song_place, MAX_SECONDS};
 use crate::{Args, CommandError, Outcome, Result};
+use bl_edit::following::Carried;
 use bl_edit::{Division, Grid};
-use bl_model::{Clip, Edge, Fade, ModelError, NodeId, NodeSnapshot, ProjectSnapshot, TempoMap};
+use bl_model::{
+    Clip, Edge, Fade, ModelError, NodeId, NodeSnapshot, Project, ProjectSnapshot, TempoMap,
+};
 use std::collections::HashSet;
 
 const FLAGS: &[(&str, bool)] = &[("from", true), ("to", true), ("tracks", true)];
+const WITH_LANES: &[(&str, bool)] = &[("from", true), ("to", true), ("tracks", true), LANES];
 
 pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
@@ -44,18 +49,18 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "range.delete",
         aliases: &[],
-        usage: "range.delete --from <position> --to <position> [--tracks <track>..<track>|<track>,<track>|all]",
-        summary: "Clear a stretch of time: clips inside it go, clips across its edges are cut there, and nothing after it moves. In a window the time selection is used.",
+        usage: "range.delete --from <position> --to <position> [--tracks <track>..<track>|<track>,<track>|all] [--lanes]",
+        summary: "Clear a stretch of time: clips inside it go, clips across its edges are cut there, and nothing after it moves. With --lanes the tracks' automation there goes too. In a window the time selection is used.",
         positional: (0, 0),
-        flags: FLAGS,
+        flags: WITH_LANES,
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let r = range(a, &s)?;
             let hit: Vec<Clip> = r.clips(&s).map(|(_, c)| c.clone()).collect();
-            if hit.is_empty() {
+            if hit.is_empty() && !(a.has("lanes") && r.has_points(&s)) {
                 return Err(r.nothing("to delete", &s));
             }
-            ws.project_mut().together(|p| {
+            let go = |p: &mut Project| Ok(p.together(|p| {
                 for c in &hit {
                     let mut id = c.id.clone();
                     if c.start < r.from {
@@ -67,17 +72,19 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                     p.delete_clip(&id)?;
                 }
                 Ok(())
-            })?;
-            Ok(Outcome::changed(format!("cleared {} in {}", clips(hit.len(), "clip"), r.said(&s))))
+            })?);
+            let went = |_: &_, _: &_| r.carried(None);
+            let ((), lanes) = with_lanes(ws.project_mut(), a.has("lanes"), go, went)?;
+            Ok(Outcome::changed(format!("cleared {} in {}{lanes}", clips(hit.len(), "clip"), r.said(&s))))
         },
     },
     CommandSpec {
         name: "range.duplicate",
         aliases: &[],
-        usage: "range.duplicate --from <position> --to <position> [--tracks <track>..<track>|<track>,<track>|all]",
-        summary: "Copy what's in a stretch of time to right after it, on top of anything already there. In a window the time selection is used.",
+        usage: "range.duplicate --from <position> --to <position> [--tracks <track>..<track>|<track>,<track>|all] [--lanes]",
+        summary: "Copy what's in a stretch of time to right after it, on top of anything already there. With --lanes the tracks' automation is copied too. In a window the time selection is used.",
         positional: (0, 0),
-        flags: FLAGS,
+        flags: WITH_LANES,
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let r = range(a, &s)?;
@@ -85,10 +92,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 return Err(a.wrong("--to leaves no room for a copy: a song is at most 24 hours long"));
             }
             let hit: Vec<(NodeId, Clip)> = r.clips(&s).map(|(t, c)| (t, c.clone())).collect();
-            if hit.is_empty() {
+            if hit.is_empty() && !(a.has("lanes") && r.has_points(&s)) {
                 return Err(r.nothing("to copy", &s));
             }
-            ws.project_mut().together(|p| {
+            let go = |p: &mut Project| Ok(p.together(|p| {
                 for (track, c) in &hit {
                     let mut copy = c.clone();
                     let cut = |why: &str| ModelError::Invalid(why.into());
@@ -104,8 +111,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                     p.add_clip(*track, &copy)?;
                 }
                 Ok(())
-            })?;
-            Ok(Outcome::changed(format!("copied {} from {}", clips(hit.len(), "clip"), r.said(&s))))
+            })?);
+            let went = |_: &_, _: &_| r.carried(Some(r.moved(r.to, &s.tempo)));
+            let ((), lanes) = with_lanes(ws.project_mut(), a.has("lanes"), go, went)?;
+            Ok(Outcome::changed(format!("copied {} from {}{lanes}", clips(hit.len(), "clip"), r.said(&s))))
         },
     },
 ];
@@ -125,6 +134,30 @@ impl Range {
             .filter(|(_, n)| self.tracks.contains(&n.id))
             .flat_map(|(_, n)| n.clips.iter().map(|c| (n.id, c)))
             .filter(|(_, c)| c.start < self.to && c.end() > self.from)
+    }
+
+    /// Whether any of its tracks has automation there.
+    fn has_points(&self, s: &ProjectSnapshot) -> bool {
+        let there = s.tempo.grain_at(self.from)..s.tempo.grain_at(self.to);
+        s.walk()
+            .into_iter()
+            .filter(|(_, n)| self.tracks.contains(&n.id))
+            .flat_map(|(_, n)| n.lanes.iter())
+            .any(|l| l.points.iter().any(|p| there.contains(&p.at)))
+    }
+
+    /// What becomes of it: gone, or copied to right after it, up to there.
+    fn carried(&self, copied: Option<i64>) -> Vec<Carried> {
+        let one = |track: &NodeId| Carried {
+            track: *track,
+            from: self.from,
+            to: self.to,
+            goes: copied.map(|end| (*track, self.to, end)),
+            stays: copied.is_some(),
+        };
+        let mut all: Vec<Carried> = self.tracks.iter().map(one).collect();
+        all.sort_by_key(|c| c.track);
+        all
     }
 
     /// Where something in it lands when it's copied to right after it: as

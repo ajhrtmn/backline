@@ -381,6 +381,29 @@ impl EngineSong {
             Err(_) => &self.master_lanes,
         }
     }
+    pub(super) fn row_of(&self, id: &str) -> Option<usize> {
+        self.by_id.get(id).copied()
+    }
+    /// Whether a row has these plugins in its slots.
+    pub(super) fn has_plugins(
+        &self,
+        row: i32,
+        inserts: &[bl_model::Insert],
+        instrument: Option<&bl_model::Insert>,
+    ) -> bool {
+        let none = [];
+        let (mine, own) = match usize::try_from(row) {
+            Err(_) => (&self.settings.master_inserts[..], &none[..]),
+            Ok(r) => match self.nodes.get(r) {
+                Some(n) => (&n.inserts[..], &n.instrument[..]),
+                None => return false,
+            },
+        };
+        let same = |a: &BridgeInsert, b: &bl_model::Insert| a.kind == b.kind;
+        mine.len() == inserts.len()
+            && mine.iter().zip(inserts).all(|(a, b)| same(a, b))
+            && own.first().map(|a| &a.kind) == instrument.map(|b| &b.kind)
+    }
     pub(super) fn is_airwindows(&self, row: i32, slot: Option<usize>) -> bool {
         let inserts = match usize::try_from(row) {
             Ok(r) => self.nodes.get(r).map(|n| &n.inserts),

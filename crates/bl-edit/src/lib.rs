@@ -21,6 +21,7 @@
 //! | [`pads`] | Chord pads: the song key's chords on eight pads, voiced as triads or sevenths |
 
 pub mod capture;
+pub mod following;
 pub mod grid;
 pub mod keys;
 pub mod lanes;

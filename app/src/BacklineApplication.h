@@ -133,6 +133,7 @@ public:
             canvasWindow->view->gui().note_touched (toRust (node), slot, toRust (setting));
             canvasWindow->view->requestFrame();
         };
+        binder->onHand = [this] (const EditBinder::WindowHand& h) { followWindow (h); };
         binder->setStateLoader ([this] (const juce::String& hash)
         {
             juce::MemoryBlock mb;
@@ -816,6 +817,24 @@ private:
     {
         if (project->follow_hands (now.playing, now.position, waitingSince == 0 && ! rebindWanted, nowMs()))
             rebind();
+        if (binder != nullptr)
+            binder->holdSettings (project->held_apart (binder->getSong()));
+    }
+
+    /** A hand on a setting in an installed plugin's own window. */
+    void followWindow (const EditBinder::WindowHand& h)
+    {
+        try
+        {
+            if (h.on)
+                project->touch_setting (toRust (h.nodeId), h.slot, toRust (h.setting), h.value, h.stood);
+            else if (project->let_go_setting (toRust (h.nodeId), h.slot, toRust (h.setting), nowMs()))
+                rebind();
+            // Now, not at the next look at the clock: its line would pull
+            // against the hand until then.
+            binder->holdSettings (project->held_apart (binder->getSong()));
+        }
+        catch (const std::exception& e) { say (juce::String::fromUTF8 (e.what()), true); }
     }
 
     /** What hands wrote so far goes into the song, before it's rendered. */

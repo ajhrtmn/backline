@@ -59,21 +59,32 @@ void GainPlugin::applyToBuffer (const te::PluginRenderContext& fc)
             b.clear (c, fc.bufferStartSample, frames);
 }
 
-static te::AutomatableParameter* parameterFor (te::Plugin& p, const BridgeLine& line)
+te::AutomatableParameter* parameterFor (te::Plugin& p, int index, const juce::String& name)
 {
-    if (line.index >= 0)
+    if (index >= 0)
     {
         auto* aw = dynamic_cast<te::AirWindowsPlugin*> (&p);
-        return aw != nullptr && line.index < aw->parameters.size() ? aw->parameters[line.index].get() : nullptr;
+        return aw != nullptr && index < aw->parameters.size() ? aw->parameters[index].get() : nullptr;
     }
-    return p.getAutomatableParameterByID (toJuce (line.param)).get();
+    return p.getAutomatableParameterByID (name).get();
+}
+
+void leaveLine (te::AutomatableParameter& a)
+{
+    auto state = a.getCurve().state;
+    const auto at = a.getCurrentValue();
+    if (state.getParent().isValid())
+        state.getParent().removeChild (state, nullptr);
+    state.removeAllChildren (nullptr);
+    a.updateStream();
+    a.setParameter (at, juce::dontSendNotification);
 }
 
 void followLines (te::Plugin& p, const rust::Vec<BridgeLine>& lines)
 {
     std::map<te::AutomatableParameter*, const BridgeLine*> want;
     for (const auto& l : lines)
-        if (auto* a = parameterFor (p, l))
+        if (auto* a = parameterFor (p, l.index, toJuce (l.param)))
             want.emplace (a, &l);
     for (auto* a : p.getAutomatableParameters())
     {

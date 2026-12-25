@@ -88,6 +88,7 @@ fn heard_lanes(n: &NodeSnapshot) -> Option<u64> {
             mix(p.at as u64);
             mix(p.value.to_bits());
             mix(p.bend.to_bits());
+            p.part.iter().flatten().for_each(|x| mix(x.to_bits()));
             mix(((p.shape as u64) << 8) | u64::from(p.steps));
         }
     }

@@ -6,6 +6,7 @@ fn knot(frame: f64, pos: f64, shape: Shape) -> Knot {
         pos,
         shape,
         bend: 0.0,
+        part: None,
     }
 }
 
@@ -161,6 +162,7 @@ fn moving() -> LaneSet {
         pos,
         shape,
         bend: 0.3,
+        part: None,
     };
     let lane = |ks: Vec<Knot>| Arc::new(Curve::new(Travel::Share, ks).unwrap());
     LaneSet {
@@ -252,6 +254,9 @@ impl Dice {
                 }
                 let mut k = knot(at, self.roll(), SHAPES[(self.roll() * 8.0) as usize]);
                 k.bend = self.roll() * 2.0 - 1.0;
+                if self.roll() < 0.3 {
+                    k.part = Part::new(k.shape, k.bend, self.roll() - 0.1, self.roll() + 0.1);
+                }
                 if odd && self.roll() < 0.2 {
                     let x = strange[(self.roll() * 5.0) as usize];
                     match (self.roll() * 3.0) as u8 {
@@ -372,4 +377,52 @@ fn a_hand_goes_before_a_plugins_lanes() {
     let up = block(&mut r, 11_264)[3];
     assert!((up - lanes[3] - 0.25).abs() < 1e-6, "{up}");
     hands.let_go(t);
+}
+
+#[test]
+fn a_curve_cut_anywhere_is_the_same_curve_in_two_parts() {
+    let mut d = Dice(11);
+    for _ in 0..3_000 {
+        let shape = SHAPES[(d.roll() * 4.0) as usize];
+        let bend = if d.roll() < 0.3 {
+            0.0
+        } else {
+            d.roll() * 2.0 - 1.0
+        };
+        let (y0, y1, cut) = (d.roll(), d.roll(), 1.0 + (d.roll() * 9_998.0).round());
+        let k = |frame, pos, part| Knot {
+            bend,
+            part,
+            ..knot(frame, pos, shape)
+        };
+        let whole = curve(Travel::Share, &[k(0.0, y0, None), k(10_000.0, y1, None)]);
+        let at = cut / 10_000.0;
+        let two = [
+            k(0.0, y0, Part::new(shape, bend, 0.0, at)),
+            k(cut, whole.pos(cut, &mut 0), Part::new(shape, bend, at, 1.0)),
+            k(10_000.0, y1, None),
+        ];
+        let two = curve(Travel::Share, &two);
+        for i in 0..=100 {
+            let x = f64::from(i) * 100.0;
+            let (a, b) = (whole.pos(x, &mut 0), two.pos(x, &mut 0));
+            assert!(
+                (a - b).abs() < 1e-6,
+                "{shape:?} {bend} cut at {cut}: {a} is {b} at {x}"
+            );
+        }
+        // What Tracktion gets of it goes the same way.
+        let (f, v) = two.lines(1e-3).last().copied().unwrap();
+        assert!(f == 10_000.0 && (v - y1).abs() < 1e-9);
+    }
+    // No part at all, and all of it, are the whole shape.
+    for (a, b) in [
+        (0.5, 0.5),
+        (0.7, 0.2),
+        (0.0, 1.0),
+        (f64::NAN, 2.0),
+        (-1.0, 9.0),
+    ] {
+        assert_eq!(Part::new(Shape::Fast, 0.0, a, b), None);
+    }
 }

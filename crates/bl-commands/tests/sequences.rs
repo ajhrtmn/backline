@@ -132,15 +132,20 @@ fn note_command() -> impl Strategy<Value = String> {
     ]
 }
 
+/// Whether automation follows the clips.
+fn lanes() -> impl Strategy<Value = &'static str> {
+    prop::sample::select(vec!["", " --lanes"])
+}
+
 fn clip_command() -> impl Strategy<Value = String> {
     prop_oneof![
         4 => note_command(),
         3 => (prop::sample::select(vec!["Kick", "Snare", "Vox", "Bass", "Drums"]), pos(), pos())
             .prop_map(|(t, at, len)| format!("clip.add {} take {} {}", quote(t), quote(&at), quote(&len))),
-        2 => (clip_ref(), pos(), proptest::option::of(prop::sample::select(vec!["Kick", "Vox", "Drums", "Bass"])))
-            .prop_map(|(c, at, to)| match to {
-                Some(t) => format!("clip.move {c} {} --to {}", quote(&at), quote(t)),
-                None => format!("clip.move {c} {}", quote(&at)),
+        2 => (clip_ref(), pos(), proptest::option::of(prop::sample::select(vec!["Kick", "Vox", "Drums", "Bass"])), lanes())
+            .prop_map(|(c, at, to, l)| match to {
+                Some(t) => format!("clip.move {c} {} --to {}{l}", quote(&at), quote(t)),
+                None => format!("clip.move {c} {}{l}", quote(&at)),
             }),
         2 => (clip_ref(), prop::sample::select(vec!["start", "end", "middle"]), pos())
             .prop_map(|(c, e, at)| format!("clip.trim {c} {e} {}", quote(&at))),
@@ -150,15 +155,15 @@ fn clip_command() -> impl Strategy<Value = String> {
             .prop_map(|(c, e, at, m)| format!("clip.stretch {c} {e} {}{m}", quote(&at))),
         1 => (clip_ref(), prop::sample::select(vec!["2x", "0.5x", "0.99x", "4x", "off", "0x", "-1x", "nanx", "1e9x", "x"]), mode())
             .prop_map(|(c, k, m)| format!("clip.stretch {c} {k}{m}")),
-        2 => (clip_ref(), pos(), mode()).prop_map(|(c, at, m)| format!("clip.move {c} {}{m}", quote(&at))),
+        2 => (clip_ref(), pos(), mode(), lanes()).prop_map(|(c, at, m, l)| format!("clip.move {c} {}{m}{l}", quote(&at))),
         2 => (clip_ref(), pos(), mode()).prop_map(|(c, at, m)| format!("clip.split {c} {}{m}", quote(&at))),
-        2 => (clip_ref(), clip_ref(), prop::sample::select(vec!["left", "right", "up"]), 0i64..4, mode())
-            .prop_map(|(a, b, d, n, m)| format!("clip.nudge {a},{b} {d} {n}{m}")),
-        1 => (clip_ref(), 0i64..4).prop_map(|(c, n)| format!("clip.duplicate {c} {n}")),
+        2 => (clip_ref(), clip_ref(), prop::sample::select(vec!["left", "right", "up"]), 0i64..4, mode(), lanes())
+            .prop_map(|(a, b, d, n, m, l)| format!("clip.nudge {a},{b} {d} {n}{m}{l}")),
+        1 => (clip_ref(), 0i64..4, lanes()).prop_map(|(c, n, l)| format!("clip.duplicate {c} {n}{l}")),
         2 => (clip_ref(), pos(), mode()).prop_map(|(c, at, m)| format!("clip.loop {c} --to {}{m}", quote(&at))),
         1 => (clip_ref(), prop::sample::select(vec!["2", "4", "1000", "1001", "0", "off", "x", ""]), mode())
             .prop_map(|(c, n, m)| format!("clip.loop {c} {n}{m}")),
-        1 => (clip_ref(), mode()).prop_map(|(c, m)| format!("clip.delete {c}{m}")),
+        1 => (clip_ref(), mode(), lanes()).prop_map(|(c, m, l)| format!("clip.delete {c}{m}{l}")),
         2 => (clip_ref(), prop::sample::select(vec!["in", "out", "up"]), pos(), prop::sample::select(vec!["", " --shape linear", " --shape convex", " --shape s-curve", " --shape wobbly"]))
             .prop_map(|(c, e, len, sh)| format!("clip.fade {c} {e} {}{sh}", quote(&len))),
         1 => (clip_ref(), number()).prop_map(|(c, v)| format!("clip.gain {c} {}", quote(&v))),
@@ -286,7 +291,59 @@ fn lane_command() -> impl Strategy<Value = String> {
         2 => (prop::sample::select(vec!["auto.add", "auto.remove", "auto.on", "auto.points"]), strip(), setting())
             .prop_map(|(c, t, s)| format!("{c} {t} {}", quote(s))),
         1 => (strip(), setting(), place()).prop_map(|(t, s, at)| format!("auto.value {t} {} {}", quote(s), quote(&at))),
+        3 => (strip(), setting(), proptest::collection::vec(place(), 1..4))
+            .prop_map(|(t, s, at)| format!("auto.split {t} {} {}", quote(s), quote(&at.join(",")))),
+        5 => (prop::sample::select(vec!["copy", "move", "duplicate", "cut", "fill"]), strip(), setting(), (place(), place(), place()), prop::option::of(strip()), prop::option::of(setting()), number())
+            .prop_map(|(c, t, s, (a, b, at), on, to, v)| {
+                let on = on.map_or(String::new(), |o| format!(" --on {o}"));
+                let to = to.map_or(String::new(), |o| format!(" --for {}", quote(o)));
+                let (value, rest) = match c {
+                    "fill" => (format!(" {}", quote(&v)), String::new()),
+                    "copy" | "move" => (String::new(), format!(" --at {}{on}{to}", quote(&at))),
+                    _ => Default::default(),
+                };
+                format!("auto.{c} {t} {}{value} --from {} --to {}{rest}", quote(s), quote(&a), quote(&b))
+            }),
+        2 => (strip(), setting(), which(), prop::sample::select(vec!["--offset 20", "--tilt -40 --scale 50", "--scale -100 --around 0", "--offset 101", "--scale nan"]))
+            .prop_map(|(t, s, w, x)| format!("auto.transform {t} {} {} {x}", quote(s), quote(w))),
+        // What Backline writes itself, by somebody else.
+        3 => (prop::sample::select(vec!["paste", "write"]), strip(), setting(), written(), place()).prop_map(|(c, t, s, w, at)| {
+            let at = if c == "paste" { format!(" --at {}", quote(&at)) } else { String::new() };
+            format!("auto.{c} {t} {} {}{at}", quote(s), quote(&w))
+        }),
         1 => strip().prop_map(|t| format!("auto.list {t}")),
+    ]
+}
+
+/// Stretches of points as one word, good and bad.
+fn written() -> impl Strategy<Value = String> {
+    let g = || prop_oneof![5 => 0..40i64 * bl_model::GRAINS_PER_QUARTER, 1 => -9..9i64, 1 => any::<i64>()];
+    let part = prop_oneof![
+        3 => Just(None),
+        1 => (-0.1..1.1f64, -0.1..1.1f64).prop_map(|(a, b)| Some([a, b])),
+        1 => Just(Some([f64::NAN, 1.0])),
+    ];
+    let value = prop_oneof![5 => -80.0..12.0f64, 1 => any::<f64>()];
+    let point = (g(), value, 0usize..6, -1.0..1.0f64, any::<u8>(), part).prop_map(
+        |(at, value, shape, bend, steps, part)| bl_model::LanePoint {
+            at,
+            value,
+            shape: bl_model::LineShape::ALL[shape],
+            bend,
+            steps,
+            part,
+            ..Default::default()
+        },
+    );
+    prop_oneof![
+        8 => (g(), proptest::collection::vec(point, 0..90), any::<bool>()).prop_map(|(long, mut points, sort)| {
+            if sort {
+                points.sort_by_key(|p| p.at);
+                points.dedup_by_key(|p| p.at);
+            }
+            bl_commands::paste_word(long, points)
+        }),
+        1 => "[A-Za-z0-9+/]{0,40}",
     ]
 }
 
@@ -301,8 +358,9 @@ fn range_command() -> impl Strategy<Value = String> {
             " --tracks Drums", " --tracks Kick,Keys", " --tracks ..", " --tracks nope..Kick",
             " --tracks ,", " --tracks Kick..Bass..Vox",
         ]),
+        lanes(),
     )
-        .prop_map(|(verb, a, b, t)| format!("range.{verb} --from {} --to {}{t}", quote(&a), quote(&b)))
+        .prop_map(|(verb, a, b, t, l)| format!("range.{verb} --from {} --to {}{t}{l}", quote(&a), quote(&b)))
 }
 
 /// Comping: takes that are there and some that aren't.
@@ -492,6 +550,7 @@ fn lanes_sane(lanes: &[bl_model::Lane]) -> Result<(), TestCaseError> {
             prop_assert!((0..=bl_model::MAX_LANE_PLACE).contains(&p.at));
             prop_assert!(p.value.is_finite() && (-1.0..=1.0).contains(&p.bend));
             prop_assert!(p.steps <= bl_model::MAX_STAIRS);
+            prop_assert!(p.part.is_none_or(|[a, b]| 0.0 <= a && a < b && b <= 1.0));
         }
     }
     Ok(())

@@ -3,7 +3,7 @@
 //! lane made ready to be read ([`curve`]), and a line drawn by hand made
 //! into points ([`thinned`]).
 
-use bl_dsp::automation::{Curve, Knot, Shape, Travel};
+use bl_dsp::automation::{Curve, Knot, Part, Shape, Travel};
 use bl_model::{
     grain_quarters, limits, Insert, Lane, LanePoint, LaneTarget, LineShape, NodeSnapshot, TempoMap,
 };
@@ -61,6 +61,19 @@ pub fn travel<'a>(
     }
 }
 
+/// How the line goes from a point to the next, wherever they are.
+pub fn way(p: &LanePoint) -> Knot {
+    let (shape, bend) = (shape(p), p.bend);
+    let part = p.part.and_then(|[a, b]| Part::new(shape, bend, a, b));
+    Knot {
+        frame: 0.0,
+        pos: 0.0,
+        shape,
+        bend,
+        part,
+    }
+}
+
 pub fn shape(p: &LanePoint) -> Shape {
     match p.shape {
         LineShape::Linear => Shape::Linear,
@@ -78,8 +91,7 @@ pub fn curve(points: &[LanePoint], travel: Travel, map: &TempoMap) -> Option<Cur
     let knot = |p: &LanePoint| Knot {
         frame: map.frame(grain_quarters(p.at)),
         pos: travel.to_pos(p.value),
-        shape: shape(p),
-        bend: p.bend,
+        ..way(p)
     };
     Curve::new(travel, points.iter().map(knot))
 }

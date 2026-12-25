@@ -9,6 +9,7 @@ fn lane(travel: Travel, points: &[(f64, f64, Shape)]) -> Option<Arc<Curve>> {
         pos: travel.to_pos(v),
         shape,
         bend: 0.0,
+        part: None,
     };
     Curve::new(travel, points.iter().map(knot)).map(Arc::new)
 }

@@ -2,7 +2,8 @@
 //! forward again: whatever was deleted or restored on the way.
 
 use bl_model::{
-    Clip, ClipId, LanePoint, LaneTarget, LineShape, NodeId, NodeKind, NodeSnapshot, Project,
+    Clip, ClipId, LanePoint, LaneTarget, LineShape, NodeId, NodeKind, NodeSnapshot, Project, Strip,
+    Written, WrittenSpan,
 };
 use proptest::prelude::*;
 
@@ -27,6 +28,10 @@ enum Do {
     MovePoint(usize, u8, i64),
     Unlane(usize, u8),
     LaneOff(usize, u8),
+    /// Moves written into two tracks' lanes at once, this many points each.
+    Write(usize, usize, u8, i64, usize),
+    /// A clip moved with a stretch of its track's lane, as one.
+    Follow(usize, i64, usize),
     Save,
     Restore(usize),
     Undo,
@@ -55,6 +60,9 @@ fn any_do() -> impl Strategy<Value = Do> {
         2 => (n.clone(), 0u8..3, 0i64..9).prop_map(|(n, l, q)| Do::MovePoint(n, l, q)),
         1 => (n.clone(), 0u8..3).prop_map(|(n, l)| Do::Unlane(n, l)),
         1 => (n.clone(), 0u8..3).prop_map(|(n, l)| Do::LaneOff(n, l)),
+        2 => (n.clone(), n.clone(), 0u8..3, 0i64..9, 0usize..150)
+            .prop_map(|(a, b, l, q, many)| Do::Write(a, b, l, q, many)),
+        2 => (0usize..99, 0i64..9, 0usize..90).prop_map(|(c, q, many)| Do::Follow(c, q, many)),
         4 => Just(Do::Save),
         5 => n.prop_map(Do::Restore),
         2 => Just(Do::Undo),
@@ -67,6 +75,26 @@ fn setting(l: u8) -> LaneTarget {
         0 => LaneTarget::Fader,
         1 => LaneTarget::Mute,
         _ => LaneTarget::plugin("1@1", "gain"),
+    }
+}
+
+/// A stretch from this quarter on with so many points, parts of shapes and
+/// all: more than a few are kept packed.
+fn written(strip: NodeId, l: u8, q: i64, many: usize) -> Written {
+    let from = q * bl_model::GRAINS_PER_QUARTER;
+    let point = |i: usize| LanePoint {
+        shape: LineShape::ALL[i % 6],
+        part: i.is_multiple_of(3).then_some([0.25, 0.5]),
+        ..LanePoint::new(from + i as i64 * 1_000_003, (i % 7) as f64)
+    };
+    Written {
+        strip: Strip::Node(strip),
+        target: setting(l),
+        spans: vec![WrittenSpan {
+            from,
+            to: from + 4 * bl_model::GRAINS_PER_QUARTER,
+            points: (0..many).map(point).collect(),
+        }],
     }
 }
 
@@ -198,6 +226,23 @@ impl Person {
                     ..points.get(q as usize % points.len().max(1))?.clone()
                 };
                 self.p.edit_lane_points(n, &setting(l), &[moved]).ok()?;
+            }
+            Do::Write(a, b, l, q, many) => {
+                let (a, b) = (self.track(a)?, self.track(b)?);
+                let all = [written(a, l, q, many), written(b, 0, q + 1, many / 2)];
+                self.p.write_lanes(&all).ok()?;
+            }
+            Do::Follow(c, q, many) => {
+                let id = self.id(c)?;
+                let s = self.p.snapshot();
+                let has = |n: &NodeSnapshot| n.clips.iter().any(|c| c.id == id);
+                let n = s.walk().into_iter().find(|(_, n)| has(n))?.1.id;
+                self.p
+                    .together(|p| {
+                        p.move_clip(&id, q * 48_000, None)?;
+                        p.write_lanes(&[written(n, 0, q, many)])
+                    })
+                    .ok()?;
             }
             Do::Unlane(n, l) => {
                 let n = self.track(n)?;

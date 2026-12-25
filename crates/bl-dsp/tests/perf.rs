@@ -187,6 +187,7 @@ fn sixty_four_tracks_of_automation_take_under_a_twentieth_of_a_block() {
             pos: ((i * 7 + k) % 10) as f64 / 10.0,
             shape: shapes[(i + k) % 4],
             bend: 0.2,
+            part: None,
         };
         Arc::new(Curve::new(travel, (0..1000).map(knot)).unwrap())
     };

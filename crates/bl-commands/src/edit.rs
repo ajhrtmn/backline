@@ -10,9 +10,12 @@ use crate::lookup::{node, path_of};
 use crate::registry::CommandSpec;
 use crate::time::{format_position, parse_position};
 use crate::{Args, CommandError, Outcome, Result};
+use bl_edit::following::{self, Carried};
 use bl_edit::modes::{self, EditMode, Plan};
 use bl_edit::{Division, Grid};
-use bl_model::{Clip, ClipId, Edge, FadeShape, GainPoint, NodeId, ProjectSnapshot};
+use bl_model::{
+    Clip, ClipId, Edge, FadeShape, GainPoint, ModelError, NodeId, Project, ProjectSnapshot,
+};
 
 /// The edit mode and grid from `--mode` and `--grid` (slip and 1/4 when absent).
 fn mode_and_grid(a: &Args, s: &ProjectSnapshot) -> Result<(EditMode, Grid)> {
@@ -37,6 +40,52 @@ fn mode_and_grid(a: &Args, s: &ProjectSnapshot) -> Result<(EditMode, Grid)> {
 
 fn failed(e: modes::PlanError) -> CommandError {
     CommandError::Failed(e.to_string())
+}
+
+/// What `--lanes` means, for a command's summary.
+pub(crate) const LANES: (&str, bool) = ("lanes", false);
+
+/// Do something to clips and, with `--lanes`, to the automation under them,
+/// as one undo step (plan §2v). `went` says what became of which stretches,
+/// from the song before and after. Gives what to say of it.
+pub(crate) fn with_lanes<T>(
+    p: &mut Project,
+    lanes: bool,
+    edit: impl FnOnce(&mut Project) -> Result<T>,
+    went: impl FnOnce(&ProjectSnapshot, &ProjectSnapshot) -> Vec<Carried>,
+) -> Result<(T, String)> {
+    if !lanes {
+        return edit(p).map(|t| (t, String::new()));
+    }
+    let before = p.snapshot();
+    let mut failed = None;
+    let done = p.together(|p| {
+        let out = match edit(p) {
+            Ok(out) => out,
+            Err(e) => {
+                failed = Some(e);
+                return Err(ModelError::Invalid("no".into()));
+            }
+        };
+        let went = went(&before, &p.snapshot());
+        let f = following::follow(p, &before, &went);
+        p.write_lanes(&f.writes)?;
+        Ok((out, f))
+    });
+    let (out, f) = done.map_err(|e| failed.unwrap_or_else(|| e.into()))?;
+    let mut said = String::new();
+    if !f.writes.is_empty() {
+        said += ", its automation too";
+    }
+    for (track, target) in f.stayed.iter().take(3) {
+        let n = before.find(*track);
+        let plugins = n.into_iter().flat_map(bl_edit::lanes::plugins);
+        let plugins = plugins.map(|i| (i.uid.as_str(), i.kind.as_str()));
+        let name =
+            crate::automation::lane_name(target, plugins, |to| Some(before.find(to)?.name.clone()));
+        said += &format!("; the lane for {name} stayed: there's none there");
+    }
+    Ok((out, said))
 }
 
 /// How many times a looped clip plays: "4", or "2.5".
@@ -234,10 +283,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "clip.move",
         aliases: &["clipmove"],
-        usage: "clip.move <clip>[,<clip>...] <position> [--to <track>] [--mode slip|grid|shuffle|spot] [--grid 1/4]",
-        summary: "Move a clip to a new start (and onto another track with --to); grid mode snaps, shuffle mode ripples. With several clips, the first lands at the position and the rest move with it, as one step.",
+        usage: "clip.move <clip>[,<clip>...] <position> [--to <track>] [--mode slip|grid|shuffle|spot] [--grid 1/4] [--lanes]",
+        summary: "Move a clip to a new start (and onto another track with --to); grid mode snaps, shuffle mode ripples. With several clips, the first lands at the position and the rest move with it, as one step. With --lanes the track's automation under them goes along.",
         positional: (2, 2),
-        flags: &[("to", true), ("mode", true), ("grid", true)],
+        flags: &[("to", true), ("mode", true), ("grid", true), LANES],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let parts: Vec<&str> = a.at(0).split(',').filter(|p| !p.trim().is_empty()).collect();
@@ -249,10 +298,11 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let to = a.flag("to").map(|t| node(&s, t).map(|n| n.id)).transpose()?;
             let (mode, grid) = mode_and_grid(a, &s)?;
             let plan = modes::plan_move(&s, &c.id, start, to, mode, &grid).map_err(failed)?;
-            plan.apply(ws.project_mut()).map_err(failed)?;
+            let go = |p: &mut Project| plan.apply(p).map_err(failed);
+            let ((), lanes) = with_lanes(ws.project_mut(), a.has("lanes"), go, following::moved)?;
             let (track, now) = clip(&ws.project().snapshot(), &c.id.0)?;
             Ok(Outcome::changed(format!(
-                "moved {} to {} on \"{}\"{}",
+                "moved {} to {} on \"{}\"{}{lanes}",
                 c.id,
                 format_position(now.start, s.sample_rate),
                 path_of(&s, track),
@@ -405,17 +455,18 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "clip.delete",
         aliases: &["clip.remove"],
-        usage: "clip.delete <clip> [--mode shuffle]",
-        summary: "Remove a clip (its audio file stays in the project); in shuffle mode later clips close the gap.",
+        usage: "clip.delete <clip> [--mode shuffle] [--lanes]",
+        summary: "Remove a clip (its audio file stays in the project); in shuffle mode later clips close the gap. With --lanes the track's automation under it goes too.",
         positional: (1, 1),
-        flags: &[("mode", true), ("grid", true)],
+        flags: &[("mode", true), ("grid", true), LANES],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let (track, c) = clip(&s, a.at(0))?;
             let (mode, _) = mode_and_grid(a, &s)?;
             let plan = modes::plan_delete(&s, &c.id, mode).map_err(failed)?;
-            plan.apply(ws.project_mut()).map_err(failed)?;
-            Ok(Outcome::changed(format!("removed {} from \"{}\"{}", c.id, path_of(&s, track), rippled(&plan))))
+            let go = |p: &mut Project| plan.apply(p).map_err(failed);
+            let ((), lanes) = with_lanes(ws.project_mut(), a.has("lanes"), go, following::moved)?;
+            Ok(Outcome::changed(format!("removed {} from \"{}\"{}{lanes}", c.id, path_of(&s, track), rippled(&plan))))
         },
     },
     CommandSpec {
@@ -468,10 +519,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "clip.nudge",
         aliases: &["nudge"],
-        usage: "clip.nudge <clip>[,<clip>...] <left|right> [<steps>] [--mode grid] [--grid 1/16]",
-        summary: "Move clips together by grid steps (onto grid lines in grid mode); never before the song's start.",
+        usage: "clip.nudge <clip>[,<clip>...] <left|right> [<steps>] [--mode grid] [--grid 1/16] [--lanes]",
+        summary: "Move clips together by grid steps (onto grid lines in grid mode); never before the song's start. With --lanes the automation under them goes along.",
         positional: (2, 3),
-        flags: &[("mode", true), ("grid", true)],
+        flags: &[("mode", true), ("grid", true), LANES],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let mut ids = Vec::new();
@@ -493,7 +544,8 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let steps = if dir == Edge::Start { -steps } else { steps };
             let (mode, grid) = mode_and_grid(a, &s)?;
             let plan = modes::plan_nudge(&s, &ids, steps, mode, &grid).map_err(failed)?;
-            plan.apply(ws.project_mut()).map_err(failed)?;
+            let go = |p: &mut Project| plan.apply(p).map_err(failed);
+            let ((), lanes) = with_lanes(ws.project_mut(), a.has("lanes"), go, following::moved)?;
             let moved = plan.steps.first().map(|st| match st {
                 modes::Step::Move { clip: id, start, .. } => {
                     let was = s.walk().into_iter().flat_map(|(_, n)| n.clips.to_vec()).find(|c| c.id == *id).map_or(*start, |c| c.start);
@@ -502,7 +554,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 _ => 0,
             });
             Ok(Outcome::changed(format!(
-                "nudged {} clip{} by {}{}",
+                "nudged {} clip{} by {}{}{lanes}",
                 ids.len(),
                 if ids.len() == 1 { "" } else { "s" },
                 if moved.unwrap_or(0) < 0 { "-" } else { "+" },
@@ -513,10 +565,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "clip.duplicate",
         aliases: &["dup"],
-        usage: "clip.duplicate <clip> [<times>]",
-        summary: "Copy a clip right after itself (fades and gain line included), once or a few times.",
+        usage: "clip.duplicate <clip> [<times>] [--lanes]",
+        summary: "Copy a clip right after itself (fades and gain line included), once or a few times. With --lanes the track's automation under it is copied too.",
         positional: (1, 2),
-        flags: &[],
+        flags: &[LANES],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let (track, c) = clip(&s, a.at(0))?;
@@ -528,7 +580,16 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                     .filter(|n| (1..=64).contains(n))
                     .ok_or_else(|| a.wrong(format!("times is a whole number from 1 to 64, not \"{v}\"")))?,
             };
-            let ids = ws.project_mut().together(|p| {
+            let went = |_: &_, now: &ProjectSnapshot| {
+                let copies = now.find(track).map_or_else(Vec::new, |n| n.clips.to_vec());
+                let one = |i| {
+                    let start = c.start + c.length * i;
+                    let end = copies.iter().find(|x| x.start == start).map_or(start + c.length, |x| x.end());
+                    Carried { track, from: c.start, to: c.end(), goes: Some((track, start, end)), stays: true }
+                };
+                (1..=times).map(one).collect()
+            };
+            let copy = |p: &mut Project| Ok(p.together(|p| {
                 let mut ids = Vec::new();
                 for i in 1..=times {
                     let mut copy = c.clone();
@@ -536,9 +597,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                     ids.push(p.add_clip(track, &copy)?);
                 }
                 Ok(ids)
-            })?;
+            })?);
+            let (ids, lanes) = with_lanes(ws.project_mut(), a.has("lanes"), copy, went)?;
             Ok(Outcome::changed(format!(
-                "copied {} {} time{}; the copies are {}",
+                "copied {} {} time{}{lanes}; the copies are {}",
                 c.id,
                 times,
                 if times == 1 { "" } else { "s" },
@@ -770,8 +832,8 @@ fn move_together(
     let (mode, grid) = mode_and_grid(a, s)?;
     let lead = clips[0].clone();
     let earliest = clips.iter().map(|c| c.start).min().unwrap_or(0);
-    ws.project_mut()
-        .together(|p| {
+    let go = |p: &mut Project| {
+        p.together(|p| {
             let now = p.snapshot();
             let plan = modes::plan_move(&now, &lead.id, start, None, mode, &grid)
                 .map_err(|e| bl_model::ModelError::Invalid(e.to_string()))?;
@@ -785,9 +847,11 @@ fn move_together(
             }
             Ok(())
         })
-        .map_err(|e| CommandError::Failed(e.to_string()))?;
+        .map_err(|e| CommandError::Failed(e.to_string()))
+    };
+    let ((), lanes) = with_lanes(ws.project_mut(), a.has("lanes"), go, following::moved)?;
     Ok(Outcome::changed(format!(
-        "moved {} clips to {}",
+        "moved {} clips to {}{lanes}",
         clips.len(),
         format_position(start, s.sample_rate)
     )))

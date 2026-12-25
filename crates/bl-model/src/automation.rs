@@ -8,7 +8,8 @@
 //! alike.
 //!
 //! Stored in the strip's map as `auto/<id>`: `{target, off, points}`, each
-//! drawn point an entry of its own, `[place, value, shape, bend, steps]`, so two
+//! drawn point an entry of its own, `[place, value, shape, bend, steps]` (and
+//! from where to where if it has only a part of its shape), so two
 //! people drawing in one lane both keep their points. Many at once, as a hand
 //! on a fader writes them, share entries (see `packed`). If both made a lane for the
 //! same setting, it reads as one with the points of both. A lane whose
@@ -188,6 +189,10 @@ pub struct LanePoint {
     /// shape.
     #[serde(default)]
     pub steps: u8,
+    /// From where to where along its shape (0 to 1) the line goes, when
+    /// that's not all of it: what's left of a curve that was cut.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<[f64; 2]>,
 }
 
 impl LanePoint {
@@ -218,13 +223,20 @@ impl LanePoint {
         })
     }
 
-    /// With only the steps its shape has.
+    /// With only the steps and the part its shape can have.
     fn settled(mut self) -> LanePoint {
         self.steps = match (self.shape, self.steps) {
             (LineShape::Stairs, 0) => STAIRS,
             (LineShape::Stairs, n) => n.clamp(2, MAX_STAIRS),
             _ => 0,
         };
+        let smooth = match self.shape {
+            LineShape::Hold | LineShape::Stairs => false,
+            LineShape::Linear => self.bend != 0.0,
+            _ => true,
+        };
+        let some = |[a, b]: &[f64; 2]| 0.0 <= *a && a < b && *b <= 1.0 && b - a < 1.0;
+        self.part = self.part.filter(|p| smooth && some(p));
         self
     }
 }
@@ -296,6 +308,7 @@ fn point_from(id: &str, v: &LoroValue, target: &LaneTarget) -> Option<LanePoint>
         shape: shape.unwrap_or_default(),
         bend: number(f.get(3)).unwrap_or(0.0),
         steps: number(f.get(4)).unwrap_or(0.0).clamp(0.0, 255.0) as u8,
+        part: number(f.get(5)).zip(number(f.get(6))).map(|(a, b)| [a, b]),
     }
     .tidy(target)
 }
@@ -308,9 +321,10 @@ fn point_value(p: &LanePoint) -> LoroValue {
         LoroValue::I64(shape.unwrap_or(0) as i64),
         LoroValue::Double(p.bend),
     ];
-    if p.steps > 0 {
+    if p.steps > 0 || p.part.is_some() {
         v.push(LoroValue::I64(i64::from(p.steps)));
     }
+    v.extend(p.part.into_iter().flatten().map(LoroValue::Double));
     LoroValue::List(v.into())
 }
 

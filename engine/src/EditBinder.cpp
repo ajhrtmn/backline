@@ -35,6 +35,8 @@ EditBinder::EditBinder (te::Edit& e) : edit (e)
 
 EditBinder::~EditBinder()
 {
+    onHand = nullptr;
+    watches.clear();
     auto& moved = edit.getParameterChangeHandler();
     moved.removeChangeListener (this);
     moved.setParameterLearnActive (false);
@@ -1646,7 +1648,10 @@ void EditBinder::unstash (Slot& slot, const BridgeInsert& ins, const juce::Strin
     }
     loadState (slot, hash);
     if (reopen)
+    {
         slot.plugin->showWindowExplicitly();
+        watch (*slot.plugin);
+    }
 }
 
 /** The song's state for a plugin, if that isn't what it has. */
@@ -1730,6 +1735,7 @@ bool EditBinder::openPluginWindow (const juce::String& nodeId, int slot)
     if (auto* p = keptPlugin (nodeId, slot))
     {
         p->showWindowExplicitly();
+        watch (*p);
         auto& seen = seenAt[p->itemID];
         seen.clear();
         for (auto* a : p->getAutomatableParameters())
@@ -1737,6 +1743,222 @@ bool EditBinder::openPluginWindow (const juce::String& nodeId, int slot)
         return true;
     }
     return false;
+}
+
+//==============================================================================
+/** A plugin says when a knob is taken hold of and let go of, and where it
+    goes in between. The last place comes a message later than the letting go,
+    so that waits for a message of its own. */
+struct EditBinder::Watch final : private te::AutomatableParameter::Listener,
+                                 private juce::AsyncUpdater
+{
+    Watch (EditBinder& b, te::Plugin& p) : binder (b), plugin (&p)
+    {
+        for (auto* a : p.getAutomatableParameters())
+        {
+            params.push_back (a);
+            a->addListener (this);
+        }
+    }
+
+    ~Watch() override
+    {
+        cancelPendingUpdate();
+        for (auto& a : params)
+            a->removeListener (this);
+        for (const auto& g : std::exchange (grabs, {}))
+            tell (g, false);
+    }
+
+    te::Plugin& getPlugin() const   { return *plugin; }
+    bool holds (const te::AutomatableParameter& a) const
+    {
+        return std::any_of (grabs.begin(), grabs.end(), [&a] (const Grab& g) { return g.param == &a; });
+    }
+    bool isIdle() const   { return grabs.empty(); }
+    /** Where a setting was when the hand on it came. */
+    std::optional<float> stood (const te::AutomatableParameter& a) const
+    {
+        for (const auto& g : grabs)
+            if (g.param == &a)
+                return g.stood;
+        return {};
+    }
+
+private:
+    struct Grab { te::AutomatableParameter* param; float stood; bool ending; };
+
+    void tell (const Grab& g, bool on)
+    {
+        if (binder.onHand == nullptr)
+            return;
+        WindowHand h { {}, 0, g.param->paramID, g.param->getCurrentValue(), g.stood, on };
+        binder.forEachKept ([&] (const juce::String& id, int at, const Slot& s)
+        {
+            if (s.plugin == plugin)
+            {
+                h.nodeId = id;
+                h.slot = at;
+            }
+        });
+        if (h.nodeId.isNotEmpty())
+            binder.onHand (h);
+    }
+
+    void parameterChangeGestureBegin (te::AutomatableParameter& a) override
+    {
+        for (auto& g : grabs)
+            if (g.param == &a)
+            {
+                g.ending = false;
+                return;
+            }
+        grabs.push_back ({ &a, a.getCurrentValue(), false });
+        tell (Grab (grabs.back()), true);
+    }
+
+    void parameterChanged (te::AutomatableParameter& a, float) override
+    {
+        for (const auto& g : grabs)
+            if (g.param == &a)
+                return tell (Grab (g), true);
+    }
+
+    void parameterChangeGestureEnd (te::AutomatableParameter& a) override
+    {
+        for (auto& g : grabs)
+            if (g.param == &a)
+                g.ending = true;
+        triggerAsyncUpdate();
+    }
+
+    void handleAsyncUpdate() override
+    {
+        std::vector<Grab> done;
+        for (const auto& g : grabs)
+            if (g.ending)
+                done.push_back (g);
+        grabs.erase (std::remove_if (grabs.begin(), grabs.end(), [] (const Grab& g) { return g.ending; }), grabs.end());
+        // This may be gone after the last of them.
+        for (const auto& g : done)
+            tell (g, false);
+    }
+
+    void curveHasChanged (te::AutomatableParameter&) override {}
+
+    EditBinder& binder;
+    const te::Plugin::Ptr plugin;
+    std::vector<te::AutomatableParameter::Ptr> params;
+    std::vector<Grab> grabs;
+};
+
+void EditBinder::watch (te::Plugin& p)
+{
+    for (const auto& w : watches)
+        if (&w->getPlugin() == &p)
+            return;
+    watches.push_back (std::make_unique<Watch> (*this, p));
+}
+
+void EditBinder::asInSong (te::Plugin& p)
+{
+    const auto inRow = [&] (Row& r, int row, const rust::Vec<BridgeInsert>& list)
+    {
+        for (size_t s = 0; s < r.inserts.size() && s < list.size(); ++s)
+            if (r.inserts[s].plugin.get() == &p)
+            {
+                if (list[s].host == 1)
+                    setEngineValues (p, list[s]);
+                followLanes (&p, row, (int) s);
+            }
+    };
+    const auto& nodes = song->nodes();
+    inRow (master, -1, song->settings().master_inserts);
+    for (size_t i = 0; i < rows.size() && i < nodes.size(); ++i)
+    {
+        inRow (rows[i], (int) i, nodes[i].inserts);
+        if (rows[i].instrument.plugin.get() == &p)
+            followLanes (&p, (int) i, -1);
+        for (size_t s = 0; s < rows[i].sends.size(); ++s)
+            if (rows[i].sends[s].get() == &p)
+                setSend (i, s);
+    }
+}
+
+void EditBinder::holdSettings (const rust::Vec<BridgeHeld>& held)
+{
+    if (held.empty() && holding.empty() && watches.empty())
+        return;
+    std::vector<Holding> now;
+    std::vector<const BridgeHeld*> what;
+    for (const auto& h : held)
+    {
+        if (h.row >= (int) rows.size())
+            continue;
+        auto& r = h.row < 0 ? master : rows[(size_t) h.row];
+        const auto slot = (size_t) juce::jmax (0, h.slot);
+        Holding x;
+        if (h.is_send)
+            x.plugin = slot < r.sends.size() ? r.sends[slot] : nullptr;
+        else
+        {
+            x.plugin = h.slot < 0 ? r.instrument.plugin : (slot < r.inserts.size() ? r.inserts[slot].plugin : nullptr);
+            if (x.plugin != nullptr)
+                x.param = parameterFor (*x.plugin, h.index, toJuce (h.param));
+        }
+        if (x.plugin == nullptr || (x.param == nullptr && ! h.is_send))
+            continue;
+        if (const auto h0 = std::find (holding.begin(), holding.end(), x); h0 != holding.end())
+            x.was = h0->was;
+        else if (x.param != nullptr)
+        {
+            x.was = x.param->getCurrentExplicitValue();
+            for (const auto& w : watches)
+                x.was = w->stood (*x.param).value_or (x.was);
+        }
+        now.push_back (std::move (x));
+        what.push_back (&h);
+    }
+    // First those let go of: their plugin gets all its lines again, and the
+    // ones still held then leave theirs.
+    const auto had = std::exchange (holding, now);
+    std::set<te::Plugin*> done;
+    for (const auto& h : had)
+        if (std::find (now.begin(), now.end(), h) == now.end())
+        {
+            if (done.insert (h.plugin.get()).second)
+                asInSong (*h.plugin);
+            // What moved is the lane; an installed plugin's own value, which
+            // the song doesn't have, stays what it was.
+            if (h.param != nullptr && dynamic_cast<te::ExternalPlugin*> (h.plugin.get()) != nullptr && h.param->getCurve().getNumPoints() > 0)
+                h.param->setParameter (h.was, juce::dontSendNotification);
+        }
+    for (size_t k = 0; k < now.size(); ++k)
+    {
+        const auto value = what[k]->value;
+        if (now[k].param == nullptr)
+        {
+            if (auto* send = dynamic_cast<te::AuxSendPlugin*> (now[k].plugin.get()); send != nullptr && ! juce::approximatelyEqual (send->getGainDb(), value))
+                send->setGainDb (value);
+            continue;
+        }
+        auto& a = *now[k].param;
+        if (a.getCurve().getNumPoints() > 0)
+            leaveLine (a);
+        // In its own window the plugin says where it is, and may be a
+        // message ahead of what was heard of it.
+        const bool own = std::any_of (watches.begin(), watches.end(), [&a] (const auto& w) { return w->holds (a); });
+        if (! own && ! juce::approximatelyEqual (a.getCurrentValue(), value))
+            a.setParameter (value, juce::dontSendNotification);
+    }
+    // A window that's shut has no hands in it.
+    std::vector<std::unique_ptr<Watch>> shut;
+    for (size_t k = watches.size(); k-- > 0;)
+        if (! isWindowOpen (watches[k]->getPlugin()))
+        {
+            shut.push_back (std::move (watches[k]));
+            watches.erase (watches.begin() + (std::ptrdiff_t) k);
+        }
 }
 
 bool EditBinder::playLive (const juce::String& nodeId, int pitch, int velocity)

@@ -173,6 +173,18 @@ public:
         loaded) isn't someone's hand. Tests have no windows. */
     std::function<bool (tracktion::Plugin&)> isWindowOpen;
 
+    /** Someone's hand on a setting in an installed plugin's own window:
+        `on` while they hold it, at `value`; it was at `stood` when they
+        took hold. */
+    struct WindowHand { juce::String nodeId; int slot = 0; juce::String setting; float value = 0, stood = 0; bool on = false; };
+    /** Told, on the message thread, of every such hand as it moves. */
+    std::function<void (const WindowHand&)> onHand;
+    /** What hands hold of the settings Tracktion moves itself: those leave
+        their lines and are where the hand has them. One that's no longer
+        among them does again what the song says. Call it as often as the
+        song's clock is looked at; with no hands it costs nothing. */
+    void holdSettings (const rust::Vec<BridgeHeld>& held);
+
     /** A scan may have found plugins the song is missing, or one that
         couldn't be loaded may be mended: the next edit tries them again. */
     void lookForPluginsAgain() { typesSeen = -1; }
@@ -231,6 +243,23 @@ private:
         changes. */
     bool reallyMoved (tracktion::Plugin&, const tracktion::AutomatableParameter&);
     std::map<tracktion::EditItemID, std::vector<float>> seenAt;
+
+    /** Hands in one installed plugin's window. */
+    struct Watch;
+    std::vector<std::unique_ptr<Watch>> watches;
+    void watch (tracktion::Plugin&);
+    /** A setting (or, without one, a send's level) a hand holds now. */
+    struct Holding
+    {
+        tracktion::Plugin::Ptr plugin;
+        tracktion::AutomatableParameter::Ptr param;
+        /** Its own value from before the hand came. */
+        float was = 0.0f;
+        bool operator== (const Holding& o) const   { return plugin == o.plugin && param == o.param; }
+    };
+    std::vector<Holding> holding;
+    /** Whatever the song says of what's in this plugin, again. */
+    void asInSong (tracktion::Plugin&);
 
     tracktion::Edit& edit;
     Cycle cycle { edit };

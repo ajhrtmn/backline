@@ -2,18 +2,12 @@
 // at any buffer size, and how closely Tracktion's effects and installed
 // plugins follow theirs.
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "Stage.h"
+#include "Installed.h"
 
 namespace
 {
 /** -120 dB. */
 constexpr float nothing = 1.0e-6f;
-
-void lines (Stage& s, std::initializer_list<const char*> all)
-{
-    for (const char* l : all)
-        s.run (l);
-}
 
 /** The song from `from` to `to` seconds, made offline in blocks this long. */
 juce::AudioBuffer<float> made (Stage& s, int blockSize, double from, double to)
@@ -57,69 +51,6 @@ juce::AudioBuffer<float> stretchOf (const juce::AudioBuffer<float>& b, int from,
 
 float db (float x) { return juce::Decibels::gainToDecibels (x, -200.0f); }
 
-/** A plugin as an installed one is: found by a scan, run by the engine. Its
-    first parameter is its gain, the same for a whole block. */
-struct Hosted : juce::AudioPluginInstance
-{
-    Hosted() : juce::AudioPluginInstance (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo()))
-    {
-        static_cast<juce::AudioProcessor&> (*this).addParameter (gain = new juce::AudioParameterFloat (juce::ParameterID { "gain", 1 }, "Gain", juce::NormalisableRange<float> (0.0f, 1.0f), 0.25f));
-        static_cast<juce::AudioProcessor&> (*this).addParameter (new juce::AudioParameterBool (juce::ParameterID { "flip", 1 }, "Flip", false));
-    }
-    static juce::PluginDescription about()
-    {
-        juce::PluginDescription d;
-        d.name = "Test Gain";
-        d.pluginFormatName = "BLTest";
-        d.fileOrIdentifier = "test-gain";
-        d.uniqueId = d.deprecatedUid = 7;
-        d.numInputChannels = d.numOutputChannels = 2;
-        return d;
-    }
-    void fillInPluginDescription (juce::PluginDescription& d) const override { d = about(); }
-    const juce::String getName() const override { return "Test Gain"; }
-    void prepareToPlay (double, int) override {}
-    void releaseResources() override {}
-    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override { b.applyGain (gain->get()); }
-    double getTailLengthSeconds() const override { return 0; }
-    bool acceptsMidi() const override { return false; }
-    bool producesMidi() const override { return false; }
-    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
-    bool hasEditor() const override { return false; }
-    int getNumPrograms() override { return 1; }
-    int getCurrentProgram() override { return 0; }
-    void setCurrentProgram (int) override {}
-    const juce::String getProgramName (int) override { return {}; }
-    void changeProgramName (int, const juce::String&) override {}
-    void getStateInformation (juce::MemoryBlock& m) override { m.append (&stated, sizeof stated); }
-    void setStateInformation (const void*, int) override {}
-
-    juce::AudioParameterFloat* gain;
-    int stated = 1;
-};
-
-struct HostedFormat : juce::AudioPluginFormat
-{
-    juce::String getName() const override { return "BLTest"; }
-    void findAllTypesForFile (juce::OwnedArray<juce::PluginDescription>& all, const juce::String&) override { all.add (new juce::PluginDescription (Hosted::about())); }
-    bool fileMightContainThisPluginType (const juce::String& f) override { return f == "test-gain"; }
-    juce::String getNameOfPluginFromIdentifier (const juce::String& f) override { return f; }
-    bool pluginNeedsRescanning (const juce::PluginDescription&) override { return false; }
-    bool doesPluginStillExist (const juce::PluginDescription&) override { return true; }
-    bool canScanForPlugins() const override { return false; }
-    bool isTrivialToScan() const override { return true; }
-    juce::StringArray searchPathsForPlugins (const juce::FileSearchPath&, bool, bool) override { return { "test-gain" }; }
-    juce::FileSearchPath getDefaultLocationsToSearch() override { return {}; }
-    void createPluginInstance (const juce::PluginDescription&, double, int, PluginCreationCallback done) override { done (std::make_unique<Hosted>(), {}); }
-    bool requiresUnblockedMessageThreadDuringCreation (const juce::PluginDescription&) const override { return false; }
-};
-
-void install (Stage& s)
-{
-    auto& pm = s.engine.getPluginManager();
-    pm.pluginFormatManager.addFormat (new HostedFormat());
-    pm.knownPluginList.addType (Hosted::about());
-}
 } // namespace
 
 static void ourFader()
@@ -556,18 +487,6 @@ static void theirNames()
         auto* const ext = dynamic_cast<te::ExternalPlugin*> (plugin);
         CHECK (ext != nullptr);
         auto* const gain = ext->getAudioPluginInstance()->getParameters()[0];
-        // Told by message, some of which send another: until those that are
-        // waiting now have come, a few times over.
-        const auto messages = []
-        {
-            for (int i = 0; i < 4; ++i)
-            {
-                auto come = std::make_shared<bool> (false);
-                juce::MessageManager::callAsync ([come] { *come = true; });
-                while (! *come)
-                    juce::MessageManager::getInstance()->runDispatchLoopUntil (1);
-            }
-        };
         const auto turn = [&] (float to) { gain->setValueNotifyingHost (to); s.settle(); messages(); };
         // Changed with its window shut, it wasn't anyone's hand.
         turn (0.5f);

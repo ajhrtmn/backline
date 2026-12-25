@@ -368,7 +368,7 @@ fn trace(c: &Curve, a: &Axes) -> Vec<Pos2> {
         }
         let at = |x: f32| {
             let along = f64::from((x - x0) / (x1 - x0));
-            a.y(p.pos + (q.pos - p.pos) * p.shape.at(along, p.bend))
+            a.y(p.pos + (q.pos - p.pos) * p.come(along))
         };
         match p.shape {
             Way::Hold => {
@@ -392,7 +392,7 @@ fn trace(c: &Curve, a: &Axes) -> Vec<Pos2> {
                     }
                 }
             }
-            Way::Linear if p.bend == 0.0 => {}
+            Way::Linear if p.bend == 0.0 && p.part.is_none() => {}
             _ => {
                 let (from, to) = (x0.max(left), x1.min(right));
                 let n = ((to - from) / 3.0).ceil().clamp(1.0, 2_000.0) as usize;
@@ -849,6 +849,7 @@ fn drawn_line(view: &SongView, st: &EditState, kind: &Kind, fine: bool) -> Optio
         pos,
         shape,
         bend: 0.0,
+        part: None,
     };
     (x1 > x0).then(|| [knot(x0, p.1, shape), knot(x1, q.1, Way::Linear)])
 }
@@ -922,6 +923,7 @@ fn gesture(
             pos,
             shape: like.map_or(Way::Linear, way),
             bend: like.map_or(0.0, |p| p.bend),
+            part: None,
         }
     };
     let add = |k: &Knot| {
@@ -1063,7 +1065,8 @@ fn gesture(
                     .and_then(|k| changed(curve, *travel, *point, k)),
                 Kind::Bend { point, bend, .. } => curve.and_then(|c| {
                     let mut k = c.knots().to_vec();
-                    k.get_mut(*point)?.bend = *bend;
+                    let k1 = k.get_mut(*point)?;
+                    (k1.bend, k1.part) = (*bend, None);
                     Curve::new(*travel, k)
                 }),
                 Kind::Line { .. } => drawn_line(view, st, &g.kind, fine).and_then(|[p, q]| {
@@ -1209,6 +1212,7 @@ fn sign(p: &egui::Painter, r: Rect, way: Way, ink: Color32) {
         pos,
         shape,
         bend: 0.0,
+        part: None,
     };
     let c = Curve::new(
         Travel::Share,
@@ -1584,6 +1588,7 @@ mod tests {
             pos: (i * 7919 % 101) as f64 / 100.0,
             shape,
             bend: 0.3,
+            part: None,
         };
         Curve::new(Travel::Share, (0..points).map(knot)).unwrap()
     }

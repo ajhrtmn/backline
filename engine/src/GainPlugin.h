@@ -56,6 +56,10 @@ private:
     on it: a setting that isn't among them is where the hand left it again.
     For plugins Backline doesn't run itself. Message thread. */
 void followLines (tracktion::Plugin&, const rust::Vec<BridgeLine>&);
+/** A parameter by its number (Airwindows) or, under 0, its name. */
+tracktion::AutomatableParameter* parameterFor (tracktion::Plugin&, int index, const juce::String& name);
+/** Its line goes, and it stays where the line had it. Message thread. */
+void leaveLine (tracktion::AutomatableParameter&);
 
 /** Settings of Tracktion's effects that it has no automation for get it
     here; their sound reads it (cmake/TracktionFixes.cmake). Message thread,

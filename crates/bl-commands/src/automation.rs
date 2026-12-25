@@ -16,11 +16,12 @@ use crate::{Args, CommandError, Outcome, Result, Workspace};
 use base64::engine::general_purpose::STANDARD_NO_PAD as BASE64;
 use base64::Engine as _;
 use bl_dsp::automation::Travel;
+use bl_edit::writing::cuts::{patched, split, Laid, Patch};
 use bl_edit::writing::{fill, Reshape, Transition};
 use bl_edit::{lanes, Division, Grid};
 use bl_model::{
     find_lane, grain_quarters, spans_from_bytes, spans_to_bytes, to_grain, Insert, Lane, LanePoint,
-    LaneTarget, LineShape, ProjectSnapshot, Strip, TempoMap, Written,
+    LaneTarget, LineShape, ProjectSnapshot, Strip, TempoMap, Written, WrittenSpan,
 };
 use std::sync::Arc;
 
@@ -375,6 +376,144 @@ pub fn write_line(all: &[Written]) -> String {
     line
 }
 
+/// A stretch of a lane as `auto.paste` takes it: so long, and points that
+/// count from its start, with values of the setting it goes to.
+pub fn paste_word(long: i64, points: Vec<LanePoint>) -> String {
+    let all = WrittenSpan {
+        from: 0,
+        to: long,
+        points,
+    };
+    BASE64.encode(spans_to_bytes(&[all]))
+}
+
+fn pasted(word: &str) -> Option<(i64, Vec<LanePoint>)> {
+    let spans = spans_from_bytes(&BASE64.decode(word).ok()?)?;
+    let [WrittenSpan {
+        from: 0,
+        to,
+        points,
+    }] = &spans[..]
+    else {
+        return None;
+    };
+    let sound = |p: &LanePoint| p.value.is_finite() && (0..*to).contains(&p.at);
+    let in_order = points.windows(2).all(|w| w[0].at < w[1].at);
+    (in_order && !points.is_empty() && points.iter().all(sound)).then(|| (*to, points.clone()))
+}
+
+/// The setting's lane as it is, or its own value where it has none.
+fn laid<'a>(
+    ws: &dyn Workspace,
+    at: &'a Place,
+    target: &LaneTarget,
+    travel: Travel,
+    map: &'a TempoMap,
+    otherwise: f64,
+) -> Laid<'a> {
+    let points = find_lane(&at.lanes, target).map_or(&[][..], |l| &l.points);
+    let own = || bl_edit::writer::own_value(ws.project(), at.strip, target);
+    let own = if points.is_empty() { own() } else { None };
+    Laid::new(points, travel, own.unwrap_or(otherwise), map)
+}
+
+/// `--from` and `--to` as grains.
+fn stretch(a: &Args, map: &Arc<TempoMap>) -> Result<(i64, i64)> {
+    let end = |f: &str| {
+        let t = a.flag(f);
+        let t = t.ok_or_else(|| a.wrong("say which stretch: --from 5.1 --to 9.1"))?;
+        place(a, t, map)
+    };
+    let (from, to) = (end("from")?, end("to")?);
+    if to <= from {
+        return Err(a.wrong("--to has to be after --from"));
+    }
+    Ok((from, to))
+}
+
+fn waits(name: &str) -> CommandError {
+    CommandError::Failed(format!("{name}: the lane waits for its plugin"))
+}
+
+/// Lay a stretch of a lane in somewhere, here or in another lane, and with
+/// `goes` take it out where it was.
+fn lay(ws: &mut dyn Workspace, a: &Args, to_at: Option<&str>, goes: bool) -> Result<Outcome> {
+    let o = on(ws, a)?;
+    let map = &o.s.tempo;
+    let l = o.at.lane(a, &o.s, &o.target)?;
+    let (from, to) = stretch(a, map)?;
+    let start = match to_at {
+        Some(t) => place(a, t, map)?,
+        None => to,
+    };
+    if l.points.is_empty() {
+        return Ok(Outcome::said(format!("{}: no points", o.name)));
+    }
+    let travel = o.at.travel(&o.target).ok_or_else(|| waits(&o.name))?;
+    let there = match a.flag("on") {
+        Some(t) => Place::find(ws, &o.s, t)?,
+        None => Place::find(ws, &o.s, a.at(0))?,
+    };
+    let target = match (a.flag("for"), a.flag("on")) {
+        (Some(w), _) => there.setting(a, &o.s, w)?,
+        // The one of the same name there: another track's plugins aren't
+        // these.
+        (None, Some(_)) => there.setting(a, &o.s, a.at(1))?,
+        (None, None) => o.target.clone(),
+    };
+    let name = format!("\"{}\" {}", there.path, there.name(&o.s, &target));
+    let law = there.travel(&target).ok_or_else(|| waits(&name))?;
+    let source = laid(ws, &o.at, &o.target, travel, map, 0.0);
+    let new = Patch {
+        from: start,
+        to: start + (to - from),
+        of: Some((&source, from, to)),
+    };
+    let gone = Patch { from, to, of: None };
+    let same = there.strip == o.at.strip && target == o.target;
+    let mut all = Vec::new();
+    let mut write = |strip, target: &LaneTarget, lane: &Laid, patches: &[Patch]| {
+        let spans = patched(lane, patches);
+        if !spans.is_empty() {
+            let target = target.clone();
+            all.push(Written {
+                strip,
+                target,
+                spans,
+            });
+        }
+    };
+    if same {
+        let patches = if goes { &[gone, new][..] } else { &[new] };
+        if start != from {
+            write(o.at.strip, &o.target, &source, patches);
+        }
+    } else {
+        if goes {
+            write(o.at.strip, &o.target, &source, &[gone]);
+        }
+        let lane = laid(ws, &there, &target, law, map, source.value_for(from, &law));
+        write(there.strip, &target, &lane, &[new]);
+    }
+    if all.is_empty() {
+        return Ok(Outcome::said(format!("{}: nothing to change", o.name)));
+    }
+    ws.project_mut().write_lanes(&all)?;
+    let did = if goes { "moved" } else { "copied" };
+    let whose = if same {
+        String::new()
+    } else {
+        format!(" of {name}")
+    };
+    Ok(Outcome::changed(format!(
+        "{}: {} to {} {did} to {}{whose}",
+        o.name,
+        said_place(from, map),
+        said_place(to, map),
+        said_place(start, map)
+    )))
+}
+
 const STRIP_AND_SETTING: &str = "say whose lane it is and for what, like: Vox fader";
 
 /// What every lane command starts with.
@@ -422,8 +561,11 @@ fn described(p: &LanePoint, map: &TempoMap, travel: Option<&Travel>) -> String {
         0 => String::new(),
         b => format!(" bent {b}"),
     };
+    let part = p.part.map_or_else(String::new, |[a, b]| {
+        format!(" from {:.0}% to {:.0}% of it", a * 100.0, b * 100.0)
+    });
     let shape = p.shape.as_str();
-    format!("{} {v} {shape}{steps}{bend}", said_place(p.at, map))
+    format!("{} {v} {shape}{steps}{bend}{part}", said_place(p.at, map))
 }
 
 pub(crate) const SPECS: &[CommandSpec] = &[
@@ -568,11 +710,13 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             }
             if let Some(t) = a.flag("shape") {
                 let (shape, steps) = shape(t).ok_or_else(|| wrong_shape(a, t))?;
-                points.iter_mut().for_each(|p| (p.shape, p.steps) = (shape, steps));
+                for p in &mut points {
+                    (p.shape, p.steps, p.part) = (shape, steps, None);
+                }
             }
             if let Some(t) = a.flag("bend") {
                 let b = bend(a, t)?;
-                points.iter_mut().for_each(|p| p.bend = b);
+                points.iter_mut().for_each(|p| (p.bend, p.part) = (b, None));
             }
             if points == was {
                 return Ok(Outcome::said(format!("{}: nothing to change", o.name)));
@@ -703,6 +847,123 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                 [one] => format!("{one} {place}"),
                 many => format!("{} settings written {place}", many.len()),
             }))
+        },
+    },
+    CommandSpec {
+        name: "auto.split",
+        aliases: &[],
+        usage: "auto.split <track|master> <setting> <place>[,<place>…]",
+        summary: "Put a point in a lane where its line already is. Nothing you hear changes until you move it; a curve becomes the two parts of that curve.",
+        positional: (3, 3),
+        flags: &[],
+        run: |ws, a, _| {
+            let o = on(ws, a)?;
+            let map = &o.s.tempo;
+            o.at.lane(a, &o.s, &o.target)?;
+            let travel = o.at.travel(&o.target).ok_or_else(|| waits(&o.name))?;
+            let mut places = Vec::new();
+            for w in a.at(2).split(',').filter(|w| !w.trim().is_empty()) {
+                places.push(place(a, w, map)?);
+            }
+            if places.is_empty() {
+                return Err(a.wrong("say where, like 5.1"));
+            }
+            let lane = laid(ws, &o.at, &o.target, travel, map, travel.from_pos(0.0));
+            let spans = split(&lane, &places);
+            if spans.is_empty() {
+                return Ok(Outcome::said(format!("{}: there's a point there already", o.name)));
+            }
+            let (strip, target) = (o.at.strip, o.target.clone());
+            ws.project_mut().write_lanes(&[Written { strip, target, spans }])?;
+            Ok(Outcome::changed(match &places[..] {
+                [one] => format!("{}: split at {}", o.name, said_place(*one, map)),
+                many => format!("{}: split at {} places", o.name, many.len()),
+            }))
+        },
+    },
+    CommandSpec {
+        name: "auto.cut",
+        aliases: &["auto.clear"],
+        usage: "auto.cut <track|master> <setting> --from <place> --to <place>",
+        summary: "Take a stretch out of a lane: the line goes straight across, and what's before and after stays. In a window it goes to the clipboard, to paste with auto.paste.",
+        positional: (2, 2),
+        flags: &[("from", true), ("to", true)],
+        run: |ws, a, _| {
+            let o = on(ws, a)?;
+            let map = &o.s.tempo;
+            let (from, to) = stretch(a, map)?;
+            o.at.lane(a, &o.s, &o.target)?;
+            let travel = o.at.travel(&o.target).ok_or_else(|| waits(&o.name))?;
+            let lane = laid(ws, &o.at, &o.target, travel, map, 0.0);
+            let spans = patched(&lane, &[Patch { from, to, of: None }]);
+            if spans.is_empty() {
+                return Ok(Outcome::said(format!("{}: no points there", o.name)));
+            }
+            let (strip, target) = (o.at.strip, o.target.clone());
+            ws.project_mut().write_lanes(&[Written { strip, target, spans }])?;
+            let (x, y) = (said_place(from, map), said_place(to, map));
+            Ok(Outcome::changed(format!("{}: cut from {x} to {y}", o.name)))
+        },
+    },
+    CommandSpec {
+        name: "auto.copy",
+        aliases: &[],
+        usage: "auto.copy <track|master> <setting> --from <place> --to <place> --at <place> [--on <track|master>] [--for <setting>]",
+        summary: "Lay a stretch of a lane in somewhere else too: along the song, on another track, or for another setting, where a value keeps its place along the control's travel. What was there under it goes; what's around it stays. In a window, without --at, it goes to the clipboard.",
+        positional: (2, 2),
+        flags: &[("from", true), ("to", true), ("at", true), ("on", true), ("for", true)],
+        run: |ws, a, _| {
+            let at = a.flag("at").ok_or_else(|| a.wrong("say where to: --at 13.1"))?.to_owned();
+            lay(ws, a, Some(&at), false)
+        },
+    },
+    CommandSpec {
+        name: "auto.move",
+        aliases: &[],
+        usage: "auto.move <track|master> <setting> --from <place> --to <place> --at <place> [--on <track|master>] [--for <setting>]",
+        summary: "Move a stretch of a lane, points and shapes and all: along the song, to another track, or to another setting. Where it was, the line goes straight across.",
+        positional: (2, 2),
+        flags: &[("from", true), ("to", true), ("at", true), ("on", true), ("for", true)],
+        run: |ws, a, _| {
+            let at = a.flag("at").ok_or_else(|| a.wrong("say where to: --at 13.1"))?.to_owned();
+            lay(ws, a, Some(&at), true)
+        },
+    },
+    CommandSpec {
+        name: "auto.duplicate",
+        aliases: &["auto.dup"],
+        usage: "auto.duplicate <track|master> <setting> --from <place> --to <place>",
+        summary: "Copy a stretch of a lane to right after itself.",
+        positional: (2, 2),
+        flags: &[("from", true), ("to", true)],
+        run: |ws, a, _| lay(ws, a, None, false),
+    },
+    CommandSpec {
+        name: "auto.paste",
+        aliases: &[],
+        usage: "auto.paste <track|master> <setting> <what> --at <place>",
+        summary: "Lay in a stretch of a lane that was cut or copied. In a window it's what's on the clipboard, and it goes where the edit cursor is.",
+        positional: (3, 3),
+        flags: &[("at", true)],
+        run: |ws, a, _| {
+            let o = on_new(ws, a)?;
+            let map = &o.s.tempo;
+            let start = a.flag("at").ok_or_else(|| a.wrong("say where: --at 13.1"))?;
+            let start = place(a, start, map)?;
+            let travel = o.at.travel(&o.target).ok_or_else(|| waits(&o.name))?;
+            let (long, points) =
+                pasted(a.at(2)).ok_or_else(|| a.wrong("that isn't automation Backline copied"))?;
+            let new = Laid::new(&points, travel, 0.0, map);
+            let lane = laid(ws, &o.at, &o.target, travel, map, new.value_for(0, &travel));
+            let to = start.saturating_add(long);
+            let patch = Patch { from: start, to, of: Some((&new, 0, long)) };
+            let spans = patched(&lane, &[patch]);
+            if spans.is_empty() {
+                return Ok(Outcome::said(format!("{}: it's that already", o.name)));
+            }
+            let (strip, target) = (o.at.strip, o.target.clone());
+            ws.project_mut().write_lanes(&[Written { strip, target, spans }])?;
+            Ok(Outcome::changed(format!("{}: pasted at {}", o.name, said_place(start, map))))
         },
     },
     CommandSpec {

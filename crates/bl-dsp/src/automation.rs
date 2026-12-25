@@ -210,6 +210,37 @@ impl Shape {
     }
 }
 
+/// The part of its shape a line goes along: what's left of one that was cut.
+/// So a curve split in two is still those two curves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Part {
+    from: f64,
+    long: f64,
+    /// How far the shape has come where the part starts, and what makes the
+    /// rest of it a whole way.
+    low: f64,
+    per: f64,
+}
+
+impl Part {
+    /// From `from` to `to` (0 to 1) of a shape. `None` when that's all of
+    /// it, or nothing.
+    pub fn new(shape: Shape, bend: f64, from: f64, to: f64) -> Option<Part> {
+        let (from, to) = (unit(from), unit(to));
+        if to <= from || (from == 0.0 && to == 1.0) {
+            return None;
+        }
+        let low = shape.at(from, bend);
+        let way = shape.at(to, bend) - low;
+        (way > 1e-12).then(|| Part {
+            from,
+            long: to - from,
+            low,
+            per: 1.0 / way,
+        })
+    }
+}
+
 /// A point of a curve.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Knot {
@@ -219,6 +250,23 @@ pub struct Knot {
     pub pos: f64,
     pub shape: Shape,
     pub bend: f64,
+    /// All of the shape without. Not for a hold or stairs.
+    pub part: Option<Part>,
+}
+
+impl Knot {
+    /// How far the line has come to the next point, 0 to 1, at `along` (0 to
+    /// 1) the stretch between them.
+    pub fn come(&self, along: f64) -> f64 {
+        let Some(p) = self.part else {
+            return self.shape.at(along, self.bend);
+        };
+        let a = unit(along);
+        if a >= 1.0 {
+            return 1.0;
+        }
+        unit((self.shape.at(p.from + p.long * a, self.bend) - p.low) * p.per)
+    }
 }
 
 /// A lane ready to be read. Never empty.
@@ -245,6 +293,9 @@ impl Curve {
                 if travel.is_stepped() {
                     k.pos = travel.to_pos(travel.from_pos(k.pos));
                     k.shape = Shape::Hold;
+                }
+                if matches!(k.shape, Shape::Hold | Shape::Stairs(_)) {
+                    k.part = None;
                 }
                 k
             })
@@ -288,7 +339,7 @@ impl Curve {
             return a.pos;
         }
         let along = (frame - a.frame) / (b.frame - a.frame);
-        a.pos + (b.pos - a.pos) * a.shape.at(along, a.bend)
+        a.pos + (b.pos - a.pos) * a.come(along)
     }
 
     /// The frame from which it may not be where it is at `frame`:
@@ -349,7 +400,7 @@ impl Curve {
             if span == 0.0 {
                 continue;
             }
-            let at = |x: f64| a.pos + span * a.shape.at(x, a.bend);
+            let at = |x: f64| a.pos + span * a.come(x);
             let frame = |x: f64| a.frame + (b.frame - a.frame) * x;
             match a.shape {
                 Shape::Hold => put(b.frame, a.pos),

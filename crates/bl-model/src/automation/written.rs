@@ -95,40 +95,54 @@ mod tests {
 
     fn point() -> impl Strategy<Value = LanePoint> {
         let value = prop_oneof![-150.0..150.0f64, Just(-6.0), Just(0.1)];
-        (0..i64::MAX / 4, value, 0..6usize, 0u8..9).prop_map(|(at, value, shape, steps)| {
-            LanePoint {
-                at,
-                value,
-                shape: LineShape::ALL[shape],
-                bend: f64::from(steps) / 9.0,
-                steps,
-                ..Default::default()
-            }
+        let part = prop::option::of([0.0..1.0f64, 0.0..1.0f64]);
+        let all = (0..i64::MAX / 4, value, 0..6usize, 0u8..9, part);
+        all.prop_map(|(at, value, shape, steps, part)| LanePoint {
+            at,
+            value,
+            shape: LineShape::ALL[shape],
+            bend: f64::from(steps) / 9.0,
+            steps,
+            part,
+            ..Default::default()
         })
+    }
+
+    fn spans(points: usize) -> impl Strategy<Value = Vec<WrittenSpan>> {
+        let points = prop::collection::vec(point(), 0..points);
+        let span = (0..i64::MAX / 4, 0..i64::MAX / 4, points);
+        let span = span.prop_map(|(from, len, points)| WrittenSpan {
+            from,
+            to: from + len,
+            points,
+        });
+        prop::collection::vec(span, 0..6)
     }
 
     proptest! {
         #[test]
         fn what_was_written_reads_back_the_same(
-            spans in proptest::collection::vec(
-                (0..i64::MAX / 4, 0..i64::MAX / 4, proptest::collection::vec(point(), 0..200)),
-                0..6,
-            )
+            spans in spans(200),
+            cuts in prop::collection::vec(any::<prop::sample::Index>(), 8),
         ) {
-            let spans: Vec<WrittenSpan> = spans
-                .into_iter()
-                .map(|(from, len, points)| WrittenSpan { from, to: from + len, points })
-                .collect();
             let bytes = spans_to_bytes(&spans);
             prop_assert_eq!(spans_from_bytes(&bytes), Some(spans));
-            // Cut off anywhere, it's nothing.
+            for n in cuts {
+                prop_assert_eq!(spans_from_bytes(&bytes[..n.index(bytes.len())]), None);
+            }
+        }
+
+        /// Cut off anywhere at all, it's nothing.
+        #[test]
+        fn a_word_cut_short_is_refused(spans in spans(5)) {
+            let bytes = spans_to_bytes(&spans);
             for n in 0..bytes.len() {
                 prop_assert_eq!(spans_from_bytes(&bytes[..n]), None);
             }
         }
 
         #[test]
-        fn any_bytes_are_read_with_care(bytes in proptest::collection::vec(any::<u8>(), 0..200)) {
+        fn any_bytes_are_read_with_care(bytes in prop::collection::vec(any::<u8>(), 0..200)) {
             let _ = spans_from_bytes(&bytes);
         }
     }

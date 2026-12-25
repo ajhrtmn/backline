@@ -60,8 +60,9 @@ struct Desk<'a> {
 struct Found {
     lane: Option<Lane>,
     travel: Travel,
-    /// The setting's own value, where its knob stands.
-    own: f64,
+    /// The setting's own value, where its knob stands. Only an installed
+    /// plugin knows its own.
+    own: Option<f64>,
     key: Key,
     /// What plays it looks at the hands itself.
     says: bool,
@@ -127,7 +128,7 @@ impl<'a> Desk<'a> {
                 return Some(Found {
                     lane: lane.cloned(),
                     travel,
-                    own: own.unwrap_or(0.5),
+                    own,
                     key,
                     says: ours,
                     heard: on && n.is_none_or(|n| n.frozen.is_none()),
@@ -138,7 +139,7 @@ impl<'a> Desk<'a> {
         Some(Found {
             lane: lane.cloned(),
             travel: lanes::travel(&c.target, std::iter::empty())?,
-            own,
+            own: Some(own),
             key,
             says,
             heard: on,
@@ -152,7 +153,7 @@ pub fn own_value(p: &Project, strip: Strip, target: &LaneTarget) -> Option<f64> 
     let song = p.snapshot();
     let target = target.clone();
     let c = Control { strip, target };
-    Desk::new(p, &song).find(&c).map(|f| f.own)
+    Desk::new(p, &song).find(&c).and_then(|f| f.own)
 }
 
 struct Held {
@@ -444,9 +445,11 @@ impl Writer {
                 continue;
             }
             let points = f.lane.as_ref().map_or(&[][..], |l| &l.points);
+            // Where nobody knows, it's where the hand found it.
+            let own = f.own.unwrap_or_else(|| f.travel.from_pos(h.base));
             let spans = h
                 .ride
-                .spans(points, f.own, !(h.mode.stays() || h.tap), &self.map, most);
+                .spans(points, own, !(h.mode.stays() || h.tap), &self.map, most);
             if !spans.is_empty() {
                 out.push(Written {
                     strip: h.control.strip,

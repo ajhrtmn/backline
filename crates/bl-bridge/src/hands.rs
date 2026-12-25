@@ -5,6 +5,8 @@
 //! The song owns all three. [`HandStamper`] is the engine's handle: it plays
 //! last on the master, so whatever moved in a block has been heard by then.
 
+use crate::ffi::BridgeHeld;
+use crate::lanes::{self, Place};
 use crate::publish::Published;
 use crate::steps::EngineSong;
 use bl_dsp::hands::{Hands, Stamp, Stamper, Table};
@@ -159,7 +161,162 @@ fn id_of(strip: Strip) -> String {
     }
 }
 
+/// A setting of the plugin in a slot, as the engine names both.
+fn setting_in(
+    p: &bl_model::Project,
+    node_id: &str,
+    slot: i32,
+    setting: &str,
+) -> Option<LaneTarget> {
+    let uid = match (strip_of(node_id)?, usize::try_from(slot)) {
+        (Strip::Master, Ok(k)) => p.master_inserts().get(k)?.uid.clone(),
+        (Strip::Master, Err(_)) => return None,
+        (Strip::Node(id), slot) => {
+            let s = p.snapshot();
+            let n = s.find(id)?;
+            match slot {
+                Ok(k) => n.inserts.get(k)?.uid.clone(),
+                Err(_) => n.instrument.as_ref()?.uid.clone(),
+            }
+        }
+    };
+    let target = LaneTarget::plugin(&uid, setting);
+    // An id too long to be kept whole isn't one a lane can name.
+    let whole = matches!(&target, LaneTarget::Plugin { param, .. } if **param == *setting);
+    (whole && !uid.is_empty() && !setting.is_empty()).then_some(target)
+}
+
 impl crate::Project {
+    pub(crate) fn hands_on(&self) -> usize {
+        self.desk.stamping.hands.count()
+    }
+
+    fn control(&self, node_id: &str, what: &str) -> Option<LaneTarget> {
+        let view = bl_web::SongView::of(self.model());
+        let id = if node_id == "master" {
+            bl_web::MASTER
+        } else {
+            node_id
+        };
+        let n = view.strips().find(|n| n.id == id)?;
+        LaneTarget::parse(what).or_else(|| n.setting(what))
+    }
+
+    pub(crate) fn hold_control(
+        &mut self,
+        node_id: &str,
+        what: &str,
+        value: f64,
+        stood: f64,
+    ) -> String {
+        self.control(node_id, what)
+            .filter(|t| self.touch_control(node_id, t, value, stood))
+            .map_or_else(String::new, |t| t.to_string())
+    }
+
+    pub(crate) fn let_go_control(
+        &mut self,
+        node_id: &str,
+        what: &str,
+        now_ms: i64,
+    ) -> Result<bool, String> {
+        match self.control(node_id, what) {
+            Some(t) => self.let_go_of(node_id, &t, now_ms),
+            None => Ok(false),
+        }
+    }
+
+    pub(crate) fn set_write_mode(
+        &mut self,
+        node_id: &str,
+        mode: &str,
+        now_ms: i64,
+    ) -> Result<bool, String> {
+        let m = WriteMode::parse(mode).ok_or_else(|| format!("there's no mode \"{mode}\""))?;
+        self.set_mode_of(node_id, m, now_ms)
+    }
+
+    pub(crate) fn touch_setting(
+        &mut self,
+        node_id: &str,
+        slot: i32,
+        setting: &str,
+        value: f64,
+        stood: f64,
+    ) {
+        if let Some(t) = setting_in(self.model(), node_id, slot, setting) {
+            self.touch_control(node_id, &t, value, stood);
+        }
+    }
+
+    pub(crate) fn let_go_setting(
+        &mut self,
+        node_id: &str,
+        slot: i32,
+        setting: &str,
+        now_ms: i64,
+    ) -> Result<bool, String> {
+        match setting_in(self.model(), node_id, slot, setting) {
+            Some(t) => self.let_go_of(node_id, &t, now_ms),
+            None => Ok(false),
+        }
+    }
+
+    pub(crate) fn held_apart(&self, song: &EngineSong) -> Vec<BridgeHeld> {
+        let apart = self.desk.writer.borrow().apart(self.model());
+        if apart.is_empty() {
+            return Vec::new();
+        }
+        let s = self.model().snapshot();
+        let one = |(c, value): (Control, f64)| {
+            let master;
+            let (row, inserts, instrument, sends) = match c.strip {
+                Strip::Master => {
+                    master = self.model().master_inserts();
+                    (-1, &master[..], None, Vec::new())
+                }
+                Strip::Node(id) => {
+                    let n = s.find(id)?;
+                    let row = i32::try_from(song.row_of(&id.to_string())?).ok()?;
+                    let made = |to: &bl_model::NodeId| song.row_of(&to.to_string()).is_some();
+                    let sends = n.sends.iter().map(|x| x.to).filter(made).collect();
+                    (row, &n.inserts[..], n.instrument.as_ref(), sends)
+                }
+            };
+            // During a take the engine can have other plugins than the song.
+            if !song.has_plugins(row, inserts, instrument) {
+                return None;
+            }
+            let none = std::iter::empty();
+            let (place, _) = lanes::place_of(&c.target, inserts, instrument, none, &sends)?;
+            let (slot, param) = match place {
+                Place::Hosted(slot, param) => (Some(slot), param),
+                Place::HostedInstrument(param) => (None, param),
+                Place::Send(n) => {
+                    return Some(BridgeHeld {
+                        row,
+                        slot: i32::try_from(n).ok()?,
+                        is_send: true,
+                        param: String::new(),
+                        index: -1,
+                        value: value as f32,
+                    })
+                }
+                _ => return None,
+            };
+            let (index, param) = lanes::named(song, row, slot, param);
+            Some(BridgeHeld {
+                row,
+                slot: slot.map_or(-1, |s| s as i32),
+                is_send: false,
+                param,
+                index,
+                value: value as f32,
+            })
+        };
+        apart.into_iter().filter_map(one).collect()
+    }
+
     /// Put what was written in the song: one undo step, one line of the log.
     fn write(&mut self, all: Vec<Written>, now_ms: i64) -> Result<bool, String> {
         if all.is_empty() {

@@ -5,12 +5,12 @@ use proptest::prelude::*;
 
 const Q: i64 = GRAINS_PER_QUARTER;
 
-fn steady() -> TempoMap {
+pub(super) fn steady() -> TempoMap {
     TempoMap::steady(120.0, Meter::default(), 48_000)
 }
 
 /// Slows down, and jumps up again.
-fn moving() -> TempoMap {
+pub(super) fn moving() -> TempoMap {
     let change = |id: &str, at, bpm, ramp| TempoChange {
         id: TempoId(id.into()),
         at,
@@ -30,7 +30,7 @@ fn moving() -> TempoMap {
 }
 
 /// As `Project::draw_lane` does.
-fn draw(lane: &[LanePoint], spans: &[Span]) -> Vec<LanePoint> {
+pub(super) fn draw(lane: &[LanePoint], spans: &[Span]) -> Vec<LanePoint> {
     let mut out = lane.to_vec();
     for s in spans {
         assert!(s.from <= s.to, "{s:?}");
@@ -52,18 +52,18 @@ fn draw(lane: &[LanePoint], spans: &[Span]) -> Vec<LanePoint> {
     out
 }
 
-fn at(quarter: f64, value: f64) -> LanePoint {
+pub(super) fn at(quarter: f64, value: f64) -> LanePoint {
     LanePoint::new(to_grain(quarter), value)
 }
 
-fn shaped(quarter: f64, value: f64, shape: LineShape) -> LanePoint {
+pub(super) fn shaped(quarter: f64, value: f64, shape: LineShape) -> LanePoint {
     LanePoint {
         shape,
         ..at(quarter, value)
     }
 }
 
-fn value(lane: &[LanePoint], travel: Travel, map: &TempoMap, frame: f64) -> f64 {
+pub(super) fn value(lane: &[LanePoint], travel: Travel, map: &TempoMap, frame: f64) -> f64 {
     curve(lane, travel, map).unwrap().value(frame, &mut 0)
 }
 

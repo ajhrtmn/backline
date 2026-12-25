@@ -115,6 +115,18 @@ mod ffi {
         values: Vec<f32>,
     }
 
+    /// A setting Tracktion moves itself, held by a hand: the row (-1 the
+    /// master) and slot of its plugin (-1 the instrument), or of its send;
+    /// the parameter as in a `BridgeLine`; and where the hand has it.
+    struct BridgeHeld {
+        row: i32,
+        slot: i32,
+        is_send: bool,
+        param: String,
+        index: i32,
+        value: f32,
+    }
+
     /// A tempo from `beat` on. A beat is one of the meter's units, as
     /// Tracktion counts; `bpm` is in quarter notes a minute, as shown.
     struct BridgeTempo {
@@ -821,6 +833,54 @@ mod ffi {
             now_ms: i64,
         ) -> bool;
         fn is_writing(self: &Project) -> bool;
+        /// What hands hold now that Tracktion moves itself, in `song`.
+        fn held_apart(self: &Project, song: &EngineSong) -> Vec<BridgeHeld>;
+        /// Hands the engine knows of now.
+        fn hands_on(self: &Project) -> usize;
+        /// A hand on a control, as the window tells it: `what` is "fader",
+        /// "send:Room", "2.threshold". Gives the name that stays right
+        /// whatever moves, or nothing if it can't be heard there.
+        fn hold_control(
+            self: &mut Project,
+            node_id: &str,
+            what: &str,
+            value: f64,
+            stood: f64,
+        ) -> String;
+        /// True when what it did is, or will be, written.
+        fn let_go_control(
+            self: &mut Project,
+            node_id: &str,
+            what: &str,
+            now_ms: i64,
+        ) -> Result<bool>;
+        /// "read", "touch", "latch", "write" or "trim". True when something
+        /// was written.
+        fn set_write_mode(
+            self: &mut Project,
+            node_id: &str,
+            mode: &str,
+            now_ms: i64,
+        ) -> Result<bool>;
+        /// A hand is on a setting in an installed plugin's own window, which
+        /// stood at `stood` when it came; `slot` -1 is the instrument.
+        fn touch_setting(
+            self: &mut Project,
+            node_id: &str,
+            slot: i32,
+            setting: &str,
+            value: f64,
+            stood: f64,
+        );
+        /// It let go. True when automation was written, so the engine is to
+        /// follow.
+        fn let_go_setting(
+            self: &mut Project,
+            node_id: &str,
+            slot: i32,
+            setting: &str,
+            now_ms: i64,
+        ) -> Result<bool>;
         /// Write what there is now and take every hand off.
         fn finish_writing(self: &mut Project, now_ms: i64) -> bool;
 

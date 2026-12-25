@@ -11,6 +11,8 @@
 //! outside the ride plays exactly as before, whatever happened to the lane
 //! in the meantime. All of it is along the setting's travel, like the lane.
 
+pub mod cuts;
+
 use crate::lanes;
 use bl_dsp::automation::{Curve, Shape, Travel};
 use bl_dsp::taper::SILENT_DB;
@@ -671,7 +673,7 @@ impl<'a> Line<'a> {
         let level: Box<dyn Fn(f64) -> f64> = match piece {
             Piece::Flat(y) => Box::new(move |_| y),
             Piece::From(i) => {
-                let (shape, bend) = self.shape(i);
+                let (shape, _) = self.shape(i);
                 let (f0, f1) = (
                     frame(self.map, self.points[i].at),
                     frame(self.map, self.points[i + 1].at),
@@ -684,7 +686,9 @@ impl<'a> Line<'a> {
                 }
                 let y0 = self.travel.to_pos(self.points[i].value);
                 let by = self.end_of(i) - y0;
-                Box::new(move |f| y0 + by * shape.at((f - f0) / (f1 - f0), bend))
+                let mut way = lanes::way(&self.points[i]);
+                way.shape = shape; // a switch only ever holds
+                Box::new(move |f| y0 + by * way.come((f - f0) / (f1 - f0)))
             }
         };
         cuts.push(b);
@@ -713,6 +717,10 @@ impl<'a> Line<'a> {
                 out.push(self.point(x, line(fx), LineShape::Hold));
                 continue;
             }
+            if let (Piece::From(i), true) = (piece, ox == 0.0 && oy == 0.0) {
+                out.push(self.part_of(i, (x, y), line(fx)));
+                continue;
+            }
             out.push(self.point(x, line(fx), LineShape::Linear));
             let mut put = |f: f64| {
                 let g = grain(self.map, f);
@@ -725,6 +733,24 @@ impl<'a> Line<'a> {
                 // The next may be a jump away.
                 out.push(self.point(y - 1, line(fy), LineShape::Linear));
             }
+        }
+    }
+
+    /// What's left from `x` to `y` of the line from the lane's `i`th point to
+    /// the next: the same shape, but only that part of it.
+    fn part_of(&self, i: usize, (x, y): (i64, i64), pos: f64) -> LanePoint {
+        let p = &self.points[i];
+        let (f0, f1) = (
+            frame(self.map, p.at),
+            frame(self.map, self.points[i + 1].at),
+        );
+        let [a, b] = p.part.unwrap_or([0.0, 1.0]);
+        let u = |g: i64| (a + (b - a) * (frame(self.map, g) - f0) / (f1 - f0)).clamp(a, b);
+        let bent = p.shape != LineShape::Linear || p.bend != 0.0;
+        LanePoint {
+            bend: p.bend,
+            part: bent.then(|| [u(x), u(y)]),
+            ..self.point(x, pos, p.shape)
         }
     }
 

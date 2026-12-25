@@ -309,6 +309,8 @@ enum Do {
     Draw(u8, i64, i64, Vec<(i64, f64)>),
     Move(u8, usize, i64, f64),
     Remove(u8, usize),
+    /// Two lanes at once, this many points and more: kept packed.
+    Write(u8, i64, usize),
     Gone(u8),
     Off(u8, bool),
     Fader(f64),
@@ -326,6 +328,7 @@ fn any_do() -> impl Strategy<Value = Do> {
         2 => (lane.clone(), -1i64..20, -1i64..20, points).prop_map(|(l, a, b, p)| Do::Draw(l, a, b, p)),
         3 => (lane.clone(), 0usize..9, 0i64..20, value).prop_map(|(l, i, a, v)| Do::Move(l, i, a, v)),
         2 => (lane.clone(), 0usize..9).prop_map(|(l, i)| Do::Remove(l, i)),
+        2 => (lane.clone(), 0i64..20, 0usize..200).prop_map(|(l, a, n)| Do::Write(l, a, n)),
         1 => lane.clone().prop_map(Do::Gone),
         1 => (lane, any::<bool>()).prop_map(|(l, o)| Do::Off(l, o)),
         1 => (-60.0f64..6.0).prop_map(Do::Fader),
@@ -368,6 +371,23 @@ proptest! {
             match d {
                 Do::Add(l, v) => { let _ = p.add_lane_points(t, &targets[usize::from(l)], &pts(&v)); }
                 Do::Draw(l, x, y, v) => { let _ = p.draw_lane(t, &targets[usize::from(l)], (x * Q, y * Q), &pts(&v)); }
+                Do::Write(l, q, n) => {
+                    let point = |i: usize| LanePoint {
+                        shape: LineShape::ALL[i % 6],
+                        bend: (i % 5) as f64 / 5.0,
+                        part: i.is_multiple_of(4).then_some([0.1, 0.7]),
+                        ..LanePoint::new(q * Q + i as i64 * 77_777, (i % 9) as f64)
+                    };
+                    let points: Vec<_> = (0..n).map(point).collect();
+                    let span = |points| WrittenSpan { from: q * Q, to: (q + 3) * Q, points };
+                    let one = |l: u8, points| Written {
+                        strip: t.into(),
+                        target: targets[usize::from(l)].clone(),
+                        spans: vec![span(points)],
+                    };
+                    let half = points[..n / 2].to_vec();
+                    let _ = p.write_lanes(&[one(l, points), one((l + 1) % 4, half)]);
+                }
                 Do::Move(l, i, q, value) => if let Some(was) = nth(p, l, i) {
                     let _ = p.edit_lane_points(t, &targets[usize::from(l)], &[LanePoint { at: q * Q, value, ..was }]);
                 },

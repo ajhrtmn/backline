@@ -10,8 +10,8 @@
 //! of one chunk both keep what they did.
 //!
 //! The bytes: a version, how many, and for each point a byte of flags, the
-//! place as the difference from the one before, the value, and the bend and
-//! steps if it has any. All of it is read as if anyone could have written it.
+//! place as the difference from the one before, the value, and the bend, the
+//! steps and the part of its shape if it has any. All of it is read as if anyone could have written it.
 
 use super::{LanePoint, LineShape};
 
@@ -28,6 +28,7 @@ const BEND: u8 = 1 << 3;
 const LONG_VALUE: u8 = 1 << 4;
 const LONG_BEND: u8 = 1 << 5;
 const STEPS: u8 = 1 << 6;
+const PART: u8 = 1 << 7;
 
 pub(super) fn put_whole(out: &mut Vec<u8>, mut n: u64) {
     while n >= 0x80 {
@@ -63,6 +64,7 @@ pub(super) fn pack(points: &[LanePoint]) -> Vec<u8> {
         flags |= has(!fits(p.value), LONG_VALUE);
         flags |= has(p.bend != 0.0 && !fits(p.bend), LONG_BEND);
         flags |= has(p.steps != 0, STEPS);
+        flags |= has(p.part.is_some(), PART);
         out.push(flags);
         // Usually later than the one before, but a moved point needn't be.
         let by = p.at.wrapping_sub(last);
@@ -74,6 +76,9 @@ pub(super) fn pack(points: &[LanePoint]) -> Vec<u8> {
         }
         if flags & STEPS != 0 {
             out.push(p.steps);
+        }
+        for x in p.part.into_iter().flatten() {
+            out.extend(x.to_le_bytes());
         }
     }
     out
@@ -121,6 +126,10 @@ impl Bytes<'_> {
             true => self.some::<1>()?[0],
             false => 0,
         };
+        let part = match flags & PART != 0 {
+            true => Some([self.number(true)?, self.number(true)?]),
+            false => None,
+        };
         let shape = LineShape::ALL.get(usize::from(flags & SHAPE)).copied();
         Some(LanePoint {
             at: last.wrapping_add(by),
@@ -128,6 +137,7 @@ impl Bytes<'_> {
             shape: shape.unwrap_or_default(),
             bend,
             steps,
+            part,
             ..Default::default()
         })
     }
@@ -160,20 +170,31 @@ mod tests {
         let value = prop_oneof![any::<f64>(), any::<f32>().prop_map(f64::from)];
         let bend = prop_oneof![Just(0.0), -1.0..1.0f64, Just(0.5)];
         let steps = prop_oneof![Just(0u8), any::<u8>()];
-        (any::<i64>(), value, 0usize..6, bend, steps).prop_map(|(at, value, s, bend, steps)| {
-            LanePoint {
-                at,
-                value,
-                shape: LineShape::ALL[s],
-                bend,
-                steps,
-                ..Default::default()
-            }
+        let part = prop::option::of([0.0..1.0f64, 0.0..1.0f64]);
+        let all = (any::<i64>(), value, 0usize..6, bend, steps, part);
+        all.prop_map(|(at, value, s, bend, steps, part)| LanePoint {
+            part,
+            at,
+            value,
+            shape: LineShape::ALL[s],
+            bend,
+            steps,
+            ..Default::default()
         })
     }
 
-    fn bits(p: &LanePoint) -> (i64, u64, LineShape, u64, u8) {
-        (p.at, p.value.to_bits(), p.shape, p.bend.to_bits(), p.steps)
+    type Bits = (i64, u64, LineShape, u64, u8, Option<[u64; 2]>);
+
+    fn bits(p: &LanePoint) -> Bits {
+        let part = p.part.map(|p| p.map(f64::to_bits));
+        (
+            p.at,
+            p.value.to_bits(),
+            p.shape,
+            p.bend.to_bits(),
+            p.steps,
+            part,
+        )
     }
 
     proptest! {
