@@ -7,9 +7,17 @@
 **First:** CI and the last nightly on main are green, or that comes first.
 
 **Read**
-- `gw section docs/milestones/M6.md 8b` (what to deliver, exit test, budget, hostile input)
-- `gw section docs/plan.md 2v`. No ADR covers blend: write one if a choice in it isn't obvious.
-- `gw section docs/notes.md` with: `song`, `automation`, `screen`, `bridge`, `tracktion`, `export`; and `c++`, `waiting`, `random`, `speed` before writing tests
+```gw
+section docs/milestones/M6.md 8b
+section docs/plan.md 2v
+section docs/notes.md song
+section docs/notes.md automation
+section docs/notes.md screen
+section docs/notes.md bridge
+section docs/notes.md tracktion
+section docs/notes.md export
+```
+Before writing tests, the subjects `c++`, `waiting`, `random` and `speed` of `docs/notes.md`. No ADR covers blend: write one if a choice in it isn't obvious.
 
 **Where it goes**
 - Blend: a new insert field needs its bridge step (notes, Bridge), the lane and modulator target beside the other insert settings, and a place in strips and templates. Around a plugin that reports latency the dry side is delayed as much.
