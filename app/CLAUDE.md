@@ -7,5 +7,5 @@
 - Add every new feature to the smoke test in `Main.cpp`, with a
   `screenshot("N-name", component)` so CI shows it.
 - `Main.cpp` is too big; new features go in their own files (see the
-  structure notes in the root CLAUDE.md). Don't add more to it than wiring.
+  structure notes in docs/ways-of-building.md). Don't add more to it than wiring.
 - Can't be built locally on AJ's Windows PC; CI builds and screenshots it.

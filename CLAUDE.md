@@ -2,77 +2,37 @@
 
 Backline is a free, open-source DAW: Logic's flow, Pro Tools' edit window, Ableton's performance. It is built on Tracktion Engine and JUCE (C++), with the core logic in Rust bridged through `cxx`.
 
-## Sources of truth
-- `docs/plan.md` — the merged product plan and milestones M0–M9 (Beta). Read it first.
-- `docs/architecture.md` — module boundaries, threads, data flow. Keep it current.
-- `docs/decisions/` — ADRs. Record every non-obvious choice with `0000-template.md`.
-- `docs/milestones/Mx.md` — what works, what doesn't, and performance numbers per milestone.
-- `design/tokens.json`, `design/screens/`, `docs/design/` — the Stripline design system Backline uses, plus Backline's own `accent` (fuchsia, chosen by AJ over brass) for the wordmark, focus, selection and pressed controls. No literal design values in GUI code: use `bl/Tokens.h`, which is generated from the JSON.
+Keep this file under 1,500 tokens. Long documents are read by section: `gw outline <file>`, `gw section <file> <words>` (or from one heading to the next).
+
+## Where things are
+- `docs/next.md`: what the next chat does. `docs/notes.md`: traps by subject; read yours before you start.
+- `docs/plan.md`: the product plan and milestones. `docs/milestones/Mx.md`: pieces, exit tests, results. `docs/decisions/`: every non-obvious choice.
+- `docs/architecture.md`: boundaries, threads, data flow. `docs/testing.md`: how each thing is tested.
+- `docs/ways-of-building.md`: design, conventions and the hardening checklist in full.
+- `design/tokens.json`, `design/screens/`, `docs/design/`: the look. No design values in GUI code: use `bl/Tokens.h`, generated from the JSON. `accent` is fuchsia (AJ).
 
 ## Hard rules
-- **Safety, security and privacy come first** (AJ, Dec 24, 2026; plan §0), before easy, fast and cheap. Nothing goes online without the user saying so, sharing sends the least that does the job, nothing from outside is trusted, and no home-made cryptography.
-- **Licenses:** our code is GPL-3.0-or-later; the app binary is AGPLv3 because of JUCE 8 (ADR-0001). Check every new dependency's license, add it to `THIRD_PARTY.md`, and keep `cargo deny check` green.
-- **Stripline** is a separate product with a different license. It is only loaded as a plugin, never compiled in. Say "Stripline" for the plugin and "Backline" for the DAW.
-- **Audio thread:** no allocation, locks, logging, I/O or panics. From C++, only `rt_*` bridge functions. Debug builds trap allocations inside `bl::rt::ScopedNoAlloc`.
-- **The CRDT document is the source of truth.** Never edit the Tracktion Edit directly for project state; change the document and let `EditBinder` mirror it.
-- **No generative AI in anything musical.** Use rules, hand-authored libraries and seeded deterministic transforms. `deny.toml` bans ML inference crates.
-- **Original designs only:** no copied layouts, faceplates, names or trade dress from other products.
-- Keep main building on all four CI targets. Small commits, clear messages.
+- **Safety, security and privacy first** (plan §0). Nothing goes online without the user saying so, sharing sends the least that does the job, nothing from outside is trusted, no home-made cryptography.
+- **Licences:** our code is GPL-3.0-or-later; the app binary is AGPLv3 because of JUCE 8 (ADR-0001). A new dependency: check its licence, add it to `THIRD_PARTY.md`, keep `cargo deny check` green.
+- **Stripline** is another product with another licence: loaded as a plugin, never compiled in.
+- **Audio thread:** no allocation, locks, logging, I/O or panics. From C++, only `rt_*` bridge functions. Debug builds trap allocations in `bl::rt::ScopedNoAlloc`.
+- **The Loro document is the source of truth.** Change it and let `EditBinder` mirror it; never edit the Tracktion Edit directly.
+- **No generative AI in anything musical:** rules, hand-made libraries, seeded chance. `deny.toml` bans ML inference crates.
+- **Original designs only:** no copied layouts, faceplates, names or trade dress.
+- No panic crosses the bridge: return `Result`, no `unwrap`, `expect` or indexing on data from outside.
+- `main` keeps building on all four CI targets. Songs from every earlier version open and keep their positions.
 
-## How to work
-- Follow the milestones in order. Each one ends with: CI green on all four targets, the app launches (`--smoke-test`), tests pass, CHANGELOG updated, `docs/milestones/Mx.md` written.
-- **A considered UX pass before and after every milestone.** Before: walk the screens the milestone touches (screenshots of the page and the app), and write what to fix or decide first in `docs/milestones/Mx-ux.md`. After: check what was built against `docs/design/backline-rules.md` and fresh screenshots, fix what you can, and put the rest in the milestone report.
-- Stop and report at the end of each milestone.
-- **Chats, notes and handoffs** (AJ, Dec 20, 2026). One task per chat. At the start of a task, read `docs/agent-notes.md` (live notes between chats running now). While working, add what another chat would need there (a file you're changing, a trap you found, a result); when your task ends, move anything lasting into the proper doc (plan, architecture, testing, milestone report) and delete your notes. Keep `docs/plan.md` and the milestone report true to what's actually done. At a natural break (a finished task, a compacted chat), end the report with a ready-to-paste prompt for a new chat: the model and effort it needs, what to read first, where to pick up.
-- **Spend tokens carefully** (AJ, Dec 20, 2026). Check commands print a one-line result plus failures, never whole build logs (filter with `grep`/`tail`). Read only the part of a file you need. Run long builds in the background and wait for their notice instead of polling. Keep reports short.
-- **Let tools do the repetitive work** (AJ, Dec 20, 2026). When the same shape of code is written a second time, make a tool for it instead of writing it by hand again: a scaffolder in `scripts/` (a new command, a view or panel file pair, a crate) that writes the stubs, header comments, test sentences and CMake entries, or a generator from one source of truth (as `tokens.json` → `Tokens.h`). Keep them small and dumb: stubs with TODOs, not clever output. Split a large file before working in it, so later tasks read less. Hand-write only the real logic: DSP, UX, new features, debugging.
-- **All development happens in Ubuntu (WSL).** On AJ's PC the one checkout is `~/backline` in WSL Ubuntu (from Windows: `\\wsl.localhost\Ubuntu\home\ajhrtmn\backline`). Edit it there, and build, test, commit and push from there; `scripts/wsl-check.sh` (`fast`, `full`, `web`, `app`, `watch`, `ui`, `test <cargo test args>`, and `changed [BASE]`, which checks only the crates, web and app a change touches) runs the checks; prefer `changed` while working and `fast`/`app` before a commit. Pushes use Windows' Git Credential Manager, so no separate GitHub sign-in. `C:\Sites\Backline-DAW` is an old copy: don't edit or build it. Smart App Control blocks unsigned build outputs on Windows (test programs, `juceaide`, the app), and we never change security settings to get around it. C++ builds use one job per 2 GB of WSL memory (3 at WSL's default; `BL_JOBS` overrides). ccache and mold are used when installed (`cmake/FastBuild.cmake`); tests run under cargo-nextest when installed.
+## Where code goes
+Song rules → `bl-model`, `bl-edit`; user actions → commands in `bl-commands` (ADR-0004), never a one-off bridge function; files and formats → `bl-assets`; the project folder over time → `bl-project`; C++ access → `bl-bridge`; sound → `engine/`; pixels and gestures → `bl-webui`, `app/`. Dependencies point inward: adapters → commands → model. JUCE and Tracktion types stay in `engine/` and `app/`.
+
+## Conventions
+Same words in code and on screen: Version, stack, scope, take, clip, asset. Tests are sentences (`a_project_cannot_be_open_twice`); fuzz and failures in `tests/hostile.rs`, budgets in `tests/perf.rs`. Errors say what a musician can do about it. A header comment says what each file holds. A folder's README changes with its code.
 
 ## Hardening checklist (every feature, every time)
-A feature isn't done until it passes all of these. AJ asked for this on every piece of work, not as a one-off pass.
-- **Untrusted input.** Anything read from a project folder, an imported file, the network or a collaborator is hostile until checked: paths stay inside the project (no `..`, no absolute paths, no symlinks out), sizes and counts are bounded before allocating, numbers are finite and clamped (`bl_model::limits`), recursion is bounded or iterative.
-- **Fuzz it.** Add a property test that throws random and mutated input at the new parser or loader and asserts it never panics, never hangs, and either works or returns an error. Nightly CI runs these with far more cases.
-- **Edge cases.** Empty, one, many and huge; zero-length audio; odd sample rates and channel counts; Unicode, reserved and very long names; the same file twice; undo straight after.
-- **Failure injection.** Missing or read-only files, a folder moved or deleted mid-session, a crash at the worst moment (between write and rename), the project open twice. Data is never silently lost: we fail loudly and keep the last good state.
-- **No panics across the bridge.** A Rust panic in a bridge call aborts the app. Return `Result`; no `unwrap`/`expect`/indexing on data that came from outside.
-- **Performance budget.** State one (e.g. "snapshot of 1,000 tracks < 5 ms") and test it in release mode. Nothing on the audio thread allocates, locks or blocks.
-- **Say what was covered** in the milestone report, including what couldn't be tested and why.
+Hostile input, random runs, edges, failures, no panics across the bridge, a speed budget, and the report says what was covered. In full: `docs/ways-of-building.md`.
 
-## Conventions (the code should explain itself)
-- **One job per file and type.** A file that needs "and" to describe it should be two. No `utils`, `helpers`, `manager` or `misc`: name things for what they hold or do (`EditBinder`, `SessionLock`, `safe_file_name`).
-- **Where code goes:** song rules → `bl-model`; files and formats → `bl-assets`; anything touching the project folder over time (save, lock, import, cache) → `bl-project`; C++ access → `bl-bridge`; sound → `engine/`; pixels and gestures → `app/`, one view or panel per file pair. New user actions are commands in `bl-commands` (ADR-0004), reached from the GUI through `run_command`, never a new one-off bridge function.
-- **Names:** Rust `snake_case` functions, `CamelCase` types; C++ `camelCase` functions, `CamelCase` types, in `namespace bl`. Use the same words everywhere, in code and UI: Version, stack, scope, take, clip, asset (as `docs/plan.md` uses them). `docs/design/glossary.md` is Stripline's, for design-system terms only.
-- **Tests are sentences** that state the behaviour: `a_project_cannot_be_open_twice`, `"dev notes write a readable bundle"`. Rust unit tests sit in the file or a `tests.rs` beside it; fuzz and failure tests in `tests/hostile.rs`; budgets in `tests/perf.rs`.
-- **Errors** are values with a message a musician could act on ("save the project to a folder before importing audio"), never panics.
-- **Comments say why**, not what. Every source file starts with a short header comment saying what it holds; public items get doc comments.
-- **Docs travel with code:** when a change alters what a folder does, update its README and, if it has one, its CLAUDE.md in the same commit. Big choices get an ADR.
-
-## Design (AJ, Dec 20, 2026)
-- **Performance first.** Decide the data layout, allocation and threading before the API: contiguous data, no per-sample virtual calls or allocation, work moved off the audio and GUI threads. Every feature states a budget (see the hardening checklist); measure before optimising.
-- **Update only what changed (AJ, Dec 22, 2026; every piece).** Nothing is read again, worked out again or copied each frame when a change event can say it's needed. Work a thing out once, share it (`Arc`, compared by pointer), key it by what it came from, and keep data models lean. Drawing a frame may only do work that depends on the view. Measure before and after.
-- **The domain leads.** Types and modules are named for musicians' concepts (song, track, clip, take, Version, stack) and hold their rules: this is clean, hexagonal architecture (ports and adapters). The core (`bl-model`, `bl-edit`, `bl-commands`) holds the rules and defines ports, the traits for what it needs from outside (storage, clock, media decoding, the audio engine, collaboration). Adapters implement them: `bl-project` for files, `bl-bridge` and `engine/` for Tracktion, `app/` and `bl-webui` for the GUI, fakes for tests. The core never names a library, a file path or a thread. Use newtypes, not bare numbers, for units (`Samples`, `Beats`, `Decibels`, `TrackId`), so a mix-up doesn't compile.
-- **Functional core, objects at the edges.** Song rules are pure functions over immutable values and snapshots (easy to test, fuzz and undo); state and side effects (the CRDT document, files, devices, the engine) live in a few objects at the edges that own them.
-- **Event-driven between parts:** commands go in, events come out. A command changes the document; the change is published as an immutable event named in the past tense (`ClipMoved`, `TakeRecorded`), and the parts that care (`EditBinder`, views, autosave, collaboration) subscribe instead of being called directly. Across threads events travel through lock-free queues (`rtrb`): the audio thread posts meter and transport events and never calls into the GUI. Keep it one-directional: a handler never issues commands that start a hidden chain of more events; anything that must happen together is one command.
-- **Composition, interfaces, injection.** Build types from parts they own or are given, not base classes; inherit only where JUCE or Tracktion require it (`juce::Component`, `te::Plugin`, `LookAndFeel`, listeners), one level deep. Parts meet through small role-named interfaces (a pure abstract class in C++, a trait in Rust: `Clock`, `ProjectStore`, `MeterSource`) where there is a real seam or a second implementation, including a test fake, not around every type. Parts are handed in through constructors or parameters, never fetched from globals, singletons or statics, and wired in one place per program (app startup, the CLI's `main`, each test's setup). JUCE's own singletons are the exception; wrap them when the code using them needs tests.
-- **Data-oriented in the hot paths:** design around how the data is read and written, not around objects. Hot loops (DSP, meters, drawing, analysis) work in batches over structure-of-arrays data that sits together in memory, split hot fields from cold ones, and avoid pointer chasing and per-item virtual calls. When thousands of similar items are processed together each frame (clips and waveforms on the canvas, meters, automation points, hit-testing), use entity-component style: plain ids plus tightly packed component arrays, with systems run over them, not one object per item. The CRDT document stays the source of truth (the arrays are a view rebuilt from snapshots), and Tracktion's Edit keeps its own object model; no ECS framework dependency.
-- **Outside libraries sit behind our own interfaces, so any of them can be replaced by our own code later.** Tracktion Engine is reached only through an engine port named for what Backline needs (play, record, render, host a plugin, meter), not for Tracktion's classes; JUCE types stay inside `engine/` and `app/` and never cross the bridge; Rust libraries (`loro`, `rubato`, `hound` and the like) are wrapped in the one crate that uses them, and their types never appear in our public APIs. Wrap at the boundary, not every call: inside an adapter, use the library directly. Each port gets a test fake and a short note in the ADRs of what a replacement would have to do.
-- **SOLID, briefly:** one reason to change per type; extend by adding a part, not editing a switch; any implementation of an interface is a drop-in; small interfaces; depend on the interface, not the concrete type.
-- **Fluent where it reads better:** builders for setting things up (test fixtures, commands, render settings) that read as a sentence and are checked once at `build()`; plain functions everywhere else, and nothing fluent on the audio thread.
-- **Patterns when they fit, by name:** command (already the action layer), observer for change notification, strategy for swappable algorithms, adapter at library boundaries. No pattern for its own sake.
-- **Code smells to fix on sight:** functions longer than a screen, boolean flag parameters (use two functions or an enum), bare numbers for units, duplicated logic, a type that knows another's internals, deep nesting (return early), comments explaining unclear code (rename instead), dead code.
-- **Test first.** Write the behaviour as a failing test sentence, make it pass with the simplest code, then clean up (red, green, refactor). A bug starts as a test that reproduces it. The hostile and perf tests from the hardening checklist are written with the feature, not after. The pure core and injected fakes are what make this cheap; GUI pixels are covered by golden screenshots and the smoke test, and throwaway spikes are exempt until their code is kept. Run the narrow loop (`wsl-check changed`) after each step.
-- **Layout follows the architecture:** crates and folders by domain area and layer as listed in "Where code goes"; dependencies point inward only (adapters → commands → model, never back; the core crates depend on no adapter crate and no JUCE, Tracktion or I/O library), so `cargo tree` on a core crate stays short. A new area gets its own module with a README before it grows past one file.
-
-## Structure notes (cleanups to do, in order)
-- `app/src/Main.cpp` (~900 lines) holds the application, menus, timers, file actions, Versions wiring and the smoke test. Split into `BacklineApplication`, `AppMenus`, `ProjectActions` and `SmokeTest` before adding more. Needs CI to verify (can't build C++ locally), so do it as its own commit with screenshots compared.
-- `crates/bl-bridge/src/lib.rs` (~800 lines): move the bridge tests to `tests.rs` and group functions by area (`project`, `media`, `versions`, `metrics`) once the command layer replaces per-action functions.
-- `crates/bl-model/src/lib.rs`: move snapshot reading (`snapshot_of`, `node_snapshot`, `clip_from_value`) to `snapshot.rs`. (`limits` already moved to `limits.rs`.)
-- `crates/bl-project/src/media.rs`: split conversion (`probe`, `resample_file`, the cache) from placing audio in the song (`import_audio`). Recordings are in `recording.rs` already.
-- `bl-commands` depends on `bl-project` (files), so the core reaches an adapter. Give the core a storage port (a trait in `bl-commands` for what commands need: import, save, the media cache) that `bl-project` implements, inject it where commands run, and drop the dependency; an in-memory fake makes the command tests independent of the file system. Do it test-first, with the existing command tests passing unchanged.
-
-## Build
-- Rust: `cargo test --workspace`
-- App: `cmake -S . -B build` then `cmake --build build --config Debug` (Windows: `--config RelWithDebInfo`, since JUCE's Debug CRT does not match the Rust library's; the real-time guard is on in both)
-- Tests: `build/tests/cpp/[Debug/]BacklineTests`; to refresh goldens, add `--update-golden`
-- Smoke: run the app with `--smoke-test`
-- Dev loop: leave Backline running while you rebuild; when the build finishes a bar offers "Restart into new build" and you come back to the same song, playhead and view (Ctrl/Cmd+Alt+R does it any time). On AJ's Windows PC local builds are blocked, so this works on the Mac until CI-signed builds exist.
+## How to work
+- One piece per chat, in order; stop and report at its end. A look at the screens before and after each milestone (`Mx-ux.md`).
+- A piece ends with: CI green on all four targets, the nightly green, CHANGELOG and docs true, `docs/next.md` written for the next.
+- Everything happens in WSL, `~/backline` (`C:\Sites\Backline-DAW` is an old copy). Never change Windows' security settings; Windows is tested on CI.
+- `scripts/wsl-check.sh`: `changed` while working, `fast` or `app` before a commit; also `full`, `web`, `watch`, `ui`, `test <args>`. C++ by hand: `--parallel 2`. App alone: `scripts/smoke.sh <app>`.
