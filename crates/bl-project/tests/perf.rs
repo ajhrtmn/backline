@@ -42,24 +42,11 @@ fn timed<T>(what: &str, budget_ms: u64, f: impl FnOnce() -> T) -> T {
     out
 }
 
-/// The middle one of nine edits, each timed from after the edit to its new
-/// snapshot. One stall of a shared machine moves the slowest, not the middle;
-/// slower code moves them all.
-fn timed_after_each_edit(
-    what: &str,
-    budget_ms: f64,
-    p: &mut Project,
-    edit: impl Fn(&mut Project, i64),
-) {
+/// The middle one of nine times, against the budget. One stall of a shared
+/// machine moves the slowest, not the middle; slower code moves them all.
+fn middle_of_nine(what: &str, budget_ms: f64, mut time: impl FnMut(i64) -> Duration) {
     let budget_ms = budget_ms * slack();
-    let mut took: Vec<f64> = (0..9)
-        .map(|i| {
-            edit(p, i);
-            let t = Instant::now();
-            std::hint::black_box(p.snapshot());
-            t.elapsed().as_secs_f64() * 1e3
-        })
-        .collect();
+    let mut took: Vec<f64> = (0..9).map(|i| time(i).as_secs_f64() * 1e3).collect();
     took.sort_by(f64::total_cmp);
     let (middle, slowest) = (took[4], took[8]);
     println!("{what}: {middle:.1} ms, slowest {slowest:.1} (budget {budget_ms:.0} ms)");
@@ -67,6 +54,21 @@ fn timed_after_each_edit(
         middle <= budget_ms,
         "{what} took {middle:.1} ms, over its {budget_ms:.0} ms budget"
     );
+}
+
+/// Nine edits, each timed from after the edit to its new snapshot.
+fn timed_after_each_edit(
+    what: &str,
+    budget_ms: f64,
+    p: &mut Project,
+    edit: impl Fn(&mut Project, i64),
+) {
+    middle_of_nine(what, budget_ms, |i| {
+        edit(p, i);
+        let t = Instant::now();
+        std::hint::black_box(p.snapshot());
+        t.elapsed()
+    });
 }
 
 /// A big session: 32 stacks × 32 tracks, 10 clips each = 1,024 tracks, 10,240 clips.
@@ -430,7 +432,22 @@ fn a_ten_minute_files_waveform_is_there_at_once() {
     timed("waveform of 10 min of stereo, first time", 1_500, || {
         get(None)
     });
-    timed("the same, kept", 30, || get(None));
+    // Read from the kept file, not made again: that would put a new one there.
+    let kept = || {
+        let dir = b.root().join("Project/Cache/Waves");
+        let file = fs::read_dir(dir).unwrap().next().unwrap().unwrap();
+        (
+            file.path(),
+            file.path().metadata().unwrap().modified().unwrap(),
+        )
+    };
+    let first = kept();
+    middle_of_nine("the same, kept", 30.0, |_| {
+        let t = Instant::now();
+        get(None);
+        t.elapsed()
+    });
+    assert_eq!(kept(), first, "the kept one was made again");
     timed("2.7 s of its samples for a close look", 60, || {
         get(Some(50))
     });

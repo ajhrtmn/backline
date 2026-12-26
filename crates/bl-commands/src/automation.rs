@@ -402,9 +402,12 @@ fn pasted(word: &str) -> Option<(i64, Vec<LanePoint>)> {
     else {
         return None;
     };
-    let sound = |p: &LanePoint| p.value.is_finite() && (0..*to).contains(&p.at);
+    let sound = |p: &LanePoint| p.is_finite() && (0..*to).contains(&p.at);
     let in_order = points.windows(2).all(|w| w[0].at < w[1].at);
-    (in_order && !points.is_empty() && points.iter().all(sound)).then(|| (*to, points.clone()))
+    (in_order && !points.is_empty() && points.iter().all(sound)).then(|| {
+        let points = points.iter().cloned().map(LanePoint::settled);
+        (*to, points.collect())
+    })
 }
 
 /// The setting's lane as it is, or its own value where it has none.

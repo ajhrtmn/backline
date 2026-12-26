@@ -250,3 +250,4 @@
 - Fixed: if another track was selected while you held a fader or knob in the inspector, your hand went on to that track's.
 - Fixed: Ctrl or Cmd with + and - made the whole window's text larger along with zooming the song.
 - Fixed: with automation in the song, the toolbar was too wide for a narrow window and pushed the tracks past its edge.
+- Fixed: pasting a damaged piece of automation could close Backline. It's refused now.

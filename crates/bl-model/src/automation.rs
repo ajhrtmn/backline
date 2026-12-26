@@ -223,8 +223,14 @@ impl LanePoint {
         })
     }
 
+    /// Every number in it is one.
+    pub fn is_finite(&self) -> bool {
+        let part = self.part.iter().flatten();
+        self.value.is_finite() && self.bend.is_finite() && part.copied().all(f64::is_finite)
+    }
+
     /// With only the steps and the part its shape can have.
-    fn settled(mut self) -> LanePoint {
+    pub fn settled(mut self) -> LanePoint {
         self.steps = match (self.shape, self.steps) {
             (LineShape::Stairs, 0) => STAIRS,
             (LineShape::Stairs, n) => n.clamp(2, MAX_STAIRS),

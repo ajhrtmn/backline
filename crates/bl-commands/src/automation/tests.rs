@@ -384,6 +384,8 @@ fn what_is_cut_is_pasted_anywhere_and_nothing_else_is() {
         &points(5, 5),
         &points(-4, 0),
         &crate::paste_word(9, vec![]),
+        // Found by the nightly on Dec 26, 2026: it took Backline down.
+        "AQD5weDBgsX/xhgBLAECqAAAAAAAooeTswG9mr8AAAAAAAD4fwAAAAAAAPA/AIKAgOzXuAsAAAAA",
     ] {
         let bad = crate::quote(bad);
         assert!(
