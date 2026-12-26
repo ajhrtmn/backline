@@ -680,7 +680,8 @@ mod tests {
                 while !stop.load(Ordering::Relaxed) {
                     let (mut l, mut r) = ([0.5f32; 256], [0.5f32; 256]);
                     unsafe { fader.rt_fade(l.as_mut_ptr(), r.as_mut_ptr(), 256, at, true) };
-                    assert!(l.iter().chain(&r).all(|x| x.abs() <= 1.01), "at {at}");
+                    let wrong = l.iter().chain(&r).find(|x| x.is_nan() || x.abs() > 1.01);
+                    assert_eq!(wrong, None, "at {at}");
                     at = (at + 256) % 60_000;
                 }
             });

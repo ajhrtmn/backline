@@ -251,3 +251,4 @@
 - Fixed: Ctrl or Cmd with + and - made the whole window's text larger along with zooming the song.
 - Fixed: with automation in the song, the toolbar was too wide for a narrow window and pushed the tracks past its edge.
 - Fixed: pasting a damaged piece of automation could close Backline. It's refused now.
+- Fixed: editing automation during playback, just before it rises, could make a track louder than asked for a moment.

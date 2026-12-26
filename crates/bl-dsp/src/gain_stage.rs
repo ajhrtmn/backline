@@ -121,9 +121,10 @@ pub struct GainStage {
     /// What was put on the last frame, and which should come next.
     last: Option<Gains>,
     next: Option<i64>,
-    /// How far off the last frame was when something changed; it's let go
-    /// evenly over `glide` frames, of which `left` are to come.
-    rest: Gains,
+    /// The gain when something changed. It gives way evenly to what's asked
+    /// for over `glide` frames, of which `left` are to come: a blend of the
+    /// two, so it's never louder than both, also when a lane rises meanwhile.
+    came: Gains,
     glide: u32,
     left: u32,
 }
@@ -160,7 +161,7 @@ impl GainStage {
             to: [0.0; 3],
             last: None,
             next: None,
-            rest: [0.0; 3],
+            came: [0.0; 3],
             glide: 1,
             left: 0,
         }
@@ -261,9 +262,9 @@ impl GainStage {
             let target_moved = !moves && self.from != start;
             if !went_on || target_moved {
                 let time = if changed { GLIDE } else { JUMP };
-                self.rest = std::array::from_fn(|c| last[c] - start[c]);
+                self.came = last;
                 self.glide = ((time * self.rate) as u32).max(1);
-                let any = self.rest.iter().any(|r| r.abs() > 1e-7);
+                let any = last.iter().zip(&start).any(|(l, s)| (l - s).abs() > 1e-7);
                 self.left = if any { self.glide } else { 0 };
             }
         } else {
@@ -302,10 +303,11 @@ impl GainStage {
                     }
                     continue;
                 }
-                let fall = self.rest[c] / self.glide as f32;
+                let (came, share) = (self.came[c], 1.0 / self.glide as f32);
                 for (i, x) in part.iter_mut().enumerate() {
                     let still = self.left.saturating_sub(i as u32 + 1) as f32;
-                    *x *= a + slope * (into + i) as f32 + fall * still;
+                    let asked = a + slope * (into + i) as f32;
+                    *x *= asked + (came - asked) * share * still;
                 }
             }
             self.left = self.left.saturating_sub(n as u32);
@@ -317,7 +319,8 @@ impl GainStage {
             start
         };
         let still = self.left as f32 / self.glide as f32;
-        self.last = Some(std::array::from_fn(|c| end[c] + self.rest[c] * still));
+        let came = &self.came;
+        self.last = Some(std::array::from_fn(|c| end[c] + (came[c] - end[c]) * still));
         self.next = Some(if rolls { at + frames as i64 } else { at });
     }
 

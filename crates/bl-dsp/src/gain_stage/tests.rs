@@ -274,3 +274,60 @@ fn a_hand_goes_before_the_lane() {
     hands.let_go(grip);
     assert!(near(settled(&mut s), level(-20.0)));
 }
+
+/// A change just before a lane goes up: what's left of the old gain and the
+/// new lane don't add up to more than either.
+#[test]
+fn a_change_before_a_lane_rises_never_gets_louder_than_both() {
+    let loud = StripGains::fixed(0.0, 0.0);
+    let rises = StripGains {
+        level: lane(
+            LEVEL,
+            &[(0.0, -90.0, Shape::Hold), (1_000.0, 0.0, Shape::Hold)],
+        ),
+        rate: 48_000.0,
+        ..Default::default()
+    };
+    let mut s = GainStage::new(48_000.0);
+    play(&mut s, &loud, 0, 256, 256);
+    let mut x = vec![1.0f32; 4_800];
+    s.process(&rises, 256, true, true, &mut [&mut x]);
+    let top = x.iter().fold(0.0f32, |a, b| a.max(*b));
+    assert!(top <= 1.0001, "{top}");
+    assert!(steepest(&x.iter().map(|x| [*x; 2]).collect::<Vec<_>>()) < 0.02);
+    assert!((x[4_799] - 1.0).abs() < 1e-6);
+}
+
+proptest::proptest! {
+    /// Lanes exchanged at any moment while they play, also seen a block
+    /// before the word that they changed: never louder than the loudest.
+    #[test]
+    fn lanes_exchanged_in_play_never_get_louder_than_they_ask(
+        moves in proptest::collection::vec((0..4usize, 0..5u8, 1..600usize), 1..80),
+        from in 0..60_000i64,
+    ) {
+        let up = lane(LEVEL, &[(0.0, -60.0, Shape::Linear), (48_000.0, 6.0, Shape::Linear)]);
+        let songs = [
+            StripGains { level: up, rate: 48_000.0, ..Default::default() },
+            busy(),
+            StripGains::fixed(-3.0, 0.0),
+            StripGains::fixed(6.0, 1.0),
+        ];
+        let most = 2.0 * 10.0f32.powf(6.0 / 20.0) + 1e-3;
+        let mut s = GainStage::new(48_000.0);
+        let (mut at, mut now, mut late) = (from, 0, false);
+        for (song, how, frames) in moves {
+            let mut changed = std::mem::take(&mut late);
+            if how < 2 {
+                (changed, late) = (how == 0 || changed, how == 1);
+                now = song;
+            }
+            let (mut l, mut r) = (vec![1.0f32; frames], vec![1.0f32; frames]);
+            s.process(&songs[now], at, how != 4, changed, &mut [&mut l, &mut r]);
+            for x in l.iter().chain(&r) {
+                proptest::prop_assert!((-1e-3..=most).contains(x), "{x} at {at}");
+            }
+            at = (at + frames as i64) % 60_000;
+        }
+    }
+}
