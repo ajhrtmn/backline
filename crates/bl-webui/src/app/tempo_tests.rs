@@ -1,7 +1,7 @@
 //! The tempo and meter row, and clips that keep their own time (M6-ux,
 //! decisions 2 and 4), driven with a pointer.
 
-use super::tests::{click, drag, drawn_at, edit_window, frame};
+use super::tests::{click, drag, drawn_at, edit_window, frame, key, words_at};
 use super::*;
 use bl_web::Session;
 
@@ -105,6 +105,33 @@ fn the_rulers_menu_changes_the_meter_and_the_tempo_from_a_place_on() {
         now.meter_of_bar(2).to_string(),
         map.start_meter().to_string()
     );
+}
+
+#[test]
+fn the_tempo_from_a_place_on_can_be_clicked_and_typed() {
+    let (mut song, mut app, ctx) = with(&["song.tempo 140"]);
+    let map = app.view.tempo.clone();
+    let bar3 = x_of(&app, map.sample(map.bar_quarter(3)));
+    let on_ruler = egui::pos2(bar3 + 2.0, app.edit.lanes.top() + 8.0);
+    ask(&mut app, &mut song, &ctx, on_ruler);
+    let size = egui::vec2(1280.0, 800.0);
+    let all = words_at(&mut app, &mut song, &ctx, size, vec![]);
+    let label = all.iter().position(|w| w.0 == "Tempo from 3.1");
+    let at = all[label.expect("the menu") + 1].clone();
+    assert!(at.0.starts_with("140"), "{at:?}");
+    let at = at.1.center();
+    click(&mut app, &mut song, &ctx, at);
+    for _ in 0..3 {
+        frame(&mut app, &mut song, &ctx, vec![]);
+    }
+    for e in [egui::Event::Text("150".into()), key(egui::Key::Enter)] {
+        frame(&mut app, &mut song, &ctx, vec![e]);
+    }
+    for _ in 0..3 {
+        frame(&mut app, &mut song, &ctx, vec![]);
+    }
+    let bpms: Vec<f64> = app.view.tempo.tempos().iter().map(|c| c.bpm).collect();
+    assert_eq!(bpms, [140.0, 150.0]);
 }
 
 #[test]

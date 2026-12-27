@@ -6,7 +6,7 @@ use bl_model::Version;
 
 /// A Version by id or by name. If two share a name, the newest wins (and
 /// the message says so).
-fn find(ws: &dyn Workspace, what: &str) -> Result<(Version, bool)> {
+pub(crate) fn find(ws: &dyn Workspace, what: &str) -> Result<(Version, bool)> {
     let all = ws.project().versions();
     if let Some(v) = all.iter().find(|v| v.id == what) {
         return Ok((v.clone(), false));
@@ -42,22 +42,30 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "version.list",
         aliases: &["versions"],
-        usage: "version.list",
-        summary: "List the song's Versions, oldest first.",
+        usage: "version.list [--yours]",
+        summary: "List the song's Versions, oldest first, or only those you saved.",
         positional: (0, 0),
-        flags: &[],
-        run: |ws, _, _| {
-            let all = ws.project().versions();
+        flags: &[("yours", false)],
+        run: |ws, a, _| {
+            let mut all = ws.project().versions();
             if all.is_empty() {
                 return Ok(Outcome::said(
                     "no Versions yet (try: version.save \"first idea\")",
                 ));
+            }
+            if a.has("yours") {
+                all.retain(|v| !v.automatic);
+            }
+            if all.is_empty() {
+                return Ok(Outcome::said("none but those Backline kept by itself"));
             }
             let lines: Vec<String> = all
                 .iter()
                 .map(|v| {
                     let made = if v.bounced.is_some() {
                         ", kept by a bounce"
+                    } else if v.automatic {
+                        ", automatic"
                     } else {
                         ""
                     };

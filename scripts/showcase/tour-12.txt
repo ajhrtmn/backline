@@ -1,0 +1,30 @@
+# Alternates: a second way for the song to go, a sketch, and the menu on the
+# song's name with what Backline saved by itself.
+scale 2
+window 1400 800
+open @/Northern Lights.backline
+wait 1000
+prefs right=false
+prefs command=true
+say version.save "Rough mix"
+say fader.set Kick -3
+say version.restore "Rough mix"
+say alt.new "Radio edit"
+say clip.cut 9.1
+say alt.new "Long intro" --from "Rough mix"
+say alt.switch "Radio edit"
+say sketch "Half-time chorus"
+say alt.switch "Radio edit"
+prefs command=false
+wait 1000
+click 230 22
+wait 500
+picture 26-alternates
+key escape
+window 420 800
+wait 1000
+click 205 22
+wait 500
+click 100 50
+wait 500
+picture 27-alternates-narrow

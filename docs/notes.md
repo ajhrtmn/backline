@@ -35,6 +35,9 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - A loop of many small writes takes ids for all of them first and commits
   once: a commit for each of 1,024 lanes took 40 ms of a move's 100.
 
+- **Work that ends later than it began** (a render, a recording, a file dialog) notes which Alternate it's for (`Project::alternate`) and finishes with `in_alternate`. The one that's open may be another by then.
+- A list beside the documents can be wrong as easily as they can. Ask the document whose it is (`began_as`), and never let the list keep a good song shut.
+
 ## Automation and lanes
 
 - Automation, learnt in piece 8: the fader comes 5 ms after a hand, so compare
@@ -82,6 +85,11 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   no long press yet, so a menu needs a plain click somewhere.
 - One response can have a menu on click or on right-click, not both: egui
   gives them the same id. Open one yourself for either (`app/sends.rs`).
+- In a narrow window the bar's controls are under "More", inside a menu.
+  `MenuButton` closes that menu instead of opening its own: use
+  `ui.menu_button`, or `SubMenuButton` when `is_in_menu`. A menu with a value
+  to click and type needs `CloseOnClickOutside`, and closes itself when
+  something in it is chosen. Test with `tap_narrow` (`app/more_tests.rs`).
 
 ## Bridge
 
@@ -95,6 +103,9 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - `cmake --build` alone can leave C++ compiled against an old bridge header
   after a change to `bl-bridge/src/lib.rs` (crash: "stack smashing").
   `wsl-check.sh app` builds `cargo-build_bl_bridge` first; do the same by hand.
+
+- After an installed plugin's settings are kept, the engine's song must hear their new name (`EngineSong::note_state`), or going back to the ones before them looks like no change.
+- `rust::Str` and `rust::String` both go through `toJuce`.
 
 ## Tracktion: playing
 
@@ -206,6 +217,7 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - A read-only folder stops nobody from writing into it on Windows. To make a
   write fail everywhere, put a file where the folder should be, or take the
   finished file away.
+- A song in a folder only takes clips of files it has: `Stage::inFolder` puts the tone and the silence in it, and lines go on saying `tone` and `quiet`.
 
 ## Waiting and timing in tests
 

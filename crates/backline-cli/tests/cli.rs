@@ -171,6 +171,60 @@ fn doctor_finds_missing_files_and_unsafe_projects() {
 }
 
 #[test]
+fn doctor_checks_every_alternate_and_changes_none() {
+    let d = tempfile::tempdir().unwrap();
+    let song = d.path().join("A.backline");
+    let p = p(&song);
+    cli(&["new", p], "");
+    cli(&["run", p, "track.add", "audio", "T"], "");
+    let wav = d.path().join("t.wav");
+    let bytes = [
+        &b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0"[..],
+        &[0x80, 0xbb, 0, 0, 0, 0x77, 1, 0, 2, 0, 16, 0],
+        b"data\x04\0\0\0\x01\0\x02\0",
+    ]
+    .concat();
+    fs::write(&wav, bytes).unwrap();
+    let import = format!("audio.import T {}", self::p(&wav));
+    for line in ["alt.new Radio", &import, "sketch Riff", "clip.delete T#1"] {
+        let words: Vec<&str> = line.split(' ').collect();
+        let r = cli(&[&["run", p], &words[..]].concat(), "");
+        assert_eq!(r.code, OK, "{line}: {}", r.err);
+    }
+    // The list forgets its file.
+    let list = r#"{"version":1,"assets":{}}"#;
+    fs::write(song.join("Project").join("assets.json"), list).unwrap();
+    let r = cli(&["run", p, "alt.switch", "Main"], "");
+    assert_eq!(r.code, OK, "{}", r.err);
+    let all = song.join("Project").join("Alternates");
+    let files = || {
+        let read = |e: std::io::Result<fs::DirEntry>| e.unwrap().path();
+        let mut f: Vec<_> = fs::read_dir(&all).unwrap().map(read).collect();
+        f.sort();
+        f
+    };
+    let bytes = || {
+        files()
+            .iter()
+            .map(|f| fs::read(f).unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(files().len(), 2);
+    let was = bytes();
+    let r = cli(&["doctor", p], "");
+    assert!(r.out.contains("Alternate \"Radio\": 1 sound"), "{}", r.out);
+    assert!(r.out.contains("sketch \"Riff\""), "{}", r.out);
+    // Only Radio has a clip, and its file is asked for all the same.
+    assert!(r.out.contains("1 clips point at files"), "{}", r.out);
+    assert_eq!(bytes(), was);
+
+    fs::write(&files()[0], b"not a song").unwrap();
+    let r = cli(&["doctor", p], "");
+    assert_eq!(r.code, FAILED);
+    assert!(r.out.contains("won't open"), "{}", r.out);
+}
+
+#[test]
 fn song_command_flags_pass_through_and_cli_options_are_checked() {
     let d = tempfile::tempdir().unwrap();
     let song = d.path().join("F.backline");

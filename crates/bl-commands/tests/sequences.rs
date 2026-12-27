@@ -543,6 +543,24 @@ fn record(p: &mut Project, (track, at, passes, length, lead, play): &Recorded) {
     }
 }
 
+/// Alternates are of a song in a folder; here they're all refused, whatever
+/// the words are, and nothing changes. tests/alternates.rs has those that work.
+fn alternate_command() -> impl Strategy<Value = String> {
+    let verb = prop::sample::select(vec![
+        "alt.new",
+        "alt.switch",
+        "alt",
+        "alt.rename",
+        "alt.remove",
+        "alt.list",
+        "sketch",
+        "sketch.keep",
+        "sketch.drop",
+    ]);
+    let end = prop::sample::select(vec!["", " --from x", " --as Kick", " extra", " \"open"]);
+    (verb, name(), end).prop_map(|(v, n, e)| format!("{v} {}{e}", quote(&n)))
+}
+
 fn command() -> impl Strategy<Value = String> {
     let kind = prop::sample::select(vec![
         "audio",
@@ -554,6 +572,7 @@ fn command() -> impl Strategy<Value = String> {
         "kazoo",
     ]);
     prop_oneof![
+        1 => alternate_command(),
         6 => (kind, name(), proptest::option::of(prop::sample::select(vec!["Drums", "Gtrs", "Keys", "Kick"]).prop_map(String::from)))
             .prop_map(|(k, n, p)| match p {
                 Some(p) => format!("track.add {k} {} --in {}", quote(&n), quote(&p)),

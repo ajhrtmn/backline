@@ -171,3 +171,55 @@ fn a_file_that_went_missing_loses_nothing_else() {
         "what was moved is known"
     );
 }
+
+/// Cut short by a crash, and put right after another Alternate was opened.
+#[test]
+fn a_recording_comes_into_the_alternate_it_was_made_in() {
+    let d = tempfile::tempdir().unwrap();
+    let (mut b, t) = bundle(d.path());
+    let id = b.new_alternate("Radio edit", None, false, 1).unwrap();
+    let how = Listening {
+        rate: 48_000,
+        channels: 1,
+        hears: vec![Hears {
+            first: 0,
+            channels: 1,
+        }],
+        ..Listening::default()
+    };
+    let note = b.plan_recording(&[t], how).unwrap().note;
+    assert!(read_note(&note).0.is_some());
+    let again = |b: &mut ProjectBundle| {
+        let mut rec = recorded(b, &[t], 48_000, vec![pass(1, 0, 0, 9_000, true)]);
+        rec.note.clone_from(&note);
+        b.add_recording(rec).unwrap()
+    };
+    let takes = |b: &ProjectBundle| b.project().snapshot().roots[0].clips.len();
+    b.close().unwrap();
+    // Not opened yet this time.
+    let mut b = ProjectBundle::open(d.path().join("Song.backline"), None)
+        .unwrap()
+        .0;
+    b.switch_alternate("song").unwrap();
+    b.close().unwrap();
+    let mut b = ProjectBundle::open(d.path().join("Song.backline"), None)
+        .unwrap()
+        .0;
+    let says = again(&mut b).says();
+    assert_eq!(says, "Recorded \"Lead: Vox take 01\" in \"Radio edit\"");
+    assert_eq!(takes(&b), 0);
+    b.switch_alternate(&id).unwrap();
+    assert_eq!(takes(&b), 1);
+    // It was removed: into the one that's open rather than nowhere.
+    b.remove_alternate(&id).unwrap();
+    assert_eq!(again(&mut b).says(), "Recorded \"Lead: Vox take 02\"");
+    assert_eq!(takes(&b), 1);
+}
+
+#[test]
+fn a_note_from_before_alternates_is_the_songs_time() {
+    let map = TempoMap::steady(90.0, Default::default(), 48_000);
+    let old = serde_json::to_string(&map).unwrap();
+    assert_eq!(read_note(&old), (Some(map), None));
+    assert_eq!(read_note("{\"alternate\":3}"), (None, None));
+}

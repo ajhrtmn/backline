@@ -334,6 +334,8 @@ private:
     struct Kept { juce::ValueTree tree; bool windowOpen = false; juce::String hash; bool unloaded = false; uint64_t age = 0; };
     static constexpr size_t maxKept = 256;
     std::map<juce::String, Kept> kept;
+    /** The Alternate whose settings are being kept: each has its own. */
+    juce::String stashFor;
     uint64_t keptAge = 0;
     StateLoader stateLoader;
     bool isKept (const BridgeInsert& ins) const noexcept   { return ins.host == 2 || (keepEngineEffectStates && ins.host == 1); }

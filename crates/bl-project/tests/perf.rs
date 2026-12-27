@@ -317,6 +317,70 @@ fn opening_a_project_with_many_autosaves_is_quick() {
     });
 }
 
+/// M6 piece 11's budget is 300 ms with the engine's part, which
+/// tests/cpp/Alternates.cpp times; this is what the folder may take of it.
+/// The song has a past: 3,000 edits, and as many again in the other one.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn switching_alternates_of_a_64_track_song_is_instant() {
+    let d = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let root = d.path().join("A.backline");
+    let mut b = ProjectBundle::create(&root, "A", Some(1)).unwrap();
+    let edits = |p: &mut Project, all: &[bl_model::NodeId]| {
+        for i in 0..3_000 {
+            p.set_fader_db(all[i % all.len()], -((i % 50) as f64))
+                .unwrap();
+        }
+    };
+    let mut all = Vec::new();
+    for t in 0..64 {
+        let p = b.project_mut();
+        let name = format!("Track {t}");
+        let n = p.add_node(None, NodeKind::AudioTrack, &name).unwrap();
+        for c in 0..20 {
+            let clip = Clip {
+                asset: format!("a{c}"),
+                start: c * 96_000,
+                length: 48_000,
+                ..Default::default()
+            };
+            p.add_clip(n, &clip).unwrap();
+        }
+        all.push(n);
+    }
+    edits(b.project_mut(), &all);
+    let other = b.new_alternate("B", None, false, 1).unwrap();
+    edits(b.project_mut(), &all);
+    b.close().unwrap();
+    let (mut b, _) = ProjectBundle::open(&root, None).unwrap();
+    // It opens where it was closed, in B.
+    let main = b.alternates()[0].id.clone();
+    let mut next = main.clone();
+    let mut level = -9.0;
+    let mut go = |b: &mut ProjectBundle| {
+        // Something new, so the one that's left has to be saved.
+        level -= 0.25;
+        b.project_mut().set_fader_db(all[3], level).unwrap();
+        let flush = bl_assets::time_writing();
+        let t = Instant::now();
+        b.switch_alternate(&next).unwrap();
+        std::hint::black_box(b.project().snapshot());
+        let took = t.elapsed();
+        next = if next == other {
+            main.clone()
+        } else {
+            other.clone()
+        };
+        assert!(b.open_alternate().id != next);
+        // What the disk takes to say it has it is the disk's.
+        took.saturating_sub(bl_assets::time_writing() - flush)
+    };
+    let first = go(&mut b);
+    println!("the first, from its file: {first:?} (budget 150 ms)");
+    assert!(first.as_secs_f64() <= 0.150 * slack(), "{first:?}");
+    middle_of_nine("switch to one opened before", 60.0, |_| go(&mut b));
+}
+
 /// ADR-0012's budget: a new tempo on a song of 48 recordings, and every one
 /// of them has something to play at the playhead within a second. The good
 /// copies are being made on the same cores meanwhile, as they are in the app.

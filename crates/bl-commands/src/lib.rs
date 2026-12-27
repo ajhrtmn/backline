@@ -19,6 +19,7 @@
 //! and the command families live in `song`, `tracks`, `mixer`, `versions` and
 //! `media`. [`CommandLog`] records what ran so it can be replayed.
 
+pub mod alternates;
 mod args;
 mod automation;
 mod comping;

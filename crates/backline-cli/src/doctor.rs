@@ -2,8 +2,8 @@
 //!
 //! Looks at, in order: is it a project; is the asset list safe; is it open
 //! elsewhere; did the last session crash, leaving newer work in an autosave;
-//! does the song load; is every file present and unchanged; does every clip
-//! point at a known file. `--clear-cache` also deletes converted copies
+//! does the song load, and each of its Alternates; is every file present and
+//! unchanged; does every clip point at a known file. `--clear-cache` also deletes converted copies
 //! (they're rebuilt when needed).
 
 use bl_assets::{AssetError, AssetProblem, ProjectFolder, PROJECT_DIR};
@@ -46,7 +46,7 @@ pub(crate) fn check(root: &Path, clear_cache: bool, out: &mut dyn Write) -> i32 
         }
     }
 
-    let (bundle, report) = match ProjectBundle::open(root, None) {
+    let (mut bundle, report) = match ProjectBundle::open(root, None) {
         Ok(x) => x,
         Err(ProjectError::AlreadyOpen(_)) => {
             say(
@@ -97,6 +97,26 @@ pub(crate) fn check(root: &Path, clear_cache: bool, out: &mut dyn Write) -> i32 
         ),
     );
 
+    let mut played = sounds(bundle.project());
+    if let Some(trouble) = &report.trouble {
+        say(false, trouble.clone());
+    }
+    let open = bundle.open_alternate().id.clone();
+    let others: Vec<_> = bundle.alternates().to_vec();
+    for a in others.iter().filter(|a| a.id != open) {
+        let what = if a.sketch { "sketch" } else { "Alternate" };
+        match bundle.in_alternate(&a.id, |b| Ok(sounds(b.project()))) {
+            Ok(s) => {
+                say(
+                    true,
+                    format!("{what} \"{}\": {} sound clips", a.name, s.len()),
+                );
+                played.extend(s);
+            }
+            Err(e) => say(false, format!("{what} \"{}\" won't open: {e}", a.name)),
+        }
+    }
+
     let folder = bundle.folder();
     let bad = folder.verify();
     if bad.is_empty() {
@@ -112,19 +132,11 @@ pub(crate) fn check(root: &Path, clear_cache: bool, out: &mut dyn Write) -> i32 
             },
         );
     }
-    let orphans: Vec<&str> = all
-        .iter()
-        .flat_map(|(_, n)| n.every_clip())
-        .filter(|c| !c.is_midi() && folder.get(&c.asset).is_none())
-        .map(|c| c.asset.as_str())
-        .collect();
-    if !orphans.is_empty() {
+    let orphans = played.iter().filter(|id| folder.get(id).is_none()).count();
+    if orphans > 0 {
         say(
             false,
-            format!(
-                "{} clips point at files the project doesn't list",
-                orphans.len()
-            ),
+            format!("{orphans} clips point at files the project doesn't list"),
         );
     }
 
@@ -168,6 +180,15 @@ pub(crate) fn check(root: &Path, clear_cache: bool, out: &mut dyn Write) -> i32 
     } else {
         crate::FAILED
     }
+}
+
+/// The file each of its sound clips plays, one entry a clip.
+fn sounds(p: &bl_model::Project) -> Vec<String> {
+    let song = p.snapshot();
+    let all = song.walk();
+    let clips = all.iter().flat_map(|(_, n)| n.every_clip());
+    let sound = clips.filter(|c| !c.is_midi());
+    sound.map(|c| c.asset.clone()).collect()
 }
 
 fn mb(bytes: u64) -> String {

@@ -38,6 +38,8 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Start Page", Do::Line("start"))),
         None,
         Some(("Save a Version…", Do::Type("version.save "))),
+        Some(("New Alternate…", Do::Type("alt.new "))),
+        Some(("Sketch", Do::Line("sketch"))),
         Some(("Export as WAV…", Do::Line("song.export"))),
         None,
         Some(("Settings…", Do::Key(Action::Settings))),

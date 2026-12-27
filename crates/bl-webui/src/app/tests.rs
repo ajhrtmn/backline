@@ -456,6 +456,64 @@ fn the_theme_reads_every_token() {
     assert!(t.tracks.len() >= 6);
 }
 
+/// A frame of any size, and every word in it with its place, the topmost last.
+pub(super) fn words_at(
+    app: &mut App,
+    song: &mut dyn bl_web::Song,
+    ctx: &egui::Context,
+    size: egui::Vec2,
+    events: Vec<egui::Event>,
+) -> Vec<(String, egui::Rect)> {
+    fn texts(shape: &egui::Shape, out: &mut Vec<(String, egui::Rect)>) {
+        match shape {
+            egui::Shape::Text(t) => out.push((t.galley.text().into(), t.visual_bounding_rect())),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+            _ => {}
+        }
+    }
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+        events,
+        ..Default::default()
+    };
+    let mut out = ctx.run_ui(input, |ui| app.ui(ui, 0, song));
+    out.textures_delta.clear();
+    let mut all = Vec::new();
+    out.shapes.iter().for_each(|c| texts(&c.shape, &mut all));
+    all
+}
+
+/// Tap the topmost `says` in a window as narrow as a phone, where the rest of
+/// the bar is under "More", and let what it opens settle.
+pub(super) fn tap_narrow(
+    app: &mut App,
+    song: &mut dyn bl_web::Song,
+    ctx: &egui::Context,
+    says: &str,
+) {
+    let size = vec2(420.0, 800.0);
+    (0..3).for_each(|_| drop(words_at(app, song, ctx, size, vec![])));
+    let all = words_at(app, song, ctx, size, vec![]);
+    let at = all.iter().rfind(|t| t.0 == says).map(|t| t.1);
+    let at = at.unwrap_or_else(|| {
+        let names: Vec<&String> = all.iter().map(|t| &t.0).collect();
+        panic!("no {says:?}: {names:?}")
+    });
+    assert!(
+        at.left() >= 0.0 && at.right() <= size.x && at.bottom() <= size.y,
+        "{says:?} is out of the window, at {at:?}"
+    );
+    let at = at.center();
+    for e in [
+        egui::Event::PointerMoved(at),
+        press(at, true),
+        press(at, false),
+    ] {
+        words_at(app, song, ctx, size, vec![e]);
+    }
+    (0..3).for_each(|_| drop(words_at(app, song, ctx, size, vec![])));
+}
+
 pub(super) fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
     egui::Event::PointerButton {
         pos,
@@ -505,7 +563,7 @@ pub(super) fn drag(
 /// Where `text` was drawn in the last frame, if anywhere.
 pub(super) fn drawn_at(
     app: &mut App,
-    song: &mut Session,
+    song: &mut dyn bl_web::Song,
     ctx: &egui::Context,
     text: &str,
 ) -> Option<egui::Rect> {
@@ -513,9 +571,9 @@ pub(super) fn drawn_at(
 }
 
 /// Everywhere it was.
-fn all_drawn_at(
+pub(super) fn all_drawn_at(
     app: &mut App,
-    song: &mut Session,
+    song: &mut dyn bl_web::Song,
     ctx: &egui::Context,
     text: &str,
 ) -> Vec<egui::Rect> {
@@ -1226,7 +1284,12 @@ fn browsing() -> (Session, App, egui::Context) {
     (song, app, ctx)
 }
 
-pub(super) fn click(app: &mut App, song: &mut Session, ctx: &egui::Context, at: egui::Pos2) {
+pub(super) fn click(
+    app: &mut App,
+    song: &mut dyn bl_web::Song,
+    ctx: &egui::Context,
+    at: egui::Pos2,
+) {
     frame(app, song, ctx, vec![egui::Event::PointerMoved(at)]);
     frame(app, song, ctx, vec![press(at, true)]);
     frame(app, song, ctx, vec![press(at, false)]);

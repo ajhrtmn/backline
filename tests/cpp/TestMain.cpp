@@ -21,6 +21,7 @@ void cuttingTests();
 void bouncingTests();
 void sectionTests();
 void keptStateTests();
+void alternateTests();
 
 int main (int argc, char** argv)
 {
@@ -2124,6 +2125,7 @@ int main (int argc, char** argv)
     bouncingTests();
     sectionTests();
     keptStateTests();
+    alternateTests();
     compingTests();
     automatingTests();
     writingTests();

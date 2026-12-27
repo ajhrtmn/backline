@@ -603,6 +603,8 @@ private:
         if (window == nullptr)
             return;
         auto title = toJuce (project->title());
+        if (const auto other = toJuce (project->alternate_name()); other.isNotEmpty())
+            title << juce::String::fromUTF8 (" · ") << other;
         if (project->is_on_disk())
             title << juce::String::fromUTF8 ("  —  ") << juce::File (toJuce (project->root_path())).getFileName();
         else
@@ -1202,7 +1204,7 @@ private:
     {
         try
         {
-            if (line.contains (".save")) // a strip, patch or template keeps installed plugins' settings
+            if (needs_plugins (toRust (line)))
                 keepPluginStates();
             auto said = toJuce (project->run_command (toRust (line), nowMs()));
             log_info (toRust ("command: " + line));
@@ -1316,8 +1318,27 @@ private:
             if (exportWaiting.has_value())
                 stopExport();
         }
+        const bool alternate = project->take_switched() && ! anotherSong;
         bindEngine (anotherSong);
         showSong();
+        if (alternate)
+            followAlternate();
+    }
+
+    /** Another Alternate of the same song is open. What's under way (an
+        export, a bounce) is of the one it began in and goes on. */
+    void followAlternate()
+    {
+        if (exportWaiting.has_value()) // it would be of this one now
+        {
+            stopExport();
+            say ("The export hadn't begun and was stopped: another Alternate is open", true);
+        }
+        updateWindowTitle();
+        menuItemsChanged();
+        refreshVersions();
+        log_info (toRust ("now showing \"" + toJuce (project->title()) + "\", Alternate \"" + toJuce (project->alternate_name()) + "\""));
+        offerRecovery (false);
     }
 
     /** Where the song's sounds are. */
@@ -1899,6 +1920,8 @@ private:
         project->note_recent (nowMs());
         if (canvasWindow != nullptr)
             canvasWindow->view->showStart (false);
+        if (const auto trouble = toJuce (project->open_trouble()); trouble.isNotEmpty())
+            tell ("Alternates", trouble);
         log_info (toRust ("now showing \"" + toJuce (project->title()) + "\" ("
                           + juce::String ((int) binder->getNumBoundTracks()) + " tracks)"));
     }
@@ -2079,13 +2102,15 @@ private:
     /** After opening: if the last session crashed and left newer work in an
         autosave, offer to bring it back. Recovery merges, so nothing is lost
         either way. An unfinished recording comes after it: its tracks may be
-        in what's recovered. */
-    void offerRecovery()
+        in what's recovered. Each Alternate has its own autosave, offered when
+        that one is opened (`opening` is false when the song was open). */
+    void offerRecovery (bool opening = true)
     {
         auto autosave = toJuce (project->newer_autosave());
         if (autosave.isEmpty())
         {
-            offerRecordings();
+            if (opening)
+                offerRecordings();
             return;
         }
 
@@ -2101,12 +2126,13 @@ private:
                                           .withMessage (message)
                                           .withButton ("Recover")
                                           .withButton ("Not now"),
-                                      [this, autosave, song = project->root_path()] (int result)
+                                      [this, autosave, opening, song = project->root_path(), alternate = toJuce (project->alternate())] (int result)
                                       {
                                           // Another song may be open by now.
                                           if (! project->is_on_disk() || project->root_path() != song)
                                               return;
-                                          if (result == 1)
+                                          // Or another Alternate: this one asks again when it's opened.
+                                          if (result == 1 && alternate == toJuce (project->alternate()))
                                           {
                                               try
                                               {
@@ -2115,7 +2141,8 @@ private:
                                               }
                                               catch (const std::exception& e) { showError ("Couldn't recover the autosave", e); }
                                           }
-                                          offerRecordings();
+                                          if (opening)
+                                              offerRecordings();
                                       });
     }
 

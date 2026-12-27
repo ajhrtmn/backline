@@ -380,6 +380,35 @@ fn the_cache_keeps_to_its_limit_and_loses_the_longest_unused_first() {
 }
 
 #[test]
+fn the_cache_keeps_what_the_other_alternates_play() {
+    let settings = Settings {
+        limit: 800_000,
+        workers: (1, 0),
+        ..Settings::default()
+    };
+    let (_d, b, ids) = song(&[96_000], settings);
+    let c = b.copies();
+    let w = |s: f64| want(&ids[0], even(s), 0, SEC);
+    let play = |s: &[f64]| {
+        for s in s {
+            b.want_copies(vec![w(*s)]);
+            c.wait(LONG).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        c.path(&w(s[s.len() - 1]).id).unwrap()
+    };
+    // Main plays one speed; in another Alternate, more than the cache holds.
+    let mains = play(&[1.01]);
+    c.leave("main");
+    play(&[1.02, 1.03, 1.04, 1.05, 1.06]);
+    assert!(mains.exists());
+    // Gone, or opened again and playing something else, it has no claim.
+    c.come_to("main");
+    play(&[1.07, 1.08]);
+    assert!(!mains.exists());
+}
+
+#[test]
 fn a_fault_in_the_stretcher_costs_one_copy_not_the_rest() {
     let (_d, b, ids) = song(&[96_000, 96_000], with(Fake::new(true, true)));
     let c = b.copies();

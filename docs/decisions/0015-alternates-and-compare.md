@@ -44,6 +44,18 @@ load and first snapshot 109 ms, saved size 1.3 MB.
 8. **"Hear the difference"** is the same thing for one setting: the track
    rendered with it and without it.
 
+## Built (points 1 to 4, M6 piece 11, Dec 27, 2026)
+
+As decided, but for this:
+- No colour yet: nothing shows one until the History lane (piece 14).
+- A document carries a mark of the Alternate it was forked for, in its own
+  history. A peer id in `alternates.json` alone isn't enough to tell: that file
+  can be wrong too, and a random test found a list that kept a good song shut.
+- What was made of an Alternate's stretched sounds may be cleared from the
+  cache while it hasn't been opened since Backline started. It's made again
+  when it is. Recordings are never cleared.
+- "Bring parts over" from a sketch waits for piece 14.
+
 ## Consequences
 
 - Each Alternate costs its history again on disk: a megabyte or so for a big

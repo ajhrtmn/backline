@@ -11,6 +11,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 bl-model.workspace = true
+bl-project.workspace = true
 bl-dsp.workspace = true
 bl-commands.workspace = true
 bl-edit.workspace = true

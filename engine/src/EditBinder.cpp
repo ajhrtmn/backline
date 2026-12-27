@@ -373,6 +373,7 @@ void EditBinder::clearAll()
 
 void EditBinder::carryOut (rust::Box<EngineSong> next, const BridgePlan& plan, const AssetResolver& resolve, bool recording)
 {
+    stashFor = toJuce (song->alternate());
     if (plan.full || song->is_blank())
         clearAll();
 
@@ -925,7 +926,7 @@ void EditBinder::setInsert (Slot& slot, const BridgeInsert& ins, int row, int at
         d->setMatching (ins.gain_match, ins.delta);
         return;
     }
-    if (ins.host == 1)
+    if (ins.host == 1 && ! isKept (ins)) // a kept one's settings are its state, as an installed plugin's
     {
         const auto delay = slot.plugin->getLatencySeconds();
         setEngineValues (*slot.plugin, ins);
@@ -1558,7 +1559,7 @@ void EditBinder::stash (Slot& slot, const BridgeInsert& ins, const juce::String&
     k.hash = slot.hash;
     k.unloaded = slot.unloaded;
     k.age = ++keptAge;
-    kept[key] = std::move (k);
+    kept[stashFor + "/" + key] = std::move (k);
     if (kept.size() > maxKept) // the oldest goes
         kept.erase (std::min_element (kept.begin(), kept.end(),
                                       [] (const auto& a, const auto& b) { return a.second.age < b.second.age; }));
@@ -1594,7 +1595,7 @@ void EditBinder::unstash (Slot& slot, const BridgeInsert& ins, const juce::Strin
         return;
     const auto hash = toJuce (ins.state);
     bool reopen = false;
-    if (auto it = kept.find (key); it != kept.end())
+    if (auto it = kept.find (toJuce (song->alternate()) + "/" + key); it != kept.end())
     {
         reopen = it->second.windowOpen;
         // Memory wins unless the song brings a different state (a Version
@@ -1682,6 +1683,7 @@ void EditBinder::noteKeptHash (const juce::String& nodeId, int slot, const juce:
             s.unloaded = false;
         }
     });
+    song->note_state (toRust (nodeId), slot, toRust (hash)); // so going back to others is seen as a change
 }
 
 std::vector<EditBinder::Place> EditBinder::unloadedStates() const

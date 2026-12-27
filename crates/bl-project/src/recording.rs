@@ -11,6 +11,7 @@ use bl_assets::{safe_file_name, PROJECT_DIR};
 use bl_model::{Clip, NewTake, NodeId, NodeKind, Recordings, TakePart, TempoMap};
 use bl_record::passes::to_play;
 use bl_record::{For, Hears, Left, Pass, Plan, Recording, Taken};
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -33,6 +34,24 @@ pub struct Brought {
     pub silent: f64,
     /// What went wrong while recording, if something did.
     pub problem: Option<String>,
+    /// The Alternate it went into, if that isn't the one that's open.
+    pub alternate: Option<String>,
+}
+
+/// What a recording keeps along: the song's time when it began, so what's
+/// played stays on its beats, and the Alternate it's for.
+#[derive(Serialize, Deserialize)]
+struct Note {
+    tempo: TempoMap,
+    alternate: String,
+}
+
+/// Also one from before Alternates, which is the song's time alone.
+fn read_note(note: &str) -> (Option<TempoMap>, Option<String>) {
+    match serde_json::from_str::<Note>(note) {
+        Ok(n) => (Some(n.tempo), Some(n.alternate)),
+        Err(_) => (serde_json::from_str(note).ok(), None),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -52,6 +71,10 @@ impl Brought {
             [] => return "Nothing was recorded".into(),
             [t] => format!("\"{}\"", t.name),
             all => format!("{} tracks", all.len()),
+        };
+        let on = match &self.alternate {
+            Some(a) => format!("{on} in \"{a}\""),
+            None => on,
         };
         let mut out = match self.takes {
             0 | 1 => format!("Recorded {on}"),
@@ -147,7 +170,11 @@ impl ProjectBundle {
             input_latency: how.input_latency,
             date: how.date,
             time: how.time,
-            note: serde_json::to_string(&*self.project().tempo_map()).unwrap_or_default(),
+            note: serde_json::to_string(&Note {
+                tempo: (*self.project().tempo_map()).clone(),
+                alternate: self.open_alternate().id.clone(),
+            })
+            .unwrap_or_default(),
         })
     }
 
@@ -213,8 +240,22 @@ impl ProjectBundle {
     }
 
     /// Bring a finished recording into the song, as one undo step. If this
-    /// fails its files stay where they are, to be offered again.
+    /// fails its files stay where they are, to be offered again. One that a
+    /// crash cut short goes into the Alternate it was made in, if there
+    /// still is one.
     pub fn add_recording(&mut self, rec: Recording) -> Result<Brought> {
+        let (made_at, of) = read_note(&rec.note);
+        let of = of.filter(|id| *id != self.open_alternate().id);
+        let there = of.and_then(|id| self.alternates().iter().find(|a| a.id == id).cloned());
+        let Some(a) = there else {
+            return self.take_in(rec, made_at);
+        };
+        let mut brought = self.in_alternate(&a.id, |b| b.take_in(rec, made_at))?;
+        brought.alternate = Some(a.name);
+        Ok(brought)
+    }
+
+    fn take_in(&mut self, rec: Recording, made_at: Option<TempoMap>) -> Result<Brought> {
         let mut passes = rec.passes.clone();
         let scrap = (SCRAP_SECONDS * f64::from(rec.rate)) as i64;
         let long = |p: &Pass| p.pieces.iter().map(|x| x.length).sum::<i64>();
@@ -238,7 +279,6 @@ impl ProjectBundle {
 
         let project = self.project_mut();
         let rate = project.snapshot().sample_rate;
-        let made_at = serde_json::from_str::<TempoMap>(&rec.note).ok();
         let made_at = made_at.filter(|m| m.rate() == rate).map(Arc::new);
         let mut tracks = Vec::with_capacity(assets.len());
         let (mut plays, mut left_out) = (String::new(), 0);

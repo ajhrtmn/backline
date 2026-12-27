@@ -8,6 +8,9 @@ and is what the app opens.
   of Backline is refused; a crash is detected next time (`OpenReport`).
 - **Autosave** every two minutes into `Project/Autosave/`, pruned to the
   newest few; recovery merges an autosave in losslessly.
+- **Alternates** (`alternates.rs`, ADR-0015): other documents beside the song's
+  own in `Project/Alternates/`, one open at a time, each with its autosaves and
+  its undo. Damaged, swapped or foreign files are refused, never overwritten.
 - **Media** (`media.rs`): import audio (WAV for now), the per-rate conversion
   cache in `Project/Cache/` (ADR-0003), and recorded takes (named
   "Track take 01", BWF-stamped, placed in one undo step).
@@ -16,4 +19,5 @@ and is what the app opens.
   puts one clip in their place. The old files stay.
 
 Tests: unit tests, `tests/hostile.rs` (damaged files, failure injection),
+`tests/alternates.rs` (nothing crosses; stopped at every write; hostile files),
 `tests/perf.rs` (budgets; run with `--release -- --ignored`).

@@ -19,5 +19,6 @@ namespace bl
 {
     /** Turn a rust::String into a juce::String. */
     inline juce::String toJuce (const rust::String& s)   { return juce::String::fromUTF8 (s.data(), (int) s.size()); }
+    inline juce::String toJuce (rust::Str s)            { return juce::String::fromUTF8 (s.data(), (int) s.size()); }
     inline rust::Str toRust (const juce::String& s)      { return rust::Str (s.toRawUTF8()); }
 }

@@ -51,7 +51,11 @@ impl bl_web::Song for Project {
     }
 
     fn view(&self) -> bl_web::SongView {
-        bl_web::SongView::of(self.model()).listening_to(&self.listening)
+        let view = bl_web::SongView::of(self.model()).listening_to(&self.listening);
+        match self.bundle() {
+            Ok(b) => view.in_folder(b),
+            Err(_) => view,
+        }
     }
 
     fn to_print(&self, line: &str) -> Result<bl_commands::ToPrint, String> {
@@ -515,7 +519,9 @@ impl Canvas {
                     .prints
                     .iter()
                     .filter_map(|p| match p {
-                        PrintAsk::Make(job) => Some(crate::printing::job_out(job)),
+                        PrintAsk::Make(job) => {
+                            Some(crate::printing::job_out(job, project.alternate()))
+                        }
                         PrintAsk::Stop => None,
                     })
                     .collect(),

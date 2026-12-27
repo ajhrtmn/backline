@@ -847,35 +847,37 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
         0..2u8,
         any::<[bool; 3]>(),
         0..8u8,
-        0..2u8,
+        (0..2u8, prop::sample::select(vec!["", "", "s1", "s2"])),
         mix,
     )
         .prop_map(
-            |(uid, kind, value, [bypass, gain_match, delta], key, mods, mix)| BridgeInsert {
-                kind: format!("k{kind}"),
-                bypass,
-                values: vec![value as f32],
-                host: kind,
-                host_name: String::new(),
-                ids: vec!["v".into()],
-                gain_match,
-                delta,
-                mix,
-                state: String::new(),
-                sidechain: format!("n{key}"),
-                uid: if uid == 0 {
-                    String::new()
-                } else {
-                    format!("u{uid}")
-                },
-                modulators: (0..mods)
-                    .map(|_| BridgeModulator {
-                        kind: "lfo".into(),
-                        values: vec![value as f32],
-                        targets: vec![0],
-                        depths: vec![0.5],
-                    })
-                    .collect(),
+            |(uid, kind, value, [bypass, gain_match, delta], key, (mods, state), mix)| {
+                BridgeInsert {
+                    kind: format!("k{kind}"),
+                    bypass,
+                    values: vec![value as f32],
+                    host: kind,
+                    host_name: String::new(),
+                    ids: vec!["v".into()],
+                    gain_match,
+                    delta,
+                    mix,
+                    state: state.into(),
+                    sidechain: format!("n{key}"),
+                    uid: if uid == 0 {
+                        String::new()
+                    } else {
+                        format!("u{uid}")
+                    },
+                    modulators: (0..mods)
+                        .map(|_| BridgeModulator {
+                            kind: "lfo".into(),
+                            values: vec![value as f32],
+                            targets: vec![0],
+                            depths: vec![0.5],
+                        })
+                        .collect(),
+                }
             },
         );
     let note = (0..3u8, 0..4u8).prop_map(|(p, s)| BridgeNote {
@@ -1001,12 +1003,12 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
         );
     (
         prop::collection::vec(row, 0..8),
-        (0..2u8, 0..2u32, 0..20u8),
+        (0..2u8, 0..2u32, 0..20u8, 0..2u8),
         prop::collection::vec(insert, 0..3),
         lanes,
     )
         .prop_map(
-            |(mut rows, (fader, click, tempo), master_inserts, master)| {
+            |(mut rows, (fader, click, tempo, alternate), master_inserts, master)| {
                 let mut seen = std::collections::HashSet::new();
                 rows.retain(|r| seen.insert(r.0.id.clone()));
                 let (nodes, rest): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
@@ -1023,7 +1025,9 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
                 let map = Arc::new(TempoMap::steady(bpm, Default::default(), 48_000));
                 let ready = |l| RowLanes::new(l, &map, None);
                 let lanes = (played.into_iter().map(ready).collect(), ready(master));
-                EngineSong::build(settings, 48000, map.clone(), nodes, clips, lanes)
+                let mut s = EngineSong::build(settings, 48000, map.clone(), nodes, clips, lanes);
+                s.set_alternate(["", "b"][usize::from(alternate)]);
+                s
             },
         )
 }
@@ -1041,6 +1045,27 @@ proptest! {
             prop_assert_eq!(e.describe(), scratch(s));
             // And once there, there's nothing more to do.
             prop_assert_eq!(plan(s, s).steps, vec![]);
+        }
+    }
+
+    /// An installed plugin whose settings the other Alternate doesn't name
+    /// is made anew there: what it was set to is this one's.
+    #[test]
+    fn no_installed_plugin_takes_its_settings_to_another_alternate(
+        a in any_song(), b in any_song(),
+    ) {
+        let crossed = a.alternate != b.alternate;
+        for s in plan(&a, &b).steps.iter().filter(|s| s.what == StepKind::Chain) {
+            let row = usize::try_from(s.row).ok();
+            let ins = row.map_or(&b.settings.master_inserts, |r| &b.nodes[r].inserts);
+            for (i, keep) in ins.iter().zip(&s.keep) {
+                let named = i.host != 2 || !i.state.is_empty();
+                prop_assert!(!crossed || named || *keep < 0, "{i:?}");
+            }
+            if let Some(i) = row.and_then(|r| instrument_of(&b.nodes[r])) {
+                let named = i.host != 2 || !i.state.is_empty();
+                prop_assert!(!crossed || named || !s.keep_instrument, "{i:?}");
+            }
         }
     }
 

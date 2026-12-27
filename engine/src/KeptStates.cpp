@@ -21,7 +21,9 @@ EditBinder::StateLoader stateLoaderFor (const Project& project)
 
 bool keepPluginStates (Project& project, EditBinder& binder)
 {
-    if (! project.is_on_disk())
+    // While the engine still plays the Alternate that was open before, its
+    // plugins' settings aren't this one's.
+    if (! project.is_on_disk() || toJuce (project.alternate()) != toJuce (binder.getSong().alternate()))
         return false;
     bool kept = false;
     for (const auto& s : binder.collectPluginStates())

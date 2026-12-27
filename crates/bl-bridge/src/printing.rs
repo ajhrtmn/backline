@@ -6,6 +6,7 @@
 use super::ffi::BridgePrintJob;
 use super::{engine_song_blank, song_from, BridgeResult, EngineSong, Listening, Project, Session};
 use bl_model::{Bounced, ClipId, NodeId, PrintJob};
+use bl_project::alternates::MAIN;
 use bl_project::copies::Want;
 use bl_project::ProjectError;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,10 +23,16 @@ pub struct Printing {
     /// The version of the copies they were last given.
     seen: Option<u64>,
     of: NodeId,
+    /// The Alternate it was begun in, and goes into.
+    alternate: String,
 }
 
-pub(super) fn job_out(job: &PrintJob) -> BridgePrintJob {
-    let mut out = BridgePrintJob::default();
+/// `alternate` is the one it was asked for in ("" for the song itself).
+pub(super) fn job_out(job: &PrintJob, alternate: &str) -> BridgePrintJob {
+    let mut out = BridgePrintJob {
+        alternate: alternate.into(),
+        ..Default::default()
+    };
     match job {
         PrintJob::Freeze(id) => (out.freeze, out.node) = (true, id.to_string()),
         PrintJob::Bounce(Bounced::Whole(id)) => out.node = id.to_string(),
@@ -112,13 +119,19 @@ impl Printing {
 }
 
 impl Project {
-    pub(super) fn start_printing(&self, job: &BridgePrintJob) -> Result<Box<Printing>, String> {
-        let Session::Disk(b) = &self.session else {
+    pub(super) fn start_printing(&mut self, job: &BridgePrintJob) -> Result<Box<Printing>, String> {
+        let Session::Disk(b) = &mut self.session else {
             let what = if job.freeze { "freezing" } else { "bouncing" };
             return Err(format!("Save the song to a folder before {what}"));
         };
+        let alternate = match &*job.alternate {
+            "" => MAIN.to_owned(),
+            id => id.to_owned(),
+        };
         let job = job_in(job)?;
-        let files = b.start_printing(&job).map_err(|e| why(&e))?;
+        // Another one may have been opened while it waited for its turn.
+        let files = b.in_alternate(&alternate, |b| b.start_printing(&job));
+        let files = files.map_err(|e| why(&e))?;
         let of = match &job {
             PrintJob::Freeze(id) => *id,
             PrintJob::Bounce(Bounced::Whole(id) | Bounced::Range(id, ..)) => *id,
@@ -131,13 +144,16 @@ impl Project {
         *self.printing.borrow_mut() = Arc::downgrade(&kept);
         // Asked for from now on, until it's dropped.
         let now = self.wanted.borrow().clone();
-        self.want(b, now.into_iter());
+        if let Session::Disk(b) = &self.session {
+            self.want(b, now.into_iter());
+        }
         Ok(Box::new(Printing {
             files,
             songs,
             kept,
             seen: None,
             of,
+            alternate,
         }))
     }
 
@@ -171,21 +187,29 @@ impl Project {
         p: Box<Printing>,
         now_ms: i64,
     ) -> BridgeResult<String> {
-        let song = self.model().snapshot();
-        let name = song.find(p.of).map_or("it", |n| n.name.as_str());
         let Session::Disk(b) = &mut self.session else {
             return Err("the song isn't in a folder any more".into());
         };
         let (of, freeze, files) = (p.of, p.files.is_freeze(), p.files);
-        let made = b.finish_printing(files, now_ms).map_err(|e| why(&e))?;
-        Ok(match (freeze, &made[..]) {
+        let elsewhere = (b.alternates().iter())
+            .find(|a| a.id == p.alternate && a.id != b.open_alternate().id)
+            .map(|a| format!(", in \"{}\"", a.name));
+        let done = b.in_alternate(&p.alternate, |b| {
+            let song = b.project().snapshot();
+            let name = song.find(of).map_or("it".into(), |n| n.name.clone());
+            Ok((name, b.finish_printing(files, now_ms)?))
+        });
+        let (name, made) = done.map_err(|e| why(&e))?;
+        let said = match (freeze, &made[..]) {
             (true, [one]) if *one == of => format!("Froze \"{name}\""),
             (true, all) => format!(
                 "Froze what's in \"{name}\" track by track ({}): it isn't one sound of its own",
                 all.len()
             ),
+            (false, _) if elsewhere.is_some() => format!("Bounced \"{name}\""),
             (false, _) => format!("Bounced \"{name}\". Undo brings it back"),
-        })
+        };
+        Ok(said + elsewhere.as_deref().unwrap_or_default())
     }
 }
 
@@ -206,7 +230,7 @@ mod tests {
             PrintJob::Bounce(Bounced::Clips(clips)),
             PrintJob::Bounce(Bounced::Range(id, -5, i64::MAX)),
         ] {
-            assert_eq!(job_in(&job_out(&job)).unwrap(), job);
+            assert_eq!(job_in(&job_out(&job, "")).unwrap(), job);
         }
         assert!(job_in(&BridgePrintJob::default()).is_err());
     }
@@ -216,7 +240,7 @@ mod tests {
         let io = |k: std::io::ErrorKind| why(&ProjectError::Io(k.into()));
         assert_eq!(io(std::io::ErrorKind::StorageFull), "The disk is full");
         assert!(io(std::io::ErrorKind::PermissionDenied).contains("can't be written"));
-        let p = super::super::project_new().unwrap();
+        let mut p = super::super::project_new().unwrap();
         let job = BridgePrintJob::default();
         let said = p.start_printing(&job).err().unwrap();
         assert!(said.contains("Save the song"), "{said}");

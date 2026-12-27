@@ -468,6 +468,24 @@ void SmokeTest::addCanvasSteps()
         screenshot ("6-versions-window", *app.versionsWindow);
         app.versionsPanel = nullptr;
         app.versionsWindow = nullptr;
+
+        // An Alternate, made and left while the song is open.
+        const auto tracks = app.project->nodes().size();
+        const auto inMain = toJuce (app.project->nodes()[0].name);
+        for (const juce::String line : { "alt.new \"Radio edit\"", "track.add audio Only-here", "alt.switch Main", "alt.switch \"Radio edit\"" })
+        {
+            const auto r = app.runCommand (line);
+            expect (r.ok, line + ": " + r.message);
+            const bool more = toJuce (app.project->alternate_name()) == "Radio edit" && line != "alt.new \"Radio edit\"";
+            expect (app.project->nodes().size() == tracks + (more ? 1u : 0u) && app.binder->getNumBoundTracks() == app.project->nodes().size(),
+                    "after " + line + " the engine or the song has the wrong tracks");
+        }
+        expect (toJuce (app.project->nodes()[0].name) == inMain && app.canvasWindow->getName().contains ("Radio edit"), "the title doesn't say which Alternate is open");
+    }, {});
+    picture ("6b-alternate");
+    step ("back in Main, notes and menus", [this]
+    {
+        expect (app.runCommand ("alt.switch Main").ok, "couldn't go back to Main");
         auto note = app.saveDevNote ("smoke test note");
         expect (note.getChildFile ("note.md").existsAsFile() && note.isAChildOf (songFolder.getChildFile ("Lyrics & Notes")),
                 "dev note not in the song's folder");

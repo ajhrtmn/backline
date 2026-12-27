@@ -103,3 +103,7 @@ even if the file comes back; only an older Version does.
   autosave; the slot's hash is unchanged, and the settings load once they're there.
 - When two people change one plugin (point 4), the settings that lost are kept
   and offered, not only left in the folder.
+
+*Built Dec 27, 2026 (M6 piece 7a), all but the last, which waits for sharing.*
+"On purpose" is a control moved while the plugin's own window is open, since
+loading moves them all.

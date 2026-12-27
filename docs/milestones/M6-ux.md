@@ -59,7 +59,7 @@ Each has a recommendation; the questions for AJ are collected in `M6.md`.
    under their track, fold with one arrow, and have a small header with a
    name and one button. Takes come first, then automation. A track that is
    folded shows a count ("5 takes", "3 lanes").
-6. **Where Versions and Alternates live.** The song's name in the top bar
+6. ✓ (piece 11: the menu) **Where Versions and Alternates live.** The song's name in the top bar
    gets the Alternate's name beside it ("Demo Song · Radio edit") and opens a
    menu: switch, new, Sketch, save a Version. The History lane is a row above
    the ruler, off until asked for. Compare is a mode of the edit window with
@@ -81,7 +81,7 @@ Each has a recommendation; the questions for AJ are collected in `M6.md`.
 11. ✓ (piece 1) **The R button is cut in half on mixer strips** (picture 3): power, S, M
     and R don't fit a strip's width. M6 adds an automation mode to that
     strip, so its button rows need laying out again first.
-12. **"Before restoring …" Versions** land in the same list as the ones you
+12. ✓ (piece 11) **"Before restoring …" Versions** land in the same list as the ones you
     named (picture 5). Mark them as automatic and let the list hide them.
 13. ✓ (piece 1) **The bar at the top is nearly full at 1211 px.** Transport, position and
     the Alternate's name have to fit. Move Low latency, Click, Count-in and

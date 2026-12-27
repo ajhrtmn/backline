@@ -1514,7 +1514,7 @@ pub fn lanes(
         });
     if st.tempo_row.asked() {
         let g = grid(view, st.division);
-        resp.context_menu(|ui| {
+        crate::tempo_row::ruler_popup(&resp).show(|ui| {
             st.tempo_row.menu(ui, &g, out);
             crate::ranges::menu(ui, view, st.range.as_ref(), out);
             if let Some(at) = st.tempo_row.place() {

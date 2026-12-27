@@ -16,8 +16,8 @@ mod view;
 
 pub use lanes::LaneView;
 pub use view::{
-    ClipView, CompPart, CrossfadeView, InsertView, ModTargetView, ModulatorView, NodeView,
-    ParamView, SendView, SongView, VersionView, MASTER,
+    AlternateView, ClipView, CompPart, CrossfadeView, InsertView, ModTargetView, ModulatorView,
+    NodeView, ParamView, SendView, SongView, VersionView, MASTER,
 };
 
 use bl_commands::{library::SoundLibrary, start::RecentSong, CommandLog, Context};

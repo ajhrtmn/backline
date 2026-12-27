@@ -16,7 +16,12 @@ impl App {
     pub(super) fn see(&mut self, song: &dyn bl_web::Song) {
         let mut view = song.view();
         view.keep(&self.view);
+        let open = |v: &bl_web::SongView| v.alternates.iter().position(|a| a.open);
+        let switched = open(&view) != open(&self.view);
         self.view = Arc::new(view);
+        if switched {
+            self.alternate_opened();
+        }
         self.let_go_of_hidden();
     }
 

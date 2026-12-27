@@ -23,15 +23,17 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    int getNumVersions() const { return (int) versions.size(); }
+    int getNumVersions() const { return (int) all.size(); }
 
 private:
-    struct Row { juce::String id, name; juce::Time when; bool bounced; };
-    std::vector<Row> versions; // newest first
+    struct Row { juce::String id, name; juce::Time when; bool bounced, automatic; };
+    std::vector<Row> all, versions; // newest first; those that show
 
     juce::ListBox list { "Versions", this };
     juce::TextEditor nameField;
     juce::TextButton saveButton { "Save Version" }, restoreButton { "Restore" };
+    /** Those Backline made by itself (before a restore, for a bounce). */
+    juce::ToggleButton automatic { "Show automatic ones" };
 
     int getNumRows() override { return (int) versions.size(); }
     void paintListBoxItem (int row, juce::Graphics&, int w, int h, bool selected) override;
@@ -40,6 +42,7 @@ private:
 
     void save();
     void restoreSelected();
+    void choose();
 };
 
 } // namespace bl

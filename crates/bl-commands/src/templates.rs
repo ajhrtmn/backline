@@ -132,13 +132,20 @@ pub fn song_templates(
     Ok(all)
 }
 
-/// Whether running `line` keeps plugins' settings in a file: the app reads
-/// them from its installed plugins first.
-pub fn saves_plugins(line: &str) -> bool {
-    crate::tokenize(line)
-        .ok()
-        .and_then(|w| crate::find_command(w.first()?))
-        .is_some_and(|c| matches!(c.name, "strip.save" | "patch.save" | "template.save"))
+/// Whether running `line` keeps plugins' settings, in a file or with the
+/// Alternate that's left: the app reads them from its installed plugins
+/// first.
+pub fn needs_plugins(line: &str) -> bool {
+    crate::alternates::leaves_song(line)
+        || crate::tokenize(line)
+            .ok()
+            .and_then(|w| crate::find_command(w.first()?))
+            .is_some_and(|c| {
+                matches!(
+                    c.name,
+                    "strip.save" | "patch.save" | "template.save" | "version.save"
+                )
+            })
 }
 
 /// A command that keeps, lists or removes strips, patches and templates:

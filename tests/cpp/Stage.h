@@ -72,6 +72,10 @@ struct Stage
     std::vector<float> heard;
     /** Where a test's own files are; the tone and the silence if it's empty. */
     std::function<juce::File (const juce::String&)> own;
+    /** Where the song is, if it's in a folder, and what its tone and its
+        silence are called there. Lines go on saying "tone" and "quiet". */
+    juce::File folder;
+    juce::String toneId { "tone" }, quietId { "quiet" };
 
     explicit Stage (std::unique_ptr<HeadlessBehaviour> behaviour = std::make_unique<HeadlessBehaviour>())
         : engine (std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::move (behaviour))
@@ -106,19 +110,55 @@ struct Stage
         edit = nullptr;
         engine.getDeviceManager().deviceManager.closeAudioDevice();
         engine.getDeviceManager().removeHostedAudioDeviceInterface();
+        leaveFolder();
+    }
+
+    /** A new song, empty, in a folder of its own. */
+    void inFolder()
+    {
+        leaveFolder();
+        folder = juce::File::createTempFile ("song");
+        folder.createDirectory();
+        song = bl::project_create_at (bl::toRust (path()), "Song");
+        song->run_command ("track.add audio Files", 0);
+        auto import = [this] (const juce::TemporaryFile& f)
+        {
+            return bl::toJuce (song->import_audio (song->nodes()[0].id, bl::toRust (f.getFile().getFullPathName()), 0).asset);
+        };
+        toneId = import (tone);
+        quietId = import (quiet);
+        song->run_command ("track.delete Files", 0);
+    }
+    juce::String path() const { return folder.getChildFile ("Song.backline").getFullPathName(); }
+    /** The song closed and opened again. */
+    void again()
+    {
+        song->close_session();
+        song = bl::project_open_at (bl::toRust (path()));
+    }
+    void leaveFolder()
+    {
+        if (folder == juce::File())
+            return;
+        song->close_session();
+        song = bl::project_new();
+        folder.deleteRecursively();
+        folder = juce::File();
+        toneId = "tone";
+        quietId = "quiet";
     }
 
     te::HostedAudioDeviceInterface& io()  { return engine.getDeviceManager().getHostedAudioDeviceInterface(); }
-    void run (const juce::String& line)   { song->run_command (bl::toRust (line), 0); }
+    void run (const juce::String& line)   { song->run_command (bl::toRust (line.replace (" tone ", " " + toneId + " ").replace (" quiet ", " " + quietId + " ")), 0); }
     bl::EditBinder::AssetResolver files()
     {
         return [this] (const juce::String& id)
         {
             if (own)
                 return own (id);
-            if (id.startsWith ("tone@"))
+            if (id.startsWith (toneId + "@"))
                 return sounds().copies[(size_t) (id.hashCode64() & 0xffff) % sounds().copies.size()].getFile();
-            return id.startsWith ("tone") ? tone.getFile() : quiet.getFile();
+            return id.startsWith (toneId) ? tone.getFile() : quiet.getFile();
         };
     }
     void bind()   { binder->rebuild (*song, files()); }

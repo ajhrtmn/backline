@@ -162,7 +162,17 @@ My Song.backline/
   Project/      song.loro (CRDT snapshot) · assets.json (manifest)
                 Autosave/song-<ms>.loro (20 kept) · .session.lock (unclean-shutdown detection)
                 Cache/ (converted copies, ADR-0003; Waves/ for waveforms; never synced)
+                alternates.json · Alternates/<id>.loro (only once there are some, ADR-0015)
+                Autosave/<id>/ (theirs) · Old Copies/ (what was dropped, removed or damaged)
 ```
+
+**Alternates (M6 piece 11, `bl-project/src/alternates.rs`).** The song itself is "main" and stays in `song.loro`; each other one is a whole Loro document of its own. The audio, the asset list, the cache and the lock are the folder's, shared by all.
+- *Switching* (`ProjectBundle::switch_alternate`): the one that's left is saved, the other is taken from memory (it stays there with its undo until the song is closed) or read from its file, and `alternates.json` says which is open. The order is what makes it safe: a crash between any two of those writes leaves files that are each whole and a list that names one of them. `tests/alternates.rs` stops it at every write.
+- *Whose file is it?* A document says which Alternate it was forked for: its first commit after the fork is by a peer id of its own, with the message "alternate" (`as_alternate`, `began_as`). A file swapped with another's, one from another song, and two with one peer id are refused, and the song opens as Main. The list can be wrong or missing: it's made again from the files.
+- *What began in another one* is finished there: `in_alternate(id, …)` puts a bounce, a freeze or a recovered recording into the Alternate it was begun in, and saves it.
+- *In the engine* a switch is an edit like any other (ADR-0010). `EngineSong::alternate` says whose song it is, so that an installed plugin's settings held in memory never go into another Alternate's slot (`steps.rs`, `starts_fresh`; `KeptStates.cpp`).
+- *Commands* are in `bl-commands/src/alternates.rs`. `leaves_song(line)` says which of them go to another one: before those, the shell has installed plugins' settings put in the song and lets hands finish writing. A take under way refuses them.
+- *On screen:* the menu on the song's name, `bl-webui/src/app/alternates.rs`; `App::alternate_opened` forgets what the window kept about the last one's edits.
 
 ## Recording, hearing yourself, and what's drawn
 

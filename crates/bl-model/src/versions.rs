@@ -4,7 +4,8 @@
 use crate::{frontiers_decode, limits, snapshot_of, ModelError, Project, ProjectSnapshot, Result};
 use loro::event::{Diff, DiffBatch};
 use loro::{
-    Frontiers, LoroMap, LoroValue, TreeExternalDiff, TreeID, TreeParentId, ValueOrContainer, ID,
+    Frontiers, LoroDoc, LoroMap, LoroValue, TreeExternalDiff, TreeID, TreeParentId,
+    ValueOrContainer, ID,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -18,22 +19,59 @@ pub struct Version {
     /// The file a bounce made from the song as it was then.
     #[serde(default)]
     pub bounced: Option<String>,
+    /// Backline made it by itself (before a restore, or for a bounce): a
+    /// list can leave these out.
+    #[serde(default)]
+    pub automatic: bool,
+}
+
+/// How the safety Version of a restore begins. Those from before they were
+/// marked are known by it.
+const BEFORE_RESTORING: &str = "Before restoring \u{201c}";
+
+/// A place in a song's history ([`Project::mark`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mark(Frontiers);
+
+/// What the first commit of an Alternate says.
+const BORN: &str = "alternate";
+
+/// An id for a new Version. Several can be made within one millisecond, by
+/// a script or by bounces, and none may take another's place.
+fn free_id(versions: &LoroMap, now_ms: i64, peer: u64) -> String {
+    let mut id = format!("v{now_ms}-{peer}");
+    while versions.get(&id).is_some() {
+        id.push('b');
+    }
+    id
 }
 
 impl Project {
     /// Save the current state as a named Version. `now_ms` is wall-clock time
     /// supplied by the caller (keeps this crate deterministic and WASM-friendly).
     pub fn save_version(&mut self, name: &str, now_ms: i64) -> Result<Version> {
+        self.keep_version(name, now_ms, false)
+    }
+
+    /// One Backline makes by itself, marked so: before a restart, say.
+    pub fn save_automatic_version(&mut self, name: &str, now_ms: i64) -> Result<Version> {
+        self.keep_version(name, now_ms, true)
+    }
+
+    fn keep_version(&mut self, name: &str, now_ms: i64, automatic: bool) -> Result<Version> {
         self.doc().commit();
         let frontiers = self.doc().oplog_frontiers();
         let peer = self.peer_id();
-        let id = format!("v{}-{}", now_ms, peer);
         let versions = self.doc().get_map("versions");
+        let id = free_id(&versions, now_ms, peer);
         let v = versions.insert_container(&id, LoroMap::new())?;
         v.insert("name", name)?;
         v.insert("frontiers", frontiers.encode())?;
         v.insert("created_ms", now_ms)?;
         v.insert("author_peer", peer as i64)?;
+        if automatic {
+            v.insert("automatic", true)?;
+        }
         self.doc().commit();
         Ok(Version {
             id,
@@ -41,6 +79,7 @@ impl Project {
             created_ms: now_ms,
             author_peer: peer,
             bounced: None,
+            automatic,
         })
     }
 
@@ -56,11 +95,7 @@ impl Project {
     ) -> Result<()> {
         let peer = self.peer_id();
         let versions = self.doc().get_map("versions");
-        // Several can be bounced within one millisecond.
-        let mut id = format!("v{now_ms}-{peer}");
-        while versions.get(&id).is_some() {
-            id.push('b');
-        }
+        let id = free_id(&versions, now_ms, peer);
         let v = versions.insert_container(&id, LoroMap::new())?;
         v.insert("name", name)?;
         v.insert("frontiers", was.encode())?;
@@ -79,12 +114,17 @@ impl Project {
             .iter()
             .filter_map(|(id, v)| {
                 let LoroValue::Map(m) = v else { return None };
+                let name = match m.get("name") {
+                    Some(LoroValue::String(s)) => s.to_string(),
+                    _ => String::new(),
+                };
+                let marked = matches!(m.get("automatic"), Some(LoroValue::Bool(true)));
                 Some(Version {
                     id: id.to_string(),
-                    name: match m.get("name") {
-                        Some(LoroValue::String(s)) => s.to_string(),
-                        _ => String::new(),
-                    },
+                    automatic: marked
+                        || name.starts_with(BEFORE_RESTORING)
+                        || m.get("bounced").is_some(),
+                    name,
                     created_ms: match m.get("created_ms") {
                         Some(LoroValue::I64(x)) => *x,
                         _ => 0,
@@ -136,7 +176,7 @@ impl Project {
             .map(|v| v.name)
             .unwrap_or_default();
         let safety =
-            self.save_version(&format!("Before restoring \u{201c}{name}\u{201d}"), now_ms)?;
+            self.keep_version(&format!("{BEFORE_RESTORING}{name}\u{201d}"), now_ms, true)?;
 
         // Remember every Version (reverting would drop the ones made later).
         let LoroValue::Map(saved) = self.doc().get_map("versions").get_deep_value() else {
@@ -259,11 +299,59 @@ impl Project {
     /// all history up to that Version; merge it back with `import`.
     pub fn fork_alternate(&self, version_id: &str, peer: Option<u64>) -> Result<Project> {
         let f = self.version_frontiers(version_id)?;
-        let doc = self.doc().fork_at(&f)?;
-        if let Some(p) = peer {
-            doc.set_peer_id(p)?;
+        self.as_alternate(self.doc().fork_at(&f)?, peer)
+    }
+
+    /// Start an Alternate from the song as it is now.
+    pub fn fork_now(&self, peer: Option<u64>) -> Result<Project> {
+        self.doc().commit();
+        self.as_alternate(self.doc().fork(), peer)
+    }
+
+    /// A copy that goes on by itself does so under a peer id of its own: two
+    /// that make edits under the same one would give different edits the
+    /// same number, and could never be brought together again.
+    fn as_alternate(&self, doc: LoroDoc, peer: Option<u64>) -> Result<Project> {
+        match peer {
+            Some(p) if p == self.peer_id() || self.has_edits_by(p) => {
+                return Err(ModelError::Invalid(
+                    "an Alternate needs a peer id nobody has used".into(),
+                ))
+            }
+            Some(p) => doc.set_peer_id(p)?,
+            // Loro picks a new one for a copy; this doesn't rely on it.
+            None if doc.peer_id() == self.peer_id() => {
+                doc.set_peer_id(LoroDoc::new().peer_id())?;
+            }
+            None => {}
         }
+        // Its first edit, so its history says whose it is (`began_as`),
+        // whatever is undone or restored later.
+        let born = doc.peer_id().to_string();
+        doc.get_map("alternate").insert("born", born)?;
+        doc.set_next_commit_message(BORN);
+        doc.commit();
         Ok(Project::wrap(doc))
+    }
+
+    /// Whether anything in this song's history was made under this peer id.
+    pub fn has_edits_by(&self, peer: u64) -> bool {
+        self.doc().commit();
+        self.doc().oplog_vv().get(&peer).is_some_and(|n| *n > 0)
+    }
+
+    /// Whether this song is, or was made from, the Alternate that began
+    /// under this peer id.
+    pub fn began_as(&self, peer: u64) -> bool {
+        self.doc().commit();
+        let first = self.doc().get_change(ID::new(peer, 0));
+        first.is_some_and(|c| c.message.as_deref() == Some(BORN))
+    }
+
+    /// How far its history goes: the same as before if nothing was edited.
+    pub fn mark(&self) -> Mark {
+        self.doc().commit();
+        Mark(self.doc().oplog_frontiers())
     }
 }
 

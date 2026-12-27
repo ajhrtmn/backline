@@ -41,6 +41,9 @@ pub struct SongView {
     pub loudness_target: f64,
     pub nodes: Vec<NodeView>,
     pub versions: Vec<VersionView>,
+    /// The song's Alternates, itself ("Main") first; none while it isn't in
+    /// a folder.
+    pub alternates: Vec<AlternateView>,
     pub stream_safe: bool,
     /// Scale lock (M4): typed and drawn notes snap to it.
     pub scale_lock: Option<bl_model::ScaleLock>,
@@ -547,9 +550,35 @@ pub struct VersionView {
     pub created_ms: i64,
     /// The song as it was before a bounce.
     pub bounced: bool,
+    /// Backline made it by itself; a list can leave these out.
+    pub automatic: bool,
+}
+
+/// One of the song's Alternates (ADR-0015).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AlternateView {
+    pub name: String,
+    /// To be kept or dropped.
+    pub sketch: bool,
+    /// The song itself.
+    pub main: bool,
+    pub open: bool,
 }
 
 impl SongView {
+    /// With what its folder says of it.
+    pub fn in_folder(mut self, b: &bl_project::ProjectBundle) -> SongView {
+        let open = &b.open_alternate().id;
+        let one = |a: &bl_project::alternates::Alternate| AlternateView {
+            name: a.name.clone(),
+            sketch: a.sketch,
+            main: a.is_main(),
+            open: a.id == *open,
+        };
+        self.alternates = b.alternates().iter().map(one).collect();
+        self
+    }
+
     /// With the takes being listened to, by their tracks' node ids. One
     /// whose take is gone isn't.
     pub fn listening_to<I: ToString>(
@@ -693,8 +722,10 @@ impl SongView {
                     name: bl_privacy::redact(&v.name),
                     created_ms: v.created_ms,
                     bounced: v.bounced.is_some(),
+                    automatic: v.automatic,
                 })
                 .collect(),
+            alternates: Vec::new(),
             stream_safe: bl_privacy::stream_safe(),
             scale_lock: snap.settings.scale_lock,
         }

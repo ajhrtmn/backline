@@ -357,12 +357,16 @@ mod ffi {
         author_peer: u64,
         /// The song as it was before a bounce.
         bounced: bool,
+        /// Backline made it by itself; a list can leave these out.
+        automatic: bool,
     }
 
     /// Something to bounce or freeze: `clips`, or `node`, all of it or from
     /// `from` to `to` (song samples).
     #[derive(Default)]
     struct BridgePrintJob {
+        /// The Alternate it's in ("" for the song itself).
+        alternate: String,
         freeze: bool,
         node: String,
         clips: Vec<String>,
@@ -622,6 +626,10 @@ mod ffi {
         fn settings(self: &EngineSong) -> &BridgeSettings;
         fn sample_rate(self: &EngineSong) -> u32;
         fn is_blank(self: &EngineSong) -> bool;
+        /// The Alternate it's of ("" for the song itself).
+        fn alternate(self: &EngineSong) -> &str;
+        /// A playing plugin's settings were just kept, under this name.
+        fn note_state(self: &mut EngineSong, node_id: &str, slot: i32, hash: &str);
         fn clips(self: &EngineSong, row: usize) -> &[BridgeClip];
         /// The aux bus row `row` returns (-1 none), and its sends' busses.
         fn return_bus(self: &EngineSong, row: usize) -> i32;
@@ -676,6 +684,7 @@ mod ffi {
         fn set_fader_db(self: &mut Project, node_id: &str, db: f64) -> Result<()>;
         fn undo(self: &mut Project) -> Result<bool>;
         fn redo(self: &mut Project) -> Result<bool>;
+        /// One the app makes by itself: marked as automatic.
         fn save_version(self: &mut Project, name: &str, now_ms: i64) -> Result<String>;
         fn version_names(self: &Project) -> Vec<String>;
         /// All Versions, oldest first.
@@ -693,6 +702,15 @@ mod ffi {
         /// `newer_autosave` afterwards to offer recovery.
         fn project_open_at(path: &str) -> Result<Box<Project>>;
         fn is_on_disk(self: &Project) -> bool;
+        /// The Alternate that's open ("" for the song itself).
+        fn alternate(self: &Project) -> &str;
+        /// The same by name, or "" for a song that has none.
+        fn alternate_name(self: &Project) -> String;
+        /// Whether another one was opened since this was last asked.
+        fn take_switched(self: &mut Project) -> bool;
+        /// What was wrong with the Alternate that was open last, so the song
+        /// itself is open instead; "" if nothing.
+        fn open_trouble(self: &Project) -> String;
         /// The project folder, or empty for an in-memory project.
         fn root_path(self: &Project) -> String;
         /// Save the document and manifest (crash-safe).
@@ -753,7 +771,7 @@ mod ffi {
         // A bounce or a freeze (printing.rs, engine/src/SongPrint.h).
         type Printing;
         /// Begin one. Nothing in the song changes until it's finished.
-        fn start_printing(self: &Project, job: &BridgePrintJob) -> Result<Box<Printing>>;
+        fn start_printing(self: &mut Project, job: &BridgePrintJob) -> Result<Box<Printing>>;
         /// Whether every stretched sound in it is there. They're made
         /// first: ask again once `copies_version` has moved.
         fn print_ready(self: &Project, p: &mut Printing) -> Result<bool>;
@@ -845,6 +863,9 @@ mod ffi {
         fn command_log(self: &Project) -> String;
         /// `help` for one command, or the list when `name` is empty.
         fn command_help(name: &str) -> String;
+        /// Whether installed plugins' settings are to be in the song before
+        /// this is run.
+        fn needs_plugins(line: &str) -> bool;
 
         fn core_version() -> String;
 
@@ -1348,10 +1369,15 @@ pub struct Project {
     listening: Listening,
     /// The hands on its controls, and what's written of them.
     desk: hands::Desk,
+    /// The recording under way, for as long as it isn't in the song.
+    recording: std::cell::RefCell<std::sync::Weak<capture::Under>>,
+    /// Another Alternate was opened, and the shell hasn't heard yet.
+    switched: bool,
 }
 
 type Listening = std::collections::HashMap<bl_model::NodeId, bl_model::TakeId>;
 
+#[allow(clippy::large_enum_variant)] // there is only ever one
 enum Session {
     Memory(bl_model::Project),
     Disk(bl_project::ProjectBundle),
@@ -1491,6 +1517,8 @@ impl Project {
             ahead: Default::default(),
             listening: Default::default(),
             desk: hands::Desk::new(map),
+            recording: Default::default(),
+            switched: false,
         })
     }
 
@@ -1934,6 +1962,7 @@ impl Project {
     fn song_for(&self, last: &EngineSong, listening: &Listening) -> Box<EngineSong> {
         let (s, inserts) = (self.model().snapshot(), self.model().master_inserts());
         let mut song = song_from(&s, &inserts, listening, last);
+        song.set_alternate(self.alternate());
         if let Session::Disk(b) = &self.session {
             let new_time = song.tempo_map() != last.tempo_map();
             *self.ahead.borrow_mut() =
@@ -2034,7 +2063,7 @@ impl Project {
         self.model_mut().redo()
     }
     fn save_version(&mut self, name: &str, now_ms: i64) -> Result<String, bl_model::ModelError> {
-        Ok(self.model_mut().save_version(name, now_ms)?.id)
+        Ok(self.model_mut().save_automatic_version(name, now_ms)?.id)
     }
     fn version_names(&self) -> Vec<String> {
         self.model()
@@ -2054,6 +2083,7 @@ impl Project {
                 created_ms: v.created_ms,
                 author_peer: v.author_peer,
                 bounced: v.bounced.is_some(),
+                automatic: v.automatic,
             })
             .collect()
     }
@@ -2078,6 +2108,28 @@ impl Project {
 
     fn is_on_disk(&self) -> bool {
         matches!(self.session, Session::Disk(_))
+    }
+
+    fn alternate(&self) -> &str {
+        match self.bundle().map(|b| b.open_alternate()) {
+            Ok(a) if !a.is_main() => &a.id,
+            _ => "",
+        }
+    }
+
+    fn alternate_name(&self) -> String {
+        match self.bundle() {
+            Ok(b) if b.alternates().len() > 1 => b.open_alternate().name.clone(),
+            _ => String::new(),
+        }
+    }
+
+    fn take_switched(&mut self) -> bool {
+        std::mem::take(&mut self.switched)
+    }
+
+    fn open_trouble(&self) -> String {
+        self.report.trouble.clone().unwrap_or_default()
     }
 
     fn save_plugin_state(
@@ -2109,7 +2161,11 @@ impl Project {
     }
 
     fn export_name(&self) -> String {
-        export::name(&self.title())
+        let title = match self.alternate_name() {
+            a if a.is_empty() => self.title(),
+            a => format!("{} - {a}", self.title()),
+        };
+        export::name(&title)
     }
     fn start_export(
         &self,
@@ -2292,10 +2348,19 @@ impl bl_commands::Workspace for Session {
 
 impl Project {
     fn run_command(&mut self, line: &str, now_ms: i64) -> BridgeResult<String> {
+        if bl_commands::alternates::leaves_song(line) {
+            self.can_leave()?;
+            // What hands wrote is the one's that's left.
+            self.finish_writing(now_ms);
+        }
+        let was = self.alternate().to_owned();
         let ctx = bl_commands::Context { now_ms };
         let mut log = std::mem::take(&mut self.log);
         let ran = self.with_desk(|desk| log.run(desk, line, &ctx));
         self.log = log;
+        if self.alternate() != was {
+            self.arrived();
+        }
         match ran {
             Ok(o) => Ok(o.message),
             Err(e) => {
@@ -2305,6 +2370,27 @@ impl Project {
                 Err(why.into_owned().into())
             }
         }
+    }
+
+    /// A recording goes into the Alternate it was begun in, so that one
+    /// stays open until it has.
+    fn can_leave(&self) -> BridgeResult<()> {
+        match self.recording.borrow().upgrade().as_deref() {
+            None => Ok(()),
+            Some(capture::Under::Way) => Err("Stop recording first".into()),
+            Some(capture::Under::Repair) => {
+                Err("a recording is still coming into the song: try again in a moment".into())
+            }
+        }
+    }
+
+    /// Another Alternate is open.
+    fn arrived(&mut self) {
+        self.listening.clear();
+        self.switched = true;
+        let newer = self.bundle().ok().and_then(|b| b.newer_autosave());
+        self.report.newer_autosave = newer.map(std::path::Path::to_path_buf);
+        self.report.trouble = None;
     }
 
     /// The song with the library's folder beside it, as commands need it.
@@ -2325,6 +2411,10 @@ impl Project {
     fn command_log(&self) -> String {
         self.log.to_text()
     }
+}
+
+fn needs_plugins(line: &str) -> bool {
+    bl_commands::templates::needs_plugins(line)
 }
 
 fn command_help(name: &str) -> String {
@@ -2412,6 +2502,8 @@ fn rt_plugin_latency_changed(track: u32, samples: u32) {
     bl_metrics::rt_event(bl_metrics::RtEvent::PluginLatencyChanged { track, samples })
 }
 
+#[cfg(test)]
+mod alternate_tests;
 #[cfg(test)]
 mod follow_tests;
 #[cfg(test)]

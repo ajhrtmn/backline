@@ -179,6 +179,9 @@ struct State {
     old_litter: Vec<PathBuf>,
     /// Never cleared from the cache.
     keep: HashSet<PathBuf>,
+    /// The good copies other Alternates play, by the Alternate: never
+    /// cleared either.
+    away: HashMap<String, HashSet<PathBuf>>,
     /// Good copies asked for since there were last none to make.
     asked: usize,
     problems: Vec<String>,
@@ -326,6 +329,19 @@ impl Copies {
             self.start(&mut st);
             s.wake.notify_all();
         }
+    }
+
+    /// The Alternate the song plays now is left: its copies stay, for when
+    /// it's opened again.
+    pub fn leave(&self, alternate: &str) {
+        let mut st = self.0.lock();
+        let files = st.entries.values().map(|e| e.file.clone()).collect();
+        st.away.insert(alternate.to_owned(), files);
+    }
+
+    /// It's open again, or gone.
+    pub fn come_to(&self, alternate: &str) {
+        self.0.lock().away.remove(alternate);
     }
 
     /// Another rate or song state is in the engine: quick copies it stopped

@@ -7,6 +7,7 @@ use crate::explain::Explains;
 use crate::fold::fitting;
 use crate::theme::{display, Theme};
 use bl_commands::format_position;
+use egui::containers::menu;
 use egui::{pos2, vec2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke};
 use std::hash::{Hash, Hasher};
 
@@ -65,8 +66,6 @@ enum Group {
 const MORE: f32 = 58.0;
 /// The same while it says there was a dropout.
 const MORE_DROPOUT: f32 = 78.0;
-/// A long song title takes at most this much of the bar.
-const TITLE: f32 = 150.0;
 /// Meters offered; any other is typed.
 const METERS: [&str; 10] = [
     "4/4", "3/4", "2/4", "2/2", "5/4", "6/4", "6/8", "7/8", "9/8", "12/8",
@@ -137,6 +136,7 @@ impl App {
             v.master_mono,
         )
             .hash(&mut h);
+        self.title_words().hash(&mut h);
         v.count_in_bars.hash(&mut h);
         let grid = self.grid();
         let places = [self.transport.position(), self.edit.cursor];
@@ -208,15 +208,27 @@ impl App {
                 .strong(),
             None => RichText::new("More ▾"),
         };
-        ui.menu_button(label, |ui| {
+        // The tempo in it can be clicked and typed, so not every click closes
+        // it: what's chosen in it does.
+        let config =
+            menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
+        let more = menu::MenuButton::new(label).config(config);
+        let (r, _) = more.ui(ui, |ui| {
+            let now = |app: &Self, out: &[String]| {
+                let asked = out.len() + app.menu_lines.len();
+                (asked, app.tab, app.saved.open, app.panes, app.focus_line)
+            };
+            let before = now(self, out);
             for (&(g, _), show) in GROUPS.iter().zip(shown) {
                 if !show && !matches!(g, Group::Brand) {
                     ui.horizontal(|ui| self.group(ui, t, g, out));
                 }
             }
-        })
-        .response
-        .on_hover_text("The rest of this bar; a wider window shows it all");
+            if now(self, out) != before {
+                ui.close();
+            }
+        });
+        r.on_hover_text("The rest of this bar; a wider window shows it all");
     }
 
     fn group(&mut self, ui: &mut egui::Ui, t: &Theme, g: Group, out: &mut Vec<String>) {
@@ -229,14 +241,7 @@ impl App {
                         .color(t.accent_bright),
                 );
             }
-            Group::Title => {
-                ui.scope(|ui| {
-                    ui.set_max_width(TITLE);
-                    let title = RichText::new(&self.view.title).strong();
-                    ui.add(egui::Label::new(title).truncate())
-                        .on_hover_text(&self.view.title);
-                });
-            }
+            Group::Title => self.song_name(ui, t, out),
             Group::Live => self.live_status(ui, t, out),
             Group::Views => self.views(ui, out),
             Group::Transport => self.transport_buttons(ui, t, out),

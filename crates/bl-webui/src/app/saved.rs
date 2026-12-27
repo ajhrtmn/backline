@@ -269,7 +269,7 @@ impl App {
                 .nodes
                 .iter()
                 .any(|n| n.inserts.iter().chain(&n.instrument).any(installed));
-        if !(self.saved.desktop && any && bl_commands::templates::saves_plugins(line)) {
+        if !(self.saved.desktop && any && bl_commands::templates::needs_plugins(line)) {
             return false;
         }
         self.saved.requests.push(SongRequest::KeepPlugins);

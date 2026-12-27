@@ -143,6 +143,7 @@ impl Recents {
         let mut versions: Vec<Version> = p
             .versions()
             .into_iter()
+            .filter(|v| !v.automatic)
             .map(|v| Version {
                 id: v.id,
                 name: v.name,

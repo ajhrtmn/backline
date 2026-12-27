@@ -458,3 +458,81 @@ fn a_track_is_heard_while_it_records_if_its_stacks_are_on_too() {
     }
     assert!(p.set_monitor(gone, false).is_err());
 }
+
+#[test]
+fn an_alternate_goes_on_under_a_peer_id_nobody_has_used() {
+    let mut p = Project::new(Some(1)).unwrap();
+    p.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
+    let v = p.save_version("v", 1).unwrap();
+    assert!(p.fork_now(Some(1)).is_err(), "the song's own");
+    assert!(p.fork_alternate(&v.id, Some(1)).is_err());
+    let a = p.fork_now(Some(2)).unwrap();
+    assert!(a.has_edits_by(1) && a.has_edits_by(2) && !p.has_edits_by(2));
+    assert!(a.fork_now(Some(1)).is_err(), "one from its history");
+    assert!(a.began_as(2) && !a.began_as(1) && !p.began_as(1) && !p.began_as(9));
+    // It stays so: through edits, a Version from before it, and a file.
+    let mut b = a.fork_now(Some(3)).unwrap();
+    b.add_node(None, NodeKind::AudioTrack, "Gtr").unwrap();
+    b.restore_version(&v.id, 2).unwrap();
+    while b.undo().unwrap() {}
+    b.set_title("B").unwrap();
+    let b = Project::load(&b.save().unwrap(), Some(3)).unwrap();
+    assert!(b.began_as(2) && b.began_as(3) && !b.began_as(1));
+    // Left to chance, they all differ.
+    let ids: std::collections::HashSet<u64> = (0..50)
+        .map(|_| p.fork_now(None).unwrap().peer_id())
+        .chain([1])
+        .collect();
+    assert_eq!(ids.len(), 51);
+}
+
+#[test]
+fn an_alternate_of_now_is_the_song_with_no_undo_of_its_own() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let t = p.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
+    let mut a = p.fork_now(Some(2)).unwrap();
+    assert_eq!(a.snapshot(), p.snapshot());
+    assert!(!a.undo().unwrap(), "what came before isn't its to undo");
+    a.rename(t, "Lead").unwrap();
+    assert_eq!(p.snapshot().roots[0].name, "Vox");
+    assert!(a.undo().unwrap());
+    assert_eq!(a.snapshot(), p.snapshot());
+    assert!(p.undo().unwrap());
+    assert_eq!((p.snapshot().roots.len(), a.snapshot().roots.len()), (0, 1));
+}
+
+#[test]
+fn versions_made_in_one_millisecond_are_all_kept() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let a = p.save_version("a", 7).unwrap();
+    p.set_title("Later").unwrap();
+    p.save_version("b", 7).unwrap();
+    p.restore_version(&a.id, 7).unwrap();
+    let names: Vec<_> = p.versions().into_iter().map(|v| v.name).collect();
+    assert_eq!(names, ["a", "b", "Before restoring “a”"]);
+}
+
+#[test]
+fn versions_backline_makes_by_itself_are_marked() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let v = p.save_version("rough mix", 1).unwrap();
+    p.restore_version(&v.id, 2).unwrap();
+    let made: Vec<bool> = p.versions().iter().map(|v| v.automatic).collect();
+    assert_eq!(made, [false, true]);
+    // From before they were marked: known by their name.
+    p.save_version("Before restoring \u{201c}old\u{201d}", 3)
+        .unwrap();
+    p.save_version("Before restoring the chorus", 4).unwrap();
+    let made: Vec<bool> = p.versions().iter().map(|v| v.automatic).collect();
+    assert_eq!(made, [false, true, true, false]);
+}
+
+#[test]
+fn a_mark_moves_with_edits_only() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let was = p.mark();
+    let _ = (p.snapshot(), p.save().unwrap());
+    assert_eq!(p.mark(), was);
+    p.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
+    assert_ne!(p.mark(), was);
+}

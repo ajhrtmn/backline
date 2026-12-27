@@ -12,6 +12,7 @@ impl Shared {
         let keep = {
             let st = self.lock();
             let mut keep = st.keep.clone();
+            keep.extend(st.away.values().flatten().cloned());
             keep.extend(st.entries.values().map(|e| e.file.clone()));
             let used = st.entries.values().filter_map(|e| e.ready.as_ref());
             keep.extend(used.map(|r| r.file.clone()));

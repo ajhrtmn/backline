@@ -83,6 +83,25 @@ Drag one and everything in it goes along, on every track: clips, takes, automati
 
 Try: Put the chorus first and play the song from the top.
 
+## alternates: Alternates and sketches
+
+Versions of the whole song side by side: a radio edit, a longer intro, another mix. Each has its own tracks, edits and undo; they share the song's audio files, so another one takes hardly any room.
+
+```figure
+caption One song, two ways on. What you change in one isn't in the other
+line 8,38 92,38
+curve 30,38 42,38 46,18 58,18
+line 58,18 92,18
+label 10,48 Main
+label 62,12 Radio edit
+```
+
+Tap the song's name for the list. Backline saves the one you leave before it opens another, and you can do it while the song plays. A sketch is one to try something in: keep it if it's good, or drop it and you're back where you were. Nothing is lost either way: what you drop or remove is kept in the song's folder, in Old Copies.
+
+A Version is a place in the song's past you can go back to. An Alternate goes on beside it.
+
+Try: Start a sketch, mute half the band, and drop it again.
+
 ## key: Key
 
 The note and scale the song is built on. Backline uses it to help you stay in tune.

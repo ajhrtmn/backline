@@ -126,6 +126,13 @@ struct AnyEdit
                  "mod.add Kick 1 lfo threshold" };
     }
 
+    /** In a song that has a folder. */
+    juce::String alternate()
+    {
+        return any ({ "alt.new A", "alt.new B", "alt.new B --from A", "sketch", "sketch.keep", "sketch.drop", "alt.remove A", "alt.rename A B",
+                      "alt.switch A", "alt.switch A", "alt.switch B", "alt.switch Main", "alt.switch Main", "alt.switch Sketch" });
+    }
+
     juce::String next()
     {
         switch (upTo (99))
@@ -243,7 +250,7 @@ static void anyRunOfEdits()
     {
         const int cases = fromEnvironment ("BL_FUZZ_CASES", 6), first = fromEnvironment ("BL_FUZZ_SEED", 1);
         std::unique_ptr<Stage> stage, freshStage;
-        int fulls = 0, steps = 0, changed = 0;
+        int fulls = 0, steps = 0, changed = 0, switches = 0;
         for (int c = 0; c < cases && failures == 0; ++c)
         {
             // New engines now and then: Tracktion keeps a little of every song
@@ -257,7 +264,14 @@ static void anyRunOfEdits()
             auto& fresh = *freshStage;
             const auto seed = (uint32_t) (first + c);
             AnyEdit edits (seed);
+            // Every other song in a folder, with Alternates to switch between.
+            const bool inFolder = c % 2 == 1;
+            s.leaveFolder();
             s.song = bl::project_new();
+            if (inFolder)
+                s.inFolder();
+            fresh.toneId = s.toneId; // it plays the same song
+            fresh.quietId = s.quietId;
             juce::StringArray done;
             for (const auto& l : AnyEdit::start())
                 s.run (l);
@@ -267,7 +281,11 @@ static void anyRunOfEdits()
                 // Sometimes a few land in one go, as a drag's or a take's do.
                 for (int n = 1 + (edits.upTo (4) == 0 ? edits.upTo (5) : 0); --n >= 0;)
                 {
-                    const auto line = edits.next();
+                    const bool alternate = inFolder && edits.upTo (10) == 0;
+                    const auto line = alternate ? edits.alternate() : edits.next();
+                    // In a folder these make files, in their own time: Following.cpp.
+                    if (inFolder && (line.startsWith ("clip.stretch") || line.startsWith ("clip.follow")))
+                        continue;
                     if (line == "low latency")
                     {
                         // The app's own state, not the song's.
@@ -286,7 +304,7 @@ static void anyRunOfEdits()
                         catch (const std::exception&) {}
                         continue;
                     }
-                    try { s.run (line); done.add (line); ++changed; }
+                    try { s.run (line); done.add (line); ++changed; switches += alternate ? 1 : 0; }
                     catch (const std::exception&) {} // refused: nothing changed
                 }
                 const auto wanted = s.song->engine_song (s.binder->getSong());
@@ -311,7 +329,7 @@ static void anyRunOfEdits()
                 }
             }
         }
-        std::cout << "  " << cases << " runs, " << changed << " edits, " << steps << " times applied, " << fulls << " full rebuilds\n";
+        std::cout << "  " << cases << " runs, " << changed << " edits (" << switches << " with Alternates), " << steps << " times applied, " << fulls << " full rebuilds\n";
         CHECK (changed > cases * 20); // it does edit
         CHECK (fulls * 4 < steps);    // and mostly in steps
     });

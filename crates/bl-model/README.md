@@ -15,7 +15,9 @@ free.
   them, and `OnTimeline`, the list of what that is).
 - **Undo** is per user: you undo your own edits, not a collaborator's.
 - **Versions** (`versions.rs`) are named points in history you can restore;
-  restoring is one undo step and never loses a Version.
+  restoring is one undo step and never loses a Version. Those Backline makes
+  by itself are marked `automatic`. The same file forks an Alternate off, and
+  tells whose a document is.
 - **Limits** (`limits`): every value is refused when set if it isn't a
   number, and clamped when read, so a damaged or hostile document only ever
   shows the app sane data.

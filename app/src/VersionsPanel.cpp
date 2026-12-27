@@ -22,16 +22,28 @@ VersionsPanel::VersionsPanel()
     restoreButton.setEnabled (false);
     addAndMakeVisible (saveButton);
     addAndMakeVisible (restoreButton);
+    automatic.setToggleState (true, juce::dontSendNotification);
+    automatic.onClick = [this] { choose(); };
+    addAndMakeVisible (automatic);
 
     setSize (520, 480);
 }
 
 void VersionsPanel::setVersions (rust::Vec<BridgeVersion> vs)
 {
-    versions.clear();
+    all.clear();
     for (const auto& v : vs)
-        versions.push_back (Row { toJuce (v.id), toJuce (v.name), juce::Time ((juce::int64) v.created_ms), v.bounced });
-    std::reverse (versions.begin(), versions.end()); // newest first
+        all.push_back (Row { toJuce (v.id), toJuce (v.name), juce::Time ((juce::int64) v.created_ms), v.bounced, v.automatic });
+    std::reverse (all.begin(), all.end()); // newest first
+    choose();
+}
+
+/** Show them, with or without those Backline made. */
+void VersionsPanel::choose()
+{
+    versions.clear();
+    std::copy_if (all.begin(), all.end(), std::back_inserter (versions),
+                  [this] (const Row& r) { return ! r.automatic || automatic.getToggleState(); });
     list.updateContent();
     list.deselectAllRows();
     restoreButton.setEnabled (false);
@@ -45,7 +57,8 @@ void VersionsPanel::paint (juce::Graphics& g)
     {
         g.setColour (Theme::colour (color::muted));
         g.setFont (Theme::ui (Theme::size (2)));
-        g.drawFittedText ("No Versions yet. Save one whenever the song is somewhere you might want to come back to.",
+        g.drawFittedText (all.empty() ? "No Versions yet. Save one whenever the song is somewhere you might want to come back to."
+                                      : "None you saved yourself.",
                           list.getBounds().reduced (24), juce::Justification::centred, 3);
     }
 }
@@ -61,6 +74,7 @@ void VersionsPanel::resized()
     r.removeFromTop (Theme::space (3));
     auto bottom = r.removeFromBottom (32);
     restoreButton.setBounds (bottom.removeFromRight (130));
+    automatic.setBounds (bottom);
     r.removeFromBottom (Theme::space (2));
     list.setBounds (r);
 }
@@ -77,12 +91,12 @@ void VersionsPanel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, 
 
     g.setColour (Theme::colour (color::text));
     g.setFont (Theme::ui (Theme::size (3), true));
-    g.drawText (v.name.isEmpty() ? juce::String ("(unnamed)") : v.name, 12, 0, w - (v.bounced ? 280 : 200), h, juce::Justification::centredLeft);
+    g.drawText (v.name.isEmpty() ? juce::String ("(unnamed)") : v.name, 12, 0, w - (v.automatic ? 280 : 200), h, juce::Justification::centredLeft);
 
     g.setColour (Theme::colour (color::muted));
     g.setFont (Theme::value (Theme::size (1)));
-    if (v.bounced) // the song as it was before one
-        g.drawText ("BOUNCE", w - 260, 0, 80, h, juce::Justification::centredLeft);
+    if (v.automatic)
+        g.drawText (v.bounced ? "BOUNCE" : "AUTOMATIC", w - 260, 0, 80, h, juce::Justification::centredLeft);
     g.drawText (v.when.formatted ("%b %d  %H:%M"), w - 180, 0, 168, h, juce::Justification::centredRight);
 }
 

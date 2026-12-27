@@ -68,6 +68,53 @@ struct Kept
 
 void keptStateTests()
 {
+    run ("each Alternate has its own settings of the same plugin, and the song's names never cross", []
+    {
+        Kept k;
+        auto keep = [&] { return bl::keepPluginStates (*k.s.song, *k.binder); };
+        k.does ("alt.new B");
+        CHECK (k.gain() == 7.0);
+        k.set (3.0);
+        CHECK (keep());
+        const auto inB = k.named();
+        CHECK (inB != k.hash);
+        k.does ("alt.switch Main");
+        CHECK (k.named() == k.hash && k.gain() == 7.0);
+
+        // The same for a Version restored just after a save.
+        k.does ("version.save seven");
+        k.set (5.0);
+        CHECK (keep());
+        k.does ("version.restore seven");
+        CHECK (k.named() == k.hash && k.gain() == 7.0);
+
+        // The song has gone to B, the engine hasn't yet: what it plays is
+        // Main's, and isn't B's to have.
+        k.s.run ("alt.switch B");
+        k.set (9.0);
+        CHECK (! keep());
+        CHECK (k.named() == inB);
+        k.does ("undo"); // whatever it does, the engine follows
+        k.does ("redo");
+        CHECK (k.named() == inB && k.gain() == 3.0);
+
+        // The window's place for a plugin taken out is one Alternate's own.
+        k.does ("insert.remove Vox 1");
+        k.does ("alt.switch Main");
+        CHECK (k.gain() == 7.0);
+        k.does ("insert.remove Vox 1");
+        k.does ("undo");
+        CHECK (k.gain() == 7.0);
+        k.does ("alt.switch B");
+        k.does ("undo");
+        CHECK (k.gain() == 3.0);
+        k.save();
+        k.again();
+        CHECK (k.gain() == 3.0);
+        k.does ("alt.switch Main");
+        CHECK (k.gain() == 7.0 && ! k.isMarked());
+    });
+
     run ("exit test: settings that are missing or damaged are never replaced by a save, and load once they're there", []
     {
         for (const juce::String harm : { "missing", "cut short", "another file's", "too big", "a folder" })

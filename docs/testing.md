@@ -195,6 +195,14 @@ to CI.
   sounds: the moved part nulls with what it was, away from its edges. The
   window: `app/section_tests.rs`, by drags and by plain taps. Budget:
   `bl-commands` `tests/perf.rs`.
+- **Alternates (M6 piece 11):** `bl-project/tests/alternates.rs` has the exit
+  test, a stop at every write of a switch, a save and a removal, hostile files
+  and lists, and random edits over several Alternates compared with songs kept
+  apart. What began in one and ends in another (bounces, recordings, hands,
+  plugins' settings): `bl-bridge/src/alternate_tests.rs`. The window:
+  `bl-webui` `app/alternate_tests.rs`. The engine: `tests/cpp/Alternates.cpp`
+  (a tone plays on through switches; the budget), `KeptStates.cpp`, and every
+  other run of "any run of edits" is in a folder and switches between them.
 - **Blocks faster than real ones:** a test that asks for sound as fast as it
   can may outrun the disk, and what Tracktion hasn't read yet is silent.
   `played` in `Stage.h` asks the file cache whether that happened and plays

@@ -276,3 +276,13 @@
 - A tap on a section opens all there is to do with it, its first and last bar among them, so nothing needs a right-click or a steady hand.
 - A track whose freeze no longer fits after a move plays live, and the command says which; moved back, the freeze plays again. The cycle and punch ranges stay where they are.
 - A song whose meter changes can only be cut on a bar line; the command says so.
+- **Alternates.** Other ways the song could go, side by side: a radio edit, a longer intro. Tap the song's name for the list, or `alt.new`, `.switch`, `.rename`, `.remove`, `.list`. Each has its own tracks, edits, Versions, autosaves and undo; they share the audio files. Switching saves the one you leave and works while the song plays; not while it records.
+- **Sketch.** Try something, then keep it or drop it (`sketch`, `sketch.keep`, `sketch.drop`). What's dropped or removed goes to the song's `Old Copies` folder.
+- A bounce, a freeze or a recovered recording ends up in the Alternate it was begun in, whichever is open.
+- **Versions Backline makes by itself are marked** (before a restore, a bounce, a restart, a note for dev), and the lists can hide them. The start page no longer lists them.
+- An installed plugin whose settings are missing or damaged keeps them named in the song: saving never puts its defaults in their place. The slot says so, with "Try again" and "Start from defaults".
+- `backline doctor` checks every Alternate too.
+- An exported file is named after the Alternate it's of.
+- Fixed: in a narrow window the tempo under "More" could be dragged but not typed, because the first tap put "More" away. The tempo in the ruler's menu had the same fault.
+- Fixed: two Versions saved in the same millisecond (a script does) were one: the second replaced the first.
+- Fixed: a Version restored just after a save left installed plugins at their newer settings.

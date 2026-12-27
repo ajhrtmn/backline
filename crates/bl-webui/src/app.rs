@@ -16,6 +16,7 @@ use bl_web::{NodeView, Song, SongView};
 use egui::Rect;
 use std::sync::Arc;
 
+mod alternates;
 mod automation;
 mod bar;
 mod export;
@@ -135,6 +136,7 @@ pub struct App {
     right: Right,
     /// The library, its previews and drags (the Loops tab).
     pub browser: crate::browser::Browser,
+    alternates: alternates::Alternates,
     /// The start page, saved strips and patches, and recent songs.
     pub saved: Saved,
     /// In a window too narrow for both side panes, the one opened last
@@ -386,6 +388,7 @@ impl App {
             left: Left::Inspector,
             right: Right::Loops,
             browser: Default::default(),
+            alternates: Default::default(),
             saved: Saved::default(),
             right_last: false,
             tempo_draft: None,
@@ -3107,6 +3110,8 @@ mod cut_tests;
 mod fade_tests;
 #[cfg(test)]
 mod inspector_tests;
+#[cfg(test)]
+mod more_tests;
 #[cfg(test)]
 mod play_tests;
 #[cfg(test)]

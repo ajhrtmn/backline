@@ -6,12 +6,24 @@ use crate::ffi::{BridgeHears, BridgeListening, BridgeOnto, BridgeRecordPlan, Eng
 use bl_model::Input;
 use bl_project::recording::Listening;
 use bl_record::{Heard, Hears, Left, Recording, Tape, Window};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 
 /// A recording under way, or one a crash cut short that's being put right.
 pub struct Capture {
     what: What,
     nodes: Vec<String>,
+    /// Held until it's in the song: see [`Under`].
+    _under: Arc<Under>,
+}
+
+/// What a song knows of a recording that isn't in it yet: while there is
+/// one, no other Alternate is opened.
+pub(super) enum Under {
+    /// It's being recorded.
+    Way,
+    /// A crash cut it short, and it's being put right.
+    Repair,
 }
 
 enum What {
@@ -33,12 +45,13 @@ impl Capture {
         }
     }
 
-    pub(super) fn mending(left: Vec<Left>) -> Result<Capture, String> {
+    fn mending(left: Vec<Left>, under: Arc<Under>) -> Result<Capture, String> {
         let thread = std::thread::Builder::new().name("recovering".into());
         let work = thread.spawn(move || left.iter().map(Left::mend).collect());
         Ok(Capture {
             what: What::Mending(work.map_err(|e| e.to_string())?),
             nodes: Vec::new(),
+            _under: under,
         })
     }
 
@@ -211,7 +224,14 @@ impl super::Project {
         Ok(Box::new(Capture {
             what: What::Tape(Tape::start(plan)?),
             nodes: tracks.to_vec(),
+            _under: self.under(Under::Way),
         }))
+    }
+
+    fn under(&self, what: Under) -> Arc<Under> {
+        let it = Arc::new(what);
+        *self.recording.borrow_mut() = Arc::downgrade(&it);
+        it
     }
 
     /// Bring it into the song (waits for the disk if it has to). What to say.
@@ -250,7 +270,7 @@ impl super::Project {
     /// Start putting those right: they're then as one just recorded.
     pub(super) fn recover_recordings(&self) -> Said<Box<Capture>> {
         let left = self.bundle()?.unfinished_recordings();
-        Ok(Box::new(Capture::mending(left)?))
+        Ok(Box::new(Capture::mending(left, self.under(Under::Repair))?))
     }
 
     /// Delete them.

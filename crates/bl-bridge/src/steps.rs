@@ -106,6 +106,8 @@ pub struct EngineSong {
     /// Where its controls look for a hand on them; none for a file.
     pub(super) hands: Table,
     pub(super) stamping: Option<Arc<super::hands::Stamping>>,
+    /// The Alternate it's of ("" for the song itself).
+    alternate: String,
 }
 
 pub(super) fn engine_song_blank() -> Box<EngineSong> {
@@ -223,6 +225,7 @@ impl EngineSong {
             copies: None,
             hands: Table::default(),
             stamping: None,
+            alternate: String::new(),
         }
     }
 
@@ -367,6 +370,28 @@ impl EngineSong {
     }
     pub(super) fn rate(&self) -> u32 {
         self.rate
+    }
+    pub(super) fn alternate(&self) -> &str {
+        &self.alternate
+    }
+    pub(super) fn set_alternate(&mut self, id: &str) {
+        self.alternate = id.to_owned();
+    }
+    /// The settings of a plugin that plays have been kept under this name
+    /// (`slot` -1: the instrument). Without it the next song that names the
+    /// ones before them looks like no change, and they'd never be loaded.
+    pub(super) fn note_state(&mut self, node_id: &str, slot: i32, hash: &str) {
+        let row = self.by_id.get(node_id).copied();
+        let list = match (row.and_then(|r| self.nodes.get_mut(r)), slot) {
+            (Some(n), -1) => &mut n.instrument,
+            (Some(n), _) => &mut n.inserts,
+            (None, _) if node_id == "master" => &mut self.settings.master_inserts,
+            (None, _) => return,
+        };
+        let at = usize::try_from(slot.max(0)).unwrap_or(0);
+        if let Some(i) = list.get_mut(at) {
+            i.state = hash.to_owned();
+        }
     }
     pub(super) fn is_blank(&self) -> bool {
         self.blank
@@ -782,10 +807,17 @@ fn makes_a_pair(old: &EngineSong, o: i32, new: &EngineSong, n: i32, keep: &[i32]
     kept.any(|(s, k)| new.wraps(n, s) && !old.wraps(o, k))
 }
 
+/// Whether an installed plugin has to be made anew for another Alternate:
+/// that one names no settings for it, and those it has now are this one's.
+fn starts_fresh(old: &BridgeInsert, new: &BridgeInsert, crossed: bool) -> bool {
+    crossed && new.state.is_empty() && (new.host == 2 || !old.state.is_empty())
+}
+
 /// Which old insert each new one goes on as (-1: a new plugin). An insert
 /// keeps its id as it moves; in songs from before ids, its kind and which of
 /// that kind it is stand in.
-fn keep_inserts(old: &[BridgeInsert], new: &[BridgeInsert]) -> Vec<i32> {
+/// `crossed`: the new ones are another Alternate's (see [`starts_fresh`]).
+fn keep_inserts(old: &[BridgeInsert], new: &[BridgeInsert], crossed: bool) -> Vec<i32> {
     let keys = |list: &[BridgeInsert]| {
         let mut seen: HashMap<(bool, String), usize> = HashMap::new();
         list.iter()
@@ -803,7 +835,7 @@ fn keep_inserts(old: &[BridgeInsert], new: &[BridgeInsert]) -> Vec<i32> {
         .iter()
         .zip(new)
         .map(|(k, n)| match at.get(k) {
-            Some(&o) if same_plugin(&old[o], n) => o as i32,
+            Some(&o) if same_plugin(&old[o], n) && !starts_fresh(&old[o], n, crossed) => o as i32,
             _ => -1,
         })
         .collect()
@@ -830,12 +862,13 @@ fn instrument_of(n: &BridgeNode) -> Option<&BridgeInsert> {
 
 /// Whether the instrument goes on, and the MIDI FX before it (which play
 /// inside a stock instrument, and as a plugin of their own before others).
-fn keep_instrument(old: &BridgeNode, new: &BridgeNode) -> (bool, bool) {
+fn keep_instrument(old: &BridgeNode, new: &BridgeNode, crossed: bool) -> (bool, bool) {
     match (instrument_of(old), instrument_of(new)) {
         (None, None) => (true, true),
         (Some(a), Some(b)) => {
             let fx = same_fx_kinds(old, new);
-            (same_plugin(a, b) && (fx || b.host != 0), fx)
+            let same = same_plugin(a, b) && !starts_fresh(a, b, crossed);
+            (same && (fx || b.host != 0), fx)
         }
         _ => (false, false),
     }
@@ -1123,6 +1156,7 @@ fn compare(old: &EngineSong, new: &EngineSong) -> BridgePlan {
         Ok(r) => to[r],
         Err(_) => -1,
     };
+    let crossed = old.alternate != new.alternate;
     for i in 0..count {
         let was = usize::try_from(from[i]).ok();
         let out = new.output_row(i);
@@ -1136,7 +1170,7 @@ fn compare(old: &EngineSong, new: &EngineSong) -> BridgePlan {
         let ins = inserts_of(&new.nodes[i]);
         let keep = was.map_or_else(
             || vec![-1; ins.len()],
-            |o| keep_inserts(inserts_of(&old.nodes[o]), ins),
+            |o| keep_inserts(inserts_of(&old.nodes[o]), ins, crossed),
         );
         for (s, n) in ins.iter().enumerate() {
             let key = new.key(i, n);
@@ -1299,9 +1333,10 @@ fn strip_steps(
 
     let (was_ins, ins) = (inserts_of(a), inserts_of(n));
     let (was_sends, sends) = (sends_of(a), sends_of(n));
-    let keep = keep_inserts(was_ins, ins);
+    let crossed = old.alternate != new.alternate;
+    let keep = keep_inserts(was_ins, ins, crossed);
     let keep_sends = keep_sends((was_sends, old.send_busses(o)), (sends, new.send_busses(i)));
-    let (keep_instrument, keep_midi_fx) = keep_instrument(a, n);
+    let (keep_instrument, keep_midi_fx) = keep_instrument(a, n, crossed);
     let in_place = |keep: &[i32], was: usize| {
         keep.len() == was && keep.iter().enumerate().all(|(k, &o)| o == k as i32)
     };
@@ -1452,7 +1487,8 @@ fn master_steps(old: &EngineSong, new: &EngineSong, steps: &mut Vec<BridgeStep>)
     if (a.cycle_from, a.cycle_to) != (*cycle_from, *cycle_to) {
         steps.push(step(StepKind::Cycle, MASTER));
     }
-    let keep = keep_inserts(&a.master_inserts, master_inserts);
+    let crossed = old.alternate != new.alternate;
+    let keep = keep_inserts(&a.master_inserts, master_inserts, crossed);
     let chain = fresh
         || a.master_mono != *master_mono
         || keep.len() != a.master_inserts.len()
@@ -1533,7 +1569,7 @@ pub(super) fn during_take(
             values_from(&mut n.inserts, &b.inserts, |s| {
                 paired(old, o as i32, wanted, w as i32, s)
             });
-            if keep_instrument(a, b) == (true, true) {
+            if keep_instrument(a, b, false) == (true, true) {
                 values_from(&mut n.instrument, &b.instrument, |_| true);
                 let fx = b.midi_fx.iter().filter(|f| !f.bypass);
                 for (x, y) in n.midi_fx.iter_mut().filter(|f| !f.bypass).zip(fx) {
@@ -1578,6 +1614,7 @@ pub(super) fn during_take(
     };
     let lanes = (lanes, master.clone());
     let mut now = EngineSong::build(settings, old.rate, old.tempo.clone(), nodes, clips, lanes);
+    now.set_alternate(&old.alternate);
     if let Some((copies, _)) = &wanted.copies {
         now.dress(copies, old, true);
     }
@@ -1586,7 +1623,7 @@ pub(super) fn during_take(
 
 /// The same plugins in the same order, so none has to be made.
 fn same_places(old: &[BridgeInsert], new: &[BridgeInsert]) -> bool {
-    let keep = keep_inserts(old, new);
+    let keep = keep_inserts(old, new, false);
     old.len() == new.len() && keep.iter().enumerate().all(|(k, &o)| o == k as i32)
 }
 
@@ -1597,7 +1634,7 @@ fn lanes_fit(old: &EngineSong, o: usize, new: &EngineSong, w: usize) -> bool {
     a.active == b.active
         && same_places(&a.inserts, &b.inserts)
         && (0..b.inserts.len()).all(|s| paired(old, o as i32, new, w as i32, s))
-        && keep_instrument(a, b) == (true, true)
+        && keep_instrument(a, b, false) == (true, true)
         && same_sends(old, a, new, b)
         && (0..a.sends.len()).all(|s| old.rides(o, s) == new.rides(w, s))
 }

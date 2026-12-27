@@ -143,7 +143,7 @@ impl TempoRow {
             self.ask(Some(spot));
         }
         if self.asked() {
-            resp.context_menu(|ui| self.menu(ui, grid, out));
+            ruler_popup(&resp).show(|ui| self.menu(ui, grid, out));
         }
     }
 
@@ -243,6 +243,12 @@ impl TempoRow {
             }
         }
     }
+}
+
+/// The ruler's menu has a tempo to click and type, so a click in it doesn't
+/// close it: what's chosen does.
+pub(crate) fn ruler_popup(resp: &egui::Response) -> egui::Popup<'_> {
+    egui::Popup::context_menu(resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
 }
 
 /// The place in the ruler at `x`, for the menu.
