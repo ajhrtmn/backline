@@ -300,3 +300,4 @@
 - Looking at old Versions leaves nothing behind in memory, and takes the same time however long the song has been worked on. Alternates you've left hold less, and keep their undo.
 - Waveform outlines on disk have a limit now, as the other caches do.
 - Fixed: when a command failed after its edits came to nothing, the step before it was undone too.
+- **Comp a whole song.** With its sections as the grid, choose for each one which Alternate it's from: "Comp sections" in the History lane, then tap or swipe. It becomes an Alternate of its own, and any choice can be changed later. Typed: `song.comp`, `section.choose Chorus="Radio edit"`.

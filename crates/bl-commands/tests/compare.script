@@ -635,6 +635,8 @@
 > bring whole --track Drums
   Drums: added: a stack with 2 tracks and 2 clips
   = added Drums
+> section.choose #1=whole
+  = nothing changed
 > version.restore before
   Song: title "Night Bus" to "S"
   Song: key E minor to none

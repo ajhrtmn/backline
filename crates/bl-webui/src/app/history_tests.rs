@@ -233,3 +233,119 @@ fn a_song_without_marks_and_a_phone_have_room_for_it() {
         assert!(main.1.right() <= size.x, "{size}");
     }
 }
+
+/// Two Alternates of a song with three sections; "Edit" has another chorus.
+fn sectioned() -> Hand {
+    let mut h = Hand::new();
+    for l in [
+        "section.add Verse 1 3",
+        "section.add Chorus 3 5",
+        "section.add Outro 5 7",
+        "alt.new Other",
+        "track.add audio Horns",
+        "section.remove Outro",
+        "alt Main",
+    ] {
+        assert!(!h.say(l).1, "{l}");
+    }
+    h
+}
+
+fn row_of(h: &mut Hand, name: &str) -> f32 {
+    // The lane's names are the ones furthest left in the middle pane.
+    let at = all_drawn_at(&mut h.app, &mut h.song, &h.ctx, name);
+    let lane = at
+        .iter()
+        .filter(|r| (245.0..270.0).contains(&r.left()) && r.top() < 260.0);
+    lane.map(|r| r.center().y)
+        .next()
+        .unwrap_or_else(|| panic!("no row {name}"))
+}
+
+fn sources(h: &Hand) -> Vec<Option<String>> {
+    let all = h.song.0.alternates().to_vec();
+    let name = |id: &str| all.iter().find(|a| a.id == id).map(|a| a.name.clone());
+    let s = h.song.0.project().snapshot();
+    s.sections
+        .iter()
+        .map(|x| name(&x.source.as_ref()?.alternate))
+        .collect()
+}
+
+#[test]
+fn a_swipe_makes_a_song_of_its_own_from_what_it_goes_over() {
+    let mut h = sectioned();
+    h.say("history on");
+    h.tap("Comp sections");
+    assert!(h.app.life.comping);
+    let y = row_of(&mut h, "Other");
+    let cells = all_drawn_at(&mut h.app, &mut h.song, &h.ctx, "Chorus");
+    let chorus = cells
+        .iter()
+        .find(|r| (r.center().y - y).abs() < 6.0)
+        .expect("its cell")
+        .center();
+    // A tap chooses one; the song it was is left alone.
+    let main = h.song.0.project().snapshot();
+    click(&mut h.app, &mut h.song, &h.ctx, chorus);
+    h.settle();
+    assert_eq!(h.song.0.open_alternate().name, "Comp");
+    let is = |s: &str| Some(s.to_owned());
+    assert_eq!(
+        sources(&h),
+        [is("Main"), is("Other"), is("Main")],
+        "{:?}",
+        h.app.answer
+    );
+    // Back along Main's row, in one go: one step.
+    let y = row_of(&mut h, "Main");
+    let go = |h: &mut Hand, e: Vec<egui::Event>| frame(&mut h.app, &mut h.song, &h.ctx, e);
+    let (from, to) = (egui::pos2(480.0, y), egui::pos2(930.0, y));
+    go(&mut h, vec![egui::Event::PointerMoved(from)]);
+    go(&mut h, vec![press(from, true)]);
+    go(&mut h, vec![egui::Event::PointerMoved(to)]);
+    go(&mut h, vec![press(to, false)]);
+    h.settle();
+    assert_eq!(sources(&h), [is("Main"), is("Main"), is("Main")]);
+    assert_eq!(h.song.0.open_alternate().name, "Comp");
+    h.say("undo");
+    assert_eq!(sources(&h), [is("Main"), is("Other"), is("Main")]);
+    // One that a song hasn't got can't be chosen.
+    let y = row_of(&mut h, "Other");
+    click(&mut h.app, &mut h.song, &h.ctx, egui::pos2(900.0, y));
+    h.settle();
+    assert_eq!(sources(&h)[2], is("Main"));
+    h.tap("Done");
+    assert!(!h.app.life.comping);
+    h.say("alt Main");
+    assert_eq!(h.song.0.project().snapshot(), main);
+}
+
+#[test]
+fn comping_says_what_it_needs_and_fits_a_phone() {
+    let mut h = Hand::new();
+    assert!(h
+        .say("history.comp on")
+        .0
+        .contains("mark the song's sections"));
+    let mut song = bl_web::Session::empty().unwrap();
+    let mut app = App::new(&song);
+    app.run(&mut song, "history.comp on", 0);
+    assert!(app.answer.as_ref().unwrap().1);
+    let mut h = sectioned();
+    h.say("history.comp on");
+    for size in [
+        vec2(320.0, 480.0),
+        vec2(844.0, 390.0),
+        vec2(2_560.0, 1_440.0),
+    ] {
+        for _ in 0..2 {
+            words_at(&mut h.app, &mut h.song, &h.ctx, size, vec![]);
+        }
+    }
+    // The sections go while they're shown: it's the marks again.
+    for s in ["Verse", "Chorus", "Outro"] {
+        h.say(&format!("section.remove {s}"));
+    }
+    assert!(!h.app.life.comping);
+}

@@ -1,31 +1,30 @@
-# Next: M6 piece 15, Song comping
+# Next: M6 piece 16, Drawing out clicks
 
-**What it's for:** you can take a chorus from another Alternate. Now build the whole song that way: with the sections as the grid, swipe across the History lane and choose for each one which Alternate it comes from, the way you comp takes. It becomes a new Alternate, and any choice can be changed later. After it: drawing out clicks (16).
+**What it's for:** a recording has a click in it: a lip, a bad cable, a cut in the wrong place. Zoom in until the wave is a line, draw over the click with the Pencil, or have it smoothed for you, and it's gone. The recording itself is never touched, and it can be taken back any time. After it: closing M6 (17).
 
 **Model and effort:** Opus 5.6, high. One chat, this piece only.
 
-**State:** M6 pieces 1 to 14, 7a, 8a and 8b are built and pushed; README and look book are of piece 14.
+**State:** M6 pieces 1 to 15, 7a, 8a and 8b are built and pushed.
 
 **First:** the last finished CI and nightly on main. The nightly stays red for `zbus` (RUSTSEC-2026-0724) until accesskit_unix takes zbus 6; ignoring it in `deny.toml` is AJ's to decide.
 
 **Read**
 ```gw
-section docs/milestones/M6.md 15.
-section docs/decisions/0015-alternates-and-compare.md decision
+section docs/milestones/M6.md 16.
+section docs/notes.md export
 ```
-"History and Bring over" in `docs/architecture.md`, under Project folder, when you come to it.
 
 **Where it starts**
-- `bl_edit::bring` with `Part::Section` is one choice: it finds the section here by id or name, makes room or takes bars out, and is one undo step.
-- `app/history.rs` has the lane, its rows and columns, and `Spot`, a mark of any Alternate.
-- `ProjectBundle::song_at` reads any moment without opening it; `look_at` an Alternate that's closed.
+- `bl-webui/src/waves.rs` and `bl_edit::peaks` draw the wave down to single samples; the Pencil (`edit.rs`) draws gain lines and notes so far.
+- `bl_project::copies` makes other sounds of a file and has the engine play them in its place: the likely way for a patched one.
+- `Clip::source_at` says which sample of the file is heard.
 
 **Watch out for**
-- Remember for each section where it came from, so a choice can be changed: in the song, so that Undo and an Alternate's copy know it too.
-- Bringing the same section again after another choice: what the last one brought isn't yours, so it needn't become a take each time. Decide it, and say so in ADR-0015.
-- Joins between sections from two Alternates: a brought recording goes on past its edge for a join's crossfade, but where bars were taken out there's a plain cut.
-- Everything by a plain tap, too (BL-TCH-01): a swipe is the quick way, not the only one.
+- Where a patch lives: on the clip or the file. A split, a loop, a take and a brought section have to keep it. A new field in `Clip` doesn't compile until Compare, `write_sound` and the rest know it.
+- Loro keeps every edit for good: drawn samples belong in a file beside the song, named by its content, as plugin states are.
+- A stretched or converted copy is made of the patched sound, and a freeze or a kept render has to know it changed.
+- By a plain tap, too (BL-TCH-01), and with a finger at sample zoom.
 
-**Open, not part of this:** one silent end of the C++ tests' part 2 is unexplained (`docs/notes.md`, C++ tests). Compare lists a track brought from elsewhere as another track, though `Kin` knows it. The lane, Compare by ear, 7a and 11 are untried with a real plugin.
+**Open, not part of this:** v0.1's groundwork waits on the local branch `release-0.1` (development first, says AJ); its fix for Windows builds without Microsoft's runtime files is worth having sooner. One silent end of the C++ tests is unexplained (`docs/notes.md`). The lane, Bring over, comping and Compare by ear are untried with a real plugin.
 
-**Done when:** the exit test and all tests pass, it's pushed, the docs are true, and this file is written anew for piece 16. The report has numbers, what existing work was looked at and why it was used or not, and what AJ can try.
+**Done when:** the exit test and all tests pass, it's pushed, the docs are true, and this file is written anew for piece 17. The report has numbers, what existing work was looked at and why it was used or not, and what AJ can try.

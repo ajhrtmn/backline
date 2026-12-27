@@ -506,6 +506,7 @@ impl App {
                 Ok(bl_commands::WindowChange::HiddenTracks(on)) => self.show_hidden(on),
                 Ok(bl_commands::WindowChange::History(on)) => self.show_history(song, on),
                 Ok(bl_commands::WindowChange::HistoryAt(to)) => self.history_at(song, &to),
+                Ok(bl_commands::WindowChange::HistoryComp(on)) => self.comp_sections(song, on),
                 Ok(bl_commands::WindowChange::CompareClose) => self.stop_comparing(),
                 Ok(bl_commands::WindowChange::CompareListen(what)) => self.compare_listen(what),
                 Ok(bl_commands::WindowChange::CompareMatch(on)) => self.compare_match(on),

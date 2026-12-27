@@ -1,0 +1,25 @@
+# Song comping: each Alternate's sections as a row to choose from, and a song
+# put together from two of them.
+scale 2
+window 1400 800
+open @/Northern Lights.backline
+wait 1000
+prefs right=false
+prefs command=true
+say section.add Intro 1 5
+say section.add "Verse 1" 5 13
+say section.add "Chorus 1" 13 21 --colour red
+say section.add "Verse 2" 21 29
+say section.add "Chorus 2" 29 37
+say alt.new "Radio edit"
+say clip.delete "Bass#2"
+say alt.switch Main
+say alt.new "Long intro"
+say section.remove "Verse 2"
+say alt.switch Main
+say song.comp
+say section.choose "#3=Radio edit" "#1=Long intro"
+say history.comp on
+prefs command=false
+wait 2000
+picture 36-comp-sections

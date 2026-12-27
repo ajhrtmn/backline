@@ -77,6 +77,7 @@ const CHANGES_NO_SONG: &[(&str, &[&str])] = &[
         "another song is open after them",
         &[
             "alt.new",
+            "song.comp",
             "alt.switch",
             "alt.rename",
             "alt.remove",

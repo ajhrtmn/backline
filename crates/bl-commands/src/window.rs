@@ -23,6 +23,8 @@ pub enum WindowChange {
     History(Option<bool>),
     /// See and hear the song as it was at a mark.
     HistoryAt(HistoryTo),
+    /// The lane shows sections to choose from, or marks.
+    HistoryComp(Option<bool>),
     /// Musical typing on (`Some(true)`), off, or toggled (`None`).
     MusicalTyping(Option<bool>),
     /// Step input on, off or toggled, and the step length in ticks if given.
@@ -357,6 +359,9 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 "now" => HistoryTo::Now,
                 what => HistoryTo::Mark(what.into()),
             })),
+            "history.comp" => Ok(WindowChange::HistoryComp(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
             "history.back" => Ok(WindowChange::HistoryAt(HistoryTo::Back)),
             "history.forward" => Ok(WindowChange::HistoryAt(HistoryTo::Forward)),
             "compare.listen" => {
@@ -631,6 +636,15 @@ CommandSpec {
     usage: "history.at <version|now>",
     summary: "See and hear the song as it was at a Version. Nothing is changed; now goes back to the song as it is.",
     positional: (1, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "history.comp",
+    aliases: &[],
+    usage: "history.comp [on|off]",
+    summary: "Have the History lane show each Alternate's sections, to put a song together from: tap one or swipe along them.",
+    positional: (0, 1),
     flags: &[],
     run: |_, _, _| Err(no_window()),
 },

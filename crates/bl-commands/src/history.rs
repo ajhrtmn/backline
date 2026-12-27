@@ -66,6 +66,8 @@ pub struct Row {
     pub open: bool,
     pub sketch: bool,
     pub marks: Vec<Mark>,
+    /// As they are, for choosing by.
+    pub sections: std::sync::Arc<[bl_model::Section]>,
     pub problem: Option<String>,
 }
 
@@ -81,6 +83,7 @@ pub fn rows(ws: &mut dyn Workspace) -> Vec<Row> {
                 open: r.open,
                 sketch: r.alternate.sketch,
                 marks: r.marks.iter().map(Mark::of).collect(),
+                sections: r.sections,
                 problem: r.problem,
             })
             .collect();
@@ -91,6 +94,7 @@ pub fn rows(ws: &mut dyn Workspace) -> Vec<Row> {
         open: true,
         sketch: false,
         marks: ws.project().versions().iter().map(Mark::of).collect(),
+        sections: ws.project().sections().into(),
         problem: None,
     }]
 }

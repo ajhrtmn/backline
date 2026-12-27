@@ -25,6 +25,8 @@ const ROW: f32 = 26.0;
 const MOST_ROWS: usize = 4;
 /// How far apart two marks are at least.
 const APART: f32 = 28.0;
+/// How wide a section to choose is at least.
+const CELL: f32 = 72.0;
 /// The hand has stopped, after so long on one mark (seconds).
 const STOPS: f64 = 0.12;
 /// Somebody stays, and may want to hear it.
@@ -69,6 +71,8 @@ struct Shown {
     since: f64,
 }
 
+type MadeFor = (usize, Vec<bl_web::AlternateView>, Arc<[bl_model::Section]>);
+
 #[derive(Default)]
 pub struct History {
     pub open: bool,
@@ -77,13 +81,16 @@ pub struct History {
     /// place here is its column in the lane.
     order: Vec<(usize, usize)>,
     /// What the rows were made for: how many Versions, and which Alternates.
-    made_for: Option<(usize, Vec<bl_web::AlternateView>)>,
+    made_for: Option<MadeFor>,
     /// The mark under the hand, and since when.
     wanted: Option<(Spot, f64)>,
     reading: Option<Reading>,
     shown: Option<Shown>,
     /// The last Alternate read from, saved: a Version in it never changes.
     past: Option<(String, Life)>,
+    /// It shows sections to choose from, and what the hand has gone over.
+    comping: bool,
+    swiped: Vec<Option<usize>>,
     /// The row a drag began in.
     dragged: Option<usize>,
     /// How many songs were read.
@@ -206,9 +213,43 @@ impl App {
         ("History is closed".into(), false)
     }
 
+    /// `history.comp`: choose sections in the lane, or see its marks.
+    pub(super) fn comp_sections(
+        &mut self,
+        song: &mut dyn Song,
+        on: Option<bool>,
+    ) -> (String, bool) {
+        let on = on.unwrap_or(!(self.life.open && self.life.comping));
+        if on && self.view.alternates.len() < 2 {
+            let why = "make an Alternate first: there's only one song to choose from so far";
+            return (why.into(), true);
+        }
+        if on && self.view.sections.is_empty() {
+            return (
+                "mark the song's sections first: they're what you choose by".into(),
+                true,
+            );
+        }
+        if on {
+            self.back_to_now(song);
+            self.show_history(song, Some(true));
+        }
+        self.life.comping = on;
+        self.life.swiped.clear();
+        let said = match on {
+            true => "tap or swipe along the sections you want: they become a song of their own",
+            false => "the lane shows the song's marks",
+        };
+        (said.into(), false)
+    }
+
     /// Make the rows again, if there can be other ones.
     fn history_rows(&mut self, song: &mut dyn Song) {
-        let made_for = (self.view.versions.len(), self.view.alternates.clone());
+        let made_for = (
+            self.view.versions.len(),
+            self.view.alternates.clone(),
+            self.view.sections.clone(),
+        );
         if self.life.made_for.as_ref() == Some(&made_for) {
             return;
         }
@@ -479,7 +520,9 @@ impl App {
         let names = (ui.available_width() * 0.25).min(edit::HEADER);
         let high = ROW * rows.min(MOST_ROWS) as f32;
         let time = ui.input(|i| i.time);
+        let sections = self.view.sections.clone();
         let h = &mut self.life;
+        h.comping &= !sections.is_empty() && rows > 1;
         egui::ScrollArea::vertical()
             .id_salt("history rows")
             .max_height(high)
@@ -493,11 +536,14 @@ impl App {
                     egui::ScrollArea::horizontal()
                         .id_salt("history marks")
                         .auto_shrink([false, true])
-                        .stick_to_right(true)
+                        .stick_to_right(!h.comping)
                         // A drag goes along the song's life; the wheel or
                         // the bar moves the lane.
                         .scroll_source(egui::scroll_area::ScrollSource::MOUSE_WHEEL)
-                        .show(ui, |ui| marks_in(ui, &t, h, time));
+                        .show(ui, |ui| match h.comping {
+                            true => cells_in(ui, &t, h, &sections, out),
+                            false => marks_in(ui, &t, h, time),
+                        });
                 });
             });
         ui.add_space(t.gap(0));
@@ -510,6 +556,17 @@ impl App {
             r.explains("song.history").clicked()
         };
         let h = &self.life;
+        if h.comping {
+            ui.horizontal_wrapped(|ui| {
+                let says =
+                    "Tap or swipe along the sections you want. They become a song of their own.";
+                ui.label(RichText::new(says).size(t.size(0)).color(t.muted));
+                if button(ui, "Done", "Back to the marks") {
+                    out.push("history.comp off".into());
+                }
+            });
+            return;
+        }
         let at = h.at().and_then(|s| Some((s.clone(), h.mark(s)?.clone())));
         ui.horizontal_wrapped(|ui| {
             if button(ui, "Earlier", "The mark before") {
@@ -526,6 +583,11 @@ impl App {
                     }
                 };
                 ui.label(RichText::new(says).size(t.size(0)).color(t.muted));
+                let some = self.view.alternates.len() > 1 && !self.view.sections.is_empty();
+                let hint = "Put a song together from the best sections of each Alternate";
+                if some && button(ui, "Comp sections", hint) {
+                    out.push("history.comp on".into());
+                }
                 if button(ui, "Close", "Hide the History lane") {
                     out.push("history off".into());
                 }
@@ -627,6 +689,123 @@ fn names_in(ui: &egui::Ui, t: &Theme, rows: &[Row], rect: Rect) {
         let at = egui::pos2(row.left() + t.gap(1), row.center().y - text.size().y / 2.0);
         p.galley(at, text, colour);
     }
+}
+
+/// Each Alternate's sections, to choose from: a column for each section of the
+/// song that's open. What's chosen is filled; what an Alternate doesn't have
+/// is only a line. A tap chooses one, a swipe all it goes over, and a swipe
+/// is one undo step.
+fn cells_in(
+    ui: &mut egui::Ui,
+    t: &Theme,
+    h: &mut History,
+    sections: &[bl_model::Section],
+    out: &mut Vec<String>,
+) {
+    let columns = sections.len();
+    let apart = (ui.available_width() / columns.max(1) as f32).max(CELL);
+    let wide = (apart * columns as f32).max(ui.available_width());
+    let size = vec2(wide, ROW * h.rows.len() as f32);
+    let (rect, r) = ui.allocate_exact_size(size, Sense::click_and_drag());
+    let r = r.explains("song.comping");
+    let seen = rect.intersect(ui.clip_rect());
+    let p = ui.painter_at(seen);
+    let column = |x: f32| (((x - rect.left()) / apart).floor().max(0.0) as usize).min(columns - 1);
+    let row = |y: f32| ((y - rect.top()) / ROW).floor().max(0.0) as usize;
+    let comp = sections.iter().any(|s| s.source.is_some());
+    let has = |i: usize, k: usize| {
+        let row = &h.rows[i];
+        let own = comp && row.open; // it's what's being put together
+        !own && bl_edit::bring::same_section(&row.sections, &sections[k]).is_some()
+    };
+    let chosen = |i: usize, k: usize| match &sections[k].source {
+        Some(s) => s.alternate == h.rows[i].id,
+        None => h.rows[i].open,
+    };
+
+    let mut swiped = std::mem::take(&mut h.swiped);
+    swiped.resize(columns, None);
+    if let Some(at) = r.interact_pointer_pos().filter(|_| columns > 0) {
+        let (k, i) = (column(at.x), row(at.y).min(h.rows.len() - 1));
+        // A quick hand skips some: from where it was a frame ago, or where it
+        // came down, as it's only a drag once it has moved.
+        let (was, down) = ui.input(|i| (at - i.pointer.delta(), i.pointer.press_origin()));
+        let from = match (r.clicked(), r.drag_started()) {
+            (true, _) => k,
+            (_, true) => column(down.unwrap_or(at).x),
+            _ => column(was.x),
+        };
+        let over = swiped.iter_mut().enumerate();
+        for (k, choice) in over.take(from.max(k) + 1).skip(from.min(k)) {
+            if has(i, k) {
+                *choice = Some(i);
+            }
+        }
+    }
+    if r.clicked() || r.drag_stopped() {
+        let one = |(k, i): (usize, &Option<usize>)| {
+            let i = (*i)?;
+            // Choosing what's chosen takes it as it is now, by a tap.
+            let new = !chosen(i, k) || (comp && r.clicked());
+            new.then(|| quote(&format!("#{}=alt:{}", k + 1, h.rows[i].id)))
+        };
+        let words: Vec<String> = swiped.iter().enumerate().filter_map(one).collect();
+        if !words.is_empty() {
+            if !comp {
+                out.push("song.comp".into());
+            }
+            out.push(format!("section.choose {}", words.join(" ")));
+        }
+        swiped.clear();
+    } else if !r.is_pointer_button_down_on() && !r.dragged() {
+        swiped.clear();
+    }
+
+    let (first, last) = (row(seen.top()), row(seen.bottom()) + 1);
+    let shown = column(seen.left())..(column(seen.right()) + 1).min(columns);
+    for i in first..last.min(h.rows.len()) {
+        for k in shown.clone() {
+            let at = egui::pos2(rect.left() + apart * k as f32, rect.top() + ROW * i as f32);
+            let cell = Rect::from_min_size(at, vec2(apart, ROW)).shrink2(vec2(1.5, 2.0));
+            let own = comp && h.rows[i].open;
+            if !own && !has(i, k) {
+                p.hline(
+                    cell.x_range(),
+                    cell.center().y,
+                    egui::Stroke::new(1.0, t.line),
+                );
+                continue;
+            }
+            let on = match swiped.get(k).copied().flatten() {
+                Some(new) => new == i,
+                None => !own && chosen(i, k),
+            };
+            let from = sections[k].source.as_ref().filter(|_| own);
+            let from = from.and_then(|s| h.rows.iter().find(|r| r.id == s.alternate));
+            let says = from.map_or(sections[k].name.as_str(), |r| r.name.as_str());
+            let (fill, line, text) = match (on, own) {
+                (true, _) => (t.accent_deep, t.accent, t.accent_bright),
+                (false, false) => (t.raise, t.line, t.text),
+                (false, true) => (egui::Color32::TRANSPARENT, t.line, t.muted),
+            };
+            let round = egui::CornerRadius::same(t.radius);
+            p.rect(
+                cell,
+                round,
+                fill,
+                egui::Stroke::new(1.0, line),
+                egui::StrokeKind::Inside,
+            );
+            let font = FontId::proportional(t.size(0));
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(bl_privacy::redact(says), font, text);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(cell.width() - 2.0 * t.gap(1));
+            let g = p.layout_job(job);
+            let at = egui::pos2(cell.left() + t.gap(1), cell.center().y - g.size().y / 2.0);
+            p.galley(at, g, text);
+        }
+    }
+    h.swiped = swiped;
 }
 
 /// The marks, each in its own column, by when they were made. Only those in

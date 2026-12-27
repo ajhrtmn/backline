@@ -158,6 +158,27 @@ line 60,6 60,34
 
 Try: Go back to the first Version you saved and press Play. Then step forward to hear how it became this.
 
+## comping: Comp sections
+
+Puts a song together from the best parts of each Alternate, the way you comp takes. Every row is an Alternate and every column a section: tap the one you want, or swipe along several.
+
+It becomes an Alternate of its own, called Comp, so the songs it's from stay as they are. Choose again as often as you like: only what you've changed yourself since is kept, as a take. A section that's longer or shorter there moves what comes after.
+
+```figure
+caption A verse from one, a chorus from another
+line faint 6,10 34,10 34,18 6,18 6,10
+line 38,10 66,10 66,18 38,18 38,10
+line faint 70,10 98,10 98,18 70,18 70,10
+line 6,24 34,24 34,32 6,32 6,24
+line faint 38,24 66,24 66,32 38,32 38,24
+line 70,24 98,24 98,32 70,32 70,24
+label 20,16 Verse
+label 52,16 Chorus
+label 84,16 Outro
+```
+
+Try: Make an Alternate with another chorus, then comp the two and flip that chorus back and forth.
+
 ## bring: Bring over
 
 Takes a part of another Version or Alternate into the song as it is: a section, a track, a whole stack, or the time you've selected. It plays here just as it did there.

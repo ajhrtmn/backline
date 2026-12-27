@@ -74,6 +74,14 @@ As decided, but for this:
   songs; a stretch cuts through clips that differ and some that don't.
 - The marks need no list of their own: reading an Alternate's takes 1 ms.
 
+## Built (Song comping, M6 piece 15, Dec 27, 2026)
+
+- The comp is a new Alternate; sections remember what they were chosen from,
+  as an Alternate and a moment of it, in the document, so Undo and copies of
+  the song know it too.
+- What an earlier choice brought isn't yours and becomes no take. What you
+  changed since is, and does.
+
 ## Consequences
 
 - Each Alternate costs its history again on disk: a megabyte or so for a big

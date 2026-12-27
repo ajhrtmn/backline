@@ -198,6 +198,8 @@ My Song.backline/
 - *In the window:* `app/history.rs`. A hand that goes along the marks only says where it is; the song is read where it stops. `App::view` is then the song as it was, `may_run` refuses what would change it, and any change of the open song ends it. It's rendered to be heard once the song plays or somebody stays, by Compare's deck, as one render.
 - *Bring over:* `bl_model::bring` has what the document needs, `bl_edit::bring` puts it together. `Kin` says which track here is which there: the same id, or the `origin` a track that came over remembers. A stretch (`Passage`, in grains) is theirs from edge to edge; recordings go on past it for as long as a join takes. What made way is an `Aside`, kept as a take or muted.
 
+**Song comping (M6 piece 15).** A song put together from sections of several Alternates is an Alternate like any other. What makes it a comp is `Section::source`: which Alternate, and at which moment of its history (`Mark::to_bytes`). `bl_edit::bring::choose` takes several choices as one undo step. For each it finds what the last choice brought by its sound (`Project::know_clips`), which goes without a trace; what's left is yours and is kept as Bring over keeps it. `mend` makes one clip again of what goes on across an edge, and `draw_in` takes a join's tail along before bars go in or out. The window shows `cells_in` in place of the lane's marks.
+
 **What's kept ready, and what clears it.**
 
 | Store | Holds | Limit | Cleared |

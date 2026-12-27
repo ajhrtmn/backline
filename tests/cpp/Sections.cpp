@@ -84,10 +84,86 @@ void clicks (Song& s, const juce::String& name, double seconds, double at)
     s.run ("track.add audio " + name);
     s.song->import_audio (bl::toRust (s.id (name)), bl::toRust (f.getFullPathName()), (int64_t) (at * rate));
 }
+/** All of a track made one steady tone, over the whole song: a step in it is
+    a click and nothing else. */
+void tone (Song& s, const juce::String& name, double hz, double seconds)
+{
+    const auto f = s.dir.getChildFile (name + juce::String (hz) + ".wav");
+    juce::WavAudioFormat wav;
+    {
+        std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), rate, 2, 24, {}, 0));
+        juce::AudioBuffer<float> b (2, (int) (seconds * rate));
+        for (int c = 0; c < 2; ++c)
+            for (int i = 0; i < b.getNumSamples(); ++i)
+                b.setSample (c, i, 0.2f * (float) std::sin (i * hz * juce::MathConstants<double>::twoPi / rate));
+        w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+    }
+    if (nodeIndex (*s.song, name.toRawUTF8()) < 0)
+        s.run ("track.add audio " + name);
+    else
+        s.run ("clip.delete " + name + "#1");
+    s.song->import_audio (bl::toRust (s.id (name)), bl::toRust (f.getFullPathName()), 0);
+}
+
+/** The largest step from one sample to the next. */
+float steepest (const juce::AudioBuffer<float>& b, int from, int to)
+{
+    float most = 0;
+    for (int c = 0; c < 2; ++c)
+        for (int i = from + 1; i < juce::jmin (to, b.getNumSamples()); ++i)
+            most = juce::jmax (most, std::abs (b.getSample (c, i) - b.getSample (c, i - 1)));
+    return most;
+}
 } // namespace
 
 void sectionTests()
 {
+    run ("exit test: a song from sections of three Alternates sounds as each of them there, with no click between", []
+    {
+        Song s;
+        s.run ("click off");
+        tone (s, "Lead", 110.0, 12.0);
+        s.track ("Same", 12.0);
+        for (const char* l : { "section.add Verse 1 3", "section.add Chorus 3 5", "section.add Outro 5 7" })
+            s.run (l);
+        std::vector<juce::AudioBuffer<float>> were { s.mix() };
+        for (const auto& [name, hz] : { std::pair { "Bee", 173.0 }, std::pair { "Cee", 251.0 } })
+        {
+            s.run (juce::String ("alt.new ") + name);
+            tone (s, "Lead", hz, 12.0);
+            were.push_back (s.mix());
+            s.run ("alt Main");
+        }
+        const char* names[] = { "Main", "Bee", "Cee" };
+        const int bars[] = { barAt (s, 1), barAt (s, 3), barAt (s, 5), barAt (s, 7) };
+        s.run ("song.comp");
+        // Clicks are looked for in the tones alone: noise would hide one.
+        const auto alone = [&]
+        {
+            s.run ("mute Same on");
+            const auto b = s.mix();
+            s.run ("mute Same off");
+            return steepest (b, 100, bars[3] - 1000);
+        };
+        float worst = 0, step = 0;
+        const auto own = 0.2f * (float) (251.0 * juce::MathConstants<double>::twoPi / rate);
+        // The last is all of Main again.
+        for (const auto& pick : { std::array { 1, 2, 0 }, std::array { 2, 2, 1 }, std::array { 0, 1, 1 }, std::array { 1, 0, 2 }, std::array { 0, 0, 0 } })
+        {
+            const auto is = [&] (int k) { return juce::String (names[pick[(size_t) k]]); };
+            s.run ("section.choose Verse=" + is (0) + " Chorus=" + is (1) + " Outro=" + is (2));
+            const auto now = s.mix();
+            for (int k = 0; k < 3; ++k)
+                worst = juce::jmax (worst, inside (were[(size_t) pick[(size_t) k]], bars[k], now, bars[k], bars[k + 1] - bars[k]));
+            step = juce::jmax (step, alone());
+            if (pick == std::array { 0, 0, 0 })
+                CHECK (farthest (were[0], now) < nothing);
+        }
+        std::cout << "  inside its sections " << db (worst) << " apart, the largest step " << step << " (the highest tone's own " << own << ")\n";
+        CHECK (worst < nothing);
+        CHECK (step < own * 1.6f && step > own * 0.9f);
+    });
+
     run ("a moved section sounds as it did, away from its edges, and moved back the song is as it was", []
     {
         Song s;

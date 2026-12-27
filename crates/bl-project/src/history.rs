@@ -8,7 +8,7 @@
 use crate::alternates::{file_of, Alternate};
 use crate::{shelf, ProjectBundle, ProjectError, Result};
 use bl_assets::write_atomic;
-use bl_model::{Moment, Past, Project, ProjectSnapshot, Version};
+use bl_model::{Moment, Past, Project, ProjectSnapshot, Section, Version};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -119,13 +119,22 @@ pub struct Row {
     /// What was made in it, oldest first. Those from before it was forked
     /// are in the row it came from.
     pub marks: Arc<[Version]>,
+    /// Its sections as they are.
+    pub sections: Arc<[Section]>,
     /// Why it can't be read, if it can't.
     pub problem: Option<String>,
 }
 
-/// The Versions each closed Alternate's file has, and which file that was.
+/// What the lane shows of one, all its Versions among it.
+#[derive(Clone, Default)]
+struct Seen {
+    versions: Arc<[Version]>,
+    sections: Arc<[Section]>,
+}
+
+/// The same of each closed Alternate's file, and which file that was.
 #[derive(Default)]
-pub(crate) struct Known(HashMap<String, (u64, SystemTime, Arc<[Version]>)>);
+pub(crate) struct Known(HashMap<String, (u64, SystemTime, Seen)>);
 
 impl ProjectBundle {
     /// Every Alternate with its marks: the song first.
@@ -133,10 +142,10 @@ impl ProjectBundle {
         let all = self.alternates().to_vec();
         let open = self.open_alternate().id.clone();
         self.known.0.retain(|id, _| all.iter().any(|a| a.id == *id));
-        let mut read: HashMap<String, std::result::Result<Arc<[Version]>, String>> = HashMap::new();
+        let mut read: HashMap<String, std::result::Result<Seen, String>> = HashMap::new();
         for a in &all {
-            let versions = self.versions_of(&a.id).map_err(|e| e.to_string());
-            read.insert(a.id.clone(), versions);
+            let seen = self.seen_of(&a.id).map_err(|e| e.to_string());
+            read.insert(a.id.clone(), seen);
         }
         // Which Versions each row began with: all its parent has too.
         let before = |a: &Alternate| -> HashSet<&str> {
@@ -144,7 +153,7 @@ impl ProjectBundle {
             let there = from.and_then(|r| r.as_ref().ok());
             there
                 .into_iter()
-                .flat_map(|l| l.iter().map(|v| v.id.as_str()))
+                .flat_map(|l| l.versions.iter().map(|v| v.id.as_str()))
                 .collect()
         };
         all.iter()
@@ -153,7 +162,7 @@ impl ProjectBundle {
                     Some(Ok(l)) => {
                         let before = before(a);
                         let new = |v: &&Version| !before.contains(v.id.as_str());
-                        (l.iter().filter(new).cloned().collect(), None)
+                        (l.versions.iter().filter(new).cloned().collect(), None)
                     }
                     Some(Err(e)) => (Arc::default(), Some(e.clone())),
                     None => (Arc::default(), None),
@@ -162,15 +171,25 @@ impl ProjectBundle {
                     alternate: a.clone(),
                     open: a.id == open,
                     marks: own,
+                    sections: match read.get(&a.id) {
+                        Some(Ok(l)) => l.sections.clone(),
+                        _ => Arc::default(),
+                    },
                     problem,
                 }
             })
             .collect()
     }
 
-    fn versions_of(&mut self, id: &str) -> Result<Arc<[Version]>> {
+    fn seen_of(&mut self, id: &str) -> Result<Seen> {
+        let look = |p: &Project| {
+            Ok(Seen {
+                versions: p.versions().into(),
+                sections: p.sections().into(),
+            })
+        };
         if self.is_in_memory(id) {
-            return self.look_at(id, |p| Ok(p.versions().into()));
+            return self.look_at(id, look);
         }
         let file = fs::metadata(file_of(&self.dir(), id)).ok();
         let stamp = file.and_then(|m| Some((m.len(), m.modified().ok()?)));
@@ -179,11 +198,11 @@ impl ProjectBundle {
                 return Ok(k.2.clone());
             }
         }
-        let versions: Arc<[Version]> = self.look_at(id, |p| Ok(p.versions().into()))?;
+        let seen = self.look_at(id, look)?;
         if let Some((len, at)) = stamp {
-            self.known.0.insert(id.into(), (len, at, versions.clone()));
+            self.known.0.insert(id.into(), (len, at, seen.clone()));
         }
-        Ok(versions)
+        Ok(seen)
     }
 
     /// The song as it was at a Version of any of its Alternates.

@@ -173,3 +173,37 @@ fn a_chorus_on_64_tracks_is_brought_over_in_100_ms() {
         assert!(took[3] <= budget * slack(), "{what}: {:.1} ms", took[3]);
     }
 }
+
+#[test]
+#[ignore = "performance budget: run in release"]
+fn a_choice_is_changed_in_200_ms_on_64_tracks() {
+    let d = tempfile::tempdir().unwrap();
+    let mut b = ProjectBundle::create(d.path().join("S.backline"), "S", Some(1)).unwrap();
+    song(b.project_mut());
+    let ctx = Context { now_ms: 5 };
+    run(&mut b, "alt.new Other", &ctx).unwrap();
+    for n in b.project().snapshot().roots.iter() {
+        for c in n.clips.iter().filter(|c| c.start >= 8 * 96_000) {
+            b.project_mut().set_clip_gain(&c.id, -7.0).unwrap();
+        }
+    }
+    run(&mut b, "alt Main", &ctx).unwrap();
+    run(&mut b, "song.comp", &ctx).unwrap();
+    let mut at = 0;
+    let first = Instant::now();
+    run(&mut b, "section.choose Chorus=Other", &ctx).unwrap();
+    println!(
+        "the first choice: {:.1} ms",
+        first.elapsed().as_secs_f64() * 1e3
+    );
+    middle("another choice for a chorus on 64 tracks", 200.0, 9, |_| {
+        at += 1;
+        let from = ["Other", "Main"][at % 2];
+        let done = run(&mut b, &format!("section.choose Chorus={from}"), &ctx).unwrap();
+        assert!(done.changed, "{}", done.message);
+    });
+    let s = b.project().snapshot();
+    let most = s.roots.iter().map(|n| n.clips.len()).max().unwrap();
+    assert!(most <= 43, "{most} clips on a track: they pile up");
+    assert!(s.roots.iter().all(|n| n.takes.is_empty()));
+}

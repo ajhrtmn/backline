@@ -131,13 +131,13 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             }
             let now = |id: &SectionId| sections.iter().find(|s| s.id == *id)?.source.clone();
             for s in wanted.iter().filter_map(|w| now(&w.0)) {
-                if !songs.contains_key(&s) {
-                    // One that can't be read any more: then all that's there
-                    // counts as yours, and is kept.
-                    if let Ok(song) = at_moment(ws, &s) {
-                        songs.insert(s, song);
-                    }
+                if songs.contains_key(&s) {
+                    continue;
                 }
+                // One that can't be read any more: then all that's there
+                // counts as yours, and is kept.
+                let song = at_moment(ws, &s).ok();
+                songs.extend(song.map(|song| (s, song)));
             }
             for (_, name, s, from) in &wanted {
                 let there = sections.iter().find(|x| x.name == *name);
