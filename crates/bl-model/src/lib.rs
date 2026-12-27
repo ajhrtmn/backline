@@ -12,7 +12,7 @@
 //! - `versions` (map): version id → { name, frontiers, created_ms, author }.
 //! - `song` (map): tempo, sample rate, title, the settings in `song.rs`
 //!   (meter, key, metronome, count-in), and the tempo and meter changes
-//!   (`changes.rs`).
+//!   (`changes.rs`), and its sections (`sections.rs`).
 
 use loro::{
     ExportMode, Frontiers, LoroDoc, LoroList, LoroMap, LoroTree, LoroValue, TreeID, TreeParentId,
@@ -21,6 +21,7 @@ use loro::{
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
+mod arrange;
 mod automation;
 mod bounce;
 mod cache;
@@ -46,12 +47,14 @@ mod recorded;
 mod repeat;
 mod routing;
 mod scale;
+mod sections;
 mod solo;
 mod song;
 mod steps;
 mod takes;
 mod tempo;
 mod versions;
+pub use arrange::{on_timeline, Arrangement, Block, Landing, OnTimeline};
 pub use automation::{
     find_lane, spans_from_bytes, spans_to_bytes, Lane, LanePoint, LaneTarget, LineShape, PointId,
     Written, WrittenSpan, MAX_LANES, MAX_LANE_PLACE, MAX_LANE_POINTS, MAX_STAIRS,
@@ -75,6 +78,7 @@ pub use recorded::Recorded;
 pub use repeat::{Pass, Repeat, MAX_PASSES};
 pub use routing::{can_go, is_bus, Input, Output, Send, MAX_SENDS};
 pub use scale::{Scale, ScaleLock};
+pub use sections::{Section, SectionEdit, SectionId, MAX_SECTIONS};
 pub use solo::silenced;
 pub use song::{
     ClickMode, Key, Meter, SongRange, SongSettings, LOUDNESS_TARGET_MAX, LOUDNESS_TARGET_MIN,
@@ -439,6 +443,9 @@ pub struct ProjectSnapshot {
     /// The master's automation lanes.
     #[serde(default)]
     pub master_lanes: Arc<[Lane]>,
+    /// Its sections, in order; they never overlap.
+    #[serde(default)]
+    pub sections: Arc<[Section]>,
     pub roots: Vec<NodeSnapshot>,
 }
 
@@ -868,6 +875,7 @@ trait NodeSource {
     /// The automation lanes in a node's map, or the song's.
     fn lanes(&self, strip: &LoroMap) -> Arc<[Lane]>;
     fn time(&self, doc: &LoroDoc) -> changes::SongTime;
+    fn sections(&self, song: &LoroMap) -> Arc<[Section]>;
 }
 
 /// Reads everything from the document.
@@ -896,6 +904,10 @@ impl NodeSource for Fresh {
     fn time(&self, doc: &LoroDoc) -> changes::SongTime {
         changes::read_time(&doc.get_map("song"))
     }
+
+    fn sections(&self, song: &LoroMap) -> Arc<[Section]> {
+        sections::read_sections(song).into()
+    }
 }
 
 fn snapshot_with(doc: &LoroDoc, from: &impl NodeSource) -> ProjectSnapshot {
@@ -914,6 +926,7 @@ fn snapshot_with(doc: &LoroDoc, from: &impl NodeSource) -> ProjectSnapshot {
         tempo: time.map,
         settings: song::read(&song),
         master_lanes: from.lanes(&song),
+        sections: from.sections(&song),
         roots,
     }
 }

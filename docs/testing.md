@@ -184,6 +184,17 @@ to CI.
   `app/slot_tests.rs`, also with a finger, which is nowhere before it lands.
   Budgets: `bl-dsp` and `bl-commands` `tests/perf.rs`, and "budget: a cut
   through" with `BL_BUDGET=1`.
+- **Sections (M6 piece 10):** `bl-edit/src/sections/tests.rs` has the exit
+  test, a song with everything on its timeline that's the same after a section
+  goes and comes back, and the same with random stretches moved several times.
+  Below it: `bl-model/src/arrange/tests.rs` (whatever the order, every stretch
+  plays the samples it played; two people moving one lose no clip) and
+  `writing/moved/tests.rs` (any lane comes back). `undo_history.rs` marks and
+  moves, `sequences.rs` and `AnyEdit` run `section.*` between their other
+  edits, and a tone plays on through them. `tests/cpp/Sections.cpp` is how it
+  sounds: the moved part nulls with what it was, away from its edges. The
+  window: `app/section_tests.rs`, by drags and by plain taps. Budget:
+  `bl-commands` `tests/perf.rs`.
 - **Blocks faster than real ones:** a test that asks for sound as fast as it
   can may outrun the disk, and what Tracktion hasn't read yet is silent.
   `played` in `Stage.h` asks the file cache whether that happened and plays
@@ -204,6 +215,16 @@ The nightly job uploads those files as an artifact and opens an issue.
 
 ## Known gaps
 
+- **Moved sections** (M6 piece 10):
+  - Two people moving one section at the same moment lose nothing, but each
+    clip goes where one of them put it, so the two may mix. For the
+    collaboration milestone.
+  - A clip that follows the tempo *across a tempo change* is stretched anew
+    for its new place. Its beats and loudness are the same, its samples not.
+  - A clip that reaches past an edge by a millisecond or less isn't cut. One
+    that does so by just that much may come back a sample longer or shorter.
+  - A lane's jump that lies just on a 32nd sample may begin 32 samples
+    (0.7 ms) later after a move: lanes are read on that grid.
 - **Two people at one song** (found Dec 23, 2026; for the collaboration
   milestone, nobody can meet these yet). Both are Loro's (1.21.2), and
   `bl-model/tests/undo_history.rs` allows for them:

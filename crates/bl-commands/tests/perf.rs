@@ -44,7 +44,9 @@ fn tracks(p: &mut Project, many: usize, points: i64) -> Vec<NodeId> {
         let was: Vec<_> = (0..points)
             .map(|i| LanePoint::new(i * GRAINS_PER_QUARTER / 2, -((i % 50) as f64)))
             .collect();
-        p.add_lane_points(n, &LaneTarget::Fader, &was).unwrap();
+        if points > 0 {
+            p.add_lane_points(n, &LaneTarget::Fader, &was).unwrap();
+        }
         n
     };
     (0..many).map(one).collect()
@@ -177,4 +179,56 @@ fn a_cut_through_1000_tracks_lands_in_100_ms_as_one_undo_step() {
     );
     assert!(one.0 <= 100.0 * slack(), "{one:?}");
     assert!(both.0 <= 200.0 * slack(), "2,000 cuts: {both:?}");
+}
+
+/// M6 piece 10's budget: a section moved there and back on the 1,024-track
+/// song, each one undo step. First with ten clips on every track that lie on
+/// their bars; then with a clip across each of its edges on all of them, and
+/// a lane, which are cut and healed.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn a_section_of_1024_tracks_moves_in_100_ms_as_one_undo_step() {
+    for (what, points, over, budget) in [
+        ("on its bars", 0, 0, 100.0),
+        ("cut on every track, with lanes", 40, 20_000, 400.0),
+    ] {
+        let mut p = Project::new(Some(1)).unwrap();
+        for t in tracks(&mut p, 1_024, points) {
+            for c in 0..10 {
+                let clip = Clip {
+                    asset: format!("a{c}"),
+                    start: c * 96_000,
+                    length: 90_000 + over * (c % 2),
+                    ..Clip::default()
+                };
+                p.add_clip(t, &clip).unwrap();
+            }
+        }
+        say(&mut p, "section.add A 1 3");
+        say(&mut p, "section.add B 3 7");
+        say(&mut p, "section.add C 7 9");
+        let was = p.snapshot();
+        let go = |p: &mut Project, line: &str| {
+            let t = Instant::now();
+            say(p, line);
+            t.elapsed().as_secs_f64() * 1e3
+        };
+        let (mut there, mut back) = (Vec::new(), Vec::new());
+        for _ in 0..9 {
+            there.push(go(&mut p, "section.move B 1"));
+            back.push(go(&mut p, "section.move B 7"));
+            assert_eq!(p.snapshot(), was);
+            p.undo().unwrap();
+            p.undo().unwrap();
+            assert_eq!(p.snapshot(), was, "each is one undo step");
+        }
+        there.sort_by(f64::total_cmp);
+        back.sort_by(f64::total_cmp);
+        println!(
+            "a section of 1,024 tracks, {what}: moved in {:.1} ms ({:.1} at worst), and back in {:.1} ms ({:.1})",
+            there[4], there[8], back[4], back[8]
+        );
+        assert!(there[4] <= budget * slack(), "{there:?}");
+        assert!(back[4] <= budget * slack(), "{back:?}");
+    }
 }

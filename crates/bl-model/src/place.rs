@@ -450,11 +450,21 @@ impl Clip {
 
     /// Its two parts when it's split at `at` (a song position inside it).
     pub(crate) fn split_at(&self, at: i64, map: &TempoMap) -> (Clip, Clip) {
+        match self.place {
+            Some(p) => {
+                let last = (p.end() - 1).max(p.at + 1);
+                self.split_at_grain(map.grain_at(at).clamp(p.at + 1, last), at, map)
+            }
+            None => self.cut_in_two(at),
+        }
+    }
+
+    /// One that follows the song, split at a grain inside it, which is heard
+    /// at the sample `at`.
+    pub(crate) fn split_at_grain(&self, cut: i64, at: i64, map: &TempoMap) -> (Clip, Clip) {
         let Some(lane) = self.lane() else {
             return self.cut_in_two(at);
         };
-        let last = (lane.end() - 1).max(lane.start + 1);
-        let cut = map.grain_at(at).clamp(lane.start + 1, last);
         let (l, r) = lane.cut_in_two(cut);
         // How much of a fade is on either side is counted as it's heard now.
         let (left, right) = self.cut_in_two(at);

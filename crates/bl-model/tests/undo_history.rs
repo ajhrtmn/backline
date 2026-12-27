@@ -2,7 +2,7 @@
 //! forward again: whatever was deleted or restored on the way.
 
 use bl_model::{
-    Bounced, Clip, ClipId, LanePoint, LaneTarget, LineShape, NodeId, NodeKind, NodeSnapshot,
+    Block, Bounced, Clip, ClipId, LanePoint, LaneTarget, LineShape, NodeId, NodeKind, NodeSnapshot,
     Printed, Project, Strip, Written, WrittenSpan,
 };
 use proptest::prelude::*;
@@ -35,6 +35,10 @@ enum Do {
     /// Bounced, all of it or from here on.
     Bounce(usize, Option<i64>),
     Hide(usize),
+    Mark(i64, i64),
+    /// A stretch of the song taken elsewhere, copied or left out, with all
+    /// that's in it.
+    Arrange(u8, i64, i64, i64),
     Save,
     Restore(usize),
     Undo,
@@ -68,6 +72,9 @@ fn any_do() -> impl Strategy<Value = Do> {
         2 => (0usize..99, 0i64..9, 0usize..90).prop_map(|(c, q, many)| Do::Follow(c, q, many)),
         2 => (n.clone(), proptest::option::of(0i64..9)).prop_map(|(n, q)| Do::Bounce(n, q)),
         1 => n.clone().prop_map(Do::Hide),
+        1 => (0i64..9, 1i64..4).prop_map(|(a, n)| Do::Mark(a, n)),
+        4 => (0u8..4, 0i64..9, 1i64..4, 0i64..5)
+            .prop_map(|(what, a, n, d)| Do::Arrange(what, a, n, d)),
         4 => Just(Do::Save),
         5 => n.prop_map(Do::Restore),
         2 => Just(Do::Undo),
@@ -146,6 +153,44 @@ impl Person {
 
     fn id(&self, i: usize) -> Option<ClipId> {
         self.clip(i).map(|c| c.id)
+    }
+
+    fn arrange(&mut self, blocks: &[Block]) -> bl_model::Result<()> {
+        let a = self.p.arrangement(blocks)?;
+        self.p.arrange(&a, |p| {
+            p.arrange_clips(&a)?;
+            p.arrange_takes(&a)?;
+            let mut all = Vec::new();
+            for (_, n) in a.song().walk() {
+                for l in n.lanes.iter() {
+                    // The points only: how a line is cut is bl-edit's.
+                    let grain = |t: i64| t.saturating_mul(bl_model::GRAINS_PER_TICK);
+                    let mut now = Vec::new();
+                    for (x, y, at, copy) in a
+                        .landings()
+                        .iter()
+                        .filter_map(|l| Some((l.of?.0, l.of?.1, l.at, l.copy)))
+                    {
+                        let here = l.points.iter();
+                        let here = here.filter(|p| (grain(x)..grain(y)).contains(&p.at));
+                        now.extend(here.map(|p| LanePoint {
+                            id: if copy {
+                                Default::default()
+                            } else {
+                                p.id.clone()
+                            },
+                            at: p.at + grain(at) - grain(x),
+                            ..p.clone()
+                        }));
+                    }
+                    all.push((Strip::Node(n.id), l.target.clone(), now));
+                }
+            }
+            p.rewrite_lanes(&all)?;
+            p.arrange_tempo(&a)?;
+            p.arrange_meters(&a)?;
+            p.arrange_sections(&a)
+        })
     }
 
     /// Some of these are refused, as they should be.
@@ -278,6 +323,24 @@ impl Person {
                 let n = self.node(n, None)?;
                 let hidden = self.p.snapshot().find(n)?.hidden;
                 self.p.set_hidden(n, !hidden).ok()?;
+            }
+            Do::Mark(a, n) => {
+                self.p.add_section(a * 960, (a + n) * 960, "S", 1).ok()?;
+            }
+            Do::Arrange(what, a, n, d) => {
+                let (a, b, c) = (a * 960, (a + n) * 960, (a + n + d) * 960);
+                let old = |from, to| Block::Old { from, to };
+                let blocks = match what {
+                    0 => vec![old(0, b), old(a, b), old(b, Block::END)],
+                    1 => vec![old(0, a), old(b, Block::END)],
+                    2 => vec![
+                        old(0, a),
+                        Block::Empty { length: b - a },
+                        old(a, Block::END),
+                    ],
+                    _ => vec![old(0, a), old(b, c), old(a, b), old(c, Block::END)],
+                };
+                self.arrange(&blocks).ok()?;
             }
             Do::Save => {
                 self.p.save_version("v", self.now).unwrap();

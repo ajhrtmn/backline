@@ -75,6 +75,11 @@ impl TempoRow {
         self.menu.is_some()
     }
 
+    /// Where that was, in song samples.
+    pub(crate) fn place(&self) -> Option<i64> {
+        self.menu.as_ref().map(|s| s.at)
+    }
+
     /// Draw the row in `row`, and turn what's done to it into commands.
     /// `grid` is where changes land; Shift lets go of it.
     pub(crate) fn show(

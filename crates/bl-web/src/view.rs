@@ -14,6 +14,9 @@ pub struct SongView {
     #[serde(skip)]
     pub tempo: std::sync::Arc<bl_model::TempoMap>,
     pub tempo_bpm: f64,
+    /// The song's sections, in order. Shared with the model.
+    #[serde(skip)]
+    pub sections: Arc<[bl_model::Section]>,
     pub sample_rate: u32,
     /// "4/4"
     pub meter: String,
@@ -660,6 +663,7 @@ impl SongView {
             title: bl_privacy::redact(&snap.title),
             tempo_bpm: snap.tempo.start_bpm(),
             tempo: snap.tempo.clone(),
+            sections: snap.sections.clone(),
             sample_rate: snap.sample_rate,
             meter: snap.settings.meter.to_string(),
             key: snap.settings.key.map(|k| k.to_string()).unwrap_or_default(),

@@ -522,6 +522,12 @@ impl App {
                     );
                     (msg, false)
                 }
+                Ok(bl_commands::WindowChange::SectionRow(on)) => {
+                    let row = &mut self.edit.section_row;
+                    row.shown = on.unwrap_or(!row.shown);
+                    let said = if row.shown { "shown" } else { "hidden" };
+                    (format!("the section row is {said}"), false)
+                }
                 Ok(bl_commands::WindowChange::TempoRow(on)) => {
                     let row = &mut self.edit.tempo_row;
                     row.shown = on.unwrap_or(!row.shown);
@@ -1054,7 +1060,7 @@ impl App {
     pub fn prefs(&self) -> String {
         let e = &self.edit;
         format!(
-            "left={}\nright={}\ncommand={}\nrow_height={}\nkeys={}\nsingle_key={}\ngrid={}\ntempo_row={}\n",
+            "left={}\nright={}\ncommand={}\nrow_height={}\nkeys={}\nsingle_key={}\ngrid={}\ntempo_row={}\nsection_row={}\n",
             self.panes.left,
             self.panes.right,
             self.panes.command,
@@ -1062,7 +1068,8 @@ impl App {
             e.keymap.preset.as_str(),
             e.keymap.single_key,
             e.division.as_str(),
-            e.tempo_row.shown
+            e.tempo_row.shown,
+            e.section_row.shown
         ) + &format!("keep_fitting={}\n", e.keep_fitting)
             + &format!(
                 "low_latency_auto={}\nfollow={}\n",
@@ -1228,6 +1235,9 @@ impl App {
                     self.edit.keep_fitting = fitting;
                 }
                 ("lane_height", _) => self.edit.lane_heights.apply(v),
+                ("section_row", _) => {
+                    self.edit.section_row.shown = v.trim().parse().unwrap_or(true);
+                }
                 ("tempo_row", _) => {
                     self.edit.tempo_row.shown = v.trim().parse().unwrap_or(true);
                 }
@@ -3091,6 +3101,8 @@ mod inspector_tests;
 mod play_tests;
 #[cfg(test)]
 mod range_tests;
+#[cfg(test)]
+mod section_tests;
 #[cfg(test)]
 mod slot_tests;
 #[cfg(test)]

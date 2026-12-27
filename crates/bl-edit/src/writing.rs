@@ -12,6 +12,7 @@
 //! in the meantime. All of it is along the setting's travel, like the lane.
 
 pub mod cuts;
+pub mod moved;
 
 use crate::lanes;
 use bl_dsp::automation::{Curve, Shape, Travel};
@@ -678,10 +679,11 @@ impl<'a> Line<'a> {
                     frame(self.map, self.points[i].at),
                     frame(self.map, self.points[i + 1].at),
                 );
-                if let Shape::Stairs(n) = shape {
-                    let edge = |k: u8| f0 + (f1 - f0) * f64::from(k) / f64::from(n.max(1));
+                if matches!(shape, Shape::Stairs(_)) {
+                    let way = lanes::way(&self.points[i]);
+                    let edges = way.stairs().filter(|x| *x < 1.0);
                     // A grain on, so the sums agree it's the next stair.
-                    let edges = (1..n).map(|k| grain(self.map, edge(k)) + 1);
+                    let edges = edges.map(|x| grain(self.map, f0 + (f1 - f0) * x) + 1);
                     cuts.extend(edges.filter(|&x| x > a && x < b));
                 }
                 let y0 = self.travel.to_pos(self.points[i].value);

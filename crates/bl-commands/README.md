@@ -23,6 +23,7 @@ audio.import Kick "~/Samples/kick 1.wav" --at 1:02.5
 | `lookup.rs` | Finding tracks by name, path (`Drums/Kick`) or id |
 | `time.rs` | Positions as people type them: `2.5s`, `1:02.5`, samples |
 | `song.rs`, `tracks.rs`, `mixer.rs`, `versions.rs`, `media.rs` | The commands, by family |
+| `sections.rs` | `section.*`: the song's parts, marked and moved |
 | `log.rs` | `CommandLog`: what changed, as replayable text |
 
 **Adding a command:** add a `CommandSpec` to the family's `SPECS` with a

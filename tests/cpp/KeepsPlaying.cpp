@@ -128,7 +128,7 @@ struct AnyEdit
 
     juce::String next()
     {
-        switch (upTo (97))
+        switch (upTo (99))
         {
             case 0:  return "track.add " + any ({ "audio", "instrument", "aux", "stack", "folder", "vca" }) + " " + track();
             case 1:  return "track.add " + any ({ "audio", "instrument", "stack" }) + " " + track() + " --in " + any ({ "Drums", "Gtrs" });
@@ -215,7 +215,10 @@ struct AnyEdit
             case 92: return "clip.cut " + place() + any ({ "", "", " --tracks Kick..Vox" });
             case 93: return any ({ "range.split" + stretch(), "clip.split Keys#1 " + place() });
             case 94: case 95: return "clip.join " + any ({ "Keys#1", "Keys#1", "Keys#1,Keys#2,Keys#3", clip() }); // sound needs a folder: Cutting.cpp
-            default: return any ({ "undo", "redo", "redo" });
+            case 85: case 86: return "section.add " + any ({ "A", "B" }) + " " + bar() + " " + juce::String (3 + upTo (8));
+            case 96: return "section.move " + any ({ "#1", "#2", "#3" }) + " " + juce::String (1 + upTo (12));
+            case 97: return any ({ "section.duplicate ", "section.delete " }) + any ({ "#1", "#2" });
+            default: return any ({ "undo", "redo", "redo", "section.insert C " + bar() + " 2" });
         }
     }
 };
@@ -352,6 +355,9 @@ static void theToneGoesOn()
         "track.output T2 Verb", "track.delete New", "track.active T2 off", "track.active T2 on",
         // The meter, and the tempo from somewhere the tone hasn't reached:
         "song.meter 3/4", "song.meter 4/4", "meter.add 30 7/8", "tempo.add 60.1 90", "tempo.ramp 60.1 on", "tempo.remove 60.1",
+        // Sections it hasn't reached, though its clip is cut by them:
+        "section.add Far 40 44", "section.add Farther 44 48", "section.move Farther 40", "section.move Farther 48",
+        "section.insert Gap 50 2", "section.duplicate Far", "undo", "section.delete Gap",
     };
 
     run ("a steady tone plays on, sample for sample, while everything else is edited", []

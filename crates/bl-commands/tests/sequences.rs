@@ -262,6 +262,45 @@ fn tempo_command() -> impl Strategy<Value = String> {
     ]
 }
 
+/// Sections: few names, so some are there more than once, and places on bars
+/// and off them.
+fn section_command() -> impl Strategy<Value = String> {
+    let place = || {
+        prop_oneof![
+            6 => (0i64..20).prop_map(|bar| bar.to_string()),
+            1 => (1i64..20, 1i64..5).prop_map(|(bar, beat)| format!("{bar}.{beat}")),
+            1 => (0i64..80_000).prop_map(|t| format!("{t}t")),
+            1 => pos(),
+        ]
+    };
+    let which = || {
+        prop_oneof![
+            6 => (0usize..5).prop_map(|n| format!("#{n}")),
+            2 => prop::sample::select(vec!["A", "b", "", "#", "#99999999999999999999"]).prop_map(String::from),
+        ]
+    };
+    prop_oneof![
+        6 => (prop::sample::select(vec!["A", "B", ""]), 1i64..12, 1i64..6)
+            .prop_map(|(n, a, long)| format!("section.add {} {a} {}", quote(n), a + long)),
+        1 => (name(), place(), place())
+            .prop_map(|(n, a, b)| format!("section.add {} {} {}", quote(&n), quote(&a), quote(&b))),
+        6 => (which(), place()).prop_map(|(s, at)| format!("section.move {} {}", quote(&s), quote(&at))),
+        2 => (which(), which(), any::<bool>()).prop_map(|(s, o, b)| {
+            format!("section.move {} --{} {}", quote(&s), if b { "before" } else { "after" }, quote(&o))
+        }),
+        3 => which().prop_map(|s| format!("section.duplicate {}", quote(&s))),
+        2 => which().prop_map(|s| format!("section.delete {}", quote(&s))),
+        2 => (name(), place(), 0i64..6)
+            .prop_map(|(n, at, bars)| format!("section.insert {} {} {bars}", quote(&n), quote(&at))),
+        1 => (which(), place(), place())
+            .prop_map(|(s, a, b)| format!("section.resize {} {} {}", quote(&s), quote(&a), quote(&b))),
+        1 => (which(), name()).prop_map(|(s, n)| format!("section.rename {} {}", quote(&s), quote(&n))),
+        1 => (which(), 0u8..8).prop_map(|(s, c)| format!("section.colour {} {c}", quote(&s))),
+        1 => which().prop_map(|s| format!("section.remove {}", quote(&s))),
+        1 => Just("section.list".to_string()),
+    ]
+}
+
 /// Automation: lanes of settings that are there and some that aren't,
 /// points in and out of range, and points that don't exist.
 fn lane_command() -> impl Strategy<Value = String> {
@@ -581,6 +620,7 @@ fn command() -> impl Strategy<Value = String> {
         8 => clip_command(),
         5 => lane_command(),
         5 => tempo_command(),
+        5 => section_command(),
         3 => range_command(),
         2 => taking_command(),
         1 => prop::sample::select(vec!["transport.play", "transport.record", "transport.goto 5.1", "transport.goto x", "select.range 0 1s", "select.clear"]).prop_map(String::from),
@@ -643,6 +683,9 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
         .iter()
         .all(|t| (limits::TEMPO_MIN..=limits::TEMPO_MAX).contains(&t.bpm)));
     prop_assert!(s.tempo.meters().windows(2).all(|w| w[0].bar < w[1].bar));
+    prop_assert!(s.sections.len() <= bl_model::MAX_SECTIONS);
+    prop_assert!(s.sections.windows(2).all(|w| w[0].to <= w[1].from));
+    prop_assert!(s.sections.iter().all(|x| 0 <= x.from && x.from < x.to));
     lanes_sane(&s.master_lanes)?;
     for (depth, n) in s.walk() {
         lanes_sane(&n.lanes)?;

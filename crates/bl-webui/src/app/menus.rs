@@ -18,6 +18,8 @@ pub(super) enum Do {
     Key(Action),
     /// Add a track of this kind.
     Track(&'static str),
+    /// Mark a section: the time selection, or eight bars from the cursor.
+    Section,
     DeleteTrack,
     /// Run this command on the selected track or stack.
     OnTrack(&'static str),
@@ -85,6 +87,8 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Punch In and Out", Do::Line("punch"))),
         Some(("Set the Punch Range…", Do::Type("punch.set --from "))),
         None,
+        Some(("New Section", Do::Section)),
+        Some(("Section Row", Do::Line("section.row"))),
         Some(("Tempo and Meter Row", Do::Line("tempo.row"))),
         Some(("Follow the Playhead", Do::Line("transport.follow"))),
         Some(("Low Latency Mode", Do::Key(Action::LowLatency))),
@@ -225,6 +229,9 @@ impl App {
             Do::OnTrack("track.hide") => self.selected().is_some_and(|n| n.hidden),
             Do::Key(Action::LowLatency) => self.low_latency_now(),
             Do::Key(Action::Cycle) => self.view.cycle.is_some_and(|c| c.2),
+            Do::Line("section.row") => {
+                self.edit.section_row.shown && !self.view.sections.is_empty()
+            }
             Do::Line("punch") => self.view.punch.is_some_and(|p| p.2),
             _ => false,
         }
@@ -247,9 +254,15 @@ impl App {
             return Some("Playback and recording run in the desktop app");
         }
         let covered = matches!(what, Do::Key(a) if a != Action::Settings && a != Action::CheatSheet)
-            || matches!(what, Do::Track(_) | Do::DeleteTrack | Do::OnTrack(_));
+            || matches!(
+                what,
+                Do::Track(_) | Do::Section | Do::DeleteTrack | Do::OnTrack(_)
+            );
         if covered && self.saved.open {
             return Some("Close the start page first");
+        }
+        if what == Do::Line("section.row") && self.view.sections.is_empty() {
+            return Some("Make a section first");
         }
         if what == Do::Line("punch") && self.view.punch.is_none() {
             return Some("Set the punch range first");
@@ -304,6 +317,11 @@ impl App {
                     .unwrap_or_else(|| word.into());
                 self.menu_lines
                     .push(format!("track.add {kind} {}", quote(&name)));
+            }
+            Do::Section => {
+                let range = self.edit.range.as_ref();
+                let line = crate::section_row::new_section(&self.view, range, self.edit.cursor);
+                self.menu_lines.push(line);
             }
             Do::DeleteTrack => {
                 if let Some(p) = self.selected_path() {

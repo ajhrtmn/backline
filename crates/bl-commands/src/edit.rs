@@ -139,9 +139,9 @@ pub(crate) fn clip(snap: &ProjectSnapshot, what: &str) -> Result<(NodeId, Clip)>
 }
 
 /// A clip's or a take's colour as typed: 0 follows the track.
-pub(crate) fn clip_colour(a: &Args, i: usize) -> Result<u8> {
+pub(crate) fn clip_colour(a: &Args, w: &str) -> Result<u8> {
     use bl_model::CLIP_COLOURS;
-    let w = a.at(i).trim().to_ascii_lowercase();
+    let w = w.trim().to_ascii_lowercase();
     if matches!(w.as_str(), "auto" | "track" | "0") {
         return Ok(0);
     }
@@ -542,7 +542,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             if ids.is_empty() {
                 return Err(a.wrong("name at least one clip"));
             }
-            let colour = clip_colour(a, 1)?;
+            let colour = clip_colour(a, a.at(1))?;
             ws.project_mut().set_clips_colour(&ids, colour)?;
             let what = if ids.len() == 1 { ids[0].to_string() } else { format!("{} clips", ids.len()) };
             Ok(Outcome::changed(format!("{what}: {}", colour_name(colour))))

@@ -1,90 +1,10 @@
 // Bounce in place and freezes (SongPrint): the song sounds the same with the
 // bounce in place of what it was made from, and nothing waits for it.
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "Rendering.h"
-#include "Stage.h"
+#include "SongFolder.h"
 
 namespace
 {
-/** -120 dB: M6's exit test. */
-constexpr float nothing = 1.0e-6f;
-
-juce::String db (float x) { return juce::String (juce::Decibels::gainToDecibels (x, -200.0f), 1) + " dB"; }
-
-/** A song in a folder, with the engine to render it. */
-struct Song
-{
-    juce::File dir = juce::File::createTempFile ("bouncing");
-    te::Engine engine { std::make_unique<bl::EngineSettings> ("BacklineTests"), nullptr, std::make_unique<HeadlessBehaviour>() };
-    rust::Box<bl::Project> song;
-
-    explicit Song (std::initializer_list<const char*> lines = {}) : song (made())
-    {
-        bl::registerBuiltInPlugins (engine);
-        for (const char* l : lines)
-            run (l);
-    }
-    ~Song()
-    {
-        song->close_session();
-        dir.deleteRecursively();
-    }
-    rust::Box<bl::Project> made()
-    {
-        dir.createDirectory();
-        return bl::project_create_at (bl::toRust (dir.getChildFile ("Song.backline").getFullPathName()), "Song");
-    }
-
-    void run (const juce::String& line)
-    {
-        song->run_command (bl::toRust (line), 0);
-    }
-    bool can (const juce::String& line)
-    {
-        try { run (line); return true; }
-        catch (const std::exception&) { return false; }
-    }
-    juce::String id (const juce::String& name) { return bl::toJuce (song->nodes()[(size_t) nodeIndex (*song, name.toRawUTF8())].id); }
-
-    /** A track that plays `seconds` of a sound of its own from `at`. */
-    void track (const juce::String& name, double seconds, double at = 0, double fileRate = rate)
-    {
-        const auto f = dir.getChildFile (name + ".wav");
-        juce::WavAudioFormat wav;
-        juce::Random random (name.hashCode());
-        {
-            std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (new juce::FileOutputStream (f), fileRate, 2, 24, {}, 0));
-            juce::AudioBuffer<float> b (2, (int) (seconds * fileRate));
-            const auto hz = 80.0 + random.nextInt (900);
-            for (int c = 0; c < 2; ++c)
-                for (int i = 0; i < b.getNumSamples(); ++i)
-                    b.setSample (c, i, 0.15f * (float) std::sin (i * hz * juce::MathConstants<double>::twoPi / fileRate) + 0.05f * (random.nextFloat() - 0.5f));
-            w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
-        }
-        if (nodeIndex (*song, name.toRawUTF8()) < 0)
-            run ("track.add audio " + name);
-        song->import_audio (bl::toRust (id (name)), bl::toRust (f.getFullPathName()), (int64_t) (at * rate));
-    }
-
-    juce::AudioBuffer<float> mix() { return mixOf (engine, *song, filesOf (song)); }
-    bl::SongPrint::Result bounce (const juce::String& name) { return print (engine, song, jobFor (*song, name, false)); }
-    bl::SongPrint::Result freeze (const juce::String& name) { return print (engine, song, jobFor (*song, name, true)); }
-    bl::BridgePrintJob range (const juce::String& name, double from, double to)
-    {
-        auto j = jobFor (*song, name, false);
-        j.range = true;
-        j.from = (int64_t) (from * rate);
-        j.to = (int64_t) (to * rate);
-        return j;
-    }
-    /** Files left over from prints. */
-    int leftOver() const
-    {
-        return dir.getChildFile ("Song.backline").getNumberOfChildFiles (juce::File::findFiles, "print-*")
-               + dir.getChildFile ("Song.backline").findChildFiles (juce::File::findFiles, true, "print-*").size();
-    }
-};
-
 /** Everything the exit test asks for, in one song. */
 void full (Song& s)
 {
@@ -551,31 +471,50 @@ static void inTheWay()
             CHECK (! p.finish (*s.song, 1).failed);
             s.run ("undo");
         }
-        // Not even written to, or gone half way.
+        // Its folder can't be written to, from the start or half way; or its
+        // sound is taken away before it's in the song.
         const auto folder = s.dir.getChildFile ("Song.backline");
+        const auto cache = folder.getChildFile ("Project/Cache"), aside = folder.getChildFile ("Project/Aside");
         const auto was = whatsIn (*s.song);
-        for (const bool early : { true, false })
+        juce::Array<juce::File> dirs { folder };
+        dirs.addArray (folder.findChildFiles (juce::File::findDirectories, true));
+        const auto lock = [&] (bool on) { for (auto& d : dirs) d.setReadOnly (on, false); };
+        const auto fails = [&] (const char* how, const std::function<void()>& before, const std::function<void()>& half, const std::function<void()>& after)
         {
             juce::String said;
-            juce::Array<juce::File> dirs { folder };
-            dirs.addArray (folder.findChildFiles (juce::File::findDirectories, true));
-            const auto lock = [&] (bool on) { for (auto& d : dirs) d.setReadOnly (on, false); };
+            before();
             try
             {
-                if (early)
-                    lock (true);
                 bl::SongPrint p (s.engine, s.song->start_printing (jobFor (*s.song, "A", false)), from());
                 CHECK (waitFor ([&] { return p.follow (*s.song); }));
-                lock (true);
+                half();
                 const auto r = p.finish (*s.song, 1);
                 said = r.said;
                 CHECK (r.failed);
             }
             catch (const std::exception& e) { said = juce::String::fromUTF8 (e.what()); }
-            lock (false);
-            std::cout << "  read-only: " << said << "\n";
+            after();
+            std::cout << "  " << how << ": " << said << "\n";
             CHECK (said.isNotEmpty() && whatsIn (*s.song) == was);
+        };
+        const auto nothingYet = [] {};
+        // Windows lets files into a folder that's read-only.
+        if ((juce::SystemStats::getOperatingSystemType() & juce::SystemStats::Windows) == 0)
+        {
+            fails ("read-only", [&] { lock (true); }, nothingYet, [&] { lock (false); });
+            fails ("read-only half way", nothingYet, [&] { lock (true); }, [&] { lock (false); });
         }
+        fails ("no folder for it", [&] { CHECK ((! cache.exists() || cache.moveFileTo (aside)) && cache.replaceWithText ("in the way")); }, nothingYet,
+               [&] { CHECK (cache.deleteFile() && (! aside.exists() || aside.moveFileTo (cache))); });
+        fails ("taken away", nothingYet, [&]
+               {
+                   // With one a locked folder kept, which goes when it's opened again.
+                   const auto made = cache.findChildFiles (juce::File::findFiles, false, "print-*");
+                   CHECK (! made.isEmpty());
+                   for (const auto& f : made)
+                       CHECK (f.deleteFile());
+               }, nothingYet);
+        CHECK (s.leftOver() == 0);
 
         // Closed in the middle, and opened again.
         {

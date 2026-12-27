@@ -500,6 +500,15 @@ pub(crate) fn write_first_place(m: &LoroMap, before: &crate::TempoMap) -> Result
     Ok(())
 }
 
+/// A clip goes elsewhere as it is: its place, and nothing else.
+pub(crate) fn write_start(m: &LoroMap, c: &Clip) -> Result<()> {
+    let m = Slots { map: m, new: false };
+    match c.place {
+        Some(p) => write_musical(&m, "at", p.at, stored(&m, "start", c.start)?),
+        None => Ok(m.insert("start", c.start)?),
+    }
+}
+
 /// Write down what a recording from before clips could be stretched plays
 /// at: the song's tempo as it is.
 pub(crate) fn write_recorded(m: &LoroMap, time: &SongTime) -> Result<()> {
@@ -728,12 +737,12 @@ pub(crate) fn write_clip(map: &LoroMap, c: &Clip) -> Result<()> {
 }
 
 /// The same into the map of a clip that's only just been made.
-fn write_new_clip(map: &LoroMap, c: &Clip) -> Result<()> {
+pub(crate) fn write_new_clip(map: &LoroMap, c: &Clip) -> Result<()> {
     write_fields(&Slots { map, new: true }, c)
 }
 
 /// What's left of a clip after a cut: most often only its length changes.
-fn write_cut(map: &LoroMap, was: &Clip, c: &Clip) -> Result<()> {
+pub(crate) fn write_cut(map: &LoroMap, was: &Clip, c: &Clip) -> Result<()> {
     let shorter = Clip {
         length: c.length,
         ..was.clone()

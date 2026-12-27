@@ -311,6 +311,7 @@ mod tests {
             })
         };
         w.app.printing = bounce(false, Some(7), 0);
+        w.frames();
         assert!(w.sees("BOUNCING   7%"));
         w.app.printing = bounce(true, None, 2);
         w.frames();

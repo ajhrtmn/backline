@@ -63,6 +63,26 @@ Right-click the ruler to pick one from that bar on, or type meter.add 9 7/8.
 
 Try: Count out loud across the change. The click counts the new meter from its first bar.
 
+## section: Section
+
+A part of the song with a name: intro, verse, chorus. They're in a row on top of the ruler.
+
+```figure
+caption The chorus goes before the verse, with everything in it
+line faint 5,10 90,10
+line 5,10 30,10 30,22 5,22 5,10
+line 33,10 58,10 58,22 33,22 33,10
+line 61,10 90,10 90,22 61,22 61,10
+curve 75,26 60,42 45,28
+label 8,17 intro
+label 36,17 verse
+label 64,17 chorus
+```
+
+Drag one and everything in it goes along, on every track: clips, takes, automation, tempo and meter changes. The rest closes up behind it. A clip that crosses its edge is cut there, and is whole again when you move it back. Tap one for its name, its colour, its bars, and to copy or delete it. To mark a new one, choose New Section in the Transport menu, or type section.add Verse 1 9.
+
+Try: Put the chorus first and play the song from the top.
+
 ## key: Key
 
 The note and scale the song is built on. Backline uses it to help you stay in tune.

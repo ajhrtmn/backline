@@ -250,7 +250,7 @@ pub struct Knot {
     pub pos: f64,
     pub shape: Shape,
     pub bend: f64,
-    /// All of the shape without. Not for a hold or stairs.
+    /// All of the shape without. Not for a hold.
     pub part: Option<Part>,
 }
 
@@ -266,6 +266,23 @@ impl Knot {
             return 1.0;
         }
         unit((self.shape.at(p.from + p.long * a, self.bend) - p.low) * p.per)
+    }
+
+    /// Where each of its stairs ends, 0 to 1 along the stretch to the next
+    /// point: all of them, or those in the part that's left. The last is 1.
+    pub fn stairs(&self) -> impl Iterator<Item = f64> + '_ {
+        let n = match self.shape {
+            Shape::Stairs(n) => f64::from(n.max(1)),
+            _ => 1.0,
+        };
+        let (from, long) = self.part.map_or((0.0, 1.0), |p| (p.from, p.long));
+        let edge = move |k: f64| (k / n - from) / long;
+        let first = (from * n).floor() as u16 + 1;
+        // An edge that's a hair from an end is the end.
+        (first..=n as u16)
+            .map(move |k| edge(f64::from(k)))
+            .filter(|x| *x > 1e-9 && *x < 1.0 - 1e-9)
+            .chain([1.0])
     }
 }
 
@@ -306,7 +323,7 @@ impl Curve {
                     k.pos = travel.to_pos(travel.from_pos(k.pos));
                     k.shape = Shape::Hold;
                 }
-                if matches!(k.shape, Shape::Hold | Shape::Stairs(_)) {
+                if k.shape == Shape::Hold {
                     k.part = None;
                 }
                 k
@@ -376,12 +393,13 @@ impl Curve {
         match a.shape {
             _ if a.pos == b.pos => b.frame,
             Shape::Hold => b.frame,
-            Shape::Stairs(n) => {
+            Shape::Stairs(_) => {
                 // The next stair up, or this one still: the sums that say
                 // where it starts can be a hair off.
-                let (n, long) = (f64::from(n.max(1)), b.frame - a.frame);
-                let next = ((frame - a.frame) / long * n).floor() + 1.0;
-                let at = a.frame + long * next / n;
+                let long = b.frame - a.frame;
+                let along = (frame - a.frame) / long;
+                let next = a.stairs().find(|x| *x > along).unwrap_or(1.0);
+                let at = a.frame + long * next;
                 if at > frame && self.pos(at - 1e-6 * long, &mut { *hint }) == here {
                     at.min(b.frame)
                 } else {
@@ -421,14 +439,12 @@ impl Curve {
             let frame = |x: f64| a.frame + (b.frame - a.frame) * x;
             match a.shape {
                 Shape::Hold => put(b.frame, a.pos),
-                Shape::Stairs(n) => {
-                    let n = n.max(1);
-                    for i in 1..=n {
-                        let x = f64::from(i) / f64::from(n);
-                        put(frame(x), at((f64::from(i) - 0.5) / f64::from(n)));
-                        if i < n {
-                            put(frame(x), at((f64::from(i) + 0.5) / f64::from(n)));
-                        }
+                Shape::Stairs(_) => {
+                    let mut from = 0.0;
+                    for x in a.stairs() {
+                        put(frame(from), at(0.5 * (from + x)));
+                        put(frame(x), at(0.5 * (from + x)));
+                        from = x;
                     }
                 }
                 _ => self.halve((0.0, 1.0), &at, off, 9, &mut |x| put(frame(x), at(x))),

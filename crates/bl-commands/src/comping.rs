@@ -136,7 +136,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let (n, t) = on(&s, a)?;
-            let colour = clip_colour(a, 2)?;
+            let colour = clip_colour(a, a.at(2))?;
             ws.project_mut().colour_take(n.id, &t.id, colour)?;
             Ok(Outcome::changed(format!("\"{}\": {}", t.name, colour_name(colour))))
         },

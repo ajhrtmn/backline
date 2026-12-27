@@ -39,12 +39,14 @@ mod recording;
 mod registry;
 mod routing;
 mod scale;
+mod sections;
 mod song;
 pub mod start;
 mod strips;
 mod syntax;
 mod taking;
 pub mod templates;
+
 mod tempo;
 mod time;
 mod timing;

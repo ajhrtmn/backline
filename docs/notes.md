@@ -31,6 +31,10 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - A cut may leave a gain point outside its clip, and half a fade
   (`Fade.part`). Both are right: that's how the halves play as the whole.
 
+- **A new thing on the timeline belongs in `OnTimeline`** (`bl-model/src/arrange.rs`), or a moved section leaves it behind. The compiler asks for it.
+- A loop of many small writes takes ids for all of them first and commits
+  once: a commit for each of 1,024 lanes took 40 ms of a move's 100.
+
 ## Automation and lanes
 
 - Automation, learnt in piece 8: the fader comes 5 ms after a hand, so compare
@@ -199,6 +203,9 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   an empty home, `HOME=$(mktemp -d)`. JUCE never reads `XDG_CONFIG_HOME`.
 - **Don't run eight C++ tests that play at once here:** each has several threads, and tests with a time limit of their own then fail for want of time. Two to four.
 - **A C++ build runs Rust first, and a broken crate leaves the old test program in place.** Check the build's exit code before believing a test, or you'll chase a fault that's already fixed.
+- A read-only folder stops nobody from writing into it on Windows. To make a
+  write fail everywhere, put a file where the folder should be, or take the
+  finished file away.
 
 ## Waiting and timing in tests
 
@@ -219,6 +226,11 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - The nightly must fit in 90 minutes on all three systems; it took 53 after
   piece 8a. It runs by itself every night: new fuzz tests get their many cases
   here (above), and a slow one its place in nightly.yml.
+- What rounds to a sample goes wrong once in tens of thousands of cases: the
+  128 of every push found nothing in `arrange`. Run a new random test once at
+  60,000, and again after each fix.
+- Compare lists of what's heard by finding each one's match, not in sorted
+  order: a rounded sample at a loop's end changes the order.
 
 ## Speed
 

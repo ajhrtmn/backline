@@ -24,6 +24,11 @@ use std::sync::Arc;
 
 const TEMPO: &str = "tempo_map/";
 const METER: &str = "meter_map/";
+/// The change an arrangement has the song start with: its id, for when it's
+/// moved away from there again.
+const STARTS_WITH: &str = "tempo_start_was";
+/// The same for the first bar's meter, which has no id.
+const METER_STARTS: &str = "meter_start_was";
 
 /// What clips are placed with: the map, and for clips without a musical
 /// place, the single tempo they were placed at.
@@ -309,7 +314,7 @@ impl Project {
     /// A song whose tempo was changed before clips could be stretched plays
     /// its recordings as they are at the tempo it has now: that becomes the
     /// tempo they were made at, once.
-    fn remember_clips(&mut self) -> Result<()> {
+    pub(crate) fn remember_clips(&mut self) -> Result<()> {
         let song = self.song();
         let time = self.song_time();
         if time.recorded {
@@ -325,6 +330,102 @@ impl Project {
         };
         song.insert("clips_tempo", before.start_bpm())?;
         self.each_clip(|m| crate::clips::write_first_place(m, &before))
+    }
+
+    /// Make the song's tempo changes these, as part of the edit it's called
+    /// in. `was` is what they are.
+    pub(crate) fn set_tempos(
+        &self,
+        was: &[TempoChange],
+        now: &[TempoChange],
+        starts_with: Option<&TempoId>,
+    ) -> Result<()> {
+        if self.starts_with().as_ref() != starts_with {
+            match starts_with {
+                Some(id) => self.song().insert(STARTS_WITH, id.0.as_str())?,
+                None => self.song().delete(STARTS_WITH)?,
+            }
+        }
+        for id in self.stored_changes(TEMPO) {
+            if !now.iter().any(|t| t.id.0 == id) {
+                self.song().delete(&format!("{TEMPO}{id}"))?;
+            }
+        }
+        for t in now.iter().filter(|t| !was.contains(t)) {
+            self.write_tempo(t)?;
+        }
+        Ok(())
+    }
+
+    /// The same for its meter changes, each with whether it was put in by an
+    /// [`crate::Arrangement`]: that's a third thing in its entry, which
+    /// changes nothing about the bars.
+    pub(crate) fn set_meters(
+        &self,
+        was: &[MeterChange],
+        now: &[(MeterChange, bool)],
+    ) -> Result<()> {
+        let song = self.song();
+        for bar in self.stored_changes(METER) {
+            if !now.iter().any(|(m, _)| m.bar.to_string() == bar) {
+                song.delete(&format!("{METER}{bar}"))?;
+            }
+        }
+        let seams = self.meter_seams();
+        for (m, seam) in now {
+            if was.contains(m) && *seam == seams.contains(&m.bar) {
+                continue;
+            }
+            let (beats, unit) = (i64::from(m.meter.beats), i64::from(m.meter.unit));
+            if m.bar == 1 {
+                song.insert("meter_beats", beats)?;
+                song.insert("meter_unit", unit)?;
+                if !seam {
+                    song.insert(METER_STARTS, true)?;
+                } else if song.get(METER_STARTS).is_some() {
+                    song.delete(METER_STARTS)?;
+                }
+                continue;
+            }
+            let mut v = vec![LoroValue::I64(beats), LoroValue::I64(unit)];
+            v.extend(seam.then_some(LoroValue::Bool(true)));
+            song.insert(&format!("{METER}{}", m.bar), LoroValue::List(v.into()))?;
+        }
+        Ok(())
+    }
+
+    /// What's stored under keys that start with this, in order.
+    fn stored_changes(&self, prefix: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        self.song()
+            .for_each(|k, _| out.extend(k.strip_prefix(prefix).map(str::to_owned)));
+        out.sort();
+        out
+    }
+
+    /// Which change the song's start has become, if it was moved there.
+    pub(crate) fn starts_with(&self) -> Option<TempoId> {
+        let id = crate::get_str(&self.song(), STARTS_WITH)?;
+        let free = !id.is_empty() && id.len() <= 64 && id != TempoId::START;
+        let taken = self.song().get(&format!("{TEMPO}{id}")).is_some();
+        (free && !taken).then_some(TempoId(id))
+    }
+
+    /// The bars where an arrangement put a meter change, or nobody did.
+    pub(crate) fn meter_seams(&self) -> Vec<i64> {
+        let mut out = Vec::new();
+        if get_bool(&self.song(), METER_STARTS) != Some(true) {
+            out.push(1);
+        }
+        self.song().for_each(|k, v| {
+            let bar = k.strip_prefix(METER).and_then(|b| b.parse().ok());
+            if let (Some(bar), ValueOrContainer::Value(LoroValue::List(f))) = (bar, v) {
+                if matches!(f.get(2), Some(LoroValue::Bool(true))) {
+                    out.push(bar);
+                }
+            }
+        });
+        out
     }
 
     /// Clips that follow the song keep their bars when the tempo changes;

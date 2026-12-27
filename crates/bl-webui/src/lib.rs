@@ -27,6 +27,7 @@ pub mod roll;
 mod scissors;
 pub mod take_lanes;
 pub use bl_dsp::taper;
+mod section_row;
 mod tempo_row;
 pub mod theme;
 mod toggle;

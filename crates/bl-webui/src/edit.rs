@@ -218,6 +218,7 @@ pub struct EditState {
     /// The area clips are drawn in, last frame.
     pub lanes: Rect,
     /// The tempo and meter row, and the ruler's height with it.
+    pub section_row: crate::section_row::SectionRow,
     pub tempo_row: crate::tempo_row::TempoRow,
     pub ruler: f32,
     /// The cycle and punch range in the ruler.
@@ -260,6 +261,7 @@ impl Default for EditState {
             folded: Default::default(),
             show_hidden: false,
             scroll_y: 0.0,
+            section_row: Default::default(),
             tempo_row: Default::default(),
             ruler: RULER,
             ranges: Default::default(),
@@ -389,7 +391,8 @@ impl EditState {
         self.take_lanes.settle(view, self.range.as_ref());
         self.auto.settle(view);
         self.playhead = playhead;
-        self.ruler = RULER + self.tempo_row.height(&view.tempo);
+        let rows = self.section_row.height(&view.sections) + self.tempo_row.height(&view.tempo);
+        self.ruler = RULER + rows;
     }
 
     /// Where the song is: the playhead, or the cursor with no engine.
@@ -414,6 +417,7 @@ impl EditState {
             || self.selecting.is_some()
             || self.take_lanes.busy()
             || self.auto.busy()
+            || self.section_row.busy()
             || self.tempo_row.busy()
     }
 
@@ -1019,9 +1023,11 @@ pub fn lanes(
     let bars_every = ((10.0 * tl.samples_per_px / bar).ceil() as i64).max(1);
     let lines = shown.lines(start, end, 4_000);
     let label_bar = (60.0 * tl.samples_per_px / bar).ceil().max(1.0) as i64;
-    // The tempo and meter on top, then the bars.
+    // The sections on top, the tempo and meter, then the bars.
     let whole = Rect::from_min_size(area.min, vec2(area.width(), st.ruler));
-    let (tempo_row, ruler) = whole.split_top_bottom_at_y(area.top() + st.ruler - RULER);
+    let (over, ruler) = whole.split_top_bottom_at_y(area.top() + st.ruler - RULER);
+    let sections = st.section_row.height(&view.sections);
+    let (section_row, tempo_row) = over.split_top_bottom_at_y(area.top() + sections);
     painter.rect_filled(ruler, CornerRadius::ZERO, t.raise);
     st.ranges.show(ui, t, view, &tl, ruler, resp.hover_pos());
     for line in lines {
@@ -1057,6 +1063,11 @@ pub fn lanes(
     if tempo_row.height() > 0.0 {
         let g = grid(view, st.division);
         st.tempo_row.show(ui, t, &g, &tl, tempo_row, out);
+    }
+
+    if sections > 0.0 {
+        st.section_row
+            .show(ui, t, view, &tl, (section_row, area), out);
     }
 
     let on_top = painter.clone();
@@ -1506,6 +1517,10 @@ pub fn lanes(
         resp.context_menu(|ui| {
             st.tempo_row.menu(ui, &g, out);
             crate::ranges::menu(ui, view, st.range.as_ref(), out);
+            if let Some(at) = st.tempo_row.place() {
+                let shown = st.section_row.shown;
+                crate::section_row::ruler_menu(ui, view, shown, at, st.range.as_ref(), out);
+            }
         });
     } else if let Some(((id, muted, colour), (audio, looped, follows, at_speed))) = menu_clip {
         resp.context_menu(|ui| {

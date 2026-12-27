@@ -19,6 +19,7 @@ void usageTests();
 void blendingTests();
 void cuttingTests();
 void bouncingTests();
+void sectionTests();
 
 int main (int argc, char** argv)
 {
@@ -2120,6 +2121,7 @@ int main (int argc, char** argv)
     takingTests();
     exportingTests();
     bouncingTests();
+    sectionTests();
     compingTests();
     automatingTests();
     writingTests();

@@ -1,0 +1,12 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 974efabc3f1ce190148678764d105c00e78340f5bc1be39a68269f9df8d0ef66 # shrinks to things = [Thing { kind: 2, at: 20, long: 8, more: 839, follows: false }], tempos = [(6, 85, false), (12, 154, false)], moves = [(0, 13, 1, 0)]
+cc f93dddcafecf011539058e8a0ab8ef4a796b4df1d6961ed9240ffee667751181 # shrinks to things = [Thing { kind: 0, at: 28, long: 1, more: 702, follows: false }], tempos = [(4, 164, false)], meters = {}, moves = [(7, 2, 2), (3, 2, 7), (5, 1, 1)]
+cc 27046c22de0b107324405119c00dce3e8ceaca644adf6f2f3e6163e914c273c6 # shrinks to things = [Thing { kind: 0, at: 0, long: 7, more: 807, follows: false }], tempos = [(10, 92, false), (11, 146, false)], meters = {10: 7}, moves = [(1, 5, 16), (1, 1, 12)]
+cc 957adecfbc4a5a388d1d20af0a950d63f0f649c661a4c4aaf6277992d8eea4f3 # shrinks to things = [Thing { kind: 0, at: 3, long: 16, more: 0, follows: false }], tempos = [(7, 151, true), (14, 199, false)], (a, long, d) = (8, 1, 0)
+cc a9e345803e0542c2864b6604310088be64fd04ce8c95b9deead33707e4ed2c1d # shrinks to things = [Thing { kind: 0, at: 14, long: 1, more: 6, follows: false }], tempos = [(11, 148, false)], meters = {2: 5}, moves = [(5, 4, 1), (8, 2, 1)]
+cc 3373d4456c99a2ace643460cf7b8c31e5c609042424048debfb3598054dd43b9 # shrinks to things = [Thing { kind: 2, at: 23, long: 4, more: 162, follows: false }, Thing { kind: 0, at: 24, long: 1, more: 44, follows: false }], tempos = [(11, 169, false)], moves = [(0, 6, 11, 0)]

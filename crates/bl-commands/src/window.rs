@@ -21,6 +21,8 @@ pub enum WindowChange {
     PianoRoll(Option<bool>),
     /// The ruler's tempo and meter row shown, hidden or flipped.
     TempoRow(Option<bool>),
+    /// Show or hide the row of sections; `None` is the other way from now.
+    SectionRow(Option<bool>),
     /// List this computer's MIDI inputs.
     MidiInputs,
     /// Switch MIDI input `device` (1-based; `None` = all) on, off or over.
@@ -410,6 +412,9 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
             "tempo.row" => Ok(WindowChange::TempoRow(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
+            "section.row" => Ok(WindowChange::SectionRow(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
             "roll" => Ok(WindowChange::PianoRoll(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
@@ -724,6 +729,15 @@ CommandSpec {
     aliases: &[],
     usage: "tempo.row [on|off]",
     summary: "Show or hide the tempo and meter row on the ruler. With one tempo and one meter it isn't there.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "section.row",
+    aliases: &[],
+    usage: "section.row [on|off]",
+    summary: "Show or hide the row of sections above the ruler.",
     positional: (0, 1),
     flags: &[],
     run: |_, _, _| Err(no_window()),

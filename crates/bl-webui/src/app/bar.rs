@@ -25,7 +25,8 @@ const GROUPS: &[(Group, u8)] = &[
     (Group::Meter, 7),
     (Group::Key, 7),
     (Group::Notice, 2),
-    // One group that folds first.
+    // These fold first.
+    (Group::Sections, 0),
     (Group::Setup, 0),
     (Group::Usage, 1),
     (Group::Panes, 9),
@@ -50,6 +51,7 @@ enum Group {
     Meter,
     Key,
     Notice,
+    Sections,
     Setup,
     Usage,
     Panes,
@@ -157,6 +159,7 @@ impl App {
             .map(|p| (p.freeze, p.percent.is_some(), p.waiting.min(99)))
             .hash(&mut h);
         self.usage.hidden.hash(&mut h);
+        (v.sections.is_empty(), self.edit.section_row.shown).hash(&mut h);
         self.low_latency_now().hash(&mut h);
         format!(
             "{:.1}{:.1}",
@@ -258,6 +261,7 @@ impl App {
             Group::Meter => self.meter_readout(ui, t, out),
             Group::Key => self.key_readout(ui, t, out),
             Group::Notice => self.budget_notice(ui, t, out),
+            Group::Sections => self.section_button(ui, out),
             Group::Setup => self.setup_switches(ui, t, out),
             Group::Usage => {
                 if !self.usage.hidden {
@@ -401,6 +405,23 @@ impl App {
         {
             let range = self.edit.range.as_ref();
             out.push(crate::ranges::toggle(&self.view, range, self.edit.cursor));
+        }
+    }
+
+    /// The first section by a plain tap, also where there are no menus, or
+    /// the row back when it's hidden (BL-TCH-01). The row has the rest.
+    fn section_button(&mut self, ui: &mut egui::Ui, out: &mut Vec<String>) {
+        let none = self.view.sections.is_empty();
+        if !none && self.edit.section_row.shown {
+            return;
+        }
+        let says = if none { "+ Section" } else { "Sections" };
+        if ui.button(says).explains("song.section").clicked() {
+            if none {
+                self.choose(super::menus::Do::Section);
+            } else {
+                out.push("section.row on".into());
+            }
         }
     }
 

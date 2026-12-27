@@ -436,19 +436,18 @@ fn trace(c: &Curve, a: &Axes) -> Vec<Pos2> {
                     t.out.push(pos2(x1, a.y(p.pos)));
                 }
             }
-            Way::Stairs(n) => {
-                let n = n.max(1);
-                for s in 1..=n {
-                    let x = x0 + (x1 - x0) * f32::from(s) / f32::from(n);
-                    let level = |s: f32| at(x0 + (x1 - x0) * (s + 0.5) / f32::from(n));
-                    if x < left || x > right {
-                        continue;
+            Way::Stairs(_) => {
+                let mut from = x0;
+                for along in p.stairs() {
+                    let x = x0 + (x1 - x0) * along as f32;
+                    let level = at(0.5 * (from + x));
+                    for x in [from, x] {
+                        if x >= left && x <= right {
+                            t.flush();
+                            t.out.push(pos2(x, level));
+                        }
                     }
-                    t.flush();
-                    t.out.push(pos2(x, level(f32::from(s) - 1.0)));
-                    if s < n {
-                        t.out.push(pos2(x, level(f32::from(s))));
-                    }
+                    from = x;
                 }
             }
             Way::Linear if p.bend == 0.0 && p.part.is_none() => {}

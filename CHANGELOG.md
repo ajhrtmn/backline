@@ -271,3 +271,8 @@
 - Fixed: what was sent to a stack with nothing in it was silent.
 - Fixed: soloing a stack or bus that others are routed to silenced some of them, and a solo inside a frozen stack silenced the stack.
 - Fixed: a bus could be moved into a stack that sends to it, which fed it back into itself. It's refused, with the reason.
+- **Sections.** Name the parts of a song and move them: `section.add`, `.list`, `.rename`, `.colour`, `.resize`, `.remove`, or New Section in the Transport menu, + Section in the bar, the ruler's menu. They're a row of blocks on top of the ruler, there once a song has one (`section.row` hides it).
+- **Moving a section moves everything in it,** on every track, hidden ones too: clips, takes, automation, tempo and meter changes, as one undo step. Drag it, or `section.move`. `section.duplicate`, `.insert` and `.delete` do the same with a copy, empty bars, or none of it. A clip, a loop, a fade or a curve that crosses an edge is cut there and is whole again when the section comes back.
+- A tap on a section opens all there is to do with it, its first and last bar among them, so nothing needs a right-click or a steady hand.
+- A track whose freeze no longer fits after a move plays live, and the command says which; moved back, the freeze plays again. The cycle and punch ranges stay where they are.
+- A song whose meter changes can only be cut on a bar line; the command says so.

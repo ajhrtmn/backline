@@ -28,6 +28,8 @@ struct Stale {
     everything: bool,
     /// The song's settings, its tempo map among them, may have changed.
     time: bool,
+    /// Its sections may have.
+    sections: bool,
     /// Read again: node maps for their own fields, clip lists, takes and
     /// lanes.
     containers: HashSet<ContainerID>,
@@ -108,6 +110,7 @@ struct Shelves {
     lane: Shelf<Lane>,
     /// The song's tempo map, as last read.
     time: Option<SongTime>,
+    sections: Option<Arc<[crate::Section]>>,
 }
 
 /// A track's clips, and the map their samples were worked out with.
@@ -157,14 +160,18 @@ impl SnapshotCache {
             if e.triggered_by != EventTriggerKind::Local {
                 s.everything = true;
                 s.time = true;
+                s.sections = true;
                 return;
             }
             for d in &e.events {
                 if d.is_unknown {
                     s.everything = true;
                     s.time = true;
+                    s.sections = true;
                 }
+                let part = |(_, i): &(ContainerID, Index)| matches!(i, Index::Key(k) if crate::sections::is_section(k));
                 s.time |= d.target == &song;
+                s.sections |= d.target == &song || d.path.iter().any(part);
                 s.mark(d);
             }
         }));
@@ -180,6 +187,7 @@ impl SnapshotCache {
                 lanes: Shelf(HashMap::new()),
                 lane: Shelf(HashMap::new()),
                 time: None,
+                sections: None,
             }),
             _subscription: sub,
         }
@@ -226,6 +234,7 @@ impl SnapshotCache {
         }
         *s = Stale {
             time: s.time,
+            sections: s.sections,
             ..Stale::default()
         };
     }
@@ -371,5 +380,18 @@ impl NodeSource for SnapshotCache {
 
     fn time(&self, doc: &LoroDoc) -> SongTime {
         self.song_time(doc)
+    }
+
+    fn sections(&self, song: &LoroMap) -> Arc<[crate::Section]> {
+        let changed = std::mem::take(&mut lock(&self.stale).sections);
+        let mut kept = lock(&self.kept);
+        match &kept.sections {
+            Some(s) if !changed => s.clone(),
+            _ => {
+                let fresh: Arc<[crate::Section]> = crate::sections::read_sections(song).into();
+                kept.sections = Some(fresh.clone());
+                fresh
+            }
+        }
     }
 }

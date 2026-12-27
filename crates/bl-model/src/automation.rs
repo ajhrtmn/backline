@@ -167,6 +167,19 @@ impl LineShape {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct PointId(pub String);
 
+impl PointId {
+    /// What a point is called that only holds what a cut left, until it's
+    /// in a lane and has an id of its own that starts the same.
+    pub fn seam() -> PointId {
+        PointId("s".into())
+    }
+
+    /// Whether an arrangement put the point there, where it cut the line.
+    pub fn is_seam(&self) -> bool {
+        self.0.starts_with('s')
+    }
+}
+
 impl std::fmt::Display for PointId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -237,7 +250,7 @@ impl LanePoint {
             _ => 0,
         };
         let smooth = match self.shape {
-            LineShape::Hold | LineShape::Stairs => false,
+            LineShape::Hold => false,
             LineShape::Linear => self.bend != 0.0,
             _ => true,
         };
@@ -818,6 +831,71 @@ impl Project {
             p.doc().commit();
             Ok(ids)
         })
+    }
+
+    /// Make these lanes' points these: the ones with an id a lane knows are
+    /// changed, ones without one are new, and the rest goes. One undo step.
+    pub fn rewrite_lanes(&mut self, all: &[(Strip, LaneTarget, Vec<LanePoint>)]) -> Result<()> {
+        // Ids for all of them at once: nothing's stored until the end.
+        let new = all.iter().map(|(_, _, now)| now.len()).sum();
+        let mut ids = [self.fresh_ids("s", new), self.fresh_ids("p", new)];
+        self.together(|p| {
+            for (strip, target, now) in all {
+                p.rewrite_lane(*strip, target, now, &mut ids)?;
+            }
+            Ok(())
+        })
+    }
+
+    fn rewrite_lane(
+        &mut self,
+        strip: Strip,
+        target: &LaneTarget,
+        now: &[LanePoint],
+        [seams, fresh]: &mut [impl Iterator<Item = String>; 2],
+    ) -> Result<()> {
+        let now = now
+            .iter()
+            .map(|p| check_point(p, target))
+            .collect::<Result<Vec<_>>>()?;
+        let lane = self.stored(strip, target)?;
+        let mut have = lane.points().named();
+        full(now.len(), have.points.len())?;
+        let by_id: HashMap<&str, &LanePoint> = now.iter().map(|p| (p.id.0.as_str(), p)).collect();
+        let (mut gone, mut changes, mut known) = (Vec::new(), Vec::new(), HashSet::new());
+        for (n, (p, _)) in have.points.iter().enumerate() {
+            match by_id.get(p.id.0.as_str()) {
+                None => gone.push(n),
+                Some(new) => {
+                    known.insert(p.id.0.clone());
+                    if **new != *p {
+                        changes.push((n, *new));
+                    }
+                }
+            }
+        }
+        let new = |p: &&LanePoint| !known.contains(&p.id.0);
+        let (cut, copied): (Vec<&LanePoint>, Vec<&LanePoint>) =
+            now.iter().filter(new).partition(|p| p.id.is_seam());
+        have.remove(&gone)?;
+        have.change(&changes)?;
+        let Some(all) = lane.0.first().and_then(points_map) else {
+            return Ok(());
+        };
+        for (x, id) in cut.iter().zip(seams) {
+            all.insert(&id, point_value(x))?;
+        }
+        for some in copied.chunks(packed::CHUNK) {
+            if copied.len() > MANY {
+                let some: Vec<LanePoint> = some.iter().map(|p| (*p).clone()).collect();
+                all.insert(&fresh.next().unwrap_or_default(), packed::pack(&some))?;
+                continue;
+            }
+            for (x, id) in some.iter().zip(&mut *fresh) {
+                all.insert(&id, point_value(x))?;
+            }
+        }
+        Ok(())
     }
 
     /// Change points in place, found by their ids. One that's moved onto
