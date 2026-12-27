@@ -20,6 +20,7 @@ void blendingTests();
 void cuttingTests();
 void bouncingTests();
 void sectionTests();
+void keptStateTests();
 
 int main (int argc, char** argv)
 {
@@ -2122,6 +2123,7 @@ int main (int argc, char** argv)
     exportingTests();
     bouncingTests();
     sectionTests();
+    keptStateTests();
     compingTests();
     automatingTests();
     writingTests();

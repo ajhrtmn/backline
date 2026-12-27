@@ -167,19 +167,4 @@ void SongRender::addBlock (juce::int64, const juce::AudioBuffer<float>& b, int o
     catch (const std::exception& e) { refusal = juce::String::fromUTF8 (e.what()); }
 }
 
-EditBinder::StateLoader stateLoaderFor (const Project& project)
-{
-    return [&project] (const juce::String& hash)
-    {
-        juce::MemoryBlock mb;
-        try
-        {
-            const auto bytes = project.plugin_state (toRust (hash));
-            mb.append (bytes.data(), bytes.size());
-        }
-        catch (const std::exception& e) { log_warn (toRust ("a plugin's kept state couldn't be read: " + juce::String (e.what()))); }
-        return mb;
-    };
-}
-
 } // namespace bl

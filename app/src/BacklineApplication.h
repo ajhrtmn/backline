@@ -138,17 +138,8 @@ public:
             canvasWindow->view->requestFrame();
         };
         binder->onHand = [this] (const EditBinder::WindowHand& h) { followWindow (h); };
-        binder->setStateLoader ([this] (const juce::String& hash)
-        {
-            juce::MemoryBlock mb;
-            try
-            {
-                const auto bytes = project->plugin_state (toRust (hash));
-                mb.append (bytes.data(), bytes.size());
-            }
-            catch (const std::exception& e) { log_warn (toRust ("a plugin's kept state couldn't be read: " + juce::String (e.what()))); }
-            return mb;
-        });
+        binder->onKeptAsItIs = [this] { showLostSettings(); };
+        binder->setStateLoader ([this] (const juce::String& hash) { return stateLoaderFor (*project) (hash); });
         midiInputs = std::make_unique<MidiInputs> (*engine);
         stream_safe_from_env();
         openLibrary();
@@ -505,6 +496,8 @@ private:
         v.onShellKey = [this] (const juce::KeyPress& k) { return shellKey (k); };
         canvasWindow->useMenus (this);
         previewOnCanvas();
+        lostShown = true; // a new window knows of none
+        showLostSettings();
     }
 
     /** Whichever window the app has. */
@@ -1373,9 +1366,47 @@ private:
             rebindWanted = true;
         }
         waitingSince = 0;
+        showLostSettings();
         if (recording.empty())
             routeMidi(); // the track it plays may be new
     }
+
+    /** Which installed plugins' settings didn't load, for their slots. */
+    void showLostSettings()
+    {
+        if (binder == nullptr || canvasWindow == nullptr)
+            return;
+        std::vector<rust::String> ids;
+        std::vector<int32_t> slots;
+        for (const auto& p : binder->unloadedStates())
+        {
+            ids.emplace_back (p.nodeId.toStdString());
+            slots.push_back (p.slot);
+        }
+        if (ids.empty() && ! lostShown)
+            return;
+        lostShown = ! ids.empty();
+        canvasWindow->view->gui().set_lost_settings (rust::Slice<const rust::String> (ids.data(), ids.size()),
+                                                     rust::Slice<const int32_t> (slots.data(), slots.size()));
+        canvasWindow->view->requestFrame();
+    }
+
+    /** "Try again" and "Start from defaults" on such a slot. */
+    void followLostSettings (const rust::Vec<BridgeLostSettings>& asked)
+    {
+        if (asked.empty() || binder == nullptr)
+            return;
+        for (const auto& a : asked)
+        {
+            const auto node = toJuce (a.node_id);
+            if (a.keep ? binder->keepAsItIs (node, a.slot) : binder->loadAgain (node, a.slot))
+                continue;
+            say ("Those settings still aren't in the song's folder (Plugin States)", true);
+        }
+        keepPluginStates(); // what was chosen is what the song has now
+        showLostSettings();
+    }
+    bool lostShown = false;
 
     void showSong()
     {
@@ -1692,6 +1723,7 @@ private:
                                                            rust::Slice<const rust::String> (names.data(), names.size()));
             canvasWindow->view->requestFrame();
         }
+        followLostSettings (f.lost_settings);
         for (const auto& w : f.plugin_windows)
             if (binder != nullptr && ! binder->openPluginWindow (toJuce (w.node_id), w.slot))
                 log_info ("that plugin isn't installed on this computer, so it has no window here");
@@ -2009,21 +2041,7 @@ private:
         the project has a folder. True if any changed. */
     bool keepPluginStates()
     {
-        if (binder == nullptr || ! project->is_on_disk())
-            return false;
-        bool changed = false;
-        for (const auto& s : binder->collectPluginStates())
-        {
-            try
-            {
-                const auto hash = project->save_plugin_state (toRust (s.nodeId), s.slot,
-                    rust::Slice<const std::uint8_t> ((const std::uint8_t*) s.bytes.getData(), s.bytes.getSize()));
-                binder->noteKeptHash (s.nodeId, s.slot, toJuce (hash));
-                changed = true;
-            }
-            catch (const std::exception& e) { log_warn (toRust ("a plugin's state wasn't kept: " + juce::String (e.what()))); }
-        }
-        return changed;
+        return binder != nullptr && bl::keepPluginStates (*project, *binder);
     }
 
     void autosaveNow()

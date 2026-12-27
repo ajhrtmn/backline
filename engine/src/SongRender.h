@@ -5,7 +5,7 @@
 // meanwhile is in it, or stops for it. Exports and prints are made with it.
 #pragma once
 
-#include "EditBinder.h"
+#include "KeptStates.h"
 #include <atomic>
 #include <thread>
 
@@ -80,8 +80,5 @@ private:
     std::atomic<bool> stop { false }, paused { false }, done { false }, whole { false };
     std::thread thread;
 };
-
-/** The settings of a song's plugins, for a render of it. */
-EditBinder::StateLoader stateLoaderFor (const Project&);
 
 } // namespace bl

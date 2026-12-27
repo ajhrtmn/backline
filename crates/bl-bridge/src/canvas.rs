@@ -290,6 +290,12 @@ impl Canvas {
         self.0.app_mut().set_plugin_settings(node_id, slot, list);
     }
 
+    /// The plugins whose settings couldn't be loaded (equal lengths).
+    pub fn set_lost_settings(&mut self, node_ids: &[String], slots: &[i32]) {
+        let list = node_ids.iter().cloned().zip(slots.iter().copied());
+        self.0.app_mut().set_lost_settings(list);
+    }
+
     pub fn note_touched(&mut self, node_id: &str, slot: i32, setting: &str, value: f64) {
         self.0.app_mut().note_touched(node_id, slot, setting, value);
     }
@@ -494,6 +500,15 @@ impl Canvas {
                     .into_iter()
                     .map(|(node_id, slot)| crate::ffi::BridgePluginWindow { node_id, slot })
                     .collect(),
+                lost_settings: f
+                    .lost_settings
+                    .into_iter()
+                    .map(|(node_id, slot, keep)| crate::ffi::BridgeLostSettings {
+                        node_id,
+                        slot,
+                        keep,
+                    })
+                    .collect(),
                 low_latency: f.low_latency,
                 stop_printing: f.prints.contains(&PrintAsk::Stop),
                 prints: f
@@ -548,6 +563,7 @@ impl Canvas {
                     midi_requests: Vec::new(),
                     plugin_windows: Vec::new(),
                     plugin_settings: Vec::new(),
+                    lost_settings: Vec::new(),
                     transport: Vec::new(),
                     low_latency: false,
                     stop_printing: false,

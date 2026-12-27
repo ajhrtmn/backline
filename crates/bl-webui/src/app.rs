@@ -23,6 +23,7 @@ mod files;
 pub(crate) mod hands;
 mod inputs;
 mod inserts;
+mod lost;
 mod menus;
 pub use menus::MenuItem;
 mod modulators;
@@ -167,6 +168,8 @@ pub struct App {
     /// Plugin windows the shell should open: node id ("master") and slot
     /// (-1 the instrument), oldest first (ADR-0006).
     pub(crate) plugin_windows: Vec<(String, i32)>,
+    /// Installed plugins whose settings didn't load.
+    lost: lost::Lost,
     /// Latest gain reduction per node and slot, dB; the shell sets it.
     reductions: std::collections::HashMap<String, Vec<f32>>,
     /// Where modulated settings stand now; the shell sets it.
@@ -397,6 +400,7 @@ impl App {
             usage: Default::default(),
             open_insert: None,
             plugin_windows: Vec::new(),
+            lost: Default::default(),
             reductions: Default::default(),
             modulation: Default::default(),
             held: Vec::new(),
@@ -446,6 +450,12 @@ impl App {
                 }) => (self.live.pads_set(on, sevenths, inversion, octave), false),
                 Ok(bl_commands::WindowChange::OpenPlugin { track, slot }) => {
                     match self.open_plugin(&track, slot) {
+                        Ok(m) => (m, false),
+                        Err(e) => (e, true),
+                    }
+                }
+                Ok(bl_commands::WindowChange::LostSettings { track, slot, keep }) => {
+                    match self.lost_settings(&track, slot, keep) {
                         Ok(m) => (m, false),
                         Err(e) => (e, true),
                     }

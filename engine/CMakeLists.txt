@@ -47,6 +47,8 @@ add_library(backline_engine STATIC
     src/SongExport.cpp
     src/SongPrint.h
     src/SongPrint.cpp
+    src/KeptStates.h
+    src/KeptStates.cpp
     src/SongRender.h
     src/SongRender.cpp
     src/RealtimeGuard.h

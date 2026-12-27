@@ -1556,6 +1556,7 @@ void EditBinder::stash (Slot& slot, const BridgeInsert& ins, const juce::String&
     te::AutomationCurve::removeAllAutomationCurvesRecursively (k.tree); // the song has them
     k.windowOpen = slot.plugin->windowState != nullptr && slot.plugin->windowState->isWindowShowing();
     k.hash = slot.hash;
+    k.unloaded = slot.unloaded;
     k.age = ++keptAge;
     kept[key] = std::move (k);
     if (kept.size() > maxKept) // the oldest goes
@@ -1602,7 +1603,8 @@ void EditBinder::unstash (Slot& slot, const BridgeInsert& ins, const juce::Strin
         {
             if (fits (it->second.tree, *slot.plugin))
                 slot.plugin->restorePluginStateFromValueTree (it->second.tree);
-            slot.hash = it->second.hash;
+            // Settings that weren't there are looked for again.
+            slot.hash = it->second.unloaded ? juce::String() : it->second.hash;
         }
         kept.erase (it);
     }
@@ -1615,14 +1617,18 @@ void EditBinder::unstash (Slot& slot, const BridgeInsert& ins, const juce::Strin
 }
 
 /** The song's state for a plugin, if that isn't what it has. */
-void EditBinder::loadState (Slot& slot, const juce::String& hash)
+void EditBinder::loadState (const Slot& slot, const juce::String& hash) const
 {
+    if (hash.isEmpty())
+        slot.unloaded = false; // the song names none, so there's none to lose
     if (slot.plugin == nullptr || hash.isEmpty() || hash == slot.hash || ! stateLoader)
         return;
     slot.hash = hash;
     const auto bytes = stateLoader (hash);
     const auto tree = bytes.isEmpty() ? juce::ValueTree() : juce::ValueTree::readFromData (bytes.getData(), bytes.getSize());
-    if (fits (tree, *slot.plugin))
+    const bool loaded = fits (tree, *slot.plugin);
+    slot.unloaded = ! loaded;
+    if (loaded)
         slot.plugin->restorePluginStateFromValueTree (tree);
     else if (bytes.getSize() > 0)
         log_warn (("a kept plugin state doesn't fit " + slot.plugin->getName() + "; it opens at its defaults").toStdString());
@@ -1653,6 +1659,9 @@ std::vector<EditBinder::PluginState> EditBinder::collectPluginStates()
     std::vector<PluginState> out;
     forEachKept ([&] (const juce::String& id, int slot, const Slot& s)
     {
+        // Its defaults, or no plugin to ask: the song keeps what it has.
+        if (auto* shell = dynamic_cast<te::ExternalPlugin*> (s.plugin.get()); s.unloaded || (shell != nullptr && shell->isMissing()))
+            return;
         s.plugin->flushPluginStateToValueTree();
         juce::MemoryOutputStream mo;
         auto tree = s.plugin->state.createCopy();
@@ -1668,8 +1677,59 @@ void EditBinder::noteKeptHash (const juce::String& nodeId, int slot, const juce:
     forEachKept ([&] (const juce::String& id, int at, const Slot& s)
     {
         if (id == nodeId && at == slot)
+        {
             s.hash = hash;
+            s.unloaded = false;
+        }
     });
+}
+
+std::vector<EditBinder::Place> EditBinder::unloadedStates() const
+{
+    std::vector<Place> out;
+    forEachKept ([&] (const juce::String& id, int slot, const Slot& s)
+    {
+        if (s.unloaded)
+            out.push_back ({ id, slot });
+    });
+    return out;
+}
+
+bool EditBinder::loadAgain (const juce::String& nodeId, int slot)
+{
+    bool there = false;
+    forEachKept ([&] (const juce::String& id, int at, const Slot& s)
+    {
+        if (id != nodeId || at != slot)
+            return;
+        if (s.unloaded)
+            loadState (s, std::exchange (s.hash, {}));
+        there = ! s.unloaded;
+    });
+    return there;
+}
+
+bool EditBinder::keepAsItIs (const juce::String& nodeId, int slot)
+{
+    bool was = false;
+    forEachKept ([&] (const juce::String& id, int at, const Slot& s)
+    {
+        if (id == nodeId && at == slot)
+            was = std::exchange (s.unloaded, false);
+    });
+    return was;
+}
+
+void EditBinder::movedByHand (te::Plugin& p)
+{
+    bool was = false;
+    forEachKept ([&] (const juce::String&, int, const Slot& s)
+    {
+        if (s.plugin.get() == &p)
+            was = std::exchange (s.unloaded, false) || was;
+    });
+    if (was && onKeptAsItIs != nullptr)
+        onKeptAsItIs();
 }
 
 te::Plugin* EditBinder::keptPlugin (const juce::String& nodeId, int slot) const
@@ -1781,7 +1841,11 @@ private:
     {
         for (const auto& g : grabs)
             if (g.param == &a)
-                return tell (Grab (g), true);
+            {
+                const Grab held (g);
+                binder.movedByHand (*plugin); // it's meant to be like this now
+                return tell (held, true);
+            }
     }
 
     void parameterChangeGestureEnd (te::AutomatableParameter& a) override

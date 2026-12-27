@@ -51,6 +51,15 @@ pub fn installed_from(list: impl IntoIterator<Item = (String, String, bool)>) ->
     out
 }
 
+/// What the shell calls a strip: the master is "master".
+pub(super) fn shell_id(n: &NodeView) -> String {
+    if n.id == super::MASTER {
+        "master".to_owned()
+    } else {
+        n.id.clone()
+    }
+}
+
 /// What a click on a plugin does.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
@@ -261,6 +270,10 @@ impl App {
                     [None, None],
                     out,
                 );
+                if self.lost.has(n, None) {
+                    let line = |what: &str| format!("instrument.settings {path} {what}");
+                    super::lost::ask(ui, &t, &ins.name, &line, out);
+                }
                 if ins.known && !ins.params.is_empty() {
                     let set = |id: &str, v: String| format!("instrument.param {path} {id} {v}");
                     settings_fold(ui, &t, ("instrument settings", &n.id), |ui| {
@@ -301,6 +314,28 @@ impl App {
     /// `insert.open` / `instrument.open`: an installed plugin's own window
     /// (the shell opens it), or Backline's settings in the inspector.
     pub(super) fn open_plugin(&mut self, track: &str, slot: Option<u16>) -> Result<String, String> {
+        let (node, ins, index) = self.plugin_at(track, slot)?;
+        self.edit.selected_track = Some(node.id.clone());
+        self.left = super::Left::Inspector;
+        if bl_dsp::hosted_id(&ins.kind).is_some() {
+            if self.plugin_windows.len() < 64 {
+                self.plugin_windows.push((shell_id(&node), index));
+            }
+            return Ok(format!("Opening {}'s window", ins.name));
+        }
+        if index >= 0 {
+            self.open_insert = Some((node.id.clone(), index as usize));
+        }
+        Ok(format!("{}'s settings are in the inspector", ins.name))
+    }
+
+    /// The plugin a command names: its track (or "master"), and its slot,
+    /// from 1 (`None`, and -1 in the answer: the instrument).
+    pub(super) fn plugin_at(
+        &self,
+        track: &str,
+        slot: Option<u16>,
+    ) -> Result<(NodeView, InsertView, i32), String> {
         let node = if track.eq_ignore_ascii_case("master") {
             self.master_node()
         } else {
@@ -338,24 +373,7 @@ impl App {
                 None => return Err(format!("{} has no insert in slot {s}", node.name)),
             },
         };
-        self.edit.selected_track = Some(node.id.clone());
-        self.left = super::Left::Inspector;
-        if bl_dsp::hosted_id(&ins.kind).is_some() {
-            if self.plugin_windows.len() < 64 {
-                // The shell calls the master "master".
-                let id = if node.id == super::MASTER {
-                    "master".to_owned()
-                } else {
-                    node.id.clone()
-                };
-                self.plugin_windows.push((id, index));
-            }
-            return Ok(format!("Opening {}'s window", ins.name));
-        }
-        if index >= 0 {
-            self.open_insert = Some((node.id.clone(), index as usize));
-        }
-        Ok(format!("{}'s settings are in the inspector", ins.name))
+        Ok((node, ins, index))
     }
 
     pub fn take_plugin_windows(&mut self) -> Vec<(String, i32)> {

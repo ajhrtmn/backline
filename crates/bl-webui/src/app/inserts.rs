@@ -183,6 +183,7 @@ impl App {
                 FontId::monospace(size - 2.0),
                 t.muted,
             );
+            let lost = ins.is_some() && self.lost.has(n, Some(i));
             let name_at = r.left_center() + vec2(if ins.is_some() { 26.0 } else { 16.0 }, 0.0);
             match ins {
                 Some(x) => {
@@ -203,6 +204,15 @@ impl App {
                         (true, _) => 92.0,
                         (false, true) => 16.0,
                         (false, false) => 4.0,
+                    };
+                    let end = if lost {
+                        // Its settings didn't load: a mark by the name's end.
+                        let at = r.right_center() - vec2(end + 2.0, 0.0);
+                        let font = FontId::monospace(size);
+                        g.text(at, Align2::RIGHT_CENTER, "!", font, t.accent_bright);
+                        end + 10.0
+                    } else {
+                        end
                     };
                     // Blended: a small dial, as full as the plugin is loud.
                     let wet = (x.blend.value / x.blend.max).clamp(0.0, 1.0) as f32;
@@ -286,7 +296,13 @@ impl App {
                 self.edit.selected_track = Some(n.id.clone());
                 self.open_insert = if open { None } else { Some((n.id.clone(), i)) };
             }
-            let hover = if x.known {
+            let hover = if self.lost.has(n, Some(i)) {
+                format!(
+                    "Insert {}: {}'s settings couldn't be loaded (click to choose what to do)",
+                    i + 1,
+                    x.name
+                )
+            } else if x.known {
                 format!(
                     "Insert {}: {} (click for settings, drag to move)",
                     i + 1,
@@ -370,6 +386,11 @@ impl App {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 self.slot_controls(ui, t, n, i, ins, out);
+                if self.lost.has(n, Some(i)) {
+                    let track = quote(&n.path);
+                    let line = |what: &str| format!("insert.settings {track} {} {what}", i + 1);
+                    super::lost::ask(ui, t, &ins.name, &line, out);
+                }
                 if bl_dsp::hosted_id(&ins.kind).is_some() {
                     return;
                 }

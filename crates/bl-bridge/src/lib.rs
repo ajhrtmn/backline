@@ -462,6 +462,8 @@ mod ffi {
         plugin_windows: Vec<BridgePluginWindow>,
         /// Installed plugins to name the settings of (`set_plugin_settings`).
         plugin_settings: Vec<BridgePluginWindow>,
+        /// Installed plugins whose settings didn't load, and what to do.
+        lost_settings: Vec<BridgeLostSettings>,
         /// Low latency mode should be on in the engine now.
         low_latency: bool,
         /// Give up the bounce or freeze being made, and those waiting; then
@@ -533,6 +535,15 @@ mod ffi {
     struct BridgePluginWindow {
         node_id: String,
         slot: i32,
+    }
+
+    /// An installed plugin whose settings didn't load (named as a window
+    /// is): look for them again, or `keep` it as it is.
+    #[derive(Debug, Clone)]
+    struct BridgeLostSettings {
+        node_id: String,
+        slot: i32,
+        keep: bool,
     }
 
     /// Switch a MIDI input: `device` is 1-based, 0 = all of them.
@@ -1064,6 +1075,9 @@ mod ffi {
             ids: &[String],
             names: &[String],
         );
+        /// The installed plugins whose settings couldn't be loaded, all of
+        /// them, when that changed: ids and slots as for a window.
+        fn set_lost_settings(self: &mut Canvas, node_ids: &[String], slots: &[i32]);
         /// Someone moved this setting in the plugin's own window.
         fn note_touched(self: &mut Canvas, node_id: &str, slot: i32, setting: &str, value: f64);
         /// Gain reduction of a node's insert (0-based slot), dB.

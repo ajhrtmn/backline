@@ -147,7 +147,21 @@ public:
     /** One installed plugin's state now, to keep in the song: its node id
         ("master" for the master), slot (-1 the instrument) and bytes. */
     struct PluginState { juce::String nodeId; int slot = 0; juce::MemoryBlock bytes; };
+    /** Those that may be kept: not a plugin whose settings didn't load. */
     std::vector<PluginState> collectPluginStates();
+
+    /** The plugins whose settings the song names but that couldn't be read:
+        they play their defaults, and the song goes on naming the real ones
+        until those are there (`loadAgain`), the person takes the plugin as
+        it is (`keepAsItIs`), or turns something in its own window. */
+    struct Place { juce::String nodeId; int slot = 0; bool operator== (const Place& o) const { return nodeId == o.nodeId && slot == o.slot; } };
+    std::vector<Place> unloadedStates() const;
+    /** True if its settings are there now, or were. */
+    bool loadAgain (const juce::String& nodeId, int slot);
+    /** False if there's no such plugin, or it isn't one of those. */
+    bool keepAsItIs (const juce::String& nodeId, int slot);
+    /** A hand in a plugin's window made it one the song may keep. */
+    std::function<void()> onKeptAsItIs;
     /** After a state is kept in the song: the hash it was kept as, so the
         binder knows the song and memory agree. */
     void noteKeptHash (const juce::String& nodeId, int slot, const juce::String& hash);
@@ -198,7 +212,9 @@ private:
     {
         tracktion::Plugin::Ptr plugin, tap, trim;
         std::shared_ptr<MatchShared> shared;
+        /** The kept state it has, or should have had (`unloaded`). */
         mutable juce::String hash;
+        mutable bool unloaded = false;
     };
     /** `clip` is null while its file is missing. */
     struct PlacedClip
@@ -315,7 +331,7 @@ private:
     void tidyClips (const AssetResolver&);
 
     /** States of plugins that went, newest `maxKept`, by slotKey. */
-    struct Kept { juce::ValueTree tree; bool windowOpen = false; juce::String hash; uint64_t age = 0; };
+    struct Kept { juce::ValueTree tree; bool windowOpen = false; juce::String hash; bool unloaded = false; uint64_t age = 0; };
     static constexpr size_t maxKept = 256;
     std::map<juce::String, Kept> kept;
     uint64_t keptAge = 0;
@@ -326,7 +342,8 @@ private:
     void stashInserts (Row&, const juce::String& nodeId, const rust::Vec<BridgeInsert>&);
     void stashRow (size_t row);
     void unstash (Slot&, const BridgeInsert&, const juce::String& key);
-    void loadState (Slot&, const juce::String& hash);
+    void loadState (const Slot&, const juce::String& hash) const;
+    void movedByHand (tracktion::Plugin&);
     template <typename Fn> void forEachKept (Fn&&) const;
 };
 

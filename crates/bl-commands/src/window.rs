@@ -43,6 +43,13 @@ pub enum WindowChange {
         track: String,
         slot: Option<u16>,
     },
+    /// An installed plugin whose settings didn't load (ADR-0006): look for
+    /// them again, or `keep` the plugin as it is from here on.
+    LostSettings {
+        track: String,
+        slot: Option<u16>,
+        keep: bool,
+    },
     /// Low latency mode on, off or flipped; `auto` turns it on by itself
     /// while a track is armed.
     LowLatency {
@@ -256,18 +263,19 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 inversion: small(spec, a.flag("inversion"), 0, 3, "an inversion")?.map(|n| n as u8),
                 octave: small(spec, a.flag("octave"), 0, 8, "an octave")?.map(|n| n as i8),
             }),
+            "insert.settings" => Ok(WindowChange::LostSettings {
+                track: a.at(0).to_owned(),
+                slot: Some(insert_slot(spec, a.at(1))?),
+                keep: from_defaults(spec, a.at(2))?,
+            }),
+            "instrument.settings" => Ok(WindowChange::LostSettings {
+                track: a.at(0).to_owned(),
+                slot: None,
+                keep: from_defaults(spec, a.at(1))?,
+            }),
             "insert.open" => Ok(WindowChange::OpenPlugin {
                 track: a.at(0).to_owned(),
-                slot: Some(
-                    small(
-                        spec,
-                        Some(a.at(1)),
-                        1,
-                        bl_model::MAX_INSERTS as i64,
-                        "an insert slot",
-                    )?
-                    .unwrap_or(1) as u16,
-                ),
+                slot: Some(insert_slot(spec, a.at(1))?),
             }),
             "take.listen" => Ok(WindowChange::Listen {
                 track: a.at(0).to_owned(),
@@ -502,6 +510,25 @@ fn explained(a: &Args) -> Result<bl_explain::Card<'static>> {
                 topics.join(", ")
             )))
         }
+    }
+}
+
+/// A typed insert slot, from 1.
+fn insert_slot(spec: &CommandSpec, typed: &str) -> Result<u16> {
+    let most = bl_model::MAX_INSERTS as i64;
+    let slot = small(spec, Some(typed), 1, most, "an insert slot")?;
+    Ok(slot.unwrap_or(1) as u16)
+}
+
+/// `again` (false) or `defaults` (true).
+fn from_defaults(spec: &CommandSpec, typed: &str) -> Result<bool> {
+    match typed {
+        "again" => Ok(false),
+        "defaults" => Ok(true),
+        _ => Err(CommandError::Usage {
+            message: format!("again or defaults, not \"{typed}\""),
+            usage: spec.usage.into(),
+        }),
     }
 }
 
@@ -951,6 +978,32 @@ CommandSpec {
     },
 },
 CommandSpec {
+    name: "insert.settings",
+    aliases: &[],
+    usage: "insert.settings <track|master> <slot> <again|defaults>",
+    summary: "When an installed plugin's settings couldn't be loaded: try again, or start from its defaults.",
+    positional: (3, 3),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "a plugin's settings are loaded in a Backline window".into(),
+        ))
+    },
+},
+CommandSpec {
+    name: "instrument.settings",
+    aliases: &[],
+    usage: "instrument.settings <track> <again|defaults>",
+    summary: "When an installed instrument's settings couldn't be loaded: try again, or start from its defaults.",
+    positional: (2, 2),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "a plugin's settings are loaded in a Backline window".into(),
+        ))
+    },
+},
+CommandSpec {
     name: "instrument.open",
     aliases: &[],
     usage: "instrument.open <track>",
@@ -1003,6 +1056,30 @@ mod tests {
         assert!(refused("explain wobblefish").contains("nothing explains"));
         assert!(refused("explain \"\"").contains("nothing explains"));
         assert!(refused("explain a b c d e").contains("more than it expected"));
+    }
+
+    #[test]
+    fn lost_settings_are_looked_for_again_or_given_up() {
+        let ask = |line: &str| window_command(line).unwrap();
+        for (line, slot, keep) in [
+            ("insert.settings \"Lead Vox\" 2 again", Some(2), false),
+            ("insert.settings \"Lead Vox\" 2 defaults", Some(2), true),
+            ("instrument.settings \"Lead Vox\" again", None, false),
+        ] {
+            let track = "Lead Vox".to_owned();
+            let want = WindowChange::LostSettings { track, slot, keep };
+            assert_eq!(ask(line).unwrap(), want, "{line}");
+        }
+        for bad in [
+            "insert.settings Keys 0 again",
+            "insert.settings Keys 13 again",
+            "insert.settings Keys 1",
+            "insert.settings Keys 1 maybe",
+            "instrument.settings Keys",
+            "instrument.settings Keys 1 again",
+        ] {
+            assert!(ask(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
