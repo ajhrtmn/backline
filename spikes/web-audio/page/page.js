@@ -28,7 +28,7 @@ function show() {
   due = true;
   setTimeout(() => {
     due = false;
-    $("report").value = ["Backline sound test, 2", ...[...lines].map(([k, v]) => `${k}: ${v}`), "", "What happened:", ...events].join("\n");
+    $("report").value = ["Backline sound test, 3", ...[...lines].map(([k, v]) => `${k}: ${v}`), "", "What happened:", ...events].join("\n");
   }, 100);
 }
 
@@ -67,9 +67,15 @@ async function open() {
 
 let ctx, node, last = {}, playing = false, made = false, lock = null, starting = null;
 
+// What an iPhone lets a page do: "playback" is heard with the silent switch on
+// and when the page is left, but refuses the microphone.
+function session(records) {
+  try { if (navigator.audioSession) navigator.audioSession.type = records ? "play-and-record" : "playback"; } catch { /* older */ }
+}
+
 async function connect(hint = "interactive") {
   if (ctx) await ctx.close().catch(() => {});
-  if (navigator.audioSession) try { navigator.audioSession.type = mic ? "play-and-record" : "playback"; } catch { /* older */ }
+  session(!!mic);
   ctx = new AudioContext({ latencyHint: hint, sampleRate: RATE });
   const mine = ctx;
   mine.onstatechange = () => { if (mine === ctx) event(`sound is ${mine.state}`); };
@@ -302,7 +308,9 @@ async function listen() {
   await ready();
   if (mic?.active) return;
   if (!navigator.mediaDevices?.getUserMedia) throw new Error("no microphone here (the page has to come over HTTPS)");
-  mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  session(true); // before asking
+  try { mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } }); }
+  catch (e) { session(false); throw e; }
   const [t] = mic.getAudioTracks();
   t.onmute = () => event("the microphone went quiet");
   t.onunmute = () => event("the microphone is back");
@@ -315,7 +323,7 @@ function hush() {
   mic?.getTracks().forEach((t) => { t.onended = null; t.stop(); });
   micNode?.disconnect();
   mic = micNode = null;
-  if (navigator.audioSession) try { navigator.audioSession.type = "playback"; } catch { /* older */ }
+  session(false);
 }
 
 let trips = 0;
