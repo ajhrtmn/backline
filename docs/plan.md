@@ -608,6 +608,44 @@ The desktop app is the full studio. Three more ways in, sharing the same song
 Backline Web matters most for teaching: a student's band song is the same
 project in class (desktop) and at home (browser).
 
+### Getting it, and getting the best of it (Dec 27, 2026, AJ; with M6b, then M9)
+
+AJ: as easy to install as can be, always the best version for the device and
+where it's used, and on the web quick menu items for the native versions, the
+WordPress plugin and the like.
+
+- **The web page knows where it is.** It looks at the system and processor the
+  browser tells of, and offers the one that suits, by name: "Get Backline for
+  Windows". On a phone, a tablet or a Chromebook it's "Install this page",
+  since that's the best there is there until the native apps. The others are
+  one tap further, never hidden: the browser may be wrong, or the download is
+  for another computer.
+- **A "Get Backline" menu on the web, always in the same place:** the app for this
+  computer; every other system; Install this page; the WordPress plugin and the
+  PHP file (a home for your songs, §2); the examples and the source. The same
+  items are commands and in the command palette, so they're found by typing.
+  The desktop has the ones that make sense there: the page for a phone, the
+  WordPress plugin.
+- **One file, no questions.** Double-click, and it runs: no account, no choices
+  that can wait, no administrator's password where the system allows it. A
+  portable copy for school machines. Signed, with its checksum beside it.
+  Package managers once there are releases (winget, Homebrew, Flatpak).
+- **What fits is chosen, and said.** One download holds what each processor needs
+  (Apple silicon and Intel, newer and older instructions). At the first start
+  the audio driver, the buffer and the quality are picked by a short
+  measurement (§2q), shown in one line, and can be changed.
+- **From web to app without losing a thing:** "Open in the app" takes the song
+  along; what the web can't do says so where you meet it, with that button.
+- **The menu's list is one data file** made by the release, with each file's
+  name, size and checksum: the page asks no server who you are, counts nobody,
+  and never shows a link that isn't there yet.
+
+**Done when:** on a clean Windows PC, a Mac and a Linux machine, someone who has
+never seen it goes from the web page to hearing the demo song in under two
+minutes and at most four clicks, not counting the download; the page offers the
+right one on each of ten common browsers and devices; every link in the menu is
+checked by CI.
+
 ## 2g. Sound library: Logic's loops and your own folders
 
 AJ wants the browser to use Logic's sound library where it's installed, plus any folders he picks, with preview that follows the song like Logic's does.
@@ -679,6 +717,83 @@ AJ: video editing in the spirit of DaVinci Resolve's open approach, with the han
 - **Project folder.** `Video Files/` and `Graphics/` join the readable folder; proxies go in `Project/Cache/`. Exchange: FCP XML / OTIO import and export so a cut can move to Resolve or Premiere for colour.
 - **Proxies are stand-ins** (AJ, Dec 24, 2026; §2, Sharing a song). The small copies that make picture smooth to edit are the same ones that make it possible to share: cut together on proxies, with the camera files staying where they were shot until the render, which asks for them by name. The gain is far larger than for sound: camera files at 100 Mbit/s are 750 MB a minute, a 2 Mbit/s proxy is 15. A proxy keeps every frame's time, also for phones that record at an uneven rate, so a cut lands on the same frame in both. Ten minutes of proxies is still 150 MB, so they go directly between computers, or through a home with room for them.
 - **When.** After v1, once the audio engine, mixer and command layer are solid. A spike before then: decode a clip, show its strip on the timeline, play it against audio in sync.
+
+### Where it's going: one place to make things (Dec 27, 2026, AJ; direction, after v1)
+
+The whole of it, across all the tools, is in Groundwork's `docs/vision.md`.
+
+"Think of this as a daw meets ide meets game engine editor, meets video editor,
+color correction and animation and Photoshop all in one eventually." This is
+where it points, not a promise of a date, and no milestone before v1 waits
+for it. What it asks of what's built now is that nothing shuts the door:
+
+- **One shell, many rooms.** Sound, picture, colour, animation, images and scripts
+  are ways of looking at one project: the same timeline and tempo, scope tree,
+  commands, undo, Versions, Compare, sharing, search, explainers and touch. What you
+  learnt in one is true in the next. A room not used takes no memory and no
+  download, and somebody who only makes music never meets the others.
+- **One kind of thing at the bottom.** A setting over time is one thing: a fader, a
+  colour wheel, a puppet's arm and a layer's opacity use the same lanes, curves,
+  modulators and quick controls. A chain of effects is one thing: an EQ on a
+  track, a colour grade on a clip, an adjustment over an image.
+- **From each, what makes it what it is:** the inspector and live scripts from game
+  engine editors (§2r); completion, search and errors with their line from an
+  IDE; strips and trims from film editing (above); wheels, curves, scopes and
+  matched shots from colour work; keyframes, parenting and puppets from
+  animation; layers, masks and brushes that never harm the original from image
+  editing.
+- **Every room earns its place by itself.** Each starts as a small tool that's good
+  within a minute, on its own core with no window (Rust, §3), which the library
+  (Groundwork) can also use elsewhere. What exists in open source is looked at
+  first, as ever: Graphite and Krita, Blender, OpenTimelineIO, FFmpeg, OpenColorIO.
+- **The order,** each after the one before is good: sound (v1) → video and titles
+  (§2h) → colour → animated graphics on the same lanes → images and layers → a
+  stage you can walk through, driven by the song. Scripting comes sooner (M7),
+  since it serves them all.
+- **What to watch now:** the command layer, lanes, Compare and the canvas must not
+  assume that a clip is sound. A cheap check at M6's end: a made-up clip kind goes
+  through import, edit, undo, Compare and save without a line changed in them, or
+  what stands in the way is written down.
+
+**The animation room, in AJ's words (Dec 27, 2026):** "2d and 3d flash meets simple
+better blender and skeleton animation and weights and kinematics and key frames
+and layers ... and easy shader design and spatial audio and smart textures and
+billboard sprites in a 3d world first mentally", with a code editor that blends
+Xcode, VS Code, Visual Studio and Rider. What that comes down to:
+- **A 3D world first, and drawing in it feels flat.** Everything has a place in
+  space. A drawing is a sheet standing in it, turned to the camera if you like (a
+  billboard), so a cartoon, a paper theatre and a 3D scene are the same document.
+  Somebody who draws in 2D never sees the third axis until they ask for it.
+- **Flash's minute:** draw, press a key for the next frame, press play. A symbol has
+  a timeline of its own and can be used again anywhere.
+- **Draw and model:** brushes and vector shapes with exact curves; push a shape out
+  into 3D, turn it round an axis, cut one with another; every step can be
+  changed later.
+- **Bones:** put a skeleton in a drawing or a model; weights are worked out and then
+  painted; pull a hand and the arm follows (inverse kinematics), with limits;
+  poses kept and mixed.
+- **Keyframes, curves and layers** are the DAW's lanes and curves, so a beat, a
+  fader or a marker can move anything, and a layer of movement goes over another.
+- **Looks:** shaders put together from blocks, with the picture beside each and the
+  code underneath; textures that know what they're on (edges wear, size follows
+  the shape); effects over time on layers, as motion graphics has them.
+- **Sound with a place:** a track or a clip sits on an object, and is heard from
+  there (§2ab).
+- **Scripts on objects, and a real editor for them:** completion, go to where it's
+  made, rename everywhere, errors as you type, a debugger that stops the scene
+  and shows its values in it, and changes live without starting again.
+- **Smart by rules, never generated.** Weights, tweens and textures are worked out by
+  known methods that show their settings; no generative AI, as everywhere here.
+- **First look at, before building any of it:** Blender's and Godot's ways, Graphite,
+  Bevy and wgpu, OpenUSD and glTF, MaterialX, Ruffle for how Flash felt, Tree-sitter
+  and language servers for the editor. An ADR for what becomes ours. The names above
+  say what it should feel like: the look and layout are our own.
+- **The first small tool:** draw on a sheet in a 3D space, bones with keyframes on the
+  timeline, play it to the song, render it as a video. Nothing else until that's
+  a joy.
+
+**What keeps it from sinking:** one finished thing at a time, the same budgets
+(§2q), and no room that makes the sound worse or the start slower.
 
 ## 2i. Live-stream friendly
 
@@ -1060,6 +1175,57 @@ on processing power and RAM."
   strips in view (300 strips: 0.4 ms a frame, M3) and the edit window
   only the visible rows.
 
+### Plugin load and delay, over the whole song (Dec 27, 2026, AJ; M7, with what's using the processor)
+
+"Think about plugin load across all tracks in regards to performance and auto latency
+compensation." Two questions a big song always comes to: what is it that's too much, and
+what is it that's late.
+
+**What there is today:** the engine lines tracks up by the delay plugins report, blend and
+gain match keep time with it, and low latency mode takes delaying plugins off
+the way to what you play. Nothing measures a plugin's time, and nothing shows where the
+delay comes from.
+
+- **Load, where it is.** Every plugin's time per block, measured on the audio thread with
+  two clock reads and a counter (no more), shown as its share of the block: average and
+  worst. On its slot, for its strip, and for the song.
+- **What matters is the longest way through, not the sum.** Tracks play at the same time on
+  several cores, but the plugins of one strip, the bus after it and the master wait for each
+  other. The window shows that chain, since only shortening it stops a dropout when
+  the other cores are idle, and says what helps: freeze this track, move that
+  plugin, a bigger buffer.
+- **Nobody to hear it, nothing to do.** A plugin on a track with no sound sleeps once its tail
+  is over and wakes in the block sound comes back; muted and switched-off strips cost
+  nothing. Installed plugins only if they say how long their tail is, and there's a switch
+  per plugin for one that gets it wrong.
+- **Played ahead.** Tracks nobody is playing or recording don't need the small buffer:
+  they're worked out some blocks ahead on the free cores, and only what's live has the short
+  way (the spec's render-ahead). Turning a knob is heard at once all the same: what was
+  made ahead is thrown away and made again from there.
+- **Delay, where it is.** The song's total in samples and milliseconds, and which plugin
+  makes it: the one on the longest way is marked, with what the song would have without it. A
+  limiter with 20 ms on one track holds every other track back 20 ms, and that's said in words.
+- **In time everywhere:** sends, busses, stacks, sidechains, parallel ways that split and
+  meet again, automation, modulators, the meters, the click, the picture of the playhead and
+  recordings. One test song has all of them, with delays that differ, and nulls against
+  the song with the delays taken out.
+- **What you play comes first.** On an armed track the way to your ears isn't held back for the
+  others. Low latency mode also passes by delaying plugins on the *other* tracks and the
+  master, if you say so (open since M6 piece 5), and shows which.
+  Beside the armed track stands how late you hear yourself, in milliseconds, all of it: the
+  interface in and out, the buffer, and any plugin on the way, with what would make it less.
+  That can only be made shorter, never made good, so past 10 ms it says what to do, and an
+  interface with monitoring of its own can be used instead (the track's monitor off).
+- **A plugin that changes its delay while it plays** is followed with one short fade and no
+  gap; one that keeps changing is held at its largest, and it says so. **One that reports it
+  wrong** can be measured (a click through a second copy, away from the audio thread) and put
+  right by hand; the correction stays with the plugin.
+- **Exit test:** the test song above is in time to the sample at 32 to 2,048 frames a block; the
+  heaviest plugin put in on purpose is the first one listed; 100 tracks of 5 plugins with 90 of
+  them silent cost at most a fifth of what they do all playing. **Budget:** the measuring takes
+  under 0.5% of the block. **Hostile:** a plugin that reports a negative, huge or ever-changing delay, one
+  that takes longer than the block, one that never ends its tail.
+
 ### A small machine loses nothing, a big one is put to work (Dec 27, 2026, AJ)
 
 "Don't punish low powered systems when possible but reward extra power and RAM and
@@ -1165,6 +1331,33 @@ the next, none of them needed to make music:
    takes too long is stopped and named; the song plays on. An effect or an
    instrument of your own is a plugin, not an extension, because the audio
    thread takes no guests: there's a starter for that too.
+
+**Script the window, like Unity and Godot (Dec 27, 2026, AJ; M7 for the first
+two, M8d for the rest).** "People should be able to script the editor and
+inspector kinda like unity and godot." What makes that easy there is that a
+script says *what* there is and the editor draws it. So here:
+- **A script's settings are its panel.** Name them with a kind and a range
+  ("amount, 0 to 100 %"), and they're drawn as real knobs, menus and fields,
+  with keys, touch, undo, automation words and explainers, and no line about
+  drawing. The same for a macro.
+- **Save, and it's there.** A script changed on disk is in the window at the
+  next frame with its values kept; a mistake is shown with its line, and the last
+  good one stays.
+- **A section in the inspector** for what it's about: a track, a clip, a plugin,
+  a marker. It's asked only when that's selected, and can sit above or below
+  ours, or fold away.
+- **A panel, a tool or a menu item of its own:** rows, lists, buttons, a curve, and
+  a plain drawing surface, from our own parts and tokens, so that it looks and
+  works like the rest on every screen size, and in the web page. A tool gets
+  the pointer in song time and tracks, not pixels, and can draw over the clips.
+- **Notes kept with the song** by a script (its own fields on a track or a clip)
+  are saved, undone and compared like anything else, and stay when it's gone.
+- **It can read all of the song and change it by commands only.** A frame's
+  worth of time each; one that takes longer is paused and named. Nothing of it
+  is on the audio thread.
+- **Ours are made the same way** where that's as fast: two of Backline's own
+  inspector sections are written as scripts, which shows that it's enough and
+  gives people something to copy. **Show Me the Script** opens them.
 
 **Passing them on (M8d).** A mod is a folder or one file, from a friend or a
 Git address: no shop, no account. Before it goes in you see what it wants to
@@ -1529,7 +1722,7 @@ pulled forward on its own.
 | | Solo safe | §2a names it |
 | | Pan on a send, or following the track's | Nothing |
 | | Hide tracks, find a track by name, saved views | Hidden tracks come with M6 piece 9 |
-| | Reference track: outside the master chain, level-matched, one key to compare | Nothing |
+| | References on the master: other people's songs beside yours, level-matched, one key to compare, with meters for both ("References", below) | Nothing; Compare's deck (M6 piece 13) is what it plays on |
 | | A/B settings per plugin, copy a slot to another track, plugin presets (theirs and yours) | Strip presets only |
 | | Input trim and polarity on the strip | In the utility plugin |
 | **MIDI and tempo** | Controller lanes: mod wheel, sustain, pitch bend, pressure; recorded, drawn and played | Not stored with the song |
@@ -1552,6 +1745,119 @@ pulled forward on its own.
 - **Left out on purpose:** notation beyond §2t, and
   anything that needs generative AI.
 
+### References: your mix beside the records you love (Dec 27, 2026, AJ; M7b)
+
+AJ: "Built in ADPTR Metric AB like features on the master." The idea of such a tool,
+in our own design, layout and words, and part of Backline: nothing to buy or to put on the
+master, and it can't be left in an export by mistake.
+
+- **First day:** drop a song on the master, press one key, and hear it in place of
+  yours, as loud as yours. Press again and you're back, on the same beat.
+- **A shelf of references** with every song: up to 16, dragged in from a folder, the
+  browser, or another song's Version or bounce ("sound like the last one"). Named,
+  put in order, and kept as a set for the next song or for a client (§2aa).
+- **Where it plays from,** for each one: in step with your playhead, from where
+  you left it, or from a **mark** ("drop", "verse 2"), round and round if you
+  like. Marks can be tied to your sections, so your chorus is held against
+  theirs. Loud and quiet parts are suggested as marks by measuring, never by a
+  model.
+- **Matched in loudness** (BS.1770) by the whole song, or by the part you hear.
+  The louder one is turned down, never the quieter one up. One tap turns
+  matching off, and the difference is always shown.
+- **Listen to one part of the sound:** low, low-mid, mid or high alone, middle or
+  sides alone, mono. The same filter is on yours and theirs, so it's a fair look.
+- **Side by side,** yours and theirs in one picture, and the difference in words
+  you can act on ("yours has 3 dB more at 200 Hz, in the sides"):
+  - *Spectrum:* both curves, averaged over a time you pick, and the difference.
+  - *Landscape* (AJ, Dec 27, 2026): the spectrum over time in 3D, a waterfall. Pitch goes
+    across, loudness is height, and time runs back into the distance, so a build,
+    a ringing note or a hole in the mix is a shape you see. Yours and theirs side by
+    side or one behind the other; turned with a finger, tapped for the time, pitch
+    and level at that spot; flat from above it's the spectrogram that Repair paints on. One
+    mesh on the graphics card, one new row at a time, with fewer rows on a small machine.
+  - *Stereo:* width and correlation by band, so a wide low end shows.
+  - *Dynamics:* peak to loudness, short-term over time, loudness range.
+  - *Loudness:* integrated, short-term, true peak, against a target (§2l).
+  - A match is never made for you: no automatic EQ. You see and hear, then decide.
+    An explainer goes with each picture (§2b).
+- **Outside the master chain.** A reference comes in after the master's plugins, and is
+  never metered as yours, recorded, bounced, frozen or exported. Sharing a song
+  leaves references out unless you say so: they're usually somebody else's
+  recordings.
+- **Built from** what's there: the deck of Compare by ear (two sounds in step, a switch
+  without a click, any length of song in fixed memory), `bl-meters` for
+  loudness and true peak, the browser's reading of files, and the spectrum the
+  EQ's view shares (§2w). New: a place of its own for each side of the deck (today
+  both play the song's own frame), the marks, the band filters and
+  the averages. So M7b comes after §2w's spectrum.
+- **Costs nothing when unused.** Pictures that aren't on screen measure nothing.
+- **Exit test:** switching 1,000 times in a minute makes no click and loses no
+  sample of the song's place; the two are within 0.1 LU; a song against itself
+  shows a flat difference; an export with a reference playing is the same file, byte
+  for byte. **Budget:** switching in one block, the pictures under 2 ms a frame, a new
+  reference ready to hear in 1 s. **Hostile:** damaged, silent, mono, very long and
+  very short files, another sample rate, a file that's gone (said in words, the rest
+  goes on).
+
+### Mastering: the last stretch, in the song itself (Dec 27, 2026, AJ; M7b, after References)
+
+AJ likes iZotope's repair and mastering tools (Ozone, as read here). What they do well is
+the aim; the design, names and layout are ours, and nothing in it is a trained
+model (`deny.toml` keeps it so): it measures, follows rules you can read, and
+shows every setting it made.
+
+- **First day:** open **Master** on the song, pick what it's for (streaming, loud,
+  vinyl, video), and a chain from a hand-made template is there, with each step said in a
+  sentence and a loudness-matched before and after on one key.
+- **The chain** is ordinary inserts in one view, in any order, each with its picture (§2w):
+  EQ, dynamic EQ, multiband compression, saturation by band, width by band with a mono
+  check, and the true-peak limiter last. Any of them, or an installed plugin
+  or Stripline, goes in or out. Middle and sides apart, where it makes sense.
+  Missing today: dynamic EQ, saturation and width by band, linear phase.
+- **A starting point, by measuring:** balance by band, peak to loudness and width, against
+  a reference (above) or a hand-made target curve. It says what it found and
+  offers small moves with their reason ("2 dB less at 250 Hz: yours has more there than
+  all three references"). Each is an edit you accept, change or undo.
+- **Hear only what a step does:** delta listen and gain match, as on every insert, and
+  Compare by ear between two Versions of the master.
+- **An album** gets one view: songs in order, loudness and tone side by side, gaps and
+  fades, one chain for all with changes per song (with §2aa's albums, M8c).
+- **Out:** dither when going to 16 or 24 bits, checks for clipping between samples
+  and after encoding, then the delivery sets of §2aa.
+- **Exit test:** a chain with everything at rest nulls against the song below
+  -120 dB; the limiter never lets a true peak past its ceiling, on hostile sound too;
+  the same song and target always give the same suggestions. **Budget:** the whole chain
+  in real time under a tenth of one core on the reference PC.
+
+### Repair: take out what shouldn't be there (Dec 27, 2026, AJ; after M8, own ADR)
+
+In the spirit of iZotope's RX, by ordinary signal processing. (AJ's message said "ex";
+read as RX.)
+
+- **First day:** select a clip, press **Repair**, and hear clicks, hum or noise
+  gone, before and after, or only what was taken out.
+- **The modules:** clicks and crackle, mouth noise, hum with its harmonics, steady noise
+  learnt from a silent stretch, clipped peaks redrawn, plosives, sibilance, breaths
+  turned down, room made drier, gaps and dropouts filled from what's around them.
+- **A view by frequency** under the clip: time across, pitch up, loudness as brightness,
+  or tilted into the 3D landscape (References, §2y) to look at, with the same data behind both.
+  Select by box, brush, or a sound with its harmonics, and turn down, remove, or
+  fill from around it. It works with a finger.
+- **Never destructive.** A repair is a step on the clip, kept in the song with its
+  settings and rendered into the cache as stretching is (ADR-0012). The recording isn't
+  touched; steps can be changed, reordered, switched off and undone, and copied
+  to other clips.
+- **What rules can't do well is said, not faked:** separating a voice from a full mix
+  needs a trained model, so it isn't here. The door is plugins: ARA (M8) lets an
+  installed repair tool open on the clip.
+- **To look at first:** Rubber Band's and the stretcher's FFT, LSP Plugins, Audacity's
+  and noise-repellent's methods, licences checked, before writing any.
+- **Exit test:** a clean recording comes through each module at its usual setting below
+  -60 dB of change; made-up clicks and hum added to clean sound are down by 30 dB;
+  the same clip gives the same samples every time. **Budget:** ten times as fast as it plays
+  on the reference PC, the view by frequency smooth at 60 frames a second. **Hostile:** silence, full
+  scale, NaN, one sample, hours long, 8 to 192 kHz.
+
 ### A second look for gaps (Dec 27, 2026)
 
 "Feature complete for professionals": the plan and the list of commands, read
@@ -1568,7 +1874,7 @@ now:
 | **Mixing** | Instruments with many outputs, each on its own strip | M7b |
 | | Dim, mono and a second pair of speakers on one key | M7b |
 | | Mix snapshots: faders and plugins of chosen tracks from another Version, without the rest. Compare already names what differs (M6 piece 12); this puts chosen lines of it into the song | M7b |
-| **Repair** | Hum, clicks, breaths and noise, by ordinary signal processing; a view of the sound by frequency, to paint out a cough | after M8, own ADR |
+| **Repair** | Hum, clicks, breaths and noise, by ordinary signal processing; a view of the sound by frequency, to paint out a cough ("Repair", below) | after M8, own ADR |
 | **MIDI** | Program and bank changes, aftertouch, system exclusive kept with the song | M7b, with controller lanes |
 | **With other machines** | Follow or send MIDI timecode; frames in the ruler | M8, with Link and clock |
 | **Getting around** | Everything by keyboard, and with a screen reader on the desktop as in the page | from now on in every piece; proven in M9 |
@@ -1605,7 +1911,7 @@ reviews; try the real thing before M6b starts, and correct this.
 | Work with others, cloud storage | Songs stay on the device and as a file you can share; shared by link, straight between people (§2, Sharing a song) | M8b |
 | Sampler, looper | After M6b, with The Riser | M7 |
 | AutoPitch | Pitch correction by rule, not a model; after v1 with Contour | after v1 |
-| Mastering presets | A master chain from templates, every setting visible | M7 |
+| Mastering presets | A master chain from templates, every setting visible ("Mastering", in §2y) | M7, the tools M7b |
 | AI tools (song starters, stem splitting, voices) | **No.** The rule in `CLAUDE.md` stands | never |
 
 - **Coming from BandLab:** a guide, and an import that takes a folder of stems
@@ -1628,7 +1934,8 @@ reviews; try the real thing before M6b starts, and correct this.
   5. Instruments, step sequencer, effects.
   6. Export and import; opening the same song on the desktop.
   7. The song viewer, local (§2): it shares the web build, playback and touch.
-  8. Touch and install (below), and the closing UX pass.
+  8. Touch and install (below), the "Get Backline" menu (§2f), and the closing
+     UX pass.
 - **Done when:** on a Chromebook, a new user records two takes over a beat they
   made, comps, mixes and exports without an account; the song opens on the
   desktop and its mix nulls below -90 dB for what both can play; 16 audio tracks
@@ -1854,6 +2161,61 @@ and exported in one go; all of it but the client's page with the network off.
 with markup; a delivery stopped half way. **Watch out for:** the approval belongs to
 the exact mix that was heard, never to a later one.
 
+### Old songs always open, and other people's too (Dec 27, 2026, AJ; from M6's end, then M8)
+
+"Ideally we consider version compatibility and backwards compatibility, always
+having a way to open old files, and import sessions and projects and files from
+all the other apps pros use." And: "that should apply to all the creative
+apps", so picture, colour, animation and images hold to it as well (§2h).
+
+**Our own files, from now on:**
+- **Every Backline opens every older song,** for good. One song from each milestone,
+  with all that it could do, is kept in the tests with a render of it. Each build
+  opens them all, saves, opens again, and nulls against that render. A song that
+  no longer sounds the same fails the build.
+- **What sounds different on purpose** (a better compressor) gets a new version
+  number beside the old one. An old song keeps the old sound until you say
+  "Update", and hears the difference first (M6 piece 13).
+- **A newer song in an older Backline** opens as far as it's understood. What
+  isn't is named, kept, and saved again untouched; if that can't be done safely
+  it opens to look at only. It never writes over what it doesn't know.
+- **Without Backline:** the audio is WAV with its place in it, the notes are MIDI,
+  the format is written down in `docs/`, and `backline export` runs with no window.
+- **Plugins that are gone** play from their last frozen copy (§2x).
+
+**From other apps (M8, one reader at a time, the ones people ask for first).** What
+can be read is each maker's choice; to be checked when it's built:
+
+| From | The way in |
+|---|---|
+| Bitwig, Studio One, newer Cubase | DAWproject, an open format: tracks, clips, notes, levels, automation, plugins with their settings |
+| Reaper, Ardour | Their own files, which are text |
+| Ableton Live | Its set, which is packed text nobody promised to keep as it is |
+| Pro Tools, Logic, Nuendo, Digital Performer | AAF with its audio and MIDI. Their session files are closed. Ardour reads some older Pro Tools sessions: look at how first |
+| FL Studio, GarageBand, Cubase's older files, BandLab | Stems and MIDI; a reader if an open one is good enough |
+| Anything | A folder of stems lined up at 0:00, with tempo and names found (§2z) |
+| Picture | OpenTimelineIO, FCP XML, EDL, AAF; cube LUTs and CDL for colour; layered PSD, SVG, EXR; glTF, USD, Lottie for animation |
+
+The drawing, sculpting and picture apps people bring work from have a table of
+their own in Groundwork's `docs/vision.md` (Procreate, ZBrush and the rest).
+
+- **Always a report:** what came across, what came across otherwise, what didn't,
+  by track, and saved with the song. Nothing is left out in silence. The other
+  app's file is never changed, and a copy of it stays in the song's folder.
+- **Settings of the other app's own plugins** can't be read across. The nearest of
+  ours goes in switched off with the numbers in a note, or the frozen sound if the
+  file has it.
+- **And back out:** DAWproject, AAF, MIDI and stems (Sending it off, above), so that
+  nobody is locked in.
+- **One reader is one part:** bytes in, a neutral song and a report out, no window
+  and no engine, so that other tools can use them and a fuzzer can feed them. They
+  read strangers' files: size limits, no paths outside the folder, no code run.
+
+**Done when:** every song kept in the tests opens and nulls below -120 dB; for each
+reader, five real sessions from people who use that app come in with clips in
+place to the sample and a report that's true; 10,000 damaged files each never
+crash it.
+
 ## 2ab. Mono, stereo, surround and Atmos (Dec 27, 2026, AJ; ready from M7, built after v1)
 
 "Consider the mono versus stereo versus surround versus Atmos view for everything."
@@ -1961,14 +2323,14 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M5** | Browser: library index (SQLite) over Logic's loops where installed plus any folders (§2g), aubio analysis, in-key/in-tempo preview (follows song key, tempo and bar; `song.key`), drag-and-drop, patches, channel-strip presets, track/strip/session templates and the start browser (templates, recent projects, Versions; §2l) | Preview follows project key and tempo; 20k-file library searches in < 200 ms |
 | **= Alpha** | | |
 | **M6** | *Pieces and decisions: `docs/milestones/M6.md`.* Takes/playlists and comping, cycle, punch, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, drawing out clicks, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
-| **M6b** | **Backline Web as a free studio** (§2z): sound in the browser, recording, mixing, instruments, the step sequencer, export, a touch layout for phones and tablets; the **song viewer**, local (§2) | On a Chromebook, two takes over a beat, comped, mixed and exported with no account; the song nulls below -90 dB against the desktop; 16 tracks for 10 minutes with no dropout |
-| **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), what's using the processor and memory (§2q), macros, scripts, the Mods folder and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
-| **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, Clean up (files, Versions and Alternates by size and use), managing samples and loops and keeping clips as yours (§2g), tuner, MP3/FLAC | Every row of §2y's tables that says M7b works from the window, the command line and undo |
-| **M8** | Hardware insert with Ping and reamping (§2n), Dante and other network interfaces tried and written down (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard with mix alternates, stems and multitracks (§2aa, Sending it off), MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
+| **M6b** | **Backline Web as a free studio** (§2z): sound in the browser, recording, mixing, instruments, the step sequencer, export, a touch layout for phones and tablets, the "Get Backline" menu (§2f); the **song viewer**, local (§2) | On a Chromebook, two takes over a beat, comped, mixed and exported with no account; the song nulls below -90 dB against the desktop; 16 tracks for 10 minutes with no dropout |
+| **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), what's using the processor and memory, and plugin load and delay over the whole song (§2q), macros, scripts, the Mods folder and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
+| **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, references on the master with meters side by side (§2y, References), the mastering chain (§2y, Mastering), plugin presets and A/B, your own keys, finding missing files, Clean up (files, Versions and Alternates by size and use), managing samples and loops and keeping clips as yours (§2g), tuner, MP3/FLAC | Every row of §2y's tables that says M7b works from the window, the command line and undo |
+| **M8** | Hardware insert with Ping and reamping (§2n), Dante and other network interfaces tried and written down (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard with mix alternates, stems and multitracks (§2aa, Sending it off), **reading other apps' sessions, with a report** (§2aa, Old songs always open), MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
 | **M8b** | Sharing a song (§2, ADR-0016; threat model and spike first, outside security review last): sealed packets, change files, stand-ins, direct connections, the mailbox and its hosts, the **WordPress plugin** with the song viewer, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
 | **M8c** | From first idea to delivered (§2aa): a board of songs, videos and artwork with stages, to-dos and checks, albums, review rounds with a client, delivery sets, the Sync Pack, credits and splits | A client hears a mix two taps from the open song, and their notes are to-dos at the right bars; an album of 12 songs exports in one go; everything but the client's page works offline |
 | **M8d** | Make it your own (§2r): extensions and their starter, passing mods on, a song that opens without them, a fork that builds with one command, walk-throughs CI follows | An extension made from the starter adds a command, a panel and a check; one that hangs, or asks for a file it wasn't given, is stopped while the song plays on; a fresh fork builds and passes CI with none of our keys |
-| **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
+| **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, installing in one step on every system (§2f), onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |
 
 After v1: **surround and Atmos (§2ab)**; **Video (§2h)**: picture tracks in the same timeline, film-style editing, titles and compositing, render, all as commands; Contour native pitch editor, Circuits synths, AAF/OMF, native tablet and phone apps (licences first, §2z), the phone companion's extras.
