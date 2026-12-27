@@ -1740,6 +1740,15 @@ the answer fills in the rest; everything it filled in can be opened and changed.
   background and can be stopped, or picked up again after a crash. A change made
   meanwhile doesn't get into half the files: a set is of one Version, kept with it,
   and "send it again" after a fix makes only the files that differ.
+- **Offline or in real time** (Dec 27, 2026, AJ: "online and offline bouncing"), for
+  every export, bounce and freeze. **Offline** is the answer it comes with: as fast as the
+  computer can, in the background, which is how all three work today. **Real time** plays it
+  through once at the song's speed: when hardware is in the way (§2n), for a plugin that only
+  works so (its slot remembers it), or because you want to hear it go by. Backline picks it by
+  itself when something in the song needs it, says what, and does only those tracks in real time
+  and the rest offline. While it runs you can listen, stop, and see how long is left. A
+  dropout on the way is never in the file: that stretch is played again. Both ways give the
+  same file where nothing outside the computer is in it, and a test says so.
 - **Out as** a folder or a zip with a sheet anyone can read and check sums, or straight
   into a review link (M8b). Kept as a set to use again; ours are plain files too
   (§2r), so a studio can pass its own on. From the command line: `export.set`.
