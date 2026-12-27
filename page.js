@@ -28,7 +28,7 @@ function show() {
   due = true;
   setTimeout(() => {
     due = false;
-    $("report").value = ["Backline sound test, 3", ...[...lines].map(([k, v]) => `${k}: ${v}`), "", "What happened:", ...events].join("\n");
+    $("report").value = ["Backline sound test, 4", ...[...lines].map(([k, v]) => `${k}: ${v}`), "", "What happened:", ...events].join("\n");
   }, 100);
 }
 
@@ -228,6 +228,7 @@ for (const [n, p] of [["A", 57], ["B", 59], ["C", 60], ["D", 62], ["E", 64], ["F
 for (const [n, p] of [["Kick", 36], ["Snare", 38], ["Clap", 39], ["Hat", 42], ["Open", 46], ["Low tom", 41], ["High tom", 48], ["Crash", 49]]) pad("drums", n, 1, p);
 
 $("play").onclick = async () => {
+  if (taking) return $("take").click(); // Stop stops everything, a take first
   try {
     const first = !made;
     await play(!playing);
