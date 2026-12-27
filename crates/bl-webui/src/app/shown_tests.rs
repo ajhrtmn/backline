@@ -255,3 +255,18 @@ fn what_the_shell_does_is_shown_too() {
     w.app.show_action("save", "Ctrl+S");
     assert!(w.says().is_empty());
 }
+
+/// Its windows run commands by id, as this one's gestures do.
+#[test]
+fn what_the_shell_runs_is_called_by_name_too() {
+    let mut w = Watched::new();
+    w.run("version.save \"Rough mix\"");
+    w.later(20.0);
+    let n = w.app.view.nodes[0].clone();
+    let version = w.app.view.versions[0].id.clone();
+    w.app.show_action(&format!("fader.set {} -20", n.id), "");
+    w.app
+        .show_action(&format!("version.restore \"{version}\""), "");
+    let fader = format!("fader.set {} -20", quote(&n.path));
+    assert_eq!(w.says(), [fader.as_str(), "version.restore \"Rough mix\""]);
+}

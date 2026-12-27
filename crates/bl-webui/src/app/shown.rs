@@ -223,7 +223,9 @@ pub(super) fn in_words(line: &str, view: &SongView) -> String {
 impl App {
     /// Something the shell did (saving, say), for whoever is watching.
     pub fn show_action(&mut self, what: &str, key: &str) {
-        self.shown.add(what, key);
+        if let Some(what) = self.to_show(what) {
+            self.shown.add(&what, key);
+        }
     }
 
     /// What a command will be shown as, before it changes the song.
