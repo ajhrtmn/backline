@@ -95,7 +95,7 @@ pub use tempo::{
     grain_quarters, quarters, to_grain, BarBeat, MeterChange, TempoChange, TempoId, TempoMap,
     TempoStep, GRAINS_PER_QUARTER, GRAINS_PER_TICK, MAX_CHANGES, MAX_METER_BAR,
 };
-pub use versions::{Mark, Version};
+pub use versions::{Mark, Moment, Past, Version};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {
@@ -481,6 +481,30 @@ impl ProjectSnapshot {
             go(r, 0, &mut out);
         }
         out
+    }
+
+    /// Hold what's the same as in `other` once: a song as it was, looked at
+    /// beside the one it became, then costs only what changed.
+    pub fn share_with(&mut self, other: &ProjectSnapshot) {
+        fn one<T: ?Sized + PartialEq>(own: &mut Arc<T>, there: &Arc<T>) {
+            if !Arc::ptr_eq(own, there) && **own == **there {
+                *own = there.clone();
+            }
+        }
+        fn go(n: &mut NodeSnapshot, there: &std::collections::HashMap<NodeId, &NodeSnapshot>) {
+            if let Some(o) = there.get(&n.id) {
+                one(&mut n.clips, &o.clips);
+                one(&mut n.takes, &o.takes);
+                one(&mut n.lanes, &o.lanes);
+            }
+            n.children.iter_mut().for_each(|c| go(c, there));
+        }
+        let there = other.walk().into_iter().map(|(_, n)| (n.id, n)).collect();
+        one(&mut self.tempo, &other.tempo);
+        one(&mut self.sections, &other.sections);
+        one(&mut self.master_lanes, &other.master_lanes);
+        one(&mut self.master_inserts, &other.master_inserts);
+        self.roots.iter_mut().for_each(|n| go(n, &there));
     }
 
     /// Whether each of these is heard while it records: its own switch and

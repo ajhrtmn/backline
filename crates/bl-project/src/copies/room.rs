@@ -2,8 +2,8 @@
 //! first.
 
 use super::Shared;
-use std::path::PathBuf;
-use std::time::SystemTime;
+use crate::shelf::{make_room, Kind};
+use std::path::Path;
 
 impl Shared {
     /// Clear unused files until the rest take up at most `limit` bytes.
@@ -18,37 +18,11 @@ impl Shared {
             keep.extend(used.map(|r| r.file.clone()));
             keep
         };
-        let mut unused: Vec<(SystemTime, u64, PathBuf)> = Vec::new();
-        for dir in [self.cache.clone(), self.cache.join(super::STRETCHED_DIR)] {
-            let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
-            for f in files {
-                let path = f.path();
-                let wav = path.extension().is_some_and(|e| e == "wav");
-                let Some(m) = f.metadata().ok().filter(|m| m.is_file() && wav) else {
-                    continue;
-                };
-                if !keep.contains(&path) && !crate::print::is_unfinished(&path) {
-                    let at = m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
-                    unused.push((at, m.len(), path));
-                }
-            }
-        }
-        unused.sort();
-        let mut size: u64 = unused.iter().map(|f| f.1).sum();
-        let mut gone = 0;
-        for (_, bytes, path) in unused {
-            if size <= limit {
-                break;
-            }
-            // One another program holds open stays for now.
-            if std::fs::remove_file(&path).is_ok() {
-                size -= bytes;
-                gone += 1;
-            }
-        }
-        if gone > 0 {
-            tracing::info!("cleared {gone} unused files from the cache");
-        }
-        gone
+        let dirs = [self.cache.clone(), self.cache.join(super::STRETCHED_DIR)];
+        let kind = |p: &Path| match p.extension().is_some_and(|e| e == "wav") {
+            true if !crate::print::is_unfinished(p) => Kind::Whole,
+            _ => Kind::Other,
+        };
+        make_room(&dirs, limit, &kind, &|p| keep.contains(p))
     }
 }

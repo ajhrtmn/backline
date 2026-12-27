@@ -35,7 +35,8 @@ fn bring(p: &mut Project, q: &Project, t: NodeId, part: Option<Passage>) -> (usi
     let theirs = q.snapshot();
     let clips = theirs.find(t).unwrap().clips.clone();
     p.bringing(&theirs, |p| {
-        let (n, aside) = p.bring_clips(t, &theirs, &clips, part, &TakeIds::new())?;
+        let (n, aside) =
+            p.bring_clips(t, &theirs, &clips, part, &TakeIds::new(), &mut p.clip_ids())?;
         Ok((n, p.keep_aside(t, &aside, "Before")?))
     })
     .unwrap()

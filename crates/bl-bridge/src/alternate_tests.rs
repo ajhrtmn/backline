@@ -179,3 +179,22 @@ fn an_autosave_from_a_crash_is_offered_when_its_alternate_opens() {
     );
     assert_eq!(p.nodes().len(), 1);
 }
+
+#[test]
+fn an_export_is_marked_where_it_was_begun() {
+    let mut s = Song::new(&["track.add audio A", "alt.new Edit"]);
+    let to = s._dir.path().join("Mix.wav");
+    let out = s.p.start_export(&to.to_string_lossy(), false, "", "");
+    drop(out.unwrap());
+    let was = s.p.model().snapshot();
+    s.run("track.add audio B");
+    s.run("alt.switch Main");
+    s.p.exported(9).unwrap();
+    s.p.exported(10).unwrap(); // once
+    let said = s.run("history.list");
+    assert_eq!(said, "* Main\n  Edit\n    Mix.wav  (export)");
+    s.run("alt.switch Edit");
+    let v = s.p.model().versions();
+    assert_eq!(v.len(), 1);
+    assert_eq!(s.p.model().snapshot_at(&v[0].id).unwrap(), was);
+}

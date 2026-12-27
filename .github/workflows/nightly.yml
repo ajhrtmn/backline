@@ -71,7 +71,7 @@ jobs:
           PROPTEST_CASES: "1000"
       - name: Performance budgets
         if: matrix.part != 'bl-project'
-        run: cargo test --release -p bl-model -p bl-project -p bl-edit -p bl-commands -p bl-library -p bl-dsp -p bl-canvas -p bl-stretch --test perf -- --ignored --nocapture --test-threads=1
+        run: cargo test --release -p bl-model -p bl-project -p bl-edit -p bl-commands -p bl-library -p bl-dsp -p bl-canvas -p bl-stretch -p bl-web --test perf -- --ignored --nocapture --test-threads=1
         env:
           BL_PERF_SLACK: ${{ matrix.os == 'windows-2022' && '3' || '2' }}
       # proptest saves the smallest failing input; keep it so the case can be

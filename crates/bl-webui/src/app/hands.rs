@@ -119,7 +119,11 @@ impl App {
         mut commands: Vec<String>,
         now_ms: i64,
     ) -> Vec<String> {
-        let now: Vec<Now> = ctx.data_mut(|d| d.remove_temp(list())).unwrap_or_default();
+        let mut now: Vec<Now> = ctx.data_mut(|d| d.remove_temp(list())).unwrap_or_default();
+        if self.life.is_past() {
+            // Nothing is there to be moved: it's the song as it was.
+            now.clear();
+        }
         if !(now.is_empty() && self.held.is_empty()) {
             let had = std::mem::take(&mut self.held);
             for t in &now {

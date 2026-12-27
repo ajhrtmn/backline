@@ -33,6 +33,7 @@ const CHANGES_NO_SONG: &[(&str, &[&str])] = &[
             "takes",
             "tempo.list",
             "version.list",
+            "history.list",
             "note.list",
             "clip.list",
             "strips",

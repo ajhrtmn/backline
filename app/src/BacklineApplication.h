@@ -1521,6 +1521,12 @@ private:
             return showExport ((int) (100.0f * exporter->getProgress()));
         const auto [said, failed] = exporter->finish();
         stopExport();
+        if (! failed)
+        {
+            // The file is there whatever becomes of its mark.
+            try { project->exported (nowMs()); rebind(); }
+            catch (const std::exception& e) { log_warn (e.what()); }
+        }
         failed ? log_warn (toRust (said)) : log_info (toRust (said));
         say (said, failed);
     }

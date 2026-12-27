@@ -621,6 +621,8 @@
 > track.delete Guitar
   Guitar: removed: an audio track
   = removed Guitar
+> version.save whole
+  = nothing changed
 > track.delete Drums
   Drums: removed: a stack with 2 tracks and 2 clips
   = removed Drums
@@ -630,6 +632,9 @@
 > redo
   Drums: removed: a stack with 2 tracks and 2 clips
   = removed Drums
+> bring whole --track Drums
+  Drums: added: a stack with 2 tracks and 2 clips
+  = added Drums
 > version.restore before
   Song: title "Night Bus" to "S"
   Song: key E minor to none
@@ -650,6 +655,7 @@
   Master: fader automation removed
   Bass: removed: an audio track with 3 clips
   Bass (bounced): removed: an audio track with 1 clip
+  Drums: removed: a stack with 2 tracks and 2 clips
   Vox: removed: an audio track
   Keys: removed: an instrument track with 4 clips
   Keys (bounced): removed: an audio track with 1 clip
@@ -670,4 +676,4 @@
   Guitar 2: removed: an audio track
   Keys 2 2: removed: an instrument track
   loop 2: removed: an audio track
-  = removed 3 sections, removed 22 tracks, Limiter on Master, mix on Master and 3 more
+  = removed 3 sections, removed 23 tracks, Limiter on Master, mix on Master and 3 more

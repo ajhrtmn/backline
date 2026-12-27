@@ -7,7 +7,7 @@ use bl_commands::{run, Context};
 use bl_project::ProjectBundle;
 
 /// A song in a folder, as the desktop app has one.
-struct Folder(ProjectBundle);
+pub(in crate::app) struct Folder(pub(in crate::app) ProjectBundle);
 
 impl Song for Folder {
     fn run(&mut self, line: &str, now_ms: i64) -> Result<String, String> {
@@ -28,6 +28,12 @@ impl Song for Folder {
     }
     fn compare_read(&mut self, side: &Side) -> Result<bl_model::ProjectSnapshot, String> {
         compare::read(&mut self.0, side).map_err(|e| e.to_string())
+    }
+    fn history(&mut self) -> Vec<bl_commands::history::Row> {
+        bl_commands::history::rows(&mut self.0)
+    }
+    fn past(&mut self, alternate: &str) -> Result<bl_project::history::Life, String> {
+        bl_commands::history::past(&self.0, alternate).map_err(|e| e.to_string())
     }
     fn to_print(&self, line: &str) -> Result<bl_commands::ToPrint, String> {
         bl_commands::to_print(self.0.project(), line).map_err(|e| e.to_string())

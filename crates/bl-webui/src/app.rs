@@ -29,6 +29,7 @@ mod lost;
 mod menus;
 pub use menus::MenuItem;
 mod hearing;
+mod history;
 mod modulators;
 mod moving;
 mod plugins;
@@ -148,6 +149,10 @@ pub struct App {
     /// The two songs being compared, and what's new in each Version.
     comparing: Option<comparing::Comparing>,
     summaries: comparing::Summaries,
+    /// The History lane, and the song as it was, while it's looked at.
+    life: history::History,
+    /// The wall clock, as of this frame.
+    now_ms: i64,
     /// The start page, saved strips and patches, and recent songs.
     pub saved: Saved,
     /// In a window too narrow for both side panes, the one opened last
@@ -410,6 +415,8 @@ impl App {
             alternates: Default::default(),
             comparing: None,
             summaries: Default::default(),
+            life: Default::default(),
+            now_ms: 0,
             saved: Saved::default(),
             right_last: false,
             tempo_draft: None,
@@ -455,6 +462,10 @@ impl App {
             }
         };
         let line = kept.as_deref().unwrap_or(line);
+        if let Err(why) = self.may_run(song, line) {
+            self.answer = Some((why, true));
+            return;
+        }
         // Window commands change this window, not the song.
         if let Some(r) = bl_commands::window_command(line) {
             self.answer = Some(match r {
@@ -493,6 +504,8 @@ impl App {
                 },
                 Ok(bl_commands::WindowChange::StopPrinting) => self.stop_printing(),
                 Ok(bl_commands::WindowChange::HiddenTracks(on)) => self.show_hidden(on),
+                Ok(bl_commands::WindowChange::History(on)) => self.show_history(song, on),
+                Ok(bl_commands::WindowChange::HistoryAt(to)) => self.history_at(song, &to),
                 Ok(bl_commands::WindowChange::CompareClose) => self.stop_comparing(),
                 Ok(bl_commands::WindowChange::CompareListen(what)) => self.compare_listen(what),
                 Ok(bl_commands::WindowChange::CompareMatch(on)) => self.compare_match(on),
@@ -828,7 +841,10 @@ impl App {
             name,
             "auto.cut" | "auto.copy" | "auto.move" | "auto.duplicate" | "auto.fill"
         );
-        let fills = place_only || stretch || name == "comp.promote" || name.starts_with("range.");
+        // Unless it says what else to bring.
+        let brings = name == "bring" && !said("--section") && !said("--track");
+        let fills =
+            place_only || stretch || brings || name == "comp.promote" || name.starts_with("range.");
         if !fills || said("--from") || said("--to") {
             return None;
         }
@@ -1328,6 +1344,7 @@ impl App {
     /// Draw one frame of `song`. `now_ms` stamps any command the frame runs.
     pub fn ui(&mut self, root: &mut egui::Ui, now_ms: i64, song: &mut dyn Song) {
         let ctx = &root.ctx().clone();
+        self.now_ms = now_ms;
         if !self.installed {
             self.theme.install(ctx);
             self.installed = true;
@@ -1477,6 +1494,7 @@ impl App {
         }
         self.bring_in(song, now_ms);
         self.say_what_is_new(ctx, song);
+        self.follow_history(ctx, song);
     }
 
     /// What the last command said, and whether it was an error.
@@ -1594,6 +1612,7 @@ impl App {
         let view = self.view.clone();
         self.edit.settle(&view, self.transport.state());
         self.edit.toolbar(ui, &t, &view, out);
+        self.history_lane(ui, self.now_ms, out);
         self.edit.rows.clear();
         ui.add_space(t.gap(0));
         // Never wider than the middle pane, however wide its contents ask to be.

@@ -1,0 +1,35 @@
+# The History lane: the song as it was on the way to what it is, then its old
+# chorus brought back over.
+scale 2
+window 1400 800
+open @/Northern Lights.backline
+wait 1000
+prefs command=true
+say version.save "First idea"
+say clip.delete "Bass#2"
+say fader.set Kick -3
+say version.save "Rough mix"
+say alt.new "Radio edit"
+say clip.duplicate "Gtr Right#1"
+say version.save "Shorter intro"
+say alt.switch Main
+say track.add audio "Tambourine"
+say version.save "With tambourine"
+say history on
+say history.at "First idea"
+prefs command=false
+wait 2000
+picture 33-history
+prefs command=true
+say history.at "Shorter intro"
+prefs command=false
+wait 2000
+picture 34-another-alternate
+prefs command=true
+say history.at "First idea"
+wait 1500
+say bring "First idea" --section "Chorus 1"
+wait 1000
+prefs command=false
+wait 1000
+picture 35-brought-over

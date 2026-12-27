@@ -26,12 +26,14 @@ use std::path::{Path, PathBuf};
 
 pub mod alternates;
 pub mod copies;
+pub mod history;
 mod join;
 pub mod media;
 pub mod mixes;
 pub mod print;
 pub mod recording;
 mod rf64;
+pub mod shelf;
 mod wav;
 pub mod waves;
 
@@ -132,6 +134,8 @@ pub struct ProjectBundle {
     /// The Alternate that's open; the song itself if it has none.
     project: Project,
     alternates: Alternates,
+    /// The marks of those that aren't open, for the History lane.
+    known: history::Known,
     /// How far its history was when it was last saved, if nothing newer was
     /// written beside it since.
     saved: RefCell<Option<Mark>>,
@@ -169,6 +173,7 @@ impl ProjectBundle {
         let b = ProjectBundle {
             waves: waves::Waves::of(&folder),
             copies: OpenCopies::of(&folder),
+            known: Default::default(),
             folder,
             project,
             alternates: Alternates::none(),
@@ -191,6 +196,7 @@ impl ProjectBundle {
         let b = ProjectBundle {
             waves: waves::Waves::of(&folder),
             copies: OpenCopies::of(&folder),
+            known: Default::default(),
             folder,
             project,
             alternates: Alternates::none(),
@@ -249,6 +255,7 @@ impl ProjectBundle {
         let b = ProjectBundle {
             waves: waves::Waves::of(&folder),
             copies: OpenCopies::of(&folder),
+            known: Default::default(),
             folder,
             saved: RefCell::new(Some(project.mark())),
             project,
@@ -257,6 +264,15 @@ impl ProjectBundle {
         };
         print::clear_unfinished(&b.cache_dir());
         Ok((b, report))
+    }
+
+    /// Bring what can be made again back under its limits, the longest
+    /// unused first. Stretched copies, conversions and what was compared by
+    /// ear see to that themselves, as they're made.
+    pub fn tidy(&self) {
+        let cache = self.cache_dir();
+        waves::make_room(&cache);
+        history::make_room(&cache);
     }
 
     pub fn root(&self) -> &Path {
@@ -378,6 +394,8 @@ impl ProjectBundle {
     /// which the next `open` reports as an unclean session.
     pub fn close(self) -> Result<Project> {
         self.save()?;
+        // Nobody waits for a song that's been closed.
+        self.tidy();
         let ProjectBundle {
             project,
             lock,

@@ -756,6 +756,7 @@ dependencies = [
  "bl-templates",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

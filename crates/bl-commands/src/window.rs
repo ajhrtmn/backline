@@ -5,9 +5,24 @@
 
 use crate::{args::Args, registry::CommandSpec, tokenize, CommandError, Result};
 
+/// Where in the song's life to go.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HistoryTo {
+    /// The song as it is.
+    Now,
+    Back,
+    Forward,
+    /// A Version's name, or a mark's own word.
+    Mark(String),
+}
+
 /// A change to the window that ran the command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowChange {
+    /// The History lane shown, hidden or flipped.
+    History(Option<bool>),
+    /// See and hear the song as it was at a mark.
+    HistoryAt(HistoryTo),
     /// Musical typing on (`Some(true)`), off, or toggled (`None`).
     MusicalTyping(Option<bool>),
     /// Step input on, off or toggled, and the step length in ticks if given.
@@ -335,6 +350,15 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
             }
             "bounce.stop" => Ok(WindowChange::StopPrinting),
             "compare.close" => Ok(WindowChange::CompareClose),
+            "history" => Ok(WindowChange::History(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
+            "history.at" => Ok(WindowChange::HistoryAt(match a.at(0).trim() {
+                "now" => HistoryTo::Now,
+                what => HistoryTo::Mark(what.into()),
+            })),
+            "history.back" => Ok(WindowChange::HistoryAt(HistoryTo::Back)),
+            "history.forward" => Ok(WindowChange::HistoryAt(HistoryTo::Forward)),
             "compare.listen" => {
                 use bl_dsp::deck::Hear;
                 let what = a.get(0).map(|w| match w.to_ascii_lowercase().as_str() {
@@ -592,6 +616,42 @@ fn on_off(spec: &CommandSpec, w: &str) -> Result<bool> {
 }
 
 pub(crate) const SPECS: &[CommandSpec] = &[
+CommandSpec {
+    name: "history",
+    aliases: &[],
+    usage: "history [on|off]",
+    summary: "Show or hide the History lane above the ruler: a row for each Alternate, a mark for each Version, bounce and export.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "history.at",
+    aliases: &[],
+    usage: "history.at <version|now>",
+    summary: "See and hear the song as it was at a Version. Nothing is changed; now goes back to the song as it is.",
+    positional: (1, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "history.back",
+    aliases: &[],
+    usage: "history.back",
+    summary: "See the song as it was one mark earlier in the History lane.",
+    positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "history.forward",
+    aliases: &[],
+    usage: "history.forward",
+    summary: "See the song as it was one mark later in the History lane; after the last comes the song as it is.",
+    positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
 CommandSpec {
     name: "compare.close",
     aliases: &[],

@@ -523,6 +523,8 @@ impl ProjectBundle {
             saved: self.saved.replace(next.saved),
             newer: None,
         };
+        // Nobody works on it now: only its song and its undo are kept.
+        left.project.rest();
         self.alternates.newer = next.newer;
         self.copies().leave(&was);
         self.copies().come_to(id);
@@ -707,6 +709,30 @@ impl ProjectBundle {
         self.alternates.left.insert(id.to_owned(), there);
         // If that can't be written now, `save` tries again.
         done.and_then(|d| self.save_left().map(|()| d))
+    }
+
+    /// Whether it's open, or was left with its undo.
+    pub(crate) fn is_in_memory(&self, id: &str) -> bool {
+        id == self.alternates.open_id() || self.alternates.left.contains_key(id)
+    }
+
+    /// Look at one that may not be open. Read from its file for this and let
+    /// go again, unless it's one that was left with its undo.
+    pub fn look_at<T>(&self, id: &str, look: impl FnOnce(&Project) -> Result<T>) -> Result<T> {
+        if id == self.alternates.open_id() {
+            return look(&self.project);
+        }
+        if let Some(l) = self.alternates.left.get(id) {
+            let out = look(&l.project);
+            l.project.rest();
+            return out;
+        }
+        look(&Self::read_alternate(
+            &self.dir(),
+            &self.alternates,
+            id,
+            None,
+        )?)
     }
 
     /// Save what was done in those that aren't open.

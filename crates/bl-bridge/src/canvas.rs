@@ -139,6 +139,14 @@ impl bl_web::Song for Project {
         bl_commands::compare::read(&mut self.session, side).map_err(|e| e.to_string())
     }
 
+    fn history(&mut self) -> Vec<bl_commands::history::Row> {
+        bl_commands::history::rows(&mut self.session)
+    }
+
+    fn past(&mut self, alternate: &str) -> Result<bl_project::history::Life, String> {
+        bl_commands::history::past(&self.session, alternate).map_err(|e| e.to_string())
+    }
+
     fn recent_songs(&mut self) -> Vec<bl_commands::start::RecentSong> {
         self.kept.as_ref().map_or(Vec::new(), |k| k.recents.list())
     }

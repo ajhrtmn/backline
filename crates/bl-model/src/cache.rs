@@ -193,6 +193,21 @@ impl SnapshotCache {
         }
     }
 
+    /// Keep nothing: the next snapshot reads it all.
+    pub(crate) fn forget(&self) {
+        *lock(&self.last) = None;
+        let mut s = lock(&self.stale);
+        (s.any, s.everything, s.time, s.sections) = (true, true, true, true);
+        let mut kept = lock(&self.kept);
+        kept.strips = Shelf(HashMap::new());
+        kept.lists = Shelf(HashMap::new());
+        kept.takes = Shelf(HashMap::new());
+        kept.take = Shelf(HashMap::new());
+        kept.lanes = Shelf(HashMap::new());
+        kept.lane = Shelf(HashMap::new());
+        (kept.time, kept.sections) = (None, None);
+    }
+
     /// The last snapshot, if nothing changed since. Call after committing.
     pub(crate) fn unchanged(&self) -> Option<ProjectSnapshot> {
         if lock(&self.stale).any {

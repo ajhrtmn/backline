@@ -24,6 +24,7 @@ use bl_commands::compare::{self, Side};
 use bl_commands::{library::SoundLibrary, start::RecentSong, CommandLog, Context};
 use bl_edit::writing::WriteMode;
 use bl_model::{LaneTarget, Project, ProjectSnapshot};
+pub use bl_project::history::Life;
 use bl_templates::{MemoryStore, TemplateStore};
 
 /// What a GUI needs from a song: run a command line, and a view to draw.
@@ -98,6 +99,14 @@ pub trait Song {
     fn compare_read(&mut self, _side: &Side) -> Result<ProjectSnapshot, String> {
         Err("there's nothing here to compare".into())
     }
+    /// Every Alternate with its marks, for the History lane.
+    fn history(&mut self) -> Vec<bl_commands::history::Row> {
+        Vec::new()
+    }
+    /// An Alternate to read what it was, away from the screen.
+    fn past(&mut self, _alternate: &str) -> Result<bl_project::history::Life, String> {
+        Err("there's no history here".into())
+    }
 }
 
 impl Song for Session {
@@ -135,6 +144,12 @@ impl Song for Session {
     }
     fn compare_read(&mut self, side: &Side) -> Result<ProjectSnapshot, String> {
         compare::read(&mut self.project, side).map_err(|e| e.to_string())
+    }
+    fn history(&mut self) -> Vec<bl_commands::history::Row> {
+        bl_commands::history::rows(&mut self.project)
+    }
+    fn past(&mut self, alternate: &str) -> Result<bl_project::history::Life, String> {
+        bl_commands::history::past(&self.project, alternate).map_err(|e| e.to_string())
     }
 }
 

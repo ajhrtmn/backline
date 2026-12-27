@@ -35,7 +35,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[CommandSpec {
             Side::Without(_) => {
                 return Err(a.wrong("only a Version or an Alternate has something to bring"))
             }
-            Side::Version(_) | Side::Alternate(_) => {}
+            Side::Version(_) | Side::Alternate(_) | Side::Mark { .. } => {}
         }
         let s = ws.project().snapshot();
         let only = |keep: &[&str]| {
@@ -103,23 +103,17 @@ fn missing<'a>(
 /// The stretch is in this song's time, on the same bars in the other. Tracks
 /// can be of either.
 fn range(a: &Args, s: &ProjectSnapshot, theirs: &ProjectSnapshot) -> Result<(Part, String)> {
-    let here = crate::range::range(a, s);
-    let there = crate::range::range(a, theirs);
-    let r = match (&here, &there) {
-        (Ok(r), _) | (Err(_), Ok(r)) => r,
-        (Err(_), Err(_)) => return Err(here.err().unwrap_or_else(|| a.wrong("no such range"))),
+    let (from, to) = crate::range::span(a, s)?;
+    let (from, to) = (s.tempo.grain_at(from), s.tempo.grain_at(to));
+    let there = crate::range::tracks(a, theirs);
+    let mut tracks: Vec<_> = match (crate::range::tracks(a, s), &there) {
+        (Ok(here), _) => here.into_iter().collect(),
+        (Err(_), Ok(_)) => Vec::new(),
+        (Err(e), Err(_)) => return Err(e),
     };
-    let map = if here.is_ok() {
-        &s.tempo
-    } else {
-        &theirs.tempo
-    };
-    let (from, to) = (map.grain_at(r.from), map.grain_at(r.to));
-    let mut tracks: Vec<_> = r.tracks.iter().copied().collect();
-    if let (Ok(_), Ok(t)) = (&here, &there) {
-        tracks.extend(t.tracks.iter().filter(|x| !r.tracks.contains(x)));
-    }
+    tracks.extend(there.into_iter().flatten());
     tracks.sort();
+    tracks.dedup();
     let tick = |g: i64| g / bl_model::GRAINS_PER_TICK;
     let place = crate::sections::said(&s.tempo, tick(from), tick(to));
     Ok((Part::Range { from, to, tracks }, place))

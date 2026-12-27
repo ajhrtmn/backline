@@ -63,6 +63,17 @@ As decided, but for this:
 - While one side is rendered again, the other plays on.
 - A side can be any render, so a reference (plan §2y) can be one later.
 
+## Built (point 6, M6 piece 14, Dec 27, 2026)
+
+As decided, but for this:
+- Every clip that isn't theirs is kept, not only one both sides changed: two
+  Versions of one Alternate have no "both sides". What's the same stays.
+- Only recordings become takes. Notes stay where they are, muted.
+- The song before is kept as a Version, for the settings and plugins.
+- It isn't made from Compare's list. That says what differs between two
+  songs; a stretch cuts through clips that differ and some that don't.
+- The marks need no list of their own: reading an Alternate's takes 1 ms.
+
 ## Consequences
 
 - Each Alternate costs its history again on disk: a megabyte or so for a big

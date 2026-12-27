@@ -19,6 +19,9 @@ pub struct Version {
     /// The file a bounce made from the song as it was then.
     #[serde(default)]
     pub bounced: Option<String>,
+    /// The name of the file the song as it was then was exported to.
+    #[serde(default)]
+    pub exported: Option<String>,
     /// Backline made it by itself (before a restore, or for a bounce): a
     /// list can leave these out.
     #[serde(default)]
@@ -32,6 +35,63 @@ const BEFORE_RESTORING: &str = "Before restoring \u{201c}";
 /// A place in a song's history ([`Project::mark`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mark(Frontiers);
+
+/// A song with its history, saved, to read what it was from: on any thread,
+/// and beside the song that's open. Going back in the open document itself
+/// leaves it holding megabytes of what it worked out on the way.
+#[derive(Debug, Clone)]
+pub struct Past(std::sync::Arc<[u8]>);
+
+impl Past {
+    /// Find a Version in it.
+    pub fn place(&self, version: &str) -> Result<Moment> {
+        let whole = Project::load(&self.0, None)?;
+        let at = whole.version_frontiers(version)?;
+        let all = whole.versions();
+        let i = all.iter().position(|v| v.id == version);
+        let before = i.and_then(|i| i.checked_sub(1)).map(|i| all[i].id.clone());
+        Ok(Moment { whole, at, before })
+    }
+
+    pub fn read(&self, version: &str) -> Result<ProjectSnapshot> {
+        self.place(version)?.song()
+    }
+}
+
+/// One Version, in a copy of the song that's only for going there.
+pub struct Moment {
+    whole: Project,
+    at: Frontiers,
+    /// The Version made before it, if there is one.
+    pub before: Option<String>,
+}
+
+impl Moment {
+    /// Says which moment of which history it is, and nothing else has it.
+    pub fn key(&self) -> Vec<u8> {
+        self.at.encode()
+    }
+
+    /// The song there. The longer ago, the more there is to take back.
+    pub fn song(&self) -> Result<ProjectSnapshot> {
+        self.whole.doc().checkout(&self.at)?;
+        Ok(snapshot_of(self.whole.doc()))
+    }
+
+    /// The song there by itself, without how it came to be or what came
+    /// after: small, and read in the same time however old it is.
+    pub fn alone(&self) -> Result<Vec<u8>> {
+        let only = loro::ExportMode::state_only(Some(&self.at));
+        Ok(self.whole.doc().export(only)?)
+    }
+
+    /// The song in what [`Self::alone`] gave. As careful as opening one: it
+    /// comes from a file.
+    pub fn read_alone(bytes: &[u8]) -> Result<ProjectSnapshot> {
+        let doc = LoroDoc::from_snapshot(bytes)?;
+        Ok(snapshot_of(&doc))
+    }
+}
 
 /// What the first commit of an Alternate says.
 const BORN: &str = "alternate";
@@ -88,6 +148,7 @@ impl Project {
             created_ms: now_ms,
             author_peer: peer,
             bounced: None,
+            exported: None,
             automatic,
         })
     }
@@ -114,6 +175,46 @@ impl Project {
         Ok(())
     }
 
+    /// A Version's [`Moment::key`], without going there.
+    pub fn moment_key(&self, version: &str) -> Result<Vec<u8>> {
+        Ok(self.version_frontiers(version)?.encode())
+    }
+
+    /// This song to read what it was from, on another thread.
+    pub fn past(&self) -> Result<Past> {
+        Ok(Past(self.save()?.into()))
+    }
+
+    /// The song as it was at `was` went out as this file: a Version by
+    /// itself. No step for Undo: the file is there either way.
+    pub fn mark_exported(&mut self, file: &str, now_ms: i64, was: &Mark) -> Result<()> {
+        self.doc().commit();
+        let peer = self.peer_id();
+        let versions = self.doc().get_map("versions");
+        let id = free_id(&versions, now_ms, peer);
+        let v = versions.insert_container(&id, LoroMap::new())?;
+        let file = limits::name(file);
+        v.insert("name", file.as_str())?;
+        v.insert("frontiers", was.0.encode())?;
+        v.insert("created_ms", now_ms)?;
+        v.insert("author_peer", peer as i64)?;
+        v.insert("exported", file.as_str())?;
+        self.next_edit_is_setup();
+        self.doc().commit();
+        Ok(())
+    }
+
+    /// Let go of what's only kept to be quick, in a song nobody is working on
+    /// just now. Its undo stays, and so does everything in it; the next look
+    /// reads it anew.
+    pub fn rest(&self) {
+        self.doc().commit();
+        self.cache.forget();
+        self.doc().free_diff_calculator();
+        self.doc().free_history_cache();
+        self.doc().compact_change_store();
+    }
+
     /// All Versions, oldest first.
     pub fn versions(&self) -> Vec<Version> {
         let LoroValue::Map(all) = self.doc().get_map("versions").get_deep_value() else {
@@ -132,7 +233,8 @@ impl Project {
                     id: id.to_string(),
                     automatic: marked
                         || name.starts_with(BEFORE_RESTORING)
-                        || m.get("bounced").is_some(),
+                        || m.get("bounced").is_some()
+                        || m.get("exported").is_some(),
                     name,
                     created_ms: match m.get("created_ms") {
                         Some(LoroValue::I64(x)) => *x,
@@ -144,6 +246,10 @@ impl Project {
                     },
                     bounced: match m.get("bounced") {
                         Some(LoroValue::String(s)) if s.len() <= 128 => Some(s.to_string()),
+                        _ => None,
+                    },
+                    exported: match m.get("exported") {
+                        Some(LoroValue::String(s)) => Some(limits::name(s)),
                         _ => None,
                     },
                 })
@@ -166,9 +272,8 @@ impl Project {
 
     /// The project as it was at a Version, without changing the current state.
     pub fn snapshot_at(&self, version_id: &str) -> Result<ProjectSnapshot> {
-        let f = self.version_frontiers(version_id)?;
-        let past = self.doc().fork_at(&f)?;
-        Ok(snapshot_of(&past))
+        self.version_frontiers(version_id)?;
+        Past(self.save()?.into()).read(version_id)
     }
 
     /// Bring the whole song back to how it was at a Version. Nothing is lost:

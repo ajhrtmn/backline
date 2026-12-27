@@ -12,6 +12,8 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   `a.flag("...")`.
 - A command that makes several model edits wraps them in
   `Project::together`, or each is its own undo.
+- **Edits that come to nothing still leave an undo step,** and Loro's Undo passes over it to the one before. `Project::together` counts steps to take back a failure (`Steps::take_back`); never call `undo` to roll something back.
+- **Don't go back in the open document** (`fork_at`, `checkout`): it holds on to megabytes, and takes longer the more was done since. Use `Project::past` or `ProjectBundle::song_at`.
 - Never remember something by an address (`as_ptr`): after an undo a new
   list can lie where the old one was. Keep the `Arc` and compare with
   `ptr_eq`, as `bl_dsp::automation::Which` does.
@@ -275,6 +277,7 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   a search that finds nothing is quick.
 - **Speed tests that write files need a real disk:** `tempfile::tempdir()` is in memory on many Linux systems (also AJ's WSL), where a flush is free. Use `tempdir_in(env!("CARGO_TARGET_TMPDIR"))`; `bl_assets::time_writing` tells how long `write_atomic` waited. Check that the PC is on mains first: on battery it's half as fast.
 - **Comparing old and new speed:** cargo gives the path of the test program from the folder it ran in, and the same name for both. Check with `md5sum` that they're two programs. And check the PC is on mains: `Win32_Battery`'s BatteryStatus 1 is on battery.
+- **Memory has budgets too:** `bl-project/tests/memory.rs` counts every byte asked for, so it's exact in any build. It's one test in a file of its own: tests beside each other would count each other's.
 - **CI runs the budgets twice:** by themselves, and with all the C++ tests. Both steps need `BL_PERF_SLACK=10`; a new budget that forgets the slack fails there first.
 - **A CI budget missed by a little:** compare the step with the last runs first (`gh run view --job <id> --log`). If a test nothing touched, or the ordinary tests, took as much longer, it was the runner. The Intel Macs differ threefold, Windows by two thirds.
 - A cargo test program's path as `perf-*` also matches its `.d` file, which

@@ -14,6 +14,7 @@ impl App {
     /// The song as it is now. What was worked out for lanes that are still
     /// the same is kept.
     pub(super) fn see(&mut self, song: &dyn bl_web::Song) {
+        self.history_changed();
         let mut view = song.view();
         view.keep(&self.view);
         let open = |v: &bl_web::SongView| {

@@ -80,7 +80,7 @@ enum Item {
 }
 
 /// "3 days ago": how long since, without needing a time zone.
-fn ago(then_ms: i64, now_ms: i64) -> String {
+pub(super) fn ago(then_ms: i64, now_ms: i64) -> String {
     let minutes = now_ms.saturating_sub(then_ms).max(0) / 60_000;
     let of = |n: i64, unit: &str| format!("{n} {unit}{} ago", if n == 1 { "" } else { "s" });
     match minutes {

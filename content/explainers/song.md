@@ -138,6 +138,36 @@ The first time takes a moment while both are rendered. You hear the song until t
 
 Try: Tap A and B in turn on the loudest bar of the chorus. If you can't say which is which, go with the simpler one.
 
+## history: History
+
+The song's whole life in a lane above the ruler: a row for each Alternate, and a mark for each Version you saved (a dot), bounce (a square) and export (a triangle). Small dots are ones Backline kept by itself.
+
+Drag along the marks, or tap one, and the tracks show the song as it was then. Press Play and you hear it too. Nothing can be changed while you look, and Now takes you back. What was new in it is said beside its name.
+
+```figure
+caption Going back along the marks
+line faint 6,14 94,14
+line faint 6,28 94,28
+label 14,10 Main
+label 14,24 Edit
+line 40,12 44,12 44,16 40,16 40,12
+line 58,12 62,12 62,16 58,16 58,12
+line 74,26 78,26 78,30 74,30 74,26
+line 60,6 60,34
+```
+
+Try: Go back to the first Version you saved and press Play. Then step forward to hear how it became this.
+
+## bring: Bring over
+
+Takes a part of another Version or Alternate into the song as it is: a section, a track, a whole stack, or the time you've selected. It plays here just as it did there.
+
+What it takes the place of isn't lost. A recording becomes a take, so you can hear both and choose. Notes stay on the track, muted. The song from before is kept as a Version too, and one Undo takes all of it back.
+
+The tempo stays this song's: what comes over lies on its bars. A track you don't have yet comes with its plugins, and with the bus it goes to.
+
+Try: Sketch another chorus, go back to the song, and bring only that section over.
+
 ## key: Key
 
 The note and scale the song is built on. Backline uses it to help you stay in tune.

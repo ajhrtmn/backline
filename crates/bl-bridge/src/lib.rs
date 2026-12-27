@@ -798,6 +798,9 @@ mod ffi {
         /// Put it where it goes, without the silence after `song_end`
         /// (frames). `silent` sounds weren't found. Gives what to say.
         fn finish_export(e: Box<Export>, song_end: u64, silent: u32) -> Result<String>;
+        /// The file is there: mark the song as it was when the export began,
+        /// for its history. Not a step for Undo.
+        fn exported(self: &mut Project, now_ms: i64) -> Result<()>;
 
         // A bounce or a freeze (printing.rs, engine/src/SongPrint.h).
         type Printing;
@@ -1461,6 +1464,9 @@ pub struct Project {
     recording: std::cell::RefCell<std::sync::Weak<capture::Under>>,
     /// Another Alternate was opened, and the shell hasn't heard yet.
     switched: bool,
+    /// The export under way: which Alternate it's of, how far that was, and
+    /// the file's name.
+    exporting: std::cell::RefCell<Option<(String, bl_model::Mark, String)>>,
 }
 
 type Listening = std::collections::HashMap<bl_model::NodeId, bl_model::TakeId>;
@@ -1607,6 +1613,7 @@ impl Project {
             desk: hands::Desk::new(map),
             recording: Default::default(),
             switched: false,
+            exporting: Default::default(),
         })
     }
 
@@ -2269,7 +2276,22 @@ impl Project {
             ..Default::default()
         };
         let root = self.bundle().ok().map(|b| b.root());
-        export::start(path, root, replace, self.sample_rate(), info).map(Box::new)
+        let out = export::start(path, root, replace, self.sample_rate(), info)?;
+        let id = self.bundle().map(|b| b.open_alternate().id.clone());
+        let file = std::path::Path::new(path).file_name();
+        let file = file.map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+        *self.exporting.borrow_mut() = Some((id.unwrap_or_default(), self.model().mark(), file));
+        Ok(Box::new(out))
+    }
+
+    fn exported(&mut self, now_ms: i64) -> BridgeResult<()> {
+        let Some((alternate, was, file)) = self.exporting.take() else {
+            return Ok(());
+        };
+        match &mut self.session {
+            Session::Disk(b) => Ok(b.mark_exported(&alternate, &file, now_ms, &was)?),
+            Session::Memory(p) => Ok(p.mark_exported(&file, now_ms, &was)?),
+        }
     }
     fn root_path(&self) -> String {
         match &self.session {

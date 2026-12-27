@@ -9,6 +9,7 @@
 use crate::copies::Source;
 use crate::media::{at_rate, CACHE_DIR};
 use crate::rf64::{for_samples, head};
+use crate::shelf;
 use bl_assets::ProjectFolder;
 use bl_edit::overview::{Ask, Made, Outliner, Overview, Pair, MOST_PAIRS, PAIR, PIECE};
 use bl_edit::Peaks;
@@ -18,6 +19,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 
 pub const WAVES_DIR: &str = "Waves";
+const WAVE_END: &str = "wave";
+/// At most so much of them: outlines of some 500 hours.
+const MOST_KEPT: u64 = 256 << 20;
 const THREADS: usize = 2;
 /// Files looked up in one go, on the window's thread.
 const AT_ONCE: usize = 32;
@@ -187,7 +191,7 @@ fn read(s: &Shared, job: &Job) -> Result<Made, String> {
     let kept = s
         .cache
         .join(WAVES_DIR)
-        .join(format!("{short}-{}.wave", job.rate));
+        .join(format!("{short}-{}.{WAVE_END}", job.rate));
     if job.ask.piece.is_none() {
         if let Some(o) = load(&kept) {
             return Ok(Made::Outline(o));
@@ -262,6 +266,16 @@ fn keep(path: &Path, o: &Overview) -> std::io::Result<()> {
     written
 }
 
+/// Clear the longest unused outlines, and what a program that ended left.
+pub(crate) fn make_room(cache: &Path) {
+    let kind = |p: &Path| match p.extension().and_then(|e| e.to_str()) {
+        Some(WAVE_END) => shelf::Kind::Whole,
+        Some("part") => shelf::Kind::Part,
+        _ => shelf::Kind::Other,
+    };
+    shelf::make_room(&[cache.join(WAVES_DIR)], MOST_KEPT, &kind, &|_| false);
+}
+
 /// A kept outline, if it's whole. Anything else is made again.
 fn load(path: &Path) -> Option<Overview> {
     const MOST: u64 = 8 + 8 + 1 + 32 + 2 * 4 * MOST_PAIRS as u64;
@@ -273,6 +287,7 @@ fn load(path: &Path) -> Option<Overview> {
     if blake3::hash(said).as_bytes() != check {
         return None;
     }
+    shelf::used(path);
     let (frames, rest) = said.strip_prefix(MAGIC)?.split_first_chunk::<8>()?;
     let (&lanes, pairs) = rest.split_first()?;
     let pairs: Vec<Pair> = pairs

@@ -184,6 +184,13 @@ impl App {
         }
         ui.separator();
         ui.label(small("Versions"));
+        let lane = row(ui, self.life.open, "History")
+            .on_hover_text("The song's whole life above the ruler: see and hear it as it was")
+            .explains("song.history");
+        if lane.clicked() {
+            out.push("history".into());
+            ui.close();
+        }
         if row(ui, false, "Save a Version…").clicked() {
             typed = Some("version.save ".into());
         }
@@ -229,4 +236,4 @@ impl App {
 
 #[cfg(test)]
 #[path = "alternate_tests.rs"]
-mod tests;
+pub(super) mod tests;

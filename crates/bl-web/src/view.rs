@@ -597,7 +597,21 @@ impl SongView {
     }
 
     pub fn of(p: &Project) -> Self {
-        let snap = p.snapshot();
+        let versions = p.versions().into_iter().map(|v| VersionView {
+            id: v.id,
+            name: bl_privacy::redact(&v.name),
+            created_ms: v.created_ms,
+            bounced: v.bounced.is_some(),
+            automatic: v.automatic,
+        });
+        SongView {
+            versions: versions.collect(),
+            ..SongView::of_song(&p.snapshot())
+        }
+    }
+
+    /// Any song, one that was too: without its Versions and Alternates.
+    pub fn of_song(snap: &bl_model::ProjectSnapshot) -> Self {
         let names: std::collections::HashMap<bl_model::NodeId, String> = snap
             .walk()
             .into_iter()
@@ -648,7 +662,7 @@ impl SongView {
                 on,
                 frozen: match &n.frozen {
                     None => 0,
-                    Some(_) if bl_model::freeze::is_fresh(&snap, n) => 1,
+                    Some(_) if bl_model::freeze::is_fresh(snap, n) => 1,
                     Some(_) => 2,
                 },
                 hidden: n.hidden,
@@ -713,20 +727,10 @@ impl SongView {
             post_roll_bars: snap.settings.post_roll_bars,
             master_mono: snap.settings.master_mono,
             master_fader_db: snap.settings.master_fader_db,
-            master: NodeView::master(&snap, snap.master_inserts.iter().map(InsertView::of)),
+            master: NodeView::master(snap, snap.master_inserts.iter().map(InsertView::of)),
             loudness_target: snap.settings.loudness_target,
             nodes,
-            versions: p
-                .versions()
-                .into_iter()
-                .map(|v| VersionView {
-                    id: v.id,
-                    name: bl_privacy::redact(&v.name),
-                    created_ms: v.created_ms,
-                    bounced: v.bounced.is_some(),
-                    automatic: v.automatic,
-                })
-                .collect(),
+            versions: Vec::new(),
             alternates: Vec::new(),
             stream_safe: bl_privacy::stream_safe(),
             scale_lock: snap.settings.scale_lock,

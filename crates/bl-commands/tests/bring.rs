@@ -430,3 +430,19 @@ fn undo_takes_back_the_bring_and_not_what_was_before_it() {
     p.undo().unwrap();
     assert_eq!(p.snapshot().tempo.start_bpm(), 20.0, "undone: the restore");
 }
+
+/// Found by the random songs: a place is always in the song that's open, also
+/// when the track is only in the other one, in another tempo.
+#[test]
+fn a_place_is_in_this_songs_time_whoever_has_the_track() {
+    let (_d, mut b) = song();
+    ok(&mut b, "track.add audio Strings");
+    put(&mut b, "Strings", "b", 1, 9);
+    ok(&mut b, "song.tempo 60");
+    ok(&mut b, "alt Main");
+    // Two seconds a bar here, four there.
+    let line = "bring Edit --from 2s --to 4s --tracks Strings";
+    assert!(ok(&mut b, line).contains("\"bar 2\""));
+    assert_eq!(heard(&now(&b), "Strings", 4), "-b--");
+    assert!(ok(&mut b, line).contains("already"));
+}

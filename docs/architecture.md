@@ -163,7 +163,8 @@ My Song.backline/
   Project/      song.loro (CRDT snapshot) · assets.json (manifest)
                 Autosave/song-<ms>.loro (20 kept) · .session.lock (unclean-shutdown detection)
                 Cache/ (converted copies, ADR-0003; Waves/ for waveforms; Compare/ for
-                what was compared by ear, 1 GB at most; never synced)
+                what was compared by ear, 1 GB at most; Versions/ for
+                songs as they were; never synced)
                 alternates.json · Alternates/<id>.loro (only once there are some, ADR-0015)
                 Autosave/<id>/ (theirs) · Old Copies/ (what was dropped, removed or damaged)
 ```
@@ -189,6 +190,26 @@ My Song.backline/
 - *In step:* a song's plugins make it come out late, and the renders have that taken out. Tracktion tells a plugin the time of the sound it gets, delay taken off, so the deck follows that, and begins below 0.
 - *Hear the difference:* `Side::Without` is the song without one plugin or one setting. What's listed is the whole song; what's played is that track by itself (`compare::heard`).
 - *Without a window:* `Project::hear` takes the same commands (`ab b`, `compare.match off`); `tests/cpp/Hearing.cpp` runs on it.
+
+**History and Bring over (M6 piece 14).** The song's life as marks, any moment of it as a song, and parts of that brought here.
+- *Marks:* `bl_project::history`. A row per Alternate, with the Versions made in it (those from before its fork are in the row it came from). An Alternate that isn't open is read from its file for its marks and let go; again only when the file has changed.
+- *A moment:* `Life` is an Alternate saved in memory, to be read on any thread: never by going back in the open document, which keeps what it worked out. What was read once is kept alone in `Project/Cache/Versions/` (Loro's state without its history), named by a hash of the moment, so it takes the same time however old it is. It's opened as carefully as a song.
+- *What's held:* the marks, and one song, which shares every list that's the same with the open one (`ProjectSnapshot::share_with`). An Alternate that's left keeps its undo and lets go of the rest (`Project::rest`).
+- *In the window:* `app/history.rs`. A hand that goes along the marks only says where it is; the song is read where it stops. `App::view` is then the song as it was, `may_run` refuses what would change it, and any change of the open song ends it. It's rendered to be heard once the song plays or somebody stays, by Compare's deck, as one render.
+- *Bring over:* `bl_model::bring` has what the document needs, `bl_edit::bring` puts it together. `Kin` says which track here is which there: the same id, or the `origin` a track that came over remembers. A stretch (`Passage`, in grains) is theirs from edge to edge; recordings go on past it for as long as a join takes. What made way is an `Aside`, kept as a take or muted.
+
+**What's kept ready, and what clears it.**
+
+| Store | Holds | Limit | Cleared |
+|---|---|---|---|
+| `Cache/`, `Cache/Stretched/` | converted and stretched copies | `Settings::limit` | as they're made, never what the song plays |
+| `Cache/Compare/` | renders to compare by ear | 1 GB | as they're made |
+| `Cache/Waves/` | outlines | 256 MB | when the song is closed |
+| `Cache/Versions/` | songs as they were | 64 MB | when the song is closed |
+| `Autosave/` | the last of each Alternate | 20 each | as they're made |
+| `Plugin States/`, `Old Copies/`, `Audio Files/` | what can't be made again | none | never by itself: Clean up (plan §2) asks |
+
+A new store that can be made again uses `bl_project::shelf` and gets a line here.
 
 ## Recording, hearing yourself, and what's drawn
 

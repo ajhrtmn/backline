@@ -146,10 +146,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
 ];
 
 /// A stretch of time on some tracks.
-pub(crate) struct Range {
-    pub from: i64,
-    pub to: i64,
-    pub tracks: HashSet<NodeId>,
+struct Range {
+    from: i64,
+    to: i64,
+    tracks: HashSet<NodeId>,
 }
 
 impl Range {
@@ -218,7 +218,8 @@ fn longest(rate: u32) -> i64 {
     (MAX_SECONDS * f64::from(rate)) as i64
 }
 
-pub(crate) fn range(a: &Args, s: &ProjectSnapshot) -> Result<Range> {
+/// Where `--from` and `--to` are in this song, in samples.
+pub(crate) fn span(a: &Args, s: &ProjectSnapshot) -> Result<(i64, i64)> {
     let grid = Grid::new(Division::Quarter, s.tempo.clone());
     let at = |flag: &str| -> Result<i64> {
         let text = a
@@ -234,10 +235,20 @@ pub(crate) fn range(a: &Args, s: &ProjectSnapshot) -> Result<Range> {
     if to <= from {
         return Err(a.wrong("--to has to be after --from"));
     }
-    let tracks = match a.flag("tracks") {
-        None => all(s),
-        Some(t) => named(a, s, t)?,
-    };
+    Ok((from, to))
+}
+
+/// The tracks `--tracks` names in this song: all that's seen without it.
+pub(crate) fn tracks(a: &Args, s: &ProjectSnapshot) -> Result<HashSet<NodeId>> {
+    match a.flag("tracks") {
+        None => Ok(all(s)),
+        Some(t) => named(a, s, t),
+    }
+}
+
+fn range(a: &Args, s: &ProjectSnapshot) -> Result<Range> {
+    let (from, to) = span(a, s)?;
+    let tracks = tracks(a, s)?;
     Ok(Range { from, to, tracks })
 }
 

@@ -23,11 +23,11 @@ use crate::sections::{arrange, thawed};
 use crate::writer::own_value;
 use crate::writing::cuts::{patched, Laid, Patch};
 use bl_model::{
-    find_lane, Aside, Block, Insert, Kin, Lane, LanePoint, LaneTarget, ModelError, NodeId,
+    find_lane, Aside, Block, ClipId, Insert, Kin, Lane, LanePoint, LaneTarget, ModelError, NodeId,
     NodeKind, NodeSnapshot, Output, Passage, Project, ProjectSnapshot, Result, Section, SectionId,
     Send, Strip, TakeIds, Written, GRAINS_PER_TICK, MAX_LANE_PLACE,
 };
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// What to bring, named as it is in the other song.
 #[derive(Debug, Clone, PartialEq)]
@@ -100,6 +100,7 @@ pub fn bring(
             theirs,
             old: format!("Before \u{201c}{from}\u{201d}"),
             out: Brought::default(),
+            used: p.clip_ids(),
         };
         match part {
             Part::Section { id, at } => b.section(p, id, *at)?,
@@ -132,6 +133,8 @@ struct Bringing<'a> {
     /// What a take of what was here is called.
     old: String,
     out: Brought,
+    /// Every clip's id in this song.
+    used: HashSet<ClipId>,
 }
 
 /// A place in the tree: in what, and after which neighbour.
@@ -476,7 +479,8 @@ impl Bringing<'_> {
         part: Option<Passage>,
         takes: &TakeIds,
     ) -> Result<()> {
-        let (put, aside) = p.bring_clips(here, self.theirs, &n.clips, part, takes)?;
+        let (put, aside) =
+            p.bring_clips(here, self.theirs, &n.clips, part, takes, &mut self.used)?;
         self.out.clips += put;
         self.keep(p, here, &aside)
     }
@@ -683,7 +687,9 @@ impl Bringing<'_> {
         let theirs = self.theirs;
         let map = &theirs.tempo;
         let edges = (map.grain_sample(part.from), map.grain_sample(part.to));
-        let ours = p.snapshot();
+        let song = p.snapshot();
+        let ours: HashMap<NodeId, &NodeSnapshot> =
+            song.walk().into_iter().map(|(_, n)| (n.id, n)).collect();
         let mut seen: HashSet<NodeId> = HashSet::new();
         for (_, n) in theirs.walk() {
             let here = self.kin.here(n.id);
@@ -708,12 +714,23 @@ impl Bringing<'_> {
             if n.kind.holds_clips() {
                 self.clips(p, n, here, Some(part), &TakeIds::new())?;
             }
-            self.lanes_in(p, n, here, part)?;
+            // Only what has lanes on either side is looked at again.
+            let had = ours.get(&here).is_some_and(|o| !o.lanes.is_empty());
+            if had || !n.lanes.is_empty() {
+                self.lanes_in(p, n, here, part)?;
+            }
         }
         // What only this song has says nothing there.
-        for (_, n) in ours.walk() {
+        for (_, n) in song.walk() {
             if n.kind.holds_clips() && !seen.contains(&n.id) && wanted(n.id) {
-                let (_, aside) = p.bring_clips(n.id, theirs, &[], Some(part), &TakeIds::new())?;
+                let (_, aside) = p.bring_clips(
+                    n.id,
+                    theirs,
+                    &[],
+                    Some(part),
+                    &TakeIds::new(),
+                    &mut self.used,
+                )?;
                 self.keep(p, n.id, &aside)?;
             }
         }
@@ -757,7 +774,14 @@ impl Bringing<'_> {
                 for (_, n) in p.snapshot().walk() {
                     if n.kind.holds_clips() {
                         let none = TakeIds::new();
-                        let (_, aside) = p.bring_clips(n.id, self.theirs, &[], Some(all), &none)?;
+                        let (_, aside) = p.bring_clips(
+                            n.id,
+                            self.theirs,
+                            &[],
+                            Some(all),
+                            &none,
+                            &mut self.used,
+                        )?;
                         asides.push((n.id, aside));
                     }
                 }
@@ -782,6 +806,8 @@ impl Bringing<'_> {
             arrange(p, &[old(0, place), more, old(place, Block::END)])?;
             place
         };
+        // Clips that were cut for it are more now.
+        self.used = p.clip_ids();
         let part = Passage {
             from: s.from * GRAINS_PER_TICK,
             to: s.to * GRAINS_PER_TICK,

@@ -40,6 +40,8 @@ pub enum Side {
     Alternate(String),
     /// The song as it is, without one plugin or setting.
     Without(Without),
+    /// A Version of any Alternate, open or not: a mark of its history.
+    Mark { alternate: String, version: String },
 }
 
 impl Side {
@@ -50,6 +52,7 @@ impl Side {
             Side::Version(id) => format!("version:{id}"),
             Side::Alternate(id) => format!("alt:{id}"),
             Side::Without(w) => without::word(w),
+            Side::Mark { alternate, version } => format!("mark:{alternate}/{version}"),
         }
     }
 }
@@ -81,6 +84,19 @@ pub fn side(ws: &dyn Workspace, what: &str) -> Result<(Side, String)> {
     if let Some(rest) = after("without ") {
         let (w, name) = without::find(ws, rest)?;
         return Ok((Side::Without(w), name));
+    }
+    if let Some((alternate, version)) = after("mark:").and_then(|m| m.split_once('/')) {
+        let all = match ws.bundle() {
+            Some(b) => b.look_at(alternate, |p| Ok(p.versions()))?,
+            None => ws.project().versions(),
+        };
+        let v = all.into_iter().find(|v| v.id == version);
+        let v = v.ok_or_else(|| CommandError::Failed("there's no such mark any more".into()))?;
+        let mark = Side::Mark {
+            alternate: alternate.into(),
+            version: version.into(),
+        };
+        return Ok((mark, v.name));
     }
     let version = |name: &str| {
         let (v, _) = crate::versions::find(ws, name)?;
@@ -122,16 +138,24 @@ pub fn side(ws: &dyn Workspace, what: &str) -> Result<(Side, String)> {
 pub fn read(ws: &mut dyn Workspace, side: &Side) -> Result<ProjectSnapshot> {
     match side {
         Side::Now => Ok(ws.project().snapshot()),
-        Side::Version(id) => Ok(ws.project().snapshot_at(id)?),
+        Side::Version(id) => match ws.bundle() {
+            Some(b) => Ok(b.song_at(&b.open_alternate().id, id)?),
+            None => Ok(ws.project().snapshot_at(id)?),
+        },
         Side::Without(w) => {
             let s = w.of(&ws.project().snapshot());
             s.ok_or_else(|| CommandError::Failed("that plugin isn't there any more".into()))
         }
+        // Looked at and let go: it isn't opened for this.
         Side::Alternate(id) => {
-            let b = ws.bundle_mut();
+            let b = ws.bundle();
             let b = b.ok_or_else(|| CommandError::Failed("this song has no folder".into()))?;
-            Ok(b.in_alternate(id, |b| Ok(b.project().snapshot()))?)
+            Ok(b.look_at(id, |p| Ok(p.snapshot()))?)
         }
+        Side::Mark { alternate, version } => match ws.bundle() {
+            Some(b) => Ok(b.song_at(alternate, version)?),
+            None => Ok(ws.project().snapshot_at(version)?),
+        },
     }
 }
 

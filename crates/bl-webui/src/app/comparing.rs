@@ -207,6 +207,9 @@ impl App {
                 },
                 Side::Alternate(id) => all.iter().any(|a| a.id == *id),
                 Side::Version(id) => self.view.versions.iter().any(|v| v.id == *id),
+                Side::Mark { alternate, .. } => {
+                    all.is_empty() || all.iter().any(|a| a.id == *alternate)
+                }
             };
             e.call_it(all);
             if !there {

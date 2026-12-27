@@ -391,9 +391,20 @@ impl Project {
         snapshot.walk().iter().any(any)
     }
 
+    /// Every clip's id on every track.
+    pub fn clip_ids(&self) -> HashSet<ClipId> {
+        let song = self.snapshot();
+        let nodes = song.walk().into_iter();
+        nodes
+            .flat_map(|(_, n)| n.clips.iter().map(|c| c.id.clone()))
+            .collect()
+    }
+
     /// Make this track play what `clips` of the other song play in a stretch
     /// of it, or from start to end. Gives how many clips were put in, and
-    /// what was here instead ([`Self::keep_aside`] keeps that).
+    /// what was here instead ([`Self::keep_aside`] keeps that). `used` is
+    /// every clip's id in the song ([`Self::clip_ids`]), read once for all the
+    /// tracks. Nothing is committed: that's for whoever has brought them all.
     pub fn bring_clips(
         &mut self,
         track: NodeId,
@@ -401,8 +412,8 @@ impl Project {
         clips: &[Clip],
         part: Option<Passage>,
         takes: &TakeIds,
+        used: &mut HashSet<ClipId>,
     ) -> Result<(usize, Aside)> {
-        self.doc().commit();
         let kind = self.kind(track)?;
         let time = self.song_time();
         let map = &time.map;
@@ -474,20 +485,17 @@ impl Project {
                         write_clip(&m, &rest)?;
                     }
                 }
-                None => list.delete(*index, 1)?,
+                None => {
+                    list.delete(*index, 1)?;
+                    used.remove(&c.id);
+                }
             }
             if !new.iter().any(|n| alike(&n.part, &inner, map)) {
                 aside.push(inner);
             }
         }
         aside.reverse();
-        self.doc().commit();
 
-        let song = self.snapshot();
-        let mut used: HashSet<&ClipId> = HashSet::new();
-        for (_, n) in song.walk() {
-            used.extend(n.clips.iter().map(|c| &c.id));
-        }
         let mut put = 0;
         for (i, n) in new.iter().enumerate() {
             if same.contains_key(&i) {
@@ -502,11 +510,10 @@ impl Project {
                 Some(here) => Some(here.clone()),
                 None => known_takes.contains(&t).then_some(t),
             });
-            let free = !c.id.0.is_empty() && used.insert(&n.part.id);
+            let free = !c.id.0.is_empty() && used.insert(c.id.clone());
             new_map(&list, list.len(), &c, free.then_some(&c.id))?;
             put += 1;
         }
-        self.doc().commit();
         Ok((put, Aside(aside)))
     }
 
@@ -514,7 +521,6 @@ impl Project {
     /// take, `name`, beside the track's others; notes, and recordings there
     /// is no room for among the takes, muted where they were.
     pub fn keep_aside(&mut self, track: NodeId, aside: &Aside, name: &str) -> Result<Kept> {
-        self.doc().commit();
         let mut out = Kept::default();
         if aside.is_empty() {
             return Ok(out);
@@ -556,7 +562,6 @@ impl Project {
             new_map(&list, list.len(), &c, None)?;
             out.muted += 1;
         }
-        self.doc().commit();
         Ok(out)
     }
 

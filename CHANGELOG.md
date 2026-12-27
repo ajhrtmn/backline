@@ -294,3 +294,9 @@
 - **Hear the difference** a plugin or one of its settings makes, on its track by itself: the button in a plugin's panel and in its explainers, or `compare.without <track> <slot> [setting]`.
 - Sounds and plugins that are missing on one side are said, and for which side.
 - Fixed: comparing the same two by ear again straight after could render both from the start, because a render said it was done just before it was kept.
+- **The History lane.** The song's whole life above the ruler: a row for each Alternate, a mark for each Version, bounce and export. Drag along it or tap a mark, and the tracks show the song as it was; press Play and you hear it. Nothing can be changed while you look. In the menu on the song's name, or `history`; `history.list --changes` says how the work went.
+- **Bring over.** A section, a track, a stack or the time you've selected, from any Version or Alternate into the song as it is: with the buttons in the History lane, or `bring <version or alternate> --section Chorus`. What it replaces becomes a take, or stays muted if it's notes, and the song from before is kept as a Version. One Undo takes it back.
+- An export leaves a mark in the song's history, of the song as it was when it began.
+- Looking at old Versions leaves nothing behind in memory, and takes the same time however long the song has been worked on. Alternates you've left hold less, and keep their undo.
+- Waveform outlines on disk have a limit now, as the other caches do.
+- Fixed: when a command failed after its edits came to nothing, the step before it was undone too.

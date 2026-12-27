@@ -26,6 +26,7 @@ mod bring;
 pub mod compare;
 mod comping;
 mod edit;
+pub mod history;
 mod inserts;
 mod instruments;
 pub mod library;
@@ -73,7 +74,7 @@ pub use taking::{
     plan_recording, playable_cycle, punch_window, record_onto, ruler_range, RecordPlan,
 };
 pub use time::{format_position, song_place};
-pub use window::{window_command, AudioChange, TransportAsk, WindowChange};
+pub use window::{window_command, AudioChange, HistoryTo, TransportAsk, WindowChange};
 
 /// A new song as Backline starts one: the master preset on the master
 /// (its limiter off until you want it). Not an undo step.
