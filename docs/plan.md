@@ -1058,7 +1058,7 @@ macros... let people tailor it to their own liking."
   ("for each selected clip: normalize to -16 LUFS, fade 10 ms, colour
   by take"): pick steps from the command list, fill in their settings,
   preview, run. It saves as a macro.
-- **Custom commands, tools and editor extensions (M7–M8).** Extensions
+- **Custom commands, tools and editor extensions (M8d).** Extensions
   add commands, tools, panels and inspector sections in a sandboxed
   scripting runtime (chosen by ADR first; WebAssembly is the lead). They
   act only through the command layer, never on the document or the audio
@@ -1067,6 +1067,78 @@ macros... let people tailor it to their own liking."
   inputs, time and memory limits, a crash-safe host, and one switch to
   start without extensions. No generative AI in anything musical still
   holds for extensions shipped with Backline.
+
+### Make it your own (Dec 27, 2026, AJ)
+
+"Easy to fork, mod, extend, script", and "anything you can think of to make
+those things easier and better". What it stands on is there already: every
+action is a command (ADR-0004), `backline` runs them with no window, a
+session's commands are kept as text that can be replayed, and explainers are
+Markdown files. What's missing is the way in. Five steps, each useful without
+the next, none of them needed to make music:
+
+1. **Change a file (M7).** Themes, keys, templates, strips, chord and drum
+   patterns, grooves, explainers and translations are plain files in one Mods
+   folder. Yours goes over ours, ours stays as it was. Saving the file shows
+   it at once; a mistake is said with its line, and the last good one stays
+   on. **Show Me the File** on a strip, a theme or a pattern opens a copy
+   that's yours to change.
+2. **Keep what I just did (M7, with macros).** Pick the last steps from a
+   list, name them, done: a script. **Copy as Command** on any control says
+   what it does as text, which is how people learn to write one. A script can
+   ask for a value, go over what's selected, and stop with a sentence. Before
+   it runs for real, **Try It** runs it in a sketch and Compare shows what it
+   would change (M6 pieces 11 and 12). One undo takes all of it back.
+3. **Write a script (M7).** For what a list of commands can't say: ifs,
+   loops, sums. One small language in a sandbox, the same on the desktop and
+   in the web page, picked by an ADR from what exists. A console with
+   completion, usage and explainers straight from the list of commands. It
+   can also wait for something: a recording ends, a song opens, a card moves
+   on the board (§2aa).
+4. **Reach it from outside (M8).** Other programs, a Stream Deck, a phone or
+   a Python script send the same commands and hear what changed. Off until
+   it's turned on, this computer only, each program let in by name and shut
+   out again with one click.
+5. **An extension (M8d).** As above: WebAssembly through the command layer.
+   It can add commands, tools, panels, inspector sections, checks for the
+   board and for delivery, and ways to read and write other files. `backline
+   new-extension` makes one that already runs, with a test. Its interface has
+   a version, and an old extension is told apart from a broken one. One that
+   takes too long is stopped and named; the song plays on. An effect or an
+   instrument of your own is a plugin, not an extension, because the audio
+   thread takes no guests: there's a starter for that too.
+
+**Passing them on (M8d).** A mod is a folder or one file, from a friend or a
+Git address: no shop, no account. Before it goes in you see what it wants to
+do in plain words; an update that wants more asks again and shows what's
+different. A song made with one still opens without it: what it made is
+ordinary clips and settings, and what's missing is named, as for plugins
+(§2x). One page lists everything that isn't stock, with a switch each, one
+switch for all of it, and Take My Setup to Another Computer.
+
+**A fork (M8d, the first three sooner if they're small).**
+- One command from a fresh copy to a running app and page on each system. It
+  says what's missing and how to get it.
+- The name, icon, settings folder and update address are in one file, so a
+  fork sits beside Backline without either touching the other's songs.
+- CI passes on a fork with none of our keys, and puts its web page online if
+  its owner turns that on.
+- "Where do I change…": a short map from what you see to where it lives. Add
+  a command, a panel and an effect in ten minutes each, as walk-throughs that
+  CI follows, so they can't go out of date. The command reference is made
+  from the registry for the same reason.
+- What the licences ask of a fork and of a mod, in plain words.
+
+**For AJ to decide, at the ADR:** whether a fork may call itself Backline, and
+what licence an extension may have. The second needs someone who knows the
+GPL, before the interface is promised to anyone.
+
+**Done when** someone who has never seen the code changes the theme, turns
+what they just did into a script and gives it to a friend, without reading
+documentation; and a developer goes from an empty computer to their own
+command in the menu in half an hour. Scripts and extensions are hostile input:
+fuzzed, held to time and memory, and can't reach a file or the network that
+wasn't given to them.
 
 ## 2s. Settings (Dec 20, 2026, AJ)
 
@@ -1660,11 +1732,12 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **= Alpha** | | |
 | **M6** | *Pieces and decisions: `docs/milestones/M6.md`.* Takes/playlists and comping, cycle, punch, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, drawing out clicks, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
 | **M6b** | **Backline Web as a free studio** (§2z): sound in the browser, recording, mixing, instruments, the step sequencer, export, a touch layout for phones and tablets; the **song viewer**, local (§2) | On a Chromebook, two takes over a beat, comped, mixed and exported with no account; the song nulls below -90 dB against the desktop; 16 tracks for 10 minutes with no dropout |
-| **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), what's using the processor and memory (§2q), macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
+| **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), what's using the processor and memory (§2q), macros, scripts, the Mods folder and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
 | **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, Clean up (files, Versions and Alternates by size and use), managing samples and loops and keeping clips as yours (§2g), tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
 | **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
 | **M8b** | Sharing a song (§2, ADR-0016; threat model and spike first, outside security review last): sealed packets, change files, stand-ins, direct connections, the mailbox and its hosts, the **WordPress plugin** with the song viewer, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
 | **M8c** | From first idea to delivered (§2aa): a board of songs, videos and artwork with stages, to-dos and checks, albums, review rounds with a client, delivery sets, credits and splits | A client hears a mix two taps from the open song, and their notes are to-dos at the right bars; an album of 12 songs exports in one go; everything but the client's page works offline |
+| **M8d** | Make it your own (§2r): extensions and their starter, passing mods on, a song that opens without them, a fork that builds with one command, walk-throughs CI follows | An extension made from the starter adds a command, a panel and a check; one that hangs, or asks for a file it wasn't given, is stopped while the song plays on; a fresh fork builds and passes CI with none of our keys |
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |
 
