@@ -266,3 +266,44 @@ fn a_blend_takes_under_two_microseconds_a_block() {
     println!("at 100 %: {us:.4} us");
     assert!(us < 0.02 * slack(), "{us:.4} us");
 }
+
+/// Compare by ear: idle in every song, and while it plays two sides.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn the_compare_deck_takes_under_two_microseconds_a_block_and_nothing_unused() {
+    use bl_dsp::deck::{Deck, Hear, Player, PIECE, WHOLE};
+    const BLOCKS: usize = 20_000;
+    let d = Deck::default();
+    let frames = vec![0.1f32; PIECE * 2];
+    for reel in &d.reels[WHOLE] {
+        for p in 0..4 {
+            assert!(reel.fill(p, &frames, &[]));
+        }
+        reel.rendered(0, 4 * PIECE as i64, None);
+    }
+    let mut p = Player::default();
+    let mut at = |hear: Hear, flip: bool| {
+        let (mut l, mut r) = ([0.3f32; 128], [-0.2f32; 128]);
+        let ms = best_of_three(|| {
+            let start = Instant::now();
+            for k in 0..BLOCKS {
+                d.hear(if flip && k % 2 == 0 { Hear::A } else { hear });
+                let song = (k % 1_000) as i64 * 128;
+                p.render(&d, &mut l, Some(&mut r), Some(song));
+                std::hint::black_box((&mut l, &mut r));
+            }
+            start.elapsed().as_secs_f64() * 1e3
+        });
+        ms * 1e3 / BLOCKS as f64
+    };
+    for (what, hear, flip, budget) in [
+        ("unused", Hear::Song, false, 0.05),
+        ("A or B", Hear::B, false, 2.0),
+        ("the difference", Hear::Difference, false, 2.0),
+        ("switched in every block", Hear::B, true, 2.0),
+    ] {
+        let us = at(hear, flip);
+        println!("compare by ear, {what}: {us:.3} us a block of 128");
+        assert!(us < budget * slack(), "{what}: {us:.3} us");
+    }
+}

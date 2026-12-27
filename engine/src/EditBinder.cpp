@@ -981,6 +981,33 @@ void EditBinder::setSend (size_t row, size_t slot)
     send->setGainDb (ride != nullptr ? 0.0f : level);
 }
 
+int EditBinder::getNumMissingPlugins() const
+{
+    int n = 0;
+    const auto look = [&n] (const Slot& s, const BridgeInsert& i)
+    {
+        auto* shell = dynamic_cast<te::ExternalPlugin*> (s.plugin.get());
+        if (i.host == 2 && ! i.bypass && (s.plugin == nullptr || (shell != nullptr && shell->isMissing())))
+            ++n;
+    };
+    const auto all = [&look] (const std::vector<Slot>& slots, const rust::Vec<BridgeInsert>& inserts)
+    {
+        for (size_t s = 0; s < slots.size() && s < inserts.size(); ++s)
+            look (slots[s], inserts[s]);
+    };
+    for (size_t i = 0; i < rows.size() && i < song->nodes().size(); ++i)
+    {
+        const auto& node = song->nodes()[i];
+        if (! node.active)
+            continue;
+        all (rows[i].inserts, node.inserts);
+        if (! node.instrument.empty())
+            look (rows[i].instrument, node.instrument[0]);
+    }
+    all (master.inserts, song->settings().master_inserts);
+    return n;
+}
+
 /** Installed plugins a scan has found since their track was built, and those
     that were on the list but couldn't be loaded: Tracktion leaves a shell
     for one, which passes the sound and never tries again by itself. */

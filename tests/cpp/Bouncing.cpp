@@ -202,7 +202,7 @@ static void theSame()
         {
             Hears h;
             bl::SongRender r (s.engine, s.song->engine_song_kept (*bl::engine_song_blank()),
-                              { filesOf (s.song), states ? bl::stateLoaderFor (*s.song) : bl::EditBinder::StateLoader(), true }, h);
+                              { filesOf (s.song), states ? bl::stateLoaderFor (*s.song) : bl::EditBinder::StateLoader(), true }, h, {});
             CHECK (waitFor ([&] { return r.isDone(); }));
             float p = 0;
             for (const auto v : h.l)

@@ -188,6 +188,14 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - **A render's first block is out of place in Tracktion** when plugins report a delay (`NodeRenderContext::writeAudioBlock` forgets the view's offset). `SongRender::addBlock` puts it right; a test in `Exporting.cpp` fails once they've mended it, and then ours has to go.
 - **A bounce is refused as "changed meanwhile"** if anything it's made of changes while it's rendered, also a knob in an installed plugin's window. Tracks beside it may change.
 - **Beginning a print holds the window for 25 to 50 ms** (building the second song), once for each song it's made from.
+- **A render's helper threads are as urgent as the audio** (Tracktion's thread
+  pool raises itself, in a render too). For one made while you listen,
+  `SongRender::Stretch::giveWay`. Exports, bounces and freezes still use half the
+  cores that way: measure before changing it.
+- **Late blocks in WSL prove nothing by themselves:** two threads that only count
+  make as many. Compare with those (`Hearing.cpp`, "plays on without a gap").
+- **Tracktion tells a plugin the time of the sound it gets,** the delay before it
+  taken off already, so it's below 0 at the start of a song with late plugins.
 - `render()` in `tests/cpp/Harness.h` ignores mutes. To check what is heard,
   compare with the hosted device, as `Exporting.cpp` does. The `played` helper
   plays again when a file was read too late.

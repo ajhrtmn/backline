@@ -5,23 +5,16 @@
 
 use super::ffi::BridgePrintJob;
 use super::{engine_song_blank, song_from, BridgeResult, EngineSong, Listening, Project, Session};
+use crate::apart::Apart;
 use bl_model::{Bounced, ClipId, NodeId, PrintJob};
 use bl_project::alternates::MAIN;
-use bl_project::copies::Want;
 use bl_project::ProjectError;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-/// The stretched copies a print plays: kept while it's under way, whatever
-/// the song itself still needs.
-pub(super) type Kept = Vec<Arc<[Want]>>;
-
 pub struct Printing {
     files: bl_project::print::Printing,
-    songs: Vec<EngineSong>,
-    kept: Arc<Kept>,
-    /// The version of the copies they were last given.
-    seen: Option<u64>,
+    apart: Apart,
     of: NodeId,
     /// The Alternate it was begun in, and goes into.
     alternate: String,
@@ -92,12 +85,12 @@ impl Printing {
     }
 
     pub fn songs(&self) -> usize {
-        self.songs.len()
+        self.apart.songs.len()
     }
 
     /// One of the songs to render. Only once they're all ready.
     pub fn song(&self, i: usize) -> Result<Box<EngineSong>, String> {
-        let song = self.songs.get(i).ok_or("there's no such print")?;
+        let song = self.apart.songs.get(i).ok_or("there's no such print")?;
         Ok(Box::new(song.clone()))
     }
 
@@ -139,19 +132,11 @@ impl Project {
         };
         let (blank, none) = (engine_song_blank(), Listening::new());
         let engine = |s: &&bl_model::ProjectSnapshot| song_from(s, &[], &none, &blank);
-        let songs: Vec<EngineSong> = files.songs().iter().map(engine).collect();
-        let kept: Arc<Kept> = Arc::new(songs.iter().flat_map(EngineSong::wants).collect());
-        *self.printing.borrow_mut() = Arc::downgrade(&kept);
-        // Asked for from now on, until it's dropped.
-        let now = self.wanted.borrow().clone();
-        if let Session::Disk(b) = &self.session {
-            self.want(b, now.into_iter());
-        }
+        let songs = files.songs().iter().map(engine).collect();
+        let apart = Apart::new(self, songs);
         Ok(Box::new(Printing {
             files,
-            songs,
-            kept,
-            seen: None,
+            apart,
             of,
             alternate,
         }))
@@ -160,25 +145,7 @@ impl Project {
     /// Whether every sound it plays is there: nothing rendered may hold a
     /// quick copy. The good ones are made first.
     pub(super) fn print_ready(&self, p: &mut Printing) -> Result<bool, String> {
-        if p.kept.is_empty() {
-            return Ok(true);
-        }
-        let copies = self.bundle().map_err(|e| e.to_string())?.copies();
-        if p.seen.replace(copies.version()) == Some(copies.version()) {
-            return Ok(false);
-        }
-        let blank = engine_song_blank();
-        let mut ready = true;
-        for s in &mut p.songs {
-            s.dress(copies, &blank, false);
-            for row in 0..s.rows().len() {
-                ready &= s.hurry_copies(row)? == 0 && !s.is_rough(row);
-            }
-        }
-        if ready {
-            p.seen = None;
-        }
-        Ok(ready)
+        p.apart.ready(self)
     }
 
     /// Put it in the song: one undo step. Gives what to say.

@@ -6,7 +6,7 @@ namespace bl
 
 SongExport::SongExport (tracktion::Engine& engine, const Project& project, const EditBinder::AssetResolver& files, rust::Box<Export> file)
     : out (std::move (file)),
-      render (new SongRender (engine, project.engine_song_kept (*engine_song_blank()), { files, stateLoaderFor (project) }, *this))
+      render (new SongRender (engine, project.engine_song_kept (*engine_song_blank()), { files, stateLoaderFor (project) }, *this, {}))
 {
 }
 

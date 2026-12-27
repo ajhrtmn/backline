@@ -70,6 +70,10 @@ public:
 
     size_t getNumBoundClips() const noexcept;
 
+    /** How many of its installed plugins aren't on this computer: the sound
+        goes past them. */
+    int getNumMissingPlugins() const;
+
     /** What the song cycles over, on the playhead. */
     Cycle& getCycle() noexcept  { return cycle; }
 
@@ -118,6 +122,8 @@ public:
     tracktion::Plugin* insertPlugin (size_t index, size_t slot) const;
     /** The browser's preview, heard after the master (never rendered). */
     const Preview& getPreview() const { return *preview->deck; }
+    /** Compare by ear's deck, heard there too in place of the song. */
+    const Hearing& getHearing() const { return *preview->hearing; }
     /** Forget peaks, holds and integrated loudness on every meter. */
     void resetMeters();
 

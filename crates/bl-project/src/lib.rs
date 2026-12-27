@@ -28,6 +28,7 @@ pub mod alternates;
 pub mod copies;
 mod join;
 pub mod media;
+pub mod mixes;
 pub mod print;
 pub mod recording;
 mod rf64;

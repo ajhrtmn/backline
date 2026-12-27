@@ -80,7 +80,7 @@ fn a_version_is_compared_and_closed_by_taps_alone() {
     assert_eq!(lines.len(), 2, "{lines:?}");
     assert_eq!(lines[0], "[Keys]");
     assert_eq!(h.kinds("Keys"), [Kind::Added]);
-    assert!(!h.at("from before").is_empty() && !h.at("1 change").is_empty());
+    assert!(!h.at("A: before").is_empty() && !h.at("1 change").is_empty());
     h.tap(&lines[1]);
     assert_eq!(h.app.edit.selected_track, Some(h.id("Keys")));
     // The other way round what's new is what's gone.

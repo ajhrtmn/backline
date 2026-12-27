@@ -25,6 +25,9 @@ void PreviewPlugin::applyToBuffer (const tracktion::PluginRenderContext& fc)
     float* right = b.getNumChannels() > 1 ? b.getWritePointer (1, fc.bufferStartSample) : nullptr;
     const auto song = fc.isPlaying ? juce::jmax<int64_t> (0, std::llround (start * rate))
                                    : int64_t (-1);
+    // The time is the sound's own, with the song's delay taken off already
+    // (PluginNode's automationAdjustmentTime): below 0 until it's come through.
+    deck->hearing->rt_hear (left, right, (uint32_t) fc.bufferNumSamples, std::llround (start * rate), fc.isPlaying);
     deck->deck->rt_preview (left, right, (uint32_t) fc.bufferNumSamples, song);
 }
 

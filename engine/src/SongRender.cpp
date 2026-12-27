@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "SongRender.h"
 #include "BuiltInPlugins.h"
+#if JUCE_LINUX
+ #include <pthread.h>
+ #include <sched.h>
+#endif
 
 namespace te = tracktion;
 
@@ -10,14 +14,14 @@ namespace bl
 /** What the engine is asked while a graph is made, for this one only. */
 struct ForThisGraph
 {
-    explicit ForThisGraph (te::Engine& e) : behaviour (dynamic_cast<EngineBehaviour*> (&e.getEngineBehaviour()))
+    ForThisGraph (te::Engine& e, bool alone) : behaviour (dynamic_cast<EngineBehaviour*> (&e.getEngineBehaviour()))
     {
         if (behaviour == nullptr)
             return;
         leaves = behaviour->bypassedLeaveGraph;
         cores = behaviour->fewerCores;
         // Half of them: the song may play meanwhile.
-        behaviour->fewerCores = juce::jmax (1, behaviour->getNumberOfCPUsToUseForAudio() / 2);
+        behaviour->fewerCores = alone ? 1 : juce::jmax (1, behaviour->getNumberOfCPUsToUseForAudio() / 2);
     }
     ~ForThisGraph()
     {
@@ -34,11 +38,11 @@ struct ForThisGraph
 /** What Tracktion renders at a time. */
 static constexpr int blockSize = 512;
 
-SongRender::SongRender (te::Engine& engine, rust::Box<EngineSong> song, const From& from, Taker& t)
-    : taker (t)
+SongRender::SongRender (te::Engine& engine, rust::Box<EngineSong> song, const From& from, Taker& t, const Stretch& stretch)
+    : taker (t), part (stretch)
 {
-    const ForThisGraph just (engine);
-    const auto rate = juce::jlimit (8000.0, 768000.0, (double) song->sample_rate());
+    const ForThisGraph just (engine, part.giveWay);
+    const auto rate = juce::jlimit (8000.0, 768000.0, part.rate > 0 ? part.rate : (double) song->sample_rate());
     edit = createBindableEdit (engine);
     binder = std::make_unique<EditBinder> (*edit);
     // A plugin that finds none plays as it does fresh from the shop.
@@ -62,6 +66,7 @@ SongRender::SongRender (te::Engine& engine, rust::Box<EngineSong> song, const Fr
         done = true;
         return;
     }
+    taker.lacks (getNumMissing(), binder->getNumMissingPlugins());
     offTheDevice = std::make_unique<te::Edit::ScopedRenderStatus> (*edit, false);
 
     songEnd = te::toSamples (edit->getLength(), rate);
@@ -78,7 +83,8 @@ SongRender::SongRender (te::Engine& engine, rust::Box<EngineSong> song, const Fr
     r.canRenderInMono = false;
     // Longer than it gets: `addBlock` says when it's over, so that this
     // thread, and never the other, takes the graph down again.
-    r.time = { te::TimePosition(), edit->getLength() + te::TimeDuration::fromSeconds (tailSeconds + 10.0) };
+    const auto begin = te::TimePosition::fromSeconds ((double) part.from / rate);
+    r.time = { begin, std::max (begin, te::toPosition (edit->getLength())) + te::TimeDuration::fromSeconds (tailSeconds + 10.0) };
     task = te::render_utils::createRenderTask (r, "Render", nullptr, this);
     if (task == nullptr || songEnd <= 0)
     {
@@ -95,6 +101,10 @@ SongRender::SongRender (te::Engine& engine, rust::Box<EngineSong> song, const Fr
         return;
     }
     thread = std::thread ([this] { work(); });
+   #if JUCE_WINDOWS
+    if (part.giveWay)
+        te::graph::setThreadPriority (thread, 3); // below normal
+   #endif
 }
 
 SongRender::~SongRender()
@@ -110,13 +120,27 @@ SongRender::~SongRender()
 
 float SongRender::getProgress() const
 {
-    return songEnd > 0 ? juce::jlimit (0.0f, 1.0f, (float) ((double) frames / (double) songEnd)) : 0.0f;
+    const auto all = part.most > 0 ? part.most : songEnd - part.from;
+    return all > 0 ? juce::jlimit (0.0f, 1.0f, (float) ((double) frames / (double) all)) : 0.0f;
+}
+
+void SongRender::letOthersFirst()
+{
+    // On a Mac and on Windows what plays is real-time or raised, and goes first
+    // anyway. Here it may be neither: then whoever plays mustn't wait for this
+    // thread's turn to end.
+   #if JUCE_LINUX
+    sched_param none {};
+    pthread_setschedparam (pthread_self(), SCHED_IDLE, &none);
+   #endif
 }
 
 /** Its own thread. */
 void SongRender::work()
 {
     juce::Thread::setCurrentThreadName ("Render");
+    if (part.giveWay)
+        letOthersFirst();
     auto last = frames.load();
     auto moved = juce::Time::getMillisecondCounter();
     while (going())
@@ -158,11 +182,14 @@ void SongRender::addBlock (juce::int64, const juce::AudioBuffer<float>& b, int o
         // offset): the end is right behind it. Exporting.cpp has a test that
         // fails once they've mended it.
         const auto left = frames == 0 ? juce::jmax (0, blockSize - count) : 0;
+        if (part.most > 0)
+            count = (int) juce::jmin ((int64_t) count, part.most - frames);
         const auto n = (size_t) count;
         const auto side = [&] (int c) { return rust::Slice<const float> (b.getReadPointer (juce::jmin (c, b.getNumChannels() - 1)) + offset + left, n); };
         taker.add (side (0), side (1));
-        const auto past = (frames += count) - songEnd;
-        whole = past >= mostTail || (past >= 0 && (int64_t) taker.quietFor() >= quietTail);
+        const auto done = frames += count;
+        const auto past = part.from + done - songEnd;
+        whole = (part.most > 0 && done >= part.most) || past >= mostTail || (past >= 0 && (int64_t) taker.quietFor() >= quietTail);
     }
     catch (const std::exception& e) { refusal = juce::String::fromUTF8 (e.what()); }
 }

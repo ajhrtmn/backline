@@ -50,7 +50,7 @@ inline juce::AudioBuffer<float> mixOf (te::Engine& engine, const bl::Project& so
         return ! rough;
     }));
     Hears h;
-    bl::SongRender r (engine, song.engine_song_kept (*bl::engine_song_blank()), { files, bl::stateLoaderFor (song) }, h);
+    bl::SongRender r (engine, song.engine_song_kept (*bl::engine_song_blank()), { files, bl::stateLoaderFor (song) }, h, {});
     CHECK (waitFor ([&] { return r.isDone(); }));
     CHECK (r.getProblem().isEmpty() && r.getRefusal().isEmpty() && r.getNumMissing() == 0);
     juce::AudioBuffer<float> b (2, (int) h.l.size());

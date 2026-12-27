@@ -76,7 +76,7 @@ impl Frames {
 }
 
 /// Bytes before the samples: RIFF, room for a `ds64`, `fmt `, `data`.
-const HEAD: u64 = 12 + 8 + 28 + 8 + 16 + 8;
+pub(crate) const HEAD: u64 = 12 + 8 + 28 + 8 + 16 + 8;
 
 /// A 32-bit float WAV being written.
 pub(crate) struct Floats {
@@ -119,6 +119,11 @@ impl Floats {
         self.out.write_all(&self.bytes)?;
         self.frames += frames as u64;
         Ok(())
+    }
+
+    /// What was written so far can be read from the file.
+    pub fn flush(&mut self) -> io::Result<()> {
+        self.out.flush()
     }
 
     /// [`Self::finish`], keeping only this many frames of it.

@@ -4,15 +4,26 @@
 
 mod brief;
 mod clips;
+mod without;
 mod words;
 
 pub use brief::{contents, summary};
 pub use words::{tell, Group, Line};
 
+/// What a window plays of the two songs that are compared: both, or for a
+/// plugin or a setting its track by itself, with it and without.
+pub fn heard(sides: [&Side; 2], songs: [&ProjectSnapshot; 2]) -> [ProjectSnapshot; 2] {
+    let of = sides.iter().find_map(|s| match s {
+        Side::Without(w) => Some(w),
+        _ => None,
+    });
+    songs.map(|s| of.map_or_else(|| s.clone(), |w| w.heard_in(s)))
+}
+
 use crate::registry::CommandSpec;
 use crate::{quote, CommandError, Outcome, Result, Workspace};
 use bl_model::compare::compare;
-use bl_model::{Project, ProjectSnapshot, Version};
+use bl_model::{Project, ProjectSnapshot, Version, Without};
 use std::collections::HashMap;
 
 /// Lines a listing says; a window shows them all.
@@ -27,6 +38,8 @@ pub enum Side {
     Version(String),
     /// Another Alternate, by id, as it was saved last.
     Alternate(String),
+    /// The song as it is, without one plugin or setting.
+    Without(Without),
 }
 
 impl Side {
@@ -36,6 +49,7 @@ impl Side {
             Side::Now => "now".into(),
             Side::Version(id) => format!("version:{id}"),
             Side::Alternate(id) => format!("alt:{id}"),
+            Side::Without(w) => without::word(w),
         }
     }
 }
@@ -63,6 +77,10 @@ pub fn side(ws: &dyn Workspace, what: &str) -> Result<(Side, String)> {
     };
     if what.eq_ignore_ascii_case("now") {
         return Ok((Side::Now, "now".into()));
+    }
+    if let Some(rest) = after("without ") {
+        let (w, name) = without::find(ws, rest)?;
+        return Ok((Side::Without(w), name));
     }
     let version = |name: &str| {
         let (v, _) = crate::versions::find(ws, name)?;
@@ -105,6 +123,10 @@ pub fn read(ws: &mut dyn Workspace, side: &Side) -> Result<ProjectSnapshot> {
     match side {
         Side::Now => Ok(ws.project().snapshot()),
         Side::Version(id) => Ok(ws.project().snapshot_at(id)?),
+        Side::Without(w) => {
+            let s = w.of(&ws.project().snapshot());
+            s.ok_or_else(|| CommandError::Failed("that plugin isn't there any more".into()))
+        }
         Side::Alternate(id) => {
             let b = ws.bundle_mut();
             let b = b.ok_or_else(|| CommandError::Failed("this song has no folder".into()))?;

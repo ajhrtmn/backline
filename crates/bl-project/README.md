@@ -15,6 +15,9 @@ and is what the app opens.
   cache in `Project/Cache/` (ADR-0003), and recorded takes (named
   "Track take 01", BWF-stamped, placed in one undo step).
 
+- **Mixes** (`mixes.rs`): renders of a song kept in `Project/Cache/Compare/`
+  under a fingerprint of what can be heard, readable while they're written, with
+  their loudness. For Compare by ear.
 - **Joins** (`join.rs`): writes what's heard of some clips into a new file and
   puts one clip in their place. The old files stay.
 

@@ -93,7 +93,7 @@ fn made_of(snap: &ProjectSnapshot, n: &NodeSnapshot) -> String {
             x.inserts,
             x.instrument,
             x.midi_fx,
-            all_lanes(x)
+            all_lanes(&x.lanes)
         ));
     }
     out
@@ -116,8 +116,9 @@ fn heard_lanes(n: &NodeSnapshot) -> Option<u64> {
     any.then_some(h)
 }
 
-fn all_lanes(n: &NodeSnapshot) -> u64 {
-    number(n.lanes.iter().filter(|l| l.plays()))
+/// The lanes that play, as one number.
+pub(crate) fn all_lanes(lanes: &[Lane]) -> u64 {
+    number(lanes.iter().filter(|l| l.plays()))
 }
 
 fn number<'a>(lanes: impl Iterator<Item = &'a Lane>) -> u64 {

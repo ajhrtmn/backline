@@ -24,7 +24,7 @@ audio.import Kick "~/Samples/kick 1.wav" --at 1:02.5
 | `time.rs` | Positions as people type them: `2.5s`, `1:02.5`, samples |
 | `song.rs`, `tracks.rs`, `mixer.rs`, `versions.rs`, `media.rs` | The commands, by family |
 | `alternates.rs` | `alt.*` and `sketch*`: other ways the song could go |
-| `compare.rs`, `compare/` | `compare`: what differs between two Versions or Alternates, in words; a Version's summary |
+| `compare.rs`, `compare/` | `compare`: what differs between two Versions or Alternates, in words; a Version's summary; the song without a plugin or a setting, to hear the difference (`compare/without.rs`) |
 | `sections.rs` | `section.*`: the song's parts, marked and moved |
 | `log.rs` | `CommandLog`: what changed, as replayable text |
 

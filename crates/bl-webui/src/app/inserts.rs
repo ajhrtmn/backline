@@ -497,6 +497,14 @@ impl App {
                         let to = if ins.delta { "off" } else { "on" };
                         out.push(format!("insert.delta {p} {} {to}", i + 1));
                     }
+                    let hear = egui::Button::new(word("Hear the difference"));
+                    let r = ui
+                        .add_enabled(!ins.bypass, hear)
+                        .on_hover_text("Flip between the track with this plugin and without it, as loud as each other")
+                        .on_disabled_hover_text("It's bypassed, so there's no difference to hear");
+                    if r.explains("song.hear").clicked() {
+                        out.push(format!("compare.without {p} {}", i + 1));
+                    }
                 });
             });
         });

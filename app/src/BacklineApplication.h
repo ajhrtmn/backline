@@ -18,6 +18,7 @@
 #include "DevNotes.h"
 #include "SmokeTest.h"
 #include "SongExport.h"
+#include "SongHearing.h"
 #include "SongPrint.h"
 #include "Transport.h"
 #include "Usage.h"
@@ -207,6 +208,7 @@ public:
         mainWindow = nullptr;
         exporter = nullptr;
         printer = nullptr;
+        hearing = nullptr;
         transport = nullptr;
         recorder = nullptr; // stops listening to the transport before the edit goes
         midiInputs = nullptr; // stops listening to the engine's devices
@@ -425,6 +427,8 @@ private:
     /** The bounce or freeze being made, and those that come after it, in
         order; and what the window shows of it (followPrints). */
     std::unique_ptr<SongPrint> printer;
+    /** Compare by ear: its renders (followHearing). */
+    std::unique_ptr<SongHearing> hearing;
     std::deque<BridgePrintJob> printsWaiting;
     std::tuple<bool, int, uint32_t> printShown { false, -2, 0 };
     static constexpr juce::uint32 mostWaitMs = 1000;
@@ -806,6 +810,7 @@ private:
         followHands (now);
         followExport();
         followPrints();
+        followHearing (now);
         if (now == transportState)
             return;
         const bool changed = now.playing != transportState.playing || now.recording != transportState.recording;
@@ -1317,6 +1322,8 @@ private:
         {
             if (exportWaiting.has_value())
                 stopExport();
+            if (binder != nullptr)
+                binder->getHearing().stop_hearing(); // that was of the last song
         }
         const bool alternate = project->take_switched() && ! anotherSong;
         bindEngine (anotherSong);
@@ -1516,6 +1523,25 @@ private:
         stopExport();
         failed ? log_warn (toRust (said)) : log_info (toRust (said));
         say (said, failed);
+    }
+
+    /** What Compare by ear plays, rendered while you go on working; nothing
+        while nothing is compared. */
+    void followHearing (const Transport::State& now)
+    {
+        if (binder == nullptr)
+            return;
+        if (hearing == nullptr)
+            hearing = std::make_unique<SongHearing> (*engine, binder->getHearing());
+        const auto& cycle = binder->getSong().settings();
+        BridgeHearAt at;
+        at.position = now.position;
+        at.song_rate = (uint32_t) songRate;
+        at.cycle = cycle.cycle_to > cycle.cycle_from ? cycle.cycle_from : -1;
+        at.playing = now.playing;
+        at.recording = now.recording;
+        if (hearing->follow (*project, [this] { return SongRender::From { soundFiles(), stateLoaderFor (*project) }; }, at) && canvasWindow != nullptr)
+            canvasWindow->view->requestFrame();
     }
 
     /** Give up the bounce or freeze being made, and those waiting: the
@@ -1723,6 +1749,8 @@ private:
             chooseLibraryFolder();
         if (f.stop_printing)
             stopPrints();
+        if (f.hear_begins)
+            keepPluginStates(); // they're rendered as they are now
         for (const auto& job : f.prints)
             printsWaiting.push_back (job);
         // Low latency mode switched (or a track armed with auto on).
@@ -1888,7 +1916,10 @@ private:
     void previewOnCanvas()
     {
         if (canvasWindow != nullptr && binder != nullptr)
+        {
             canvasWindow->view->usePreview (binder->getPreview());
+            canvasWindow->view->useHearing (binder->getHearing());
+        }
     }
 
     /** The browser's "+ Folder": the system's own folder window. */

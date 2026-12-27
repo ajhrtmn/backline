@@ -473,6 +473,9 @@ mod ffi {
         /// Give up the bounce or freeze being made, and those waiting; then
         /// make these, oldest first.
         stop_printing: bool,
+        /// Songs to compare by ear are about to be rendered: what's been
+        /// turned in installed plugins goes into them first.
+        hear_begins: bool,
         prints: Vec<BridgePrintJob>,
         /// Audio device changes from the Settings window, oldest first.
         audio_requests: Vec<BridgeAudioRequest>,
@@ -503,6 +506,34 @@ mod ffi {
     struct BridgeAudioRequest {
         what: String,
         value: String,
+    }
+
+    /// How Compare by ear is going.
+    struct BridgeHeard {
+        /// What was asked for is what's heard now.
+        lit: bool,
+        /// Both sides are rendered around the playhead; from start to end.
+        ready: bool,
+        done: bool,
+        /// Something changed since: it's about to be rendered again.
+        again: bool,
+        /// How much louder B is than A, in tenths of a dB (0: not known).
+        louder_db: i32,
+        /// Sounds, then plugins, that weren't found: in A, then in B.
+        missing: [u32; 4],
+        /// What went wrong, or something to know: a sentence.
+        said: String,
+    }
+
+    /// Where the song is, for Compare by ear.
+    struct BridgeHearAt {
+        /// The playhead, in the song's samples, and its rate.
+        position: i64,
+        song_rate: u32,
+        /// Where the cycle goes back to; -1 while it's off.
+        cycle: i64,
+        playing: bool,
+        recording: bool,
     }
 
     /// The audio device as the shell sees it, for the Settings window.
@@ -792,6 +823,60 @@ mod ffi {
         /// Put it in the song, as one undo step. An error says why it isn't
         /// (it was changed meanwhile). Gives what to say.
         fn finish_printing(self: &mut Project, p: Box<Printing>, now_ms: i64) -> Result<String>;
+
+        // Compare by ear (hearing.rs, engine/src/SongHearing.h).
+        type Hearing;
+        fn hearing_new() -> Box<Hearing>;
+        /// Another handle on the same deck.
+        fn share(self: &Hearing) -> Box<Hearing>;
+        /// What the canvas asks goes to this deck.
+        fn use_hearing(self: &mut Canvas, deck: &Hearing);
+        /// The rate the engine is about to play at.
+        fn play_at(self: &Hearing, rate: f64);
+        /// Go on with it, now and then. Gives whether the window has
+        /// something new to show.
+        fn follow_hearing(self: &Project, deck: &Hearing, at: &BridgeHearAt) -> bool;
+        /// Whether something is to be rendered, and that.
+        fn has_job(self: &Hearing) -> bool;
+        fn take_job(self: &Hearing) -> Result<Box<HearJob>>;
+        /// It can't be: why, as the end of a sentence.
+        fn give_up(self: &Hearing, why: &str);
+        /// Nothing is compared any more.
+        fn stop_hearing(self: &Hearing);
+        /// The window's commands for it, without a window: `compare "Mix 1"`,
+        /// `ab b`, `compare.match off`, `compare.without Bass 1`.
+        fn hear(self: &mut Project, deck: &Hearing, line: &str) -> Result<()>;
+        fn how_heard(self: &Hearing) -> BridgeHeard;
+        /// What the meters call this sound, in LUFS.
+        fn loudness_of(left: &[f32], right: &[f32], rate: u32) -> f64;
+        /// Audio thread: put what's asked for in place of the song in this
+        /// block. `song` is the song's position in frames: below 0 while its
+        /// first sound is still on its way through late plugins.
+        unsafe fn rt_hear(
+            self: &Hearing,
+            left: *mut f32,
+            right: *mut f32,
+            frames: u32,
+            song: i64,
+            playing: bool,
+        );
+        /// One render, on its way to its file.
+        type HearJob;
+        fn song(self: &HearJob) -> Box<EngineSong>;
+        /// The frame it starts at, how many it plays (0: all), and the rate.
+        fn start(self: &HearJob) -> i64;
+        fn most(self: &HearJob) -> i64;
+        fn rate(self: &HearJob) -> f64;
+        /// Whether anybody still wants it, and whether others go first.
+        fn wanted(self: &HearJob) -> bool;
+        fn waits(self: &HearJob) -> bool;
+        fn add(self: &mut HearJob, left: &[f32], right: &[f32]) -> Result<()>;
+        fn quiet_for(self: &HearJob) -> u64;
+        /// Before the first of it: how many sounds and plugins weren't found.
+        fn lacks(self: &mut HearJob, sounds: u32, plugins: u32);
+        /// That was all, or (`cut`) all that was asked for.
+        fn over(self: &mut HearJob, cut: bool) -> Result<()>;
+        fn failed(self: &HearJob, why: &str);
 
         // Recording (ADR-0013; capture.rs).
         type Capture;
@@ -1302,10 +1387,12 @@ mod canvas;
 mod capture;
 mod clock;
 
+mod apart;
 mod dress;
 mod dsp;
 mod export;
 mod hands;
+mod hearing;
 mod instrument;
 mod lanes;
 mod loops;
@@ -1332,6 +1419,7 @@ use ffi::{
     MetricsSnapshot,
 };
 use hands::{hand_stamper_new, HandStamper};
+use hearing::{hearing_new, loudness_of, HearJob, Hearing};
 use instrument::{instrument_new, midi_fx_new, Instr};
 use lanes::{fader_new, gains_new, setting_lanes_new, Fader, Gains, SettingLanes};
 use matcher::{matcher_new, Matcher};
@@ -1356,8 +1444,8 @@ pub struct Project {
     kept: Option<sounds::Kept>,
     /// The stretched copies last asked for.
     wanted: std::cell::RefCell<Vec<Arc<[Want]>>>,
-    /// Those a bounce or a freeze under way plays.
-    printing: std::cell::RefCell<std::sync::Weak<printing::Kept>>,
+    /// Those that songs rendered beside it play.
+    apart: apart::AllKept,
     /// Where the engine's playhead is, and, while a new tempo is on its way
     /// there, the tempo it still has and the one to come: playing goes on
     /// from the same beat, which is then at another sample.
@@ -1511,7 +1599,7 @@ impl Project {
             log: Default::default(),
             kept: None,
             wanted: Default::default(),
-            printing: Default::default(),
+            apart: Default::default(),
             playhead: Default::default(),
             playing: Default::default(),
             ahead: Default::default(),
@@ -1992,9 +2080,8 @@ impl Project {
         self.want(b, songs.into_iter().flat_map(EngineSong::wants));
     }
     fn want(&self, b: &bl_project::ProjectBundle, all: impl Iterator<Item = Arc<[Want]>>) {
-        let printing = self.printing.borrow().upgrade();
         let mut wants: Vec<Arc<[Want]>> = Vec::new();
-        for w in all.chain(printing.iter().flat_map(|p| p.iter().cloned())) {
+        for w in all.chain(self.apart.wants()) {
             if !wants.iter().any(|x| Arc::ptr_eq(x, &w)) {
                 wants.push(w);
             }

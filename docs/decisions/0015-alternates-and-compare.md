@@ -56,6 +56,13 @@ As decided, but for this:
   when it is. Recordings are never cleared.
 - "Bring parts over" from a sketch waits for piece 14.
 
+## Built (points 5, 7 and 8, M6 pieces 12 and 13, Dec 27, 2026)
+
+As decided, but for this:
+- The difference isn't matched in loudness: a change of level is a change.
+- While one side is rendered again, the other plays on.
+- A side can be any render, so a reference (plan §2y) can be one later.
+
 ## Consequences
 
 - Each Alternate costs its history again on disk: a megabyte or so for a big

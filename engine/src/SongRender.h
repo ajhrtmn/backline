@@ -27,6 +27,9 @@ public:
         virtual void add (rust::Slice<const float> left, rust::Slice<const float> right) = 0;
         /** Samples of silence since the last sound. */
         virtual uint64_t quietFor() const = 0;
+        /** Before the first of it, on the message thread: how many of its
+            files and its plugins weren't found. */
+        virtual void lacks (int, int) {}
         /** That was all of it. */
         virtual void over() {}
     };
@@ -40,10 +43,23 @@ public:
         bool engineEffectsToo = false;
     };
 
+    /** Only a stretch of it, or at another rate than the song's. */
+    struct Stretch
+    {
+        double rate = 0;               // 0: the song's
+        int64_t from = 0, most = 0;    // in samples at that rate; 0: to the end
+        /** Made while you listen: one thread, that lets playback go first.
+            Tracktion's own helpers ask to be as urgent as the audio. */
+        bool giveWay = false;
+    };
+
     /** Begin. Everything here is the message thread's; `taker` outlives it. */
-    SongRender (tracktion::Engine&, rust::Box<EngineSong>, const From&, Taker& taker);
+    SongRender (tracktion::Engine&, rust::Box<EngineSong>, const From&, Taker& taker, const Stretch&);
     /** Gives up what isn't finished. */
     ~SongRender() override;
+
+    /** This thread, after the ones that play (`giveWay`). */
+    static void letOthersFirst();
 
     /** 0 to 1. */
     float getProgress() const;
@@ -73,6 +89,7 @@ private:
     std::unique_ptr<tracktion::Edit::ScopedRenderStatus> offTheDevice;
     std::unique_ptr<tracktion::Renderer::RenderTask> task;
     int64_t songEnd = 0, mostTail = 0, quietTail = 0; // in samples
+    const Stretch part;
     std::set<juce::String> missing;
     juce::String problem, refusal;                    // the thread's own until `done`
     bool empty = false;

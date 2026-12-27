@@ -37,6 +37,8 @@ pub struct Canvas(
     u64,
     /// Which song the waveforms are of (0: none in a folder).
     u64,
+    /// Where Compare plays, once the shell has handed it over.
+    Option<Box<crate::Hearing>>,
 );
 pub struct CanvasPainter(bl_canvas::Painter);
 
@@ -179,7 +181,7 @@ fn song_requests(
 pub fn canvas_new(project: &Project) -> Box<Canvas> {
     let mut c = bl_canvas::Canvas::new(project);
     c.app_mut().saved.desktop = true;
-    Box::new(Canvas(c, None, 0, 0))
+    Box::new(Canvas(c, None, 0, 0, None))
 }
 
 /// The bridge's plain event as a canvas input.
@@ -215,6 +217,10 @@ impl Canvas {
     pub fn use_preview(&mut self, deck: &crate::Preview) {
         self.1 = Some(deck.share());
         self.0.app_mut().browser.audible = true;
+    }
+
+    pub fn use_hearing(&mut self, deck: &crate::Hearing) {
+        self.4 = Some(deck.share());
     }
 
     pub fn refresh(&mut self, project: &Project) {
@@ -466,6 +472,9 @@ impl Canvas {
         if let Some(deck) = &self.1 {
             self.0.app_mut().browser.set_status(deck.poll());
         }
+        if let Some(deck) = &self.4 {
+            self.0.app_mut().set_hearing(deck.status());
+        }
         self.show_copies(project);
         self.show_waves(project);
         let ran = catch_unwind(AssertUnwindSafe(|| {
@@ -533,6 +542,14 @@ impl Canvas {
                     })
                     .collect(),
                 low_latency: f.low_latency,
+                hear_begins: {
+                    let deck = self.4.as_ref();
+                    let begins = f
+                        .hearing
+                        .into_iter()
+                        .map(|a| deck.is_some_and(|d| d.ask(a)));
+                    begins.fold(false, |any, b| any | b)
+                },
                 stop_printing: f.prints.contains(&PrintAsk::Stop),
                 prints: f
                     .prints
@@ -591,6 +608,7 @@ impl Canvas {
                     lost_settings: Vec::new(),
                     transport: Vec::new(),
                     low_latency: false,
+                    hear_begins: false,
                     stop_printing: false,
                     prints: Vec::new(),
                     audio_requests: Vec::new(),

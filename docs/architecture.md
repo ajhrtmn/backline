@@ -146,7 +146,8 @@ Kept current with each milestone. Decisions are recorded in `docs/decisions/`. T
 | Metrics drain (`bl-metrics-drain`) | Moves audio-thread events into the log every 50 ms | — |
 | Memory watch (`MemoryWatch`) | Reads Backline's memory and the computer's once a second while the bars are shown | touch anything else |
 | Log writer (tracing-appender) | Writes rotating log files | — |
-| Recording's writer (`bl-record::Tape`), renders (`SongRender`: exports, bounces, freezes), waveforms (`bl-project::Waves`, two) | Files being recorded, the song's mix, outlines and samples to draw | touch the Edit or the document |
+| Recording's writer (`bl-record::Tape`), renders (`SongRender`: exports, bounces, freezes, what's compared by ear), waveforms (`bl-project::Waves`, two) | Files being recorded, the song's mix, outlines and samples to draw | touch the Edit or the document |
+| Compare's filler (`compare`) | Reads what's compared by ear into the reels around the playhead; asleep while nothing is | wait for the audio thread, or make it wait |
 | Background workers (from M1) | File writes, BWF stamping, MIDI mirroring, analysis, proxies | touch the Edit off the message thread |
 
 **Enforcement**
@@ -161,7 +162,8 @@ My Song.backline/
   Audio Files/  MIDI Files/  Samples/  Bounces/  Lyrics & Notes/
   Project/      song.loro (CRDT snapshot) · assets.json (manifest)
                 Autosave/song-<ms>.loro (20 kept) · .session.lock (unclean-shutdown detection)
-                Cache/ (converted copies, ADR-0003; Waves/ for waveforms; never synced)
+                Cache/ (converted copies, ADR-0003; Waves/ for waveforms; Compare/ for
+                what was compared by ear, 1 GB at most; never synced)
                 alternates.json · Alternates/<id>.loro (only once there are some, ADR-0015)
                 Autosave/<id>/ (theirs) · Old Copies/ (what was dropped, removed or damaged)
 ```
@@ -178,6 +180,15 @@ My Song.backline/
 - *What changed:* `bl_model::compare` (`bl-model/src/compare.rs`). Each `Change` has whose it is and both sides of it, whole, so the list turned round is the list of the way back, and doing what it says to A gives B. Every struct is taken apart by name: a new field doesn't compile until somebody says what a change of it is. Things that follow from another change (a clip's place in samples after a tempo change) aren't listed. `order.rs` finds the fewest things that moved.
 - *In words:* `bl-commands/src/compare.rs`: `tell` (groups by track, each line with its place in the song), `summary` (a few words), `version_summary` (what's new since the Version before). `Side` is a Version, an Alternate or now; `side` finds one by name and `read` gets its snapshot. A summary is worked out when it's looked at and never stored, so older songs have them too.
 - *In the window:* the GUI gets sides through the `Song` trait (`compare_side`, `compare_read`, `now`, `versions`). `app/comparing.rs` keeps both snapshots and makes the list again when the song changes (`App::see`); a side that was "now" stays with its Alternate when another opens. `compared.rs` turns the changes into marks by track, sorted, so that a frame looks up only those in view and draws them as one mesh. `compare` is shown there and not run (`compare::asked`); `compare.close` is a window command.
+
+**Compare by ear (M6 piece 13, ADR-0015 point 7).** A and B are renders, played in place of the song and from the same frame: never a second engine.
+- *The deck* (`bl_dsp::deck`, pure, real-time safe): what's heard is a sum of the song and four reels (A and B, whole and in part), each with a weight. A switch only moves weights over 256 frames, so there's no step however fast it's done. A jump of the playhead starts the new place at full level and lets the leftover step fade over 128. A `Reel` is 16 s of a render in memory, made on first use; the filler writes while the audio thread reads, and a piece's number says whether it was replaced meanwhile. The difference is A minus B from the same kind of render, never matched in loudness.
+- *What to render* (`bl-bridge/src/hearing.rs`): both sides whole, from the song's start. If the playhead is far from what's there, 30 s around it first, with 2.5 s of run-up nobody hears. Rendered again: only the side that changed, half a second after the last edit. Recording goes back to the song itself and pauses the renders. `SongHearing` (C++) runs a `SongRender` for each job Rust hands out, on one thread that lets playback go first.
+- *Kept:* `bl_project::mixes` writes them to `Project/Cache/Compare/<fingerprint>.wav`, readable while they're written. The fingerprint is a hash of everything that can be heard (`bl_model::write_sound` takes every struct apart by name, so a new field doesn't compile until somebody says whether it sounds), the rate and the build. Two songs that sound the same share one. At most 1 GB is kept; a part, or a render with something missing, isn't.
+- *As loud as each other:* BS.1770 over the first ten seconds, then over all of it, the same stretch of both. The louder one is turned down, by 24 dB at most.
+- *In step:* a song's plugins make it come out late, and the renders have that taken out. Tracktion tells a plugin the time of the sound it gets, delay taken off, so the deck follows that, and begins below 0.
+- *Hear the difference:* `Side::Without` is the song without one plugin or one setting. What's listed is the whole song; what's played is that track by itself (`compare::heard`).
+- *Without a window:* `Project::hear` takes the same commands (`ab b`, `compare.match off`); `tests/cpp/Hearing.cpp` runs on it.
 
 ## Recording, hearing yourself, and what's drawn
 

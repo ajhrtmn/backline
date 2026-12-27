@@ -44,7 +44,7 @@ bool SongPrint::follow (const Project& project)
             return true;
         if (paused)
             return false;
-        render.reset (new SongRender (engine, (*out)->song (next), from, *this));
+        render.reset (new SongRender (engine, (*out)->song (next), from, *this, {}));
     }
     catch (const std::exception& e)
     {

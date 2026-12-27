@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // PreviewPlugin: the browser's preview (bl-bridge preview.rs, Rust), added
-// to what you hear after the master's meter. It takes no part in renders:
+// to what you hear after the master's meter, and before it what Compare by ear
+// plays in place of the song (hearing.rs). It takes no part in renders:
 // an export, a freeze or a bounce never has a preview in it.
 #pragma once
 
@@ -17,6 +18,8 @@ struct PreviewDeck
     /** The song's time, for everything that keeps to it: one for the app. */
     rust::Box<SongClock> clock;
     rust::Box<Preview> deck;
+    /** Compare by ear: what's played in place of the song. */
+    rust::Box<Hearing> hearing { hearing_new() };
     /** What hands do to controls, noted after everything has played. */
     rust::Box<HandStamper> hands { hand_stamper_new() };
 };

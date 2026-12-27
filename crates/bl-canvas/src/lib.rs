@@ -21,6 +21,7 @@ pub use painter::{Painted, Painter};
 
 use bl_web::Song;
 pub use bl_webui::app::{AudioSetup, PrintAsk, Printing, SongRequest};
+pub use bl_webui::app::{HearAsk, HearStatus, Missing};
 pub use bl_webui::browser::{
     PreviewAsk, PreviewRequest, PreviewStatus, LEVEL_MAX as PREVIEW_LEVEL_MAX,
     LEVEL_MIN as PREVIEW_LEVEL_MIN,
@@ -79,6 +80,8 @@ pub struct Frame {
     pub low_latency: bool,
     /// Bounces and freezes to make, or to give up, oldest first.
     pub prints: Vec<PrintAsk>,
+    /// What Compare wants heard, oldest first.
+    pub hearing: Vec<HearAsk>,
     /// Audio device changes (what, value), oldest first (§2s).
     pub audio_requests: Vec<(String, String)>,
     /// What the browser wants heard, oldest first.
@@ -246,6 +249,7 @@ impl Canvas {
             lost_settings: self.app.take_lost_asks(),
             low_latency: self.app.low_latency_now(),
             prints: self.app.take_print_asks(),
+            hearing: self.app.take_hear_asks(),
             audio_requests: self.app.take_audio_requests(),
             previews: self.app.browser.take_asks(),
             choose_folder: self.app.browser.take_choose_folder(),

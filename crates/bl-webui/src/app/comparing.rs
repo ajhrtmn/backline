@@ -93,6 +93,15 @@ impl Comparing {
         format!("from \"{}\" to \"{}\": {}", a.name, b.name, self.brief)
     }
 
+    pub(super) fn names(&self) -> [String; 2] {
+        [&self.ends[0], &self.ends[1]].map(|e| e.name.clone())
+    }
+
+    pub(super) fn both(&self) -> ([&Side; 2], [&ProjectSnapshot; 2]) {
+        let [a, b] = &self.ends;
+        ([&a.side, &b.side], [&a.song, &b.song])
+    }
+
     /// The command that compares these two the other way round.
     fn swapped(&self) -> String {
         let [a, b] = [&self.ends[0], &self.ends[1]].map(|e| quote(&e.side.word()));
@@ -142,6 +151,7 @@ impl App {
         let said = c.says();
         self.comparing = Some(c);
         self.edit.compared = Some(picture);
+        self.hear_again();
         self.right = Right::Compare;
         self.tab = View::Tracks;
         if !self.panes_seen().1 {
@@ -152,6 +162,7 @@ impl App {
 
     pub(super) fn stop_comparing(&mut self) -> (String, bool) {
         let was = self.comparing.take().is_some();
+        self.stop_hearing();
         self.edit.compared = None;
         if self.right == Right::Compare {
             self.right = Right::Loops;
@@ -187,6 +198,13 @@ impl App {
                     }
                     true
                 }
+                Side::Without(w) => match song.now().and_then(|now| w.of(&now)) {
+                    Some(without) => {
+                        e.song = without;
+                        true
+                    }
+                    None => false,
+                },
                 Side::Alternate(id) => all.iter().any(|a| a.id == *id),
                 Side::Version(id) => self.view.versions.iter().any(|v| v.id == *id),
             };
@@ -201,6 +219,7 @@ impl App {
             return;
         }
         self.edit.compared = Some(c.look(&self.view.tempo));
+        self.hear_again();
     }
 
     #[cfg(test)]
@@ -252,6 +271,11 @@ impl App {
     /// The list: what's compared, what changed in a few words, and a row for
     /// each change. Only the rows in view are laid out.
     pub(super) fn compare_pane(&mut self, ui: &mut egui::Ui, t: &Theme, out: &mut Vec<String>) {
+        if self.comparing.is_none() {
+            return;
+        }
+        self.hear_controls(ui, t, out);
+        ui.separator();
         let Some(c) = &mut self.comparing else { return };
         let small = |s: String| RichText::new(s).size(t.size(0)).color(t.muted);
         ui.horizontal(|ui| {
@@ -271,8 +295,8 @@ impl App {
             }
         });
         let [a, b] = &c.ends;
-        ui.add(egui::Label::new(small(format!("from {}", a.name))).truncate());
-        ui.add(egui::Label::new(RichText::new(format!("to {}", b.name)).color(t.text)).truncate());
+        ui.add(egui::Label::new(small(format!("A: {}", a.name))).truncate());
+        ui.add(egui::Label::new(RichText::new(format!("B: {}", b.name)).color(t.text)).truncate());
         ui.add_space(t.gap(0));
         let full = c.picked.and_then(|k| match c.rows.get(k) {
             Some(Row::Change(_, l)) => Some(l.text.as_str()),

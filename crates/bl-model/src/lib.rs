@@ -51,6 +51,7 @@ mod scale;
 mod sections;
 mod solo;
 mod song;
+mod sound;
 mod steps;
 mod takes;
 mod tempo;
@@ -86,6 +87,7 @@ pub use song::{
     ClickMode, Key, Meter, SongRange, SongSettings, LOUDNESS_TARGET_MAX, LOUDNESS_TARGET_MIN,
     ROLL_MAX_BARS,
 };
+pub use sound::{write_sound, Without};
 pub use takes::{AddedTakes, NewTake, Recordings, Take, TakeId, TakePart, MAX_TAKES};
 pub use tempo::{
     grain_quarters, quarters, to_grain, BarBeat, MeterChange, TempoChange, TempoId, TempoMap,

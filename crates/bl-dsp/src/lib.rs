@@ -27,6 +27,7 @@ pub use utility::Utility;
 
 mod blend;
 pub use blend::{insert_setting, wetness, DryLine, Fade, BLEND};
+pub mod deck;
 mod gainmatch;
 pub mod hits;
 mod multiband;

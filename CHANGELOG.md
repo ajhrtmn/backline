@@ -290,3 +290,6 @@
 - **Every Version says what's new in it,** in the menu on the song's name and with `version.list --changes`, also in songs from before this.
 - Fixed: after `section.duplicate`, everything behind the copy got new ids, so it counted as other clips than before. Only the copy does now.
 - Fixed: bouncing a bus could bring back what a track sends it while that track's own bus is muted or switched off. The bounce now sounds like the song does.
+- **Compare by ear.** While you compare two Versions or Alternates, A, B and Difference play them in place of the song, from the same spot and without a click (`ab a`, `ab b`, `ab difference`, `ab` to flip, `ab off`). The louder one is turned down so that louder doesn't sound better; `compare.match off` hears them as they are. Difference is only what isn't the same: silence means nothing changed. The part around the playhead is ready first, the rest is made while you go on working, and what was made is kept in the song's cache (1 GB at most).
+- **Hear the difference** a plugin or one of its settings makes, on its track by itself: the button in a plugin's panel and in its explainers, or `compare.without <track> <slot> [setting]`.
+- Sounds and plugins that are missing on one side are said, and for which side.

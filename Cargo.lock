@@ -694,6 +694,7 @@ dependencies = [
  "bl-assets",
  "bl-dsp",
  "bl-edit",
+ "bl-meters",
  "bl-model",
  "bl-record",
  "bl-stretch",

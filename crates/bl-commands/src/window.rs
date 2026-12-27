@@ -63,6 +63,14 @@ pub enum WindowChange {
     StopPrinting,
     /// Stop comparing.
     CompareClose,
+    /// Hear one side of what's compared, the difference, or the song again;
+    /// `None` flips between the two sides.
+    CompareListen(Option<bl_dsp::deck::Hear>),
+    /// The two sides as loud as each other, or as they are (`None`: flip).
+    CompareMatch(Option<bool>),
+    /// Hear the song with and without this plugin or setting: what `compare`
+    /// calls the side without it.
+    CompareWithout(String),
     /// Hidden tracks shown in the window, left out, or flipped.
     HiddenTracks(Option<bool>),
     /// Hear one take in place of what's on its track (`None`: stop). Names
@@ -327,6 +335,29 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
             }
             "bounce.stop" => Ok(WindowChange::StopPrinting),
             "compare.close" => Ok(WindowChange::CompareClose),
+            "compare.listen" => {
+                use bl_dsp::deck::Hear;
+                let what = a.get(0).map(|w| match w.to_ascii_lowercase().as_str() {
+                    "a" => Ok(Some(Hear::A)),
+                    "b" => Ok(Some(Hear::B)),
+                    "difference" | "diff" | "null" => Ok(Some(Hear::Difference)),
+                    "off" | "song" => Ok(Some(Hear::Song)),
+                    "flip" => Ok(None),
+                    _ => Err(a.wrong(format!("say a, b, difference, off or flip, not \"{w}\""))),
+                });
+                Ok(WindowChange::CompareListen(what.transpose()?.flatten()))
+            }
+            "compare.match" => Ok(WindowChange::CompareMatch(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
+            "compare.without" => {
+                let words: Vec<String> =
+                    (0..3).filter_map(|i| a.get(i)).map(crate::quote).collect();
+                Ok(WindowChange::CompareWithout(format!(
+                    "without {}",
+                    words.join(" ")
+                )))
+            }
             "tracks.hidden" => Ok(WindowChange::HiddenTracks(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
@@ -567,6 +598,33 @@ CommandSpec {
     usage: "compare.close",
     summary: "Stop comparing: the window shows the song by itself again.",
     positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "compare.listen",
+    aliases: &["ab"],
+    usage: "compare.listen [a|b|difference|off|flip]",
+    summary: "Hear one side of what's compared in place of the song, from the same spot, or only what differs. With no word it flips between A and B.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "compare.match",
+    aliases: &[],
+    usage: "compare.match [on|off]",
+    summary: "Play the two sides of a comparison as loud as each other, or as they are.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "compare.without",
+    aliases: &["hear.difference"],
+    usage: "compare.without <track|master> <slot|instrument> [setting]",
+    summary: "Hear the difference a plugin or one of its settings makes: its track with it and without it.",
+    positional: (2, 3),
     flags: &[],
     run: |_, _, _| Err(no_window()),
 },

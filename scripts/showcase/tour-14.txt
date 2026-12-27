@@ -1,0 +1,31 @@
+# Compare by ear: B in place of the song while it plays, then what a
+# compressor's setting does to a track.
+scale 2
+window 1400 800
+open @/Northern Lights.backline
+wait 1000
+prefs command=true
+say version.save "This morning"
+say fader.set Kick -3
+say fader.set "Lead Vox" 2
+say insert.add "Lead Vox" compressor
+say insert.set "Lead Vox" 4 threshold -30
+say compare "This morning"
+say transport.goto 13.1
+say ab b
+wait 9000
+say transport.play
+prefs command=false
+wait 1500
+picture 30-hear-b
+prefs command=true
+say ab difference
+prefs command=false
+wait 1000
+picture 31-hear-the-difference
+prefs command=true
+say transport.stop
+say compare.without "Lead Vox" 4 threshold
+prefs command=false
+wait 7000
+picture 32-without-a-setting

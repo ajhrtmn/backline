@@ -92,7 +92,14 @@ pub(crate) fn insert_topic(p: &InsertView) -> String {
 
 /// The card's window. Returns where to go next: another topic, or `None`
 /// once closed.
-pub(crate) fn window(ctx: &egui::Context, t: &Theme, topic: &str) -> Option<String> {
+/// `hear`: the line that plays the difference what it's about makes here.
+pub(crate) fn window(
+    ctx: &egui::Context,
+    t: &Theme,
+    topic: &str,
+    hear: Option<String>,
+    out: &mut Vec<String>,
+) -> Option<String> {
     let mut open = true;
     let mut next = topic.to_owned();
     let found = bl_explain::card(topic);
@@ -109,7 +116,17 @@ pub(crate) fn window(ctx: &egui::Context, t: &Theme, topic: &str) -> Option<Stri
             egui::ScrollArea::vertical()
                 .max_height(tall)
                 .show(ui, |ui| match found {
-                    Some(c) => card(ui, t, &c, &mut next),
+                    Some(c) => {
+                        if let Some(line) = &hear {
+                            let b = egui::Button::new("Hear the difference")
+                                .min_size(vec2(0.0, 30.0));
+                            let r = ui.add(b);
+                            if r.on_hover_text("Your track with it and without it, as loud as each other: flip between them while it plays").clicked() {
+                                out.push(line.clone());
+                            }
+                        }
+                        card(ui, t, &c, &mut next)
+                    }
                     None => contents(ui, t, &mut next),
                 });
         });

@@ -384,6 +384,75 @@ fn what_cant_be_compared_is_refused_and_changes_nothing() {
 }
 
 #[test]
+fn the_song_is_compared_with_itself_without_a_plugin_or_a_setting() {
+    use bl_commands::compare::{heard, read, side, Side};
+    let mut d = Desk::new();
+    for line in [
+        "track.add audio Vox",
+        "track.add audio Gtr",
+        "insert.add Vox compressor",
+        "insert.set Vox 1 threshold -30",
+        "insert.add master limiter",
+    ] {
+        ok(&mut d, line);
+    }
+    let was = d.now();
+    let said = ok(&mut d, "compare \"without Vox 1\"");
+    assert!(said.contains("Compressor: no longer bypassed"), "{said}");
+    let said = ok(&mut d, "compare \"without vox 1 THRESHOLD\"");
+    assert!(said.contains("hreshold"), "{said}");
+    assert!(ok(&mut d, "compare \"without master 1\"").contains("imiter"));
+    // The window's own word for it finds the plugin again after it moved.
+    let (w, name) = side(&d.song, "without Vox 1 threshold").unwrap();
+    assert!(name.contains("Threshold"), "{name}");
+    ok(&mut d, "insert.add Vox gate");
+    ok(&mut d, "insert.move Vox 1 2");
+    let (again, _) = side(&d.song, &w.word()).unwrap();
+    let without = read(&mut d.song, &again).unwrap();
+    let inserts = &without.roots[0].inserts;
+    let compressor = inserts.iter().find(|i| i.kind == "compressor").unwrap();
+    assert_ne!(compressor.param("threshold"), Some(-30.0));
+    // What's played is that track by itself; what's listed is the song.
+    let now = d.now();
+    let [a, b] = heard([&again, &Side::Now], [&without, &now]);
+    assert_eq!(heard([&Side::Now, &Side::Now], [&now, &now])[0], now);
+    assert!(a != without && b != now && a != b);
+    ok(&mut d, "undo");
+    ok(&mut d, "undo");
+    assert_eq!(d.now(), was, "asking changed nothing");
+}
+
+#[test]
+fn what_makes_no_difference_to_hear_is_refused_with_the_reason() {
+    let mut d = Desk::new();
+    for line in [
+        "track.add audio Vox",
+        "insert.add Vox compressor",
+        "insert.add Vox gate",
+        "insert.bypass Vox 2",
+    ] {
+        ok(&mut d, line);
+    }
+    for (what, says) in [
+        ("without Vox 1 ratio", "starts out"),
+        ("without Vox 1 nothing", "no setting"),
+        ("without Vox 2", "bypassed"),
+        ("without Vox 3", "no plugin"),
+        ("without Vox 0", "slot"),
+        ("without Vox 99999999999999999999", "slot"),
+        ("without Vox -", "slot"),
+        ("without Vox instrument", "no plugin"),
+        ("without Vox", "which plugin"),
+        ("without Nobody 1", "Nobody"),
+        ("without \"Vox 1", ""),
+        ("without \u{e9}\u{301} \u{1F3B8}", ""),
+    ] {
+        let said = bl_commands::compare::side(&d.song, what).expect_err(what);
+        assert!(said.to_string().contains(says), "{what}: {said}");
+    }
+}
+
+#[test]
 fn a_long_list_is_told_up_to_a_point() {
     let mut d = Desk::new();
     ok(&mut d, "version.save empty");

@@ -516,3 +516,15 @@ fn a_ten_minute_files_waveform_is_there_at_once() {
         get(Some(50))
     });
 }
+
+/// Asked for both sides whenever what's compared by ear changes.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn a_thousand_track_song_has_its_fingerprint_in_30_ms() {
+    let s = big_project().snapshot();
+    middle_of_nine("a fingerprint of 10,240 clips", 30.0, |_| {
+        let t = Instant::now();
+        assert_eq!(bl_project::mixes::fingerprint(&s, 48_000, "a").len(), 32);
+        t.elapsed()
+    });
+}

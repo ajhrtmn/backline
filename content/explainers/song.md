@@ -128,6 +128,16 @@ A mixer or a plugin setting has no place in time, so it's only in the list.
 
 Try: Compare this morning's Version with now before you send a mix. It's the list of what you did today.
 
+## hear: Hear A, B or the difference
+
+Plays one of the two songs you compare in place of the song, from the very same spot, so you can flip between them while it plays.
+
+Difference plays only what isn't the same in both: silence means nothing changed. With Same loudness on, the louder of the two is turned down, because louder nearly always sounds better, also when it isn't. The difference is never matched: a change of level is a change.
+
+The first time takes a moment while both are rendered. You hear the song until they're there, and next time it's at once. Your song isn't touched, and nothing of this is in an export.
+
+Try: Tap A and B in turn on the loudest bar of the chorus. If you can't say which is which, go with the simpler one.
+
 ## key: Key
 
 The note and scale the song is built on. Backline uses it to help you stay in tune.

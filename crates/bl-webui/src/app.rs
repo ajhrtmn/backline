@@ -28,9 +28,11 @@ mod inserts;
 mod lost;
 mod menus;
 pub use menus::MenuItem;
+mod hearing;
 mod modulators;
 mod moving;
 mod plugins;
+pub use hearing::{HearAsk, HearStatus, Missing};
 mod printing;
 pub use printing::{PrintAsk, Printing};
 mod saved;
@@ -120,6 +122,11 @@ pub struct App {
     pub stretching: usize,
     /// How much of the song's export is done, in percent.
     pub exporting: Option<u8>,
+    /// Compare by ear: how it's going, what's asked of the shell, and
+    /// whether anything of this comparison was listened to.
+    pub hearing: HearStatus,
+    hear_asks: Vec<HearAsk>,
+    hears: bool,
     /// The bounce or freeze being made, and what the shell is still to be
     /// asked for, oldest first.
     pub printing: Option<Printing>,
@@ -381,6 +388,12 @@ impl App {
             low_latency_report: (0.0, 0.0, Vec::new()),
             stretching: 0,
             exporting: None,
+            hearing: HearStatus {
+                matched: true,
+                ..Default::default()
+            },
+            hear_asks: Vec::new(),
+            hears: false,
             printing: None,
             print_asks: Vec::new(),
             roll_state: Default::default(),
@@ -481,6 +494,11 @@ impl App {
                 Ok(bl_commands::WindowChange::StopPrinting) => self.stop_printing(),
                 Ok(bl_commands::WindowChange::HiddenTracks(on)) => self.show_hidden(on),
                 Ok(bl_commands::WindowChange::CompareClose) => self.stop_comparing(),
+                Ok(bl_commands::WindowChange::CompareListen(what)) => self.compare_listen(what),
+                Ok(bl_commands::WindowChange::CompareMatch(on)) => self.compare_match(on),
+                Ok(bl_commands::WindowChange::CompareWithout(what)) => {
+                    self.compare_without(song, &what)
+                }
                 Ok(bl_commands::WindowChange::Explain(topic)) => {
                     // With no topic, it closes, or lists everything.
                     self.explaining = match (topic, &self.explaining) {
@@ -1430,7 +1448,8 @@ impl App {
             self.settings_window(ctx, &mut commands);
         }
         if let Some(topic) = self.explaining.take() {
-            self.explaining = explain::window(ctx, &t, &topic);
+            let hear = self.hear_line(&topic);
+            self.explaining = explain::window(ctx, &t, &topic, hear, &mut commands);
         }
         if self.prefs() != before {
             self.prefs_dirty = true;

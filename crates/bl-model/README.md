@@ -20,6 +20,8 @@ free.
   tells whose a document is.
 - **What's different** between two snapshots: `compare.rs`. A new field in the
   song has to be handled there, or it doesn't compile.
+- **What can be heard** of a snapshot, as text for a fingerprint: `sound.rs`,
+  with the same rule. `Without` there is the song without one plugin or setting.
 - **Limits** (`limits`): every value is refused when set if it isn't a
   number, and clamped when read, so a damaged or hostile document only ever
   shows the app sane data.

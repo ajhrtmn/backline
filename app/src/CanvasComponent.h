@@ -30,6 +30,7 @@ public:
 
     /** The browser's previews play on this deck from now on. */
     void usePreview (const Preview& deck) { canvas->use_preview (deck); }
+    void useHearing (const Hearing& deck) { canvas->use_hearing (deck); }
 
     /** The start page (templates, recent songs) open or closed. */
     void showStart (bool on) { canvas->show_start (on); requestFrame(); }
