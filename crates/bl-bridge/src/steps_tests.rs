@@ -1095,3 +1095,25 @@ proptest! {
         prop_assert_eq!(e.describe(), scratch(&b));
     }
 }
+
+/// Found by the long run of M6's close (seed 26299): with a tempo map a MIDI
+/// clip counts from its own start, whether or not it has notes yet.
+#[test]
+fn an_empty_midi_clip_that_was_cut_is_placed_anew_by_a_meter_change() {
+    let cut = [
+        "track.add instrument Pad",
+        "clip.new Pad 8.25s 5.25s",
+        "clip.split Pad#1 9.75s",
+    ];
+    for change in ["meter.add 3 7/8", "tempo.add 3.1 90", "tempo 100"] {
+        let mut p = song(&cut);
+        let was = p.engine_song(&engine_song_blank());
+        run(&mut p, &[change]);
+        let places = |s: &EngineSong| -> Vec<_> {
+            let all = s.clips(0).iter();
+            all.map(|c| (c.start, c.length, c.offset)).collect()
+        };
+        let anew = p.engine_song(&engine_song_blank());
+        assert_eq!(places(&p.engine_song(&was)), places(&anew), "{change}");
+    }
+}

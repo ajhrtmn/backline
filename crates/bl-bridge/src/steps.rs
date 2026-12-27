@@ -39,9 +39,10 @@ pub(super) struct ClipSource {
 }
 
 impl ClipSource {
-    /// Whether what it plays depends on the song's tempo.
+    /// Whether what it plays depends on the song's tempo: all MIDI does, also
+    /// a clip with no notes yet.
     fn follows(&self) -> bool {
-        let follows = |c: &bl_model::Clip| c.place.is_some() || !c.notes.is_empty();
+        let follows = |c: &bl_model::Clip| c.place.is_some() || c.is_midi();
         self.on && self.frozen.is_none() && self.clips.iter().any(follows)
     }
 

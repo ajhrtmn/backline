@@ -266,7 +266,8 @@ static void anyRunOfEdits()
             const auto seed = (uint32_t) (first + c);
             AnyEdit edits (seed);
             // Every other song in a folder, with Alternates to switch between.
-            const bool inFolder = c % 2 == 1;
+            // By its seed, so that one played alone is the same run again.
+            const bool inFolder = seed % 2 == 1;
             s.leaveFolder();
             s.song = bl::project_new();
             if (inFolder)
