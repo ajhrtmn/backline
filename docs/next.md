@@ -4,7 +4,7 @@
 
 **State:** M6 pieces 1 to 8, 8a and 8b are built and pushed. 7a (keeps plugin settings from being lost) isn't built: say so in the report, don't build it here. All M6 decisions and ADRs 0009 to 0015 and 0017 are accepted; don't reopen them.
 
-**First:** CI and the last nightly on main are green, or that comes first.
+**First:** look at the last finished CI and nightly on main. Red comes first. Still running: start, and look again before you push.
 
 **Read**
 ```gw
@@ -30,4 +30,4 @@ Before writing tests, the subjects `c++`, `waiting`, `random` and `speed` of `do
 
 **Open, not part of this:** touch in the whole desktop window (plan 2v, end); sound under WSLg is about 4 dB too quiet; small jumps at a tempo change; pop-out windows (plan 2r); JUCE assertions from `tracktion_AudioFileCache.cpp:1015` in tests that pass.
 
-**Done when:** the exit test passes, CI is green on all four targets and the nightly is green, CHANGELOG, architecture, M6, testing and notes are true, and this file is written anew for piece 10. The report has measured numbers, what existing work was looked at and why it was used or not, and what AJ can try.
+**Done when:** the exit test and all tests here pass, it's pushed, CHANGELOG, architecture, M6, testing and notes are true, and this file is written anew for piece 10. The report has measured numbers, what existing work was looked at and why it was used or not, and what AJ can try.

@@ -33,6 +33,7 @@ Hostile input, random runs, edges, failures, no panics across the bridge, a spee
 
 ## How to work
 - One piece per chat, in order; stop and report at its end. A look at the screens before and after each milestone (`Mx-ux.md`).
-- A piece ends with: CI green on all four targets, the nightly green, CHANGELOG and docs true, `docs/next.md` written for the next.
+- A piece ends with: its exit test and every test here green, pushed, CHANGELOG and docs true, `docs/next.md` written for the next. Run each suite once on the final code, not in parts and whole.
+- Don't wait for CI or start the nightly: they run on their own, and the report says "CI still running". Red there is the next chat's first job.
 - Everything happens in WSL, `~/backline` (`C:\Sites\Backline-DAW` is an old copy). Never change Windows' security settings; Windows is tested on CI.
 - `scripts/wsl-check.sh`: `changed` while working, `fast` or `app` before a commit; also `full`, `web`, `watch`, `ui`, `test <args>`. C++ by hand: `--parallel 2`. App alone: `scripts/smoke.sh <app>`.

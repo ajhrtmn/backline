@@ -208,8 +208,9 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 
 - **A new random test: give it more than the nightly's 20,000 cases once.** Six copies of the release test program at once, each with `PROPTEST_CASES=60000`, take 12 s for a test of the model. 300,000 cases found a case that 20,000 had let through. Then ask whose rule is wrong, the code's or the test's: half of them were the test's.
 - **`PROPTEST_CASES` beats whatever a test sets for itself,** also a `.min(1_000)`. A random test with slow cases goes in nightly.yml's 1,000-case step, and is skipped in the one before it.
-- The nightly must fit in 90 minutes on all three systems; it took 41 after
-  piece 8. Run it after adding fuzz tests.
+- The nightly must fit in 90 minutes on all three systems; it took 53 after
+  piece 8a. It runs by itself every night: new fuzz tests get their many cases
+  here (above), and a slow one its place in nightly.yml.
 
 ## Speed
 
