@@ -1526,11 +1526,8 @@ very Apple-like and as one click as possible."
 song viewer (M6b), Marks on exports (M8).
 
 **What was missing**
-- **A song as a project.** On the start page each song has a stage (idea, tracking,
-  editing, mixing, mastering, delivered; yours to rename), a date if there is one,
-  and a to-do list. A to-do can point at a place, a track or a comment, and a tap
-  goes there; a comment becomes a to-do in one tap. "What's next" lists them over all
-  songs. No boards, no time sheets unless you switch time on.
+- **The board** ("think like kanban, DevOps, Jira, but for media like audio, video and
+  graphics"). Below.
 - **An album.** Songs in an order, with gaps, fades between them, and one place to
   hear and match their loudness and tone against each other. Changing a song's mix
   updates the album. Exports a set of masters, a single file, and what a distributor
@@ -1548,7 +1545,56 @@ song viewer (M6b), Marks on exports (M8).
   which take; a split sheet everyone can agree to, exported as PDF. It says it's a
   record, not legal advice.
 - **Left out on purpose:** taking payments and holding contracts (link to the tools
-  people use), a chat to rival their messenger, and anything that reports on people.
+  people use), a chat to rival their messenger, and anything that reports on people:
+  no time sheets unless you switch time on for yourself, no scores, no velocity.
+
+### The board: every piece of work, whatever it's made of
+
+A card is a **piece**: a song, a video, a cover, a loop pack, or anything with a
+folder. It isn't a note about the work; it is the work, seen from outside.
+
+- **Columns are stages, and each kind has its own:** a song goes idea, tracking,
+  editing, mixing, mastering, delivered; a cover goes brief, sketch, draft, final. All
+  yours to change. Pieces group into a **release** (an EP is five songs, a cover and a
+  video), and the release says what's holding it up.
+- **Cards fill themselves in.** Picture or waveform, the newest Version to play right
+  there, length and key, what changed last (Compare's own summary), who's on this
+  stage, notes still open, the date if there is one. Backline moves nothing by itself;
+  it offers: "you exported stems, move to mixing?"
+- **To-dos live in the work.** Each can point at a place in the song, a track, a frame
+  or a spot on the picture; a tap goes there. A comment is a to-do in one tap.
+- **Definition of done,** the DevOps idea worth having: a stage can hold checks that
+  Backline runs itself ("no clipping", "true peak under -1", "every track named", "no
+  stand-ins left", "credits filled in"). They're the same checks as delivery, and red
+  ones say where. Nothing is blocked; it tells you.
+- **Waiting on:** one list of everything that waits for somebody: you, a bandmate, a
+  client's yes. Approving belongs to one exact Version: **Approve** or **Changes**.
+- **Other views of the same cards:** a list, a calendar, a timeline to a release date.
+- **Video and graphics are guests, with stand-ins.** Backline keeps their versions,
+  shows and plays them, takes notes on a frame or a spot, and compares two of them side
+  by side. It opens them in the program that made them and sees the new file when it's
+  saved. Like recordings, a small stand-in travels first and the big file follows.
+- **Kept with the work:** a piece's card is a small sealed document in its own folder
+  (Loro, as songs are), so it syncs, merges and works offline the same way, and moving
+  the folder moves its card. The board is only a view of those: lose it and it's
+  built again. Every action is a command, so scripts can run it too.
+- **In and out:** import from Trello or a CSV; export the lot. Handing a piece over can
+  give the client everything, history too.
+
+**What exists (looked up Dec 27, 2026)**
+
+| What | Licence | Use to us |
+|---|---|---|
+| Kitsu and Zou (film and animation studios) | AGPL-3.0 | Best model for review: a "waiting for approval" queue, Approve or Retake, notes on a frame, two versions side by side. A Python server for studios, so ideas only |
+| Ayon | Apache-2.0 | How a piece's files, versions and the programs that open them are described |
+| OpenTimelineIO | Apache-2.0 | The format for exchanging edits with video programs; a candidate for §2h |
+| Plane, Planka, Kanri | AGPL-3.0; its own licence; GPL-3.0 | Ordinary boards. Kanri shows an offline desktop board can be small. Ideas only |
+| studio-kanban, Kanbo | MIT | Very small and new. Kanbo's data in a git repo is the nearest to ours |
+| Loro | MIT | Ours already: a board is one of its movable lists. No other library is needed |
+| Opusonix, AudioFarm, Vantom | Not open | For musicians. Worth having: reviewing with no account, a person per stage, tasks kept beside the project's folder without touching it, handing over a project with its history |
+
+**Order:** the board for songs alone, on this computer, first; then releases and
+checks; then review with others (needs M8b); then video and graphics.
 
 **Exit test:** from an open song to a client hearing it in a browser in two taps; the
 client's three notes are three to-dos at the right bars; an album of 12 songs matched
@@ -1605,7 +1651,7 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, Clean up (files, Versions and Alternates by size and use), managing samples and loops and keeping clips as yours (§2g), tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
 | **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
 | **M8b** | Sharing a song (§2, ADR-0016; threat model and spike first, outside security review last): sealed packets, change files, stand-ins, direct connections, the mailbox and its hosts, the **WordPress plugin** with the song viewer, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
-| **M8c** | From first idea to delivered (§2aa): songs with stages, dates and to-dos, albums, review rounds with a client, delivery sets, credits and splits | A client hears a mix two taps from the open song, and their notes are to-dos at the right bars; an album of 12 songs exports in one go; everything but the client's page works offline |
+| **M8c** | From first idea to delivered (§2aa): a board of songs, videos and artwork with stages, to-dos and checks, albums, review rounds with a client, delivery sets, credits and splits | A client hears a mix two taps from the open song, and their notes are to-dos at the right bars; an album of 12 songs exports in one go; everything but the client's page works offline |
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |
 
