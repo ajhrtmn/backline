@@ -83,3 +83,20 @@ test("a chirp sent and heard 700 frames later is found there", async () => {
   await d.ask("open", { bytes: wasm(), rate: 48000 });
   assert.equal((await d.ask("find", { heard })).ok.at, 700);
 });
+
+test("with no file store a take is kept in memory and comes back whole", async () => {
+  const d = disk(), { it, page } = sound(), [a, b] = pair();
+  await d.ask("open", { bytes: wasm(), rate: 48000 });
+  await d.ask("make");
+  await d.ask("feed", { port: a });
+  page.postMessage({ disk: b });
+  assert.equal((await d.ask("take", { on: true })).error, undefined);
+  page.postMessage({ take: true });
+  const mic = new Float32Array(128).fill(0.25);
+  for (let i = 0; i < 6750; i++) it.process([[mic]], block()); // 18 s, as on the phone
+  page.postMessage({ take: false });
+  const { ok, error } = await d.ask("take", { on: false });
+  assert.equal(error, undefined);
+  assert.equal(ok.frames, 6750 * 128);
+  assert.ok(ok.sound.every((s) => s === 0.25));
+});

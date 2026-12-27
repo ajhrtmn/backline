@@ -91,9 +91,9 @@ Android and Chromebook results are missing.
 - **Budget:** the page under 1 MB, a first answer within 30 seconds of the first tap.
 - **Hostile:** the page hidden, asleep and woken; headphones pulled out; a device at 44.1 kHz; no microphone allowed; storage refused (a private window).
 - **Built (Dec 27, 2026), not closed yet.** The page is up at https://ajhrtmn.github.io/backline/, 451 KB, and holds nothing of the studio. The numbers and the choice are in ADR-0019, which waits for AJ's yes.
-- **Ten minutes:** no dropout in Chrome or Firefox on AJ's PC; one on their iPhone (57 ms), just after the page was left. *Open on the iPhone:* round trip, a take with the screen locked, an ordinary tab, the home screen, and storage after a week.
+- **Ten minutes:** no dropout in Chrome or Firefox on AJ's PC; one on their iPhone (57 ms), just after the page was left. Round trip there: 126.8 ms. An ordinary tab keeps files, with room for 38 GB. *Open on the iPhone:* the take itself, Bluetooth, the home screen, and storage after a week.
 - **Hostile, tried on the PC:** hidden (Chrome), asleep and woken (both), sound at 44.1 kHz (the browser converts it; not on a device of that rate), microphone refused (Chrome), private windows (both). *Not tried:* headphones pulled out. Storage refused: seen on the iPhone.
-- **Tests:** 14 in Rust and 3 of the page's own threads in Node.
+- **Tests:** 14 in Rust and 4 of the page's own threads in Node.
 - **Not measured:** Android and Chromebook.
 
 ### 2. What's played, out of the bridge

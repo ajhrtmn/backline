@@ -27,10 +27,11 @@ instruments and a limiter.
 | Smallest buffer, steady for 8 s | 10 ms | not told; 10 to 20 ms between blocks | 2.7 ms |
 | Delay out, as the browser says | 40 to 48 ms | 37 to 42 ms | 10.7 ms |
 | First answer after the tap (30 s allowed) | 9.9 s | not timed | not timed |
-| Page hidden | plays on | not tried | plays on, 147 s of it seen; *a locked screen: open* |
-| Round trip, a take, Bluetooth | with a pretend microphone: no sample lost | not tried | *open* |
+| Page hidden | plays on | not tried | plays on, 147 s of it seen, and 10 s while recording |
+| Round trip, speaker to microphone | not tried | not tried | 126.8 ms, five times the same |
+| A take | pretend microphone: no sample lost; left in the middle, 4.9 s of about 5 still there | not tried | *open* |
 | MIDI | yes | yes | none |
-| Room for files | 10 GB | 10 GB | 1 GB in a private tab; *an ordinary one: open* |
+| Room for files | 10 GB | 10 GB | 38 GB; 1 GB in a private tab |
 | Private window | files work | files work | no files: the song stays in memory |
 
 Chrome's ten minutes ran beside our C++ tests for the first half, and in a
@@ -67,6 +68,10 @@ Android phone.
   says it only plays (`audioSession`): say "play-and-record" before asking.
 - Leaving the page costs an iPhone a moment of sound (57 ms, once in five
   times). A take has to count what it lost there.
+- 127 ms from speaker to microphone is too long to hear yourself through the
+  page. A take is moved back by what was measured; whether that stays the same
+  from day to day is for piece 8 to find out.
+- Stop ends a take too. AJ pressed the big Stop twice and the spike recorded on.
 - Where there's no file store the song stays in memory, and the page says it
   goes when the tab closes.
 - `clock.rs`, `loopback.rs` and `test/drive.mjs` are worth keeping for piece 7.

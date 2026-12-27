@@ -4,7 +4,7 @@
 
 **Model and effort:** Opus 5.6, high. One chat, this piece only.
 
-**State:** the page is up (https://ajhrtmn.github.io/backline/) and measured in Chrome and Firefox on AJ's PC: ten minutes, no dropout. ADR-0019 proposes messages, not shared memory. **Open:** AJ's iPhone report from an ordinary tab (round trip, a take with the screen locked; its ten minutes are in), then AJ's yes to the ADR. A week later: is the song still there? What's left is to fill in the ADR's table, settle the budgets marked *, close piece 1 in `M6b.md` and write this file for piece 2.
+**State:** the page is up (https://ajhrtmn.github.io/backline/) and measured in Chrome and Firefox on AJ's PC: ten minutes, no dropout. ADR-0019 proposes messages, not shared memory. **Open:** one take on AJ's iPhone (all its other numbers are in), then AJ's yes to the ADR. A week later: is the song still there? What's left is to fill in the ADR's table, settle the budgets marked *, close piece 1 in `M6b.md` and write this file for piece 2.
 
 **First:** the last finished CI and nightly on main.
 
