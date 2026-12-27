@@ -262,14 +262,16 @@ impl Writing {
         if !over {
             return Ok(());
         }
-        let until = self.mix.from + self.frames as i64;
-        self.mix.end.store(until, Ordering::Release);
         if let Some((dir, key)) = self.keep.take().filter(|_| good) {
             // Not being able to keep it is no reason not to hear it.
             if let Err(e) = self.put(&dir, &key, all) {
                 tracing::info!("a render to compare with isn't kept: {e}");
             }
         }
+        // Said last: whoever sees that it's whole may ask for it by its
+        // fingerprint at once, and a disk can take a while over the above.
+        let until = self.mix.from + self.frames as i64;
+        self.mix.end.store(until, Ordering::Release);
         Ok(())
     }
 

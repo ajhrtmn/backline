@@ -88,6 +88,27 @@ fn a_whole_one_is_kept_and_found_again_as_it_was() {
     assert!(m.kept(KEY, RATE * 2).is_none());
 }
 
+/// It's finished on the render's own thread, and "it's done" is all the
+/// window goes by: asked for again that very moment, it has to be there.
+#[test]
+fn one_that_says_it_is_whole_is_already_kept() {
+    let d = tempfile::tempdir().unwrap();
+    let m = Mixes::new(d.path(), None);
+    for i in 0..20 {
+        let key = format!("{i:032x}");
+        let mut w = m.begin(RATE, 0, 0, Some(&key)).unwrap();
+        write(&mut w, 0, 5_000, 1.0);
+        let mix = w.mix().clone();
+        let render = std::thread::spawn(move || w.finish(true, true).unwrap());
+        while !mix.is_whole() {
+            std::hint::spin_loop();
+        }
+        let there = m.kept(&key, RATE).is_some();
+        render.join().unwrap();
+        assert!(there, "render {i} was done before it was kept");
+    }
+}
+
 #[test]
 fn one_with_something_missing_is_heard_and_not_kept() {
     let d = tempfile::tempdir().unwrap();
