@@ -145,7 +145,16 @@ fn spec_of(kind: &str) -> Option<&'static bl_dsp::PluginSpec> {
         .or_else(|| bl_dsp::midi_fx_spec(kind))
 }
 
-fn plugin_name(kind: &str) -> String {
+pub(crate) fn setting_named(kind: &str, id: &str) -> Option<&'static bl_dsp::ParamSpec> {
+    spec_of(kind).and_then(|s| s.param(id)).map(|p| p.1)
+}
+
+/// A plugin's setting as people read it: "900 Hz", "4:1", "on".
+pub(crate) fn setting_text(p: &'static bl_dsp::ParamSpec, v: f64) -> String {
+    bl_dsp::automation::Travel::Setting(p).text(v)
+}
+
+pub(crate) fn plugin_name(kind: &str) -> String {
     match (spec_of(kind), bl_dsp::hosted_id(kind)) {
         (Some(s), _) => s.name.into(),
         (_, Some(h)) => h.name.into(),

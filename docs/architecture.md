@@ -174,6 +174,11 @@ My Song.backline/
 - *Commands* are in `bl-commands/src/alternates.rs`. `leaves_song(line)` says which of them go to another one: before those, the shell has installed plugins' settings put in the song and lets hands finish writing. A take under way refuses them.
 - *On screen:* the menu on the song's name, `bl-webui/src/app/alternates.rs`; `App::alternate_opened` forgets what the window kept about the last one's edits.
 
+**Compare (M6 piece 12, ADR-0015).** Two `ProjectSnapshot`s in, a list out. Nothing of it knows about Loro, folders or the engine, so it's the same in the page.
+- *What changed:* `bl_model::compare` (`bl-model/src/compare.rs`). Each `Change` has whose it is and both sides of it, whole, so the list turned round is the list of the way back, and doing what it says to A gives B. Every struct is taken apart by name: a new field doesn't compile until somebody says what a change of it is. Things that follow from another change (a clip's place in samples after a tempo change) aren't listed. `order.rs` finds the fewest things that moved.
+- *In words:* `bl-commands/src/compare.rs`: `tell` (groups by track, each line with its place in the song), `summary` (a few words), `version_summary` (what's new since the Version before). `Side` is a Version, an Alternate or now; `side` finds one by name and `read` gets its snapshot. A summary is worked out when it's looked at and never stored, so older songs have them too.
+- *In the window:* the GUI gets sides through the `Song` trait (`compare_side`, `compare_read`, `now`, `versions`). `app/comparing.rs` keeps both snapshots and makes the list again when the song changes (`App::see`); a side that was "now" stays with its Alternate when another opens. `compared.rs` turns the changes into marks by track, sorted, so that a frame looks up only those in view and draws them as one mesh. `compare` is shown there and not run (`compare::asked`); `compare.close` is a window command.
+
 ## Recording, hearing yourself, and what's drawn
 
 - **Inputs.** `Inputs.*` tells the engine that every channel, and every two neighbours, is an input. `Recorder` listens to the ones its tracks use, once each. An input is *heard* through a track only while that's recorded and `ProjectSnapshot::monitored` says so; what's recorded doesn't depend on it.

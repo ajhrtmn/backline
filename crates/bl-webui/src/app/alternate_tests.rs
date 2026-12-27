@@ -2,6 +2,7 @@
 
 use super::super::tests::{all_drawn_at, click, frame, tap_narrow};
 use super::*;
+use bl_commands::compare::{self, Side};
 use bl_commands::{run, Context};
 use bl_project::ProjectBundle;
 
@@ -15,6 +16,18 @@ impl Song for Folder {
     }
     fn view(&self) -> bl_web::SongView {
         bl_web::SongView::of(self.0.project()).in_folder(&self.0)
+    }
+    fn now(&self) -> Option<bl_model::ProjectSnapshot> {
+        Some(self.0.project().snapshot())
+    }
+    fn versions(&self) -> Vec<bl_model::Version> {
+        self.0.project().versions()
+    }
+    fn compare_side(&self, what: &str) -> Result<(Side, String), String> {
+        compare::side(&self.0, what).map_err(|e| e.to_string())
+    }
+    fn compare_read(&mut self, side: &Side) -> Result<bl_model::ProjectSnapshot, String> {
+        compare::read(&mut self.0, side).map_err(|e| e.to_string())
     }
     fn to_print(&self, line: &str) -> Result<bl_commands::ToPrint, String> {
         bl_commands::to_print(self.0.project(), line).map_err(|e| e.to_string())
@@ -201,4 +214,39 @@ fn long_and_hostile_names_draw_and_stay_in_the_bar() {
         h.run(&format!("alt.switch {}", quote(&now)));
         assert_eq!(h.open(), now);
     }
+}
+
+#[test]
+fn a_comparison_stays_with_the_alternate_it_was_begun_in() {
+    let mut h = Hand::new(&[
+        "track.add audio Vox",
+        "alt.new Radio",
+        "track.add audio Choir",
+    ]);
+    h.tap("Demo Song · Radio");
+    h.tap("Compare");
+    let ends = |h: &Hand| h.app.comparing_names().expect("comparing");
+    assert_eq!(ends(&h), ["Main", "Radio"]);
+    // The other one opened: still from Main to Radio, and Main is now the
+    // one that can change.
+    let new = |h: &Hand| h.app.compare_lines();
+    assert_eq!(new(&h).len(), 2, "{:?}", new(&h));
+    h.run("alt.switch Main");
+    assert_eq!(
+        (ends(&h), new(&h).len()),
+        (["Main".into(), "Radio".into()], 2)
+    );
+    h.run("track.add audio Horns");
+    assert_eq!(new(&h).len(), 4, "gone in Radio: {:?}", new(&h));
+    h.run("alt.switch Radio");
+    assert_eq!(
+        (ends(&h), new(&h).len()),
+        (["Main".into(), "Radio".into()], 4)
+    );
+    h.run("undo");
+    assert_eq!(new(&h).len(), 2, "Choir is taken back: {:?}", new(&h));
+    h.run("alt.switch Main");
+    h.run("alt.remove Radio");
+    h.rest();
+    assert!(h.app.comparing_names().is_none(), "one side is gone");
 }

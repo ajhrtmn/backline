@@ -19,6 +19,7 @@ use std::sync::Arc;
 mod alternates;
 mod automation;
 mod bar;
+mod comparing;
 mod export;
 mod files;
 pub(crate) mod hands;
@@ -137,6 +138,9 @@ pub struct App {
     /// The library, its previews and drags (the Loops tab).
     pub browser: crate::browser::Browser,
     alternates: alternates::Alternates,
+    /// The two songs being compared, and what's new in each Version.
+    comparing: Option<comparing::Comparing>,
+    summaries: comparing::Summaries,
     /// The start page, saved strips and patches, and recent songs.
     pub saved: Saved,
     /// In a window too narrow for both side panes, the one opened last
@@ -209,6 +213,8 @@ enum Left {
 enum Right {
     Loops,
     Lyrics,
+    /// Only there while something is compared.
+    Compare,
 }
 
 impl App {
@@ -389,6 +395,8 @@ impl App {
             right: Right::Loops,
             browser: Default::default(),
             alternates: Default::default(),
+            comparing: None,
+            summaries: Default::default(),
             saved: Saved::default(),
             right_last: false,
             tempo_draft: None,
@@ -472,6 +480,7 @@ impl App {
                 },
                 Ok(bl_commands::WindowChange::StopPrinting) => self.stop_printing(),
                 Ok(bl_commands::WindowChange::HiddenTracks(on)) => self.show_hidden(on),
+                Ok(bl_commands::WindowChange::CompareClose) => self.stop_comparing(),
                 Ok(bl_commands::WindowChange::Explain(topic)) => {
                     // With no topic, it closes, or lists everything.
                     self.explaining = match (topic, &self.explaining) {
@@ -662,6 +671,14 @@ impl App {
                 Ok(bl_commands::WindowChange::AutoLanes { track, on }) => {
                     self.auto_lanes(&track, on)
                 }
+                Err(e) => (e.to_string(), true),
+            });
+            return;
+        }
+        // Here it's shown, not listed.
+        if let Some(sides) = bl_commands::compare::asked(line) {
+            self.answer = Some(match sides {
+                Ok([a, b]) => self.compare(song, [&a, &b]),
                 Err(e) => (e.to_string(), true),
             });
             return;
@@ -1440,6 +1457,7 @@ impl App {
             ctx.request_repaint();
         }
         self.bring_in(song, now_ms);
+        self.say_what_is_new(ctx, song);
     }
 
     /// What the last command said, and whether it was an error.
@@ -1628,6 +1646,7 @@ impl App {
         crate::auto_lanes::show(ui, &t, &view, &mut self.edit, &autos, panes, out);
         self.master_lanes(ui, &view, under, lanes_left, &mut autos, out);
         crate::auto_lanes::finish(ui, &mut self.edit, autos, traced);
+        crate::compared::draw(ui, &t, &view, &self.edit, &rows, lanes);
         edit::marks(ui, &t, &view, &self.edit, &rows, lanes);
         self.edit.rows = rows
             .iter()
@@ -2262,7 +2281,11 @@ impl App {
     fn right_panel(&mut self, ui: &mut egui::Ui, out: &mut Vec<String>) {
         let t = self.theme.clone();
         ui.horizontal(|ui| {
-            for (tab, name) in [(Right::Loops, "Loops"), (Right::Lyrics, "Lyrics")] {
+            let mut tabs = vec![(Right::Loops, "Loops"), (Right::Lyrics, "Lyrics")];
+            if self.comparing.is_some() {
+                tabs.push((Right::Compare, "Compare"));
+            }
+            for (tab, name) in tabs {
                 if ui.selectable_label(self.right == tab, name).clicked() {
                     self.right = tab;
                 }
@@ -2271,6 +2294,7 @@ impl App {
         ui.separator();
         match self.right {
             Right::Loops => self.browser.show(ui, &t, &self.view, &self.edit, out),
+            Right::Compare => self.compare_pane(ui, &t, out),
             Right::Lyrics => {
                 ui.label(RichText::new("The Lyrics pad arrives later: sections, syllable counts and a prompter while recording.").size(t.size(0)).color(t.muted));
             }

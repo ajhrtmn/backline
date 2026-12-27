@@ -28,6 +28,7 @@ mod cache;
 mod changes;
 mod clips;
 mod comp;
+pub mod compare;
 mod crossfade;
 pub mod freeze;
 mod inserts;
@@ -63,6 +64,7 @@ pub use bounce::{freezes_as, Bounce, Bounced, PrintJob, Printed};
 pub use changes::TempoEdit;
 pub use clips::{db_to_gain, ClipId, Edge, Fade, FadeShape, GainPoint, MAX_GAIN_POINTS};
 pub use comp::Swapped;
+pub use compare::{compare, Comparison};
 pub use course::{courses, Along, Course, Sound};
 pub use inserts::{is_state_hash, mix_percent, Insert, Strip, ALL_WET, MAX_INSERTS, MAX_PARAMS};
 pub use join::Join;
@@ -443,6 +445,9 @@ pub struct ProjectSnapshot {
     /// The master's automation lanes.
     #[serde(default)]
     pub master_lanes: Arc<[Lane]>,
+    /// The master's inserts, in order.
+    #[serde(default)]
+    pub master_inserts: Arc<[Insert]>,
     /// Its sections, in order; they never overlap.
     #[serde(default)]
     pub sections: Arc<[Section]>,
@@ -926,6 +931,7 @@ fn snapshot_with(doc: &LoroDoc, from: &impl NodeSource) -> ProjectSnapshot {
         tempo: time.map,
         settings: song::read(&song),
         master_lanes: from.lanes(&song),
+        master_inserts: inserts::read_inserts_at(&song, inserts::MASTER_KEY).into(),
         sections: from.sections(&song),
         roots,
     }

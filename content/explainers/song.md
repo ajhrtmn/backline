@@ -102,6 +102,32 @@ A Version is a place in the song's past you can go back to. An Alternate goes on
 
 Try: Start a sketch, mute half the band, and drop it again.
 
+## compare: Compare
+
+What's different between two Versions or Alternates, or between one of them and the song as it is: in words in the list, and drawn over the tracks.
+
+```figure
+caption New, moved and gone
+line 6,12 28,12
+line 28,12 28,28 6,28 6,12
+label 14,23 +
+line faint 36,12 50,12 50,28 36,28 36,12
+line 52,20 64,20
+line 60,16 64,20 60,24
+line 66,12 80,12 80,28 66,28 66,12
+line faint 86,12 97,12 97,28 86,28 86,12
+line faint 86,28 97,12
+label 10,42 new
+label 48,42 moved
+label 84,42 gone
+```
+
+Tap the song's name, then Compare beside a Version or an Alternate. Tap a line to go to its place. Swap looks at it the other way round. You can go on working: the list follows what you do.
+
+A mixer or a plugin setting has no place in time, so it's only in the list.
+
+Try: Compare this morning's Version with now before you send a mix. It's the list of what you did today.
+
 ## key: Key
 
 The note and scale the song is built on. Backline uses it to help you stay in tune.

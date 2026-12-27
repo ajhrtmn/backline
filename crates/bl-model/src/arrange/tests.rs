@@ -210,6 +210,25 @@ fn a_copy_has_everything_and_ids_of_its_own() {
     }
 }
 
+/// What comes after a copy moves on; it's not a copy itself.
+#[test]
+fn what_comes_after_a_copy_keeps_its_ids() {
+    let (mut p, t) = song();
+    p.add_clip(t, &audio(10, B)).unwrap();
+    let after = p.add_clip(t, &audio(3 * B, 100)).unwrap();
+    p.add_section(0, BAR, "A", 2).unwrap();
+    let next = p.add_section(BAR, 2 * BAR, "B", 2).unwrap();
+    let tempo = p.add_tempo(5 * BAR, 90.0, false).unwrap();
+    put(&mut p, &[old(0, BAR), old(0, BAR), old(BAR, Block::END)]).unwrap();
+    let s = p.snapshot();
+    let b = s.sections.iter().find(|x| x.id == next);
+    assert_eq!(b.map(|b| (b.from, b.to)), Some((2 * BAR, 3 * BAR)));
+    let c = s.roots[0].clips.iter().find(|c| c.id == after);
+    assert_eq!(c.map(|c| c.start), Some(4 * B));
+    let t = s.tempo.tempos().iter().find(|t| t.id == tempo);
+    assert_eq!(t.map(|t| t.at), Some(6 * BAR));
+}
+
 #[test]
 fn empty_time_goes_in_at_the_tempo_before_it() {
     let (mut p, t) = song();

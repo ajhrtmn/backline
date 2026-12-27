@@ -1,0 +1,673 @@
+# Every command that changes a song, and what Compare says changed.
+# "> command", then what's listed ("Track: sentence") and the summary ("= ...").
+# See compare.rs.
+> song.title "Night Bus"
+  Song: title "S" to "Night Bus"
+  = names
+> song.key "E minor"
+  Song: key none to E minor
+  = key
+> song.meter 3/4
+  Song: meter at bar 1: 4/4 to 3/4
+  = meter
+> song.meter 4/4
+  Song: meter at bar 1: 3/4 to 4/4
+  = meter
+> click always
+  Song: click always
+  = settings
+> click.level -12
+  Song: click level -6.0 to -12.0 dB
+  = settings
+> countin 2
+  Song: count-in 1 to 2 bars
+  = settings
+> preroll 1
+  Song: pre-roll 0 to 1 bar
+  = settings
+> postroll 2
+  Song: post-roll 0 to 2 bars
+  = settings
+> scale.lock D dorian
+  Song: scale lock D dorian
+  = settings
+> cycle.set --from 1.1 --to 5.1
+  Song: cycle set to bars 1 to 4
+  = settings
+> cycle off
+  Song: cycle off
+  = settings
+> cycle on
+  Song: cycle on
+  = settings
+> cycle.clear
+  Song: cycle removed (bars 1 to 4)
+  = settings
+> punch.set --from 2.1 --to 3.1
+  Song: punch set to bar 2
+  = settings
+> punch off
+  Song: punch off
+  = settings
+> punch on
+  Song: punch on
+  = settings
+> punch.clear
+  Song: punch removed (bar 2)
+  = settings
+> track.add stack Drums
+  Drums: added: a stack
+  = added Drums
+> track.add audio Kick --in Drums
+  Kick: added to Drums: an audio track
+  = added Kick
+> track.add audio Snare --in Drums
+  Snare: added to Drums: an audio track
+  = added Snare
+> track.add audio Bass
+  Bass: added: an audio track
+  = added Bass
+> track.add audio Vox
+  Vox: added: an audio track
+  = added Vox
+> track.add instrument Keys
+  Keys: added: an instrument track
+  = added Keys
+> track.add aux Hall
+  Hall: added: an aux
+  = added Hall
+> track.rename Hall Room
+  Room: renamed from "Hall" to "Room"
+  = names
+> track.move Bass --in Drums
+  Bass: moved into Drums
+  = track order
+> track.move Bass --top --at 0
+  Bass: moved out of Drums
+  = track order
+> fader.set Bass -6
+  Bass: fader 0.0 to -6.0 dB
+  = mix on Bass
+> pan.set Bass L30
+  Bass: pan C to L30
+  = mix on Bass
+> mute Bass on
+  Bass: muted
+  = mix on Bass
+> mute Bass off
+  Bass: no longer muted
+  = mix on Bass
+> solo Bass on
+  Bass: soloed
+  = mix on Bass
+> solo Bass off
+  Bass: no longer soloed
+  = mix on Bass
+> mono Bass on
+  Bass: mono
+  = mix on Bass
+> track.meter Bass pre
+  Bass: meter reads before the fader
+  = settings
+> track.active Bass off
+  Bass: switched off
+  = mix on Bass
+> track.active Bass on
+  Bass: switched on
+  = mix on Bass
+> track.hide Bass on
+  Bass: hidden
+  = settings
+> track.hide Bass off
+  Bass: shown
+  = settings
+> arm Vox on
+  Vox: armed
+  = settings
+> monitor Vox off
+  Vox: monitoring off
+  = settings
+> track.input Vox 1-2
+  Vox: input In 1 to In 1-2
+  = settings
+> track.output Vox Room
+  Vox: output the master to Room
+  = mix on Vox
+> track.output Vox main
+  Vox: output Room to the master
+  = mix on Vox
+> send.set Vox Room -12
+  Vox: send to Room added at -12.0 dB
+  = mix on Vox
+> send.set Vox Room -6 --pre
+  Vox: send to Room: -12.0 to -6.0 dB, before the fader
+  = mix on Vox
+> send.on Vox Room off
+  Vox: send to Room: off
+  = mix on Vox
+> send.remove Vox Room
+  Vox: send to Room removed
+  = mix on Vox
+> sends.add plate --from Vox
+  Vox: send to Plate added at -12.0 dB
+  Plate: added: an aux
+  = added Plate, mix on Vox
+> master.fader -1.5
+  Master: fader 0.0 to -1.5 dB
+  = mix on Master
+> master.mono on
+  Master: mono listening on
+  = mix on Master
+> master.target -9
+  Master: loudness target -14 to -9 LUFS
+  = settings
+> insert.add Vox compressor
+  Vox: Compressor added in slot 1
+  = Compressor on Vox
+> insert.add Vox gate 1
+  Vox: Gate added in slot 1
+  = Gate on Vox
+> insert.set Vox 2 ratio 6
+  Vox: Compressor: Ratio 4.00:1 to 6.00:1
+  = Compressor on Vox
+> insert.move Vox 1 2
+  Vox: Gate: moved from slot 1 to 2
+  = Gate on Vox
+> insert.bypass Vox 1 on
+  Vox: Compressor: bypassed
+  = Compressor on Vox
+> insert.mix Vox 1 50
+  Vox: Compressor: blend 100 to 50 %
+  = Compressor on Vox
+> insert.match Vox 1 on
+  Vox: Compressor: gain match on
+  = Compressor on Vox
+> insert.delta Vox 1 on
+  Vox: Compressor: delta listen on
+  = Compressor on Vox
+> insert.sidechain Vox 1 Kick
+  Vox: Compressor: listens to Kick
+  = Compressor on Vox
+> strip.match Vox on
+  Vox: Gate: gain match on
+  = Gate on Vox
+> mod.add Vox 1 lfo threshold 40
+  Vox: Compressor: 1 modulator added
+  = Compressor on Vox
+> mod.set Vox 1 1 rate 2
+  Vox: Compressor: modulation changed
+  = Compressor on Vox
+> mod.target Vox 1 1 ratio 20
+  Vox: Compressor: modulation changed
+  = Compressor on Vox
+> mod.on Vox 1 1 off
+  Vox: Compressor: modulation changed
+  = Compressor on Vox
+> mod.remove Vox 1 1
+  Vox: Compressor: 1 modulator removed
+  = Compressor on Vox
+> insert.remove Vox 2
+  Vox: Gate removed from slot 2
+  = Gate on Vox
+> insert.add master limiter
+  Master: Limiter added in slot 1
+  = Limiter on Master
+> strip.apply Bass vocal
+  Bass: Gate added in slot 1
+  Bass: Compressor added in slot 2
+  Bass: EQ added in slot 3
+  = plugins on Bass
+> strip.save Bass "My strip"
+  = nothing changed
+> strip.default audio "My strip"
+  = nothing changed
+> track.add audio Guitar
+  Guitar: added: an audio track
+  = added Guitar
+> strip.default audio none
+  = nothing changed
+> instrument.param Keys cutoff 900
+  Keys: Synth (instrument): Cutoff 2.40 kHz to 900 Hz
+  = Synth on Keys
+> instrument.bypass Keys on
+  Keys: Synth (instrument): bypassed
+  = Synth on Keys
+> instrument.remove Keys
+  Keys: Synth (instrument) removed
+  = Synth on Keys
+> instrument.set Keys synth
+  Keys: Synth (instrument) added
+  = Synth on Keys
+> midifx.add Keys transpose
+  Keys: Transpose (MIDI FX) added
+  = Transpose on Keys
+> midifx.add Keys arpeggiator
+  Keys: Arpeggiator (MIDI FX) added
+  = Arpeggiator on Keys
+> midifx.param Keys 1 semitones 12
+  Keys: Transpose (MIDI FX): Semitones 0.00 st to 12.0 st
+  = Transpose on Keys
+> midifx.bypass Keys 1 on
+  Keys: Transpose (MIDI FX): bypassed
+  = Transpose on Keys
+> midifx.move Keys 1 2
+  Keys: Arpeggiator (MIDI FX): moved from slot 2 to 1
+  = Arpeggiator on Keys
+> midifx.remove Keys 1
+  Keys: Arpeggiator (MIDI FX) removed
+  = Arpeggiator on Keys
+> patch.save Keys "My keys"
+  = nothing changed
+> midifx.add Keys arpeggiator
+  Keys: Arpeggiator (MIDI FX) added
+  = Arpeggiator on Keys
+> patch.apply Keys "My keys"
+  Keys: Arpeggiator (MIDI FX) removed
+  = Arpeggiator on Keys
+> patch.add "My keys"
+  Keys 2: added: an instrument track
+  = added Keys 2
+> clip.new Keys 0 8s
+  Keys: MIDI clip added at bar 1
+  = +1 clip on Keys
+> note.add Keys#1 C4 1 1
+  Keys: MIDI clip at bar 1: 1 note added
+  = 1 clip on Keys
+> note.step Keys#1 2 1 E4,G4
+  Keys: MIDI clip at bar 1: 2 notes added
+  = 1 clip on Keys
+> note.edit Keys#1 #1 --pitch D4
+  Keys: MIDI clip at bar 1: 1 note changed
+  = 1 clip on Keys
+> note.humanize Keys#1 --time 15t --seed 3
+  Keys: MIDI clip at bar 1: 3 notes changed
+  = 1 clip on Keys
+> note.quantize Keys#1 1/4
+  Keys: MIDI clip at bar 1: 2 notes changed
+  = 1 clip on Keys
+> scale.lock off
+  Song: scale lock off
+  = settings
+> note.edit Keys#1 #1 --pitch D#4
+  Keys: MIDI clip at bar 1: 1 note changed
+  = 1 clip on Keys
+> scale.lock D dorian
+  Song: scale lock D dorian
+  = settings
+> note.toscale Keys#1
+  Keys: MIDI clip at bar 1: 1 note changed
+  = 1 clip on Keys
+> note.remove Keys#1 #1
+  Keys: MIDI clip at bar 1: 1 note removed
+  = 1 clip on Keys
+> clip.capture Keys 12s 60:0:1:90,64:1:1:90
+  Keys: MIDI clip added at bar 7
+  = +1 clip on Keys
+> audio.import Kick $WAV
+  Kick: clip added at bar 1
+  = +1 clip on Kick
+> track.import $WAV --at 2s
+  loop: added: an audio track with 1 clip
+  = added loop
+> audio.import Bass $WAV
+  Bass: clip added at bar 1
+  = +1 clip on Bass
+> clip.move Bass#1 1s
+  Bass: clip moved from bar 1 to bar 1.3
+  = 1 clip on Bass
+> clip.move Bass#1 4s
+  Bass: clip moved from bar 1.3 to bar 3
+  = 1 clip on Bass
+> clip.move Bass#1 3s --to Snare
+  Snare: clip moved here from Bass, bar 3 to bar 2.3
+  = 1 clip on Snare
+> clip.move Snare#1 8s --to Bass
+  Bass: clip moved here from Snare, bar 2.3 to bar 5
+  = 1 clip on Bass
+> clip.trim Bass#1 start 8.2s
+  Bass: clip starts at bar 5.1 +384t, not bar 5
+  = 1 clip on Bass
+> clip.trim Bass#1 end 8.8s
+  Bass: clip at bar 5.1 +384t: ends at bar 5.2 +576t, not bar 5.3
+  = 1 clip on Bass
+> clip.split Bass#1 8.5s
+  Bass: clip at bar 5.1 +384t: ends at bar 5.2, not bar 5.2 +576t
+  Bass: clip added at bar 5.2
+  = 2 clips on Bass
+> clip.join Bass#1,Bass#2
+  Bass: clip added at bar 5.1 +384t
+  Bass: clip removed from bar 5.1 +384t
+  Bass: clip removed from bar 5.2
+  = 3 clips on Bass
+> clip.stretch Bass#1 2x
+  Bass: clip at bar 5.1 +384t: ends at bar 5.3 +768t, not bar 5.2 +576t, stretch as recorded to 50 %
+  = 1 clip on Bass
+> clip.stretch Bass#1 off
+  Bass: clip at bar 5.1 +384t: ends at bar 5.2 +576t, not bar 5.3 +768t, stretch 50 % to as recorded
+  = 1 clip on Bass
+> clip.loop Bass#1 3
+  Bass: clip at bar 5.1 +384t: ends at bar 6, not bar 5.2 +576t, loops
+  = 1 clip on Bass
+> clip.loop Bass#1 off
+  Bass: clip at bar 5.1 +384t: ends at bar 5.2 +576t, not bar 6, no longer loops
+  = 1 clip on Bass
+> clip.mute Bass#1 on
+  Bass: clip at bar 5.1 +384t: muted
+  = 1 clip on Bass
+> clip.colour Bass#1 green
+  Bass: clip at bar 5.1 +384t: colour green
+  = 1 clip on Bass
+> clip.nudge Bass#1 right 2 --grid 1/4
+  Bass: clip moved from bar 5.1 +384t to bar 5.3 +384t
+  = 1 clip on Bass
+> clip.duplicate Bass#1
+  Bass: clip added at bar 5.4 +576t
+  = +1 clip on Bass
+> clip.fade Bass#1 in 0.2s
+  Bass: clip at bar 5.3 +384t: fade in added
+  = 1 clip on Bass
+> clip.fade Bass#1 out 0.2s --shape linear
+  Bass: clip at bar 5.3 +384t: fade out added
+  = 1 clip on Bass
+> clip.gain Bass#1 -3
+  Bass: clip at bar 5.3 +384t: gain 0.0 to -3.0 dB
+  = 1 clip on Bass
+> clip.line Bass#1 0s=0 1s=-6
+  Bass: clip at bar 5.3 +384t: gain line added
+  = 1 clip on Bass
+> clip.normalize Kick#1 --to -1
+  Kick: clip at bar 1: gain 0.0 to +9.4 dB
+  = 1 clip on Kick
+> clip.cut 9.4s --tracks Bass
+  Bass: clip at bar 5.3 +384t: ends at bar 5.3 +768t, not bar 5.4 +576t, fade out removed
+  Bass: clip added at bar 5.3 +768t
+  = 2 clips on Bass
+> clip.delete Bass#2
+  Bass: clip removed from bar 5.3 +768t
+  = -1 clip on Bass
+> clip.add Bass $ASSET 20s 0.5s
+  Bass: clip added at bar 11
+  = +1 clip on Bass
+!record Vox
+  Vox: take "Take 1, pass 1" added
+  Vox: take "Take 1, pass 2" added
+  Vox: clip added at bar 1
+  = +2 takes on Vox, +1 clip on Vox
+> range.split --from 1s --to 2s --tracks Vox
+  Vox: clip at bar 1: ends at bar 1.3, not bar 3
+  Vox: clip added at bar 1.3
+  Vox: clip added at bar 2
+  = 3 clips on Vox
+> clip.crossfade Vox#1 end 0.1s
+  Vox: clip starts at bar 1.2 +768t, not bar 1.3, fade in added
+  = 1 clip on Vox
+> range.duplicate --from 1s --to 2s --tracks Vox
+  Vox: clip added at bar 2
+  = +1 clip on Vox
+> range.delete --from 1s --to 2s --tracks Vox
+  Vox: clip at bar 1.2 +768t: ends at bar 1.3, not bar 2
+  = 1 clip on Vox
+> take.rename Vox #1 "First go"
+  Vox: take "First go": renamed from "Take 1, pass 1"
+  = 1 take on Vox
+> take.colour Vox #1 blue
+  Vox: take "First go": colour blue
+  = 1 take on Vox
+> comp.promote Vox #1 --from 1s --to 2s
+  Vox: clip added at bar 1.2 +950t
+  = +1 clip on Vox
+> comp.keep Vox "My comp"
+  Vox: take "My comp" added
+  = +1 take on Vox
+> comp.swap Vox #1
+  Vox: take "Comp 1" added
+  Vox: clip added at bar 1
+  Vox: 5 clips removed, bar 1 to bar 2
+  = +1 take on Vox, 6 clips on Vox
+> comp.new Vox
+  Vox: clip removed from bar 1
+  = -1 clip on Vox
+> auto.add Vox fader
+  Vox: fader automation added
+  = automation on Vox
+> auto.draw Vox fader 1.1=-6,3.1=-3,5.1=-9
+  Vox: fader automation changed from bar 1 to bar 5
+  = automation on Vox
+> auto.point Vox fader #2 --value -4
+  Vox: fader automation changed at bar 3
+  = automation on Vox
+> auto.point Vox fader #2 --at 3.3
+  Vox: fader automation changed from bar 3 to bar 3.3
+  = automation on Vox
+> auto.split Vox fader 4.1
+  Vox: fader automation changed at bar 4
+  = automation on Vox
+> auto.point.remove Vox fader #3
+  Vox: fader automation changed at bar 4
+  = automation on Vox
+> auto.transform Vox fader all --offset 5
+  Vox: fader automation changed from bar 1 to bar 5
+  = automation on Vox
+> auto.fill Vox fader -2 --from 6.1 --to 7.1
+  Vox: fader automation changed from bar 6 to bar 7
+  = automation on Vox
+> auto.copy Vox fader --from 6.1 --to 7.1 --at 8.1
+  Vox: fader automation changed from bar 8 to bar 9
+  = automation on Vox
+> auto.move Vox fader --from 8.1 --to 9.1 --at 10.1
+  Vox: fader automation changed from bar 8 to bar 11
+  = automation on Vox
+> auto.duplicate Vox fader --from 6.1 --to 7.1
+  Vox: fader automation changed from bar 7 to bar 8
+  = automation on Vox
+> auto.cut Vox fader --from 10.1 --to 11.1
+  Vox: fader automation changed from bar 10 to bar 11
+  = automation on Vox
+!paste Vox fader 12.1
+  Vox: fader automation changed from bar 12 to bar 13
+  = automation on Vox
+!write Vox fader
+  Vox: fader automation changed from bar 1 to bar 16.3
+  = automation on Vox
+> auto.on Vox fader off
+  Vox: fader automation off
+  = automation on Vox
+> auto.remove Vox fader
+  Vox: fader automation removed
+  = automation on Vox
+> auto.draw master fader 1.1=0,9.1=-6
+  Master: fader automation added, 2 points
+  = automation on Master
+> section.add Intro 1 5
+  Song: section Intro added at bars 1 to 4
+  = added Intro
+> section.add Verse 5 9
+  Song: section Verse added at bars 5 to 8
+  = added Verse
+> section.add Chorus 9 13
+  Song: section Chorus added at bars 9 to 12
+  = added Chorus
+> section.rename #1 Start
+  Song: section Start: renamed from "Intro"
+  = settings
+> section.colour Verse green
+  Song: section Verse: colour green
+  = settings
+> section.resize Chorus 9 12
+  Song: section Chorus: bars 9 to 12 to bars 9 to 11
+  = resized Chorus
+> section.move Chorus --before Verse
+  Song: section Chorus: moved from bar 9 to bar 5
+  Song: section Verse: moved from bar 5 to bar 8
+  Master: fader automation changed from bar 5 to bar 12
+  Bass: clip moved from bar 11 to bar 7
+  Bass: clip moved from bar 5.3 +384t to bar 8.3 +384t
+  Bass: clip moved from bar 5.4 +576t to bar 8.4 +576t
+  Keys: MIDI clip moved from bar 7 to bar 10
+  = moved Chorus
+> section.duplicate Start
+  Song: section Start added at bars 5 to 8
+  Song: section Chorus: moved from bar 5 to bar 9
+  Song: section Verse: moved from bar 8 to bar 12
+  Master: fader automation changed from bar 5 to bar 16
+  Bass: clip moved from bar 7 to bar 11
+  Bass: clip moved from bar 8.3 +384t to bar 12.3 +384t
+  Bass: clip moved from bar 8.4 +576t to bar 12.4 +576t
+  Kick: clip added at bar 5
+  Vox: 4 takes changed
+  Keys: MIDI clip added at bar 5
+  Keys: MIDI clip moved from bar 10 to bar 14
+  loop: clip added at bar 6
+  = added Start
+> section.insert Bridge 5 2
+  Song: section Bridge added at bars 5 to 6
+  Song: section Start: moved from bar 5 to bar 7
+  Song: section Chorus: moved from bar 9 to bar 11
+  Song: section Verse: moved from bar 12 to bar 14
+  Master: fader automation changed from bar 5 to bar 18
+  Bass: clip moved from bar 11 to bar 13
+  Bass: clip moved from bar 12.3 +384t to bar 14.3 +384t
+  Bass: clip moved from bar 12.4 +576t to bar 14.4 +576t
+  Kick: clip moved from bar 5 to bar 7
+  Vox: 4 takes changed
+  Keys: MIDI clip moved from bar 5 to bar 7
+  Keys: MIDI clip moved from bar 14 to bar 16
+  loop: clip moved from bar 6 to bar 8
+  = added Bridge
+> section.delete Bridge
+  Song: section Start: moved from bar 7 to bar 5
+  Song: section Chorus: moved from bar 11 to bar 9
+  Song: section Verse: moved from bar 14 to bar 12
+  Song: section Bridge removed from bars 5 to 6
+  Master: fader automation changed from bar 5 to bar 18
+  Bass: clip moved from bar 13 to bar 11
+  Bass: clip moved from bar 14.3 +384t to bar 12.3 +384t
+  Bass: clip moved from bar 14.4 +576t to bar 12.4 +576t
+  Kick: clip moved from bar 7 to bar 5
+  Vox: 4 takes changed
+  Keys: MIDI clip moved from bar 7 to bar 5
+  Keys: MIDI clip moved from bar 16 to bar 14
+  loop: clip moved from bar 8 to bar 6
+  = removed Bridge
+> section.remove #1
+  Song: section Start removed from bars 1 to 4
+  = removed Start
+> song.tempo 100
+  Song: tempo 120 to 100 BPM
+  = tempo
+> tempo.add 9.1 140
+  Song: tempo 140 BPM added at bar 9
+  = tempo
+> tempo.move 9.1 11.1
+  Song: tempo at bar 9: moved to bar 11
+  = tempo
+> tempo.ramp start on
+  Song: tempo ramps now
+  = tempo
+> tempo.remove 11.1
+  Song: tempo 140 BPM removed at bar 11
+  = tempo
+> meter.add 9 7/8
+  Song: meter 7/8 added at bar 9
+  = meter
+> meter.remove 9
+  Song: meter 7/8 removed at bar 9
+  = meter
+> clip.follow Bass#1 off
+  Bass: clip at bar 11: keeps its own time
+  = 1 clip on Bass
+> clip.follow Bass#1 on
+  Bass: clip at bar 11: follows the song's tempo
+  = 1 clip on Bass
+> track.bounce Bass
+  Bass: switched off
+  Bass: hidden
+  Bass (bounced): added: an audio track with 1 clip
+  = added Bass (bounced), mix on Bass
+> range.bounce --from 0s --to 2s --tracks Keys
+  Keys: MIDI clip at bar 1: ends at bar 1.4 +320t, not bar 5, muted
+  Keys: MIDI clip added at bar 1.4 +320t
+  Keys (bounced): added: an audio track with 1 clip
+  = added Keys (bounced), 2 clips on Keys
+> clip.bounce Keys#3
+  Keys: MIDI clip at bar 5: muted
+  Keys (bounced): added: an audio track with 1 clip
+  = added Keys (bounced), 1 clip on Keys
+> track.freeze Snare on
+  Snare: frozen
+  = freezing
+> track.freeze Kick on
+  Kick: frozen
+  = freezing
+> track.unfreeze Kick
+  Kick: unfrozen
+  = freezing
+> template.save "My template"
+  = nothing changed
+> template.add "My template"
+  Bass 2: added: an audio track
+  Bass (bounced) 2: added: an audio track
+  Drums 2: added: a stack with 2 tracks
+  Vox 2: added: an audio track
+  Keys 3: added: an instrument track
+  Keys (bounced) 2: added: an audio track
+  Keys (bounced) 3: added: an audio track
+  Room 2: added: an aux
+  Plate 2: added: an aux
+  Guitar 2: added: an audio track
+  Keys 2 2: added: an instrument track
+  loop 2: added: an audio track
+  = added 12 tracks
+> track.delete Guitar
+  Guitar: removed: an audio track
+  = removed Guitar
+> track.delete Drums
+  Drums: removed: a stack with 2 tracks and 2 clips
+  = removed Drums
+> undo
+  Drums: added: a stack with 2 tracks and 2 clips
+  = added Drums
+> redo
+  Drums: removed: a stack with 2 tracks and 2 clips
+  = removed Drums
+> version.restore before
+  Song: title "Night Bus" to "S"
+  Song: key E minor to none
+  Song: scale lock off
+  Song: click while recording
+  Song: click level -12.0 to -6.0 dB
+  Song: count-in 2 to 1 bar
+  Song: pre-roll 1 to 0 bars
+  Song: post-roll 2 to 0 bars
+  Song: tempo 100 to 120 BPM, holds now
+  Song: section Start removed from bars 5 to 8
+  Song: section Chorus removed from bars 9 to 11
+  Song: section Verse removed from bars 12 to 15
+  Master: fader -1.5 to 0.0 dB
+  Master: mono listening off
+  Master: loudness target -9 to -14 LUFS
+  Master: Limiter removed from slot 1
+  Master: fader automation removed
+  Bass: removed: an audio track with 3 clips
+  Bass (bounced): removed: an audio track with 1 clip
+  Vox: removed: an audio track
+  Keys: removed: an instrument track with 4 clips
+  Keys (bounced): removed: an audio track with 1 clip
+  Keys (bounced): removed: an audio track with 1 clip
+  Room: removed: an aux
+  Plate: removed: an aux
+  Keys 2: removed: an instrument track
+  loop: removed: an audio track with 2 clips
+  Bass 2: removed: an audio track
+  Bass (bounced) 2: removed: an audio track
+  Drums 2: removed: a stack with 2 tracks
+  Vox 2: removed: an audio track
+  Keys 3: removed: an instrument track
+  Keys (bounced) 2: removed: an audio track
+  Keys (bounced) 3: removed: an audio track
+  Room 2: removed: an aux
+  Plate 2: removed: an aux
+  Guitar 2: removed: an audio track
+  Keys 2 2: removed: an instrument track
+  loop 2: removed: an audio track
+  = removed 3 sections, removed 22 tracks, Limiter on Master, mix on Master and 3 more

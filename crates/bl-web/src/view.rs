@@ -557,6 +557,7 @@ pub struct VersionView {
 /// One of the song's Alternates (ADR-0015).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AlternateView {
+    pub id: String,
     pub name: String,
     /// To be kept or dropped.
     pub sketch: bool,
@@ -570,6 +571,7 @@ impl SongView {
     pub fn in_folder(mut self, b: &bl_project::ProjectBundle) -> SongView {
         let open = &b.open_alternate().id;
         let one = |a: &bl_project::alternates::Alternate| AlternateView {
+            id: a.id.clone(),
             name: a.name.clone(),
             sketch: a.sketch,
             main: a.is_main(),
@@ -711,7 +713,7 @@ impl SongView {
             post_roll_bars: snap.settings.post_roll_bars,
             master_mono: snap.settings.master_mono,
             master_fader_db: snap.settings.master_fader_db,
-            master: NodeView::master(&snap, p.master_inserts().iter().map(InsertView::of)),
+            master: NodeView::master(&snap, snap.master_inserts.iter().map(InsertView::of)),
             loudness_target: snap.settings.loudness_target,
             nodes,
             versions: p

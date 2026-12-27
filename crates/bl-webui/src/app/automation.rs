@@ -16,12 +16,18 @@ impl App {
     pub(super) fn see(&mut self, song: &dyn bl_web::Song) {
         let mut view = song.view();
         view.keep(&self.view);
-        let open = |v: &bl_web::SongView| v.alternates.iter().position(|a| a.open);
-        let switched = open(&view) != open(&self.view);
+        let open = |v: &bl_web::SongView| {
+            let a = v.alternates.iter().find(|a| a.open);
+            a.map(|a| a.id.clone())
+        };
+        let (was, is) = (open(&self.view), open(&view));
         self.view = Arc::new(view);
-        if switched {
+        // A song that's first saved to a folder is the same song.
+        let left = was.filter(|w| is.as_ref().is_some_and(|i| i != w));
+        if left.is_some() {
             self.alternate_opened();
         }
+        self.compare_again(song, left);
         self.let_go_of_hidden();
     }
 

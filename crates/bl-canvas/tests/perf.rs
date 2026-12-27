@@ -158,7 +158,18 @@ fn lanes_open(s: &mut Session) -> Canvas {
 /// Lay out 200 frames as the song plays: the typical one, so one stall on a
 /// busy machine isn't a failure, and a slow one for the log.
 fn while_playing(song: &mut Session, clips: usize) -> (f64, f64) {
+    while_playing_in(song, clips, |_, _| {})
+}
+
+/// The same in a window `with` something on.
+fn while_playing_in(
+    song: &mut Session,
+    clips: usize,
+    with: impl Fn(&mut Canvas, &mut Session),
+) -> (f64, f64) {
     let mut c = canvas(song);
+    with(&mut c, song);
+    c.run(song, 1920, 1080, 1.0, 0);
     let seen = c.app().edit.hits.len();
     assert!(seen >= clips, "{seen} clips in view");
     let mut ms: Vec<f64> = (0..200)
@@ -431,4 +442,51 @@ fn a_frame_while_dragging_a_track_among_1024_is_under_4_ms_and_the_drop_under_10
     assert!(place(&c) > before + 16, "it moved");
     assert!(typical < 4.0 * slack(), "{typical:.2} ms");
     assert!(drop < 100.0 * slack(), "{drop:.1} ms");
+}
+
+/// Compare on, and a mark on every clip in view: a third of them moved, with
+/// an arrow, a third trimmed, a third new with a ghost under it (M6 piece 12).
+#[test]
+#[ignore = "timing: run by the budget step"]
+fn a_frame_with_compare_on_is_under_4_ms_and_1000_marks_under_2_5() {
+    let mut song = big_song();
+    song.run("version.save before", 0).unwrap();
+    for t in 0..20 {
+        let clips = song.view().nodes[t].clips.clone();
+        for (k, c) in clips.iter().enumerate() {
+            let line = match k % 3 {
+                0 => format!("clip.move {} {}", c.id, c.start + 4_000),
+                1 => format!("clip.trim {} end {}", c.id, c.end() - 9_000),
+                _ => continue,
+            };
+            song.run(&line, 0).unwrap_or_else(|e| panic!("{line}: {e}"));
+        }
+        for (k, c) in clips.iter().enumerate().skip(2).step_by(3) {
+            song.run(&format!("clip.delete {}", c.id), 0).unwrap();
+            song.run(&format!("clip.add T{t} new.wav {k}s 0.9s"), 0)
+                .unwrap();
+        }
+    }
+    let compare = |c: &mut Canvas, song: &mut Session| {
+        c.app_mut().run(song, "compare before", 0);
+        c.app_mut().panes = bl_webui_panes();
+        assert!(c.app().edit.compared.is_some());
+    };
+    // As it opens: what changed gets a taller row, so fewer are in view.
+    let (typical, slow) = while_playing_in(&mut song, 600, compare);
+    println!("frame while playing, Compare on in a full window: {typical:.2} ms typical, {slow:.2} ms at the 90th percentile");
+    // What the marks themselves take, with all twenty tracks fitted in.
+    let fitted = |c: &mut Canvas, _: &mut Session| c.app_mut().edit.keep_fitting = true;
+    let without = while_playing_in(&mut song, 1000, fitted).0;
+    let with = while_playing_in(&mut song, 1000, |c, song| {
+        compare(c, song);
+        fitted(c, song);
+    });
+    let marks = with.0 - without;
+    println!(
+        "1,000 clips' marks: {marks:.2} ms of a frame of {:.2} ms",
+        with.0
+    );
+    assert!(typical < 4.0 * slack(), "{typical:.2} ms");
+    assert!(marks < 2.5 * slack(), "{marks:.2} ms");
 }

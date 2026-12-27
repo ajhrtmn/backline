@@ -203,6 +203,15 @@ to CI.
   `bl-webui` `app/alternate_tests.rs`. The engine: `tests/cpp/Alternates.cpp`
   (a tone plays on through switches; the budget), `KeptStates.cpp`, and every
   other run of "any run of edits" is in a folder and switches between them.
+- **Compare (M6 piece 12):** `bl-commands/tests/compare.script` runs every command
+  that changes a song and says, after each, exactly what Compare must list;
+  `tests/compare.rs` plays it and fails when a command in the registry isn't
+  there (or in `CHANGES_NO_SONG`, with a reason). After adding a command,
+  `BL_SAY=1` prints what Compare says, to read and put in. `tests/common` is
+  the other half: it does what the list says to A, by itself, and must get B,
+  both ways round (`sequences.rs` for random songs). Songs from M5 are in
+  there too. The window: `app/comparing_tests.rs`. Budgets: `bl-commands` and
+  `bl-canvas` `tests/perf.rs`.
 - **Blocks faster than real ones:** a test that asks for sound as fast as it
   can may outrun the disk, and what Tracktion hasn't read yet is silent.
   `played` in `Stage.h` asks the file cache whether that happened and plays

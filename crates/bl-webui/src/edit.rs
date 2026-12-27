@@ -223,6 +223,8 @@ pub struct EditState {
     pub ruler: f32,
     /// The cycle and punch range in the ruler.
     pub ranges: crate::ranges::Ranges,
+    /// What Compare found, to draw over the tracks.
+    pub compared: Option<crate::compared::Picture>,
     /// Take lanes: which are open, and what's chosen in them.
     pub take_lanes: crate::take_lanes::TakeLanes,
     /// Automation lanes: the same.
@@ -278,6 +280,7 @@ impl Default for EditState {
             hits: Vec::new(),
             rows: Vec::new(),
             lanes: Rect::NOTHING,
+            compared: None,
             take_lanes: Default::default(),
             auto: Default::default(),
             lanes_follow: true,

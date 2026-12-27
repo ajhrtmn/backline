@@ -374,7 +374,8 @@ impl Arrangement {
                 ));
             }
             here.sort_by_key(|p| p.0);
-            if let Some(first) = here.first_mut().filter(|p| !p.0 .0) {
+            // One that's only in a copied stretch is what came after it.
+            if let Some(first) = here.first_mut() {
                 first.1.kept = true;
             }
             out.extend(here.into_iter().map(|p| p.1));

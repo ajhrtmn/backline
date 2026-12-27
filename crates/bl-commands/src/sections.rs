@@ -20,7 +20,7 @@ use bl_model::{
 use std::sync::Arc;
 
 /// "17", "17.3", or "17.3 +240t" between beats.
-fn place(map: &TempoMap, tick: i64) -> String {
+pub(crate) fn place(map: &TempoMap, tick: i64) -> String {
     let b = map.bar_beat(quarters(tick));
     let beat = f64::from(TICKS_PER_QUARTER as i32) * map.meter_of_bar(b.bar).beat_quarters();
     match ((b.part * beat).round() as i64, b.beat) {
@@ -31,7 +31,7 @@ fn place(map: &TempoMap, tick: i64) -> String {
 }
 
 /// "bars 1 to 8", or from place to place for one that isn't whole bars.
-fn said(map: &TempoMap, from: i64, to: i64) -> String {
+pub(crate) fn said(map: &TempoMap, from: i64, to: i64) -> String {
     let (a, b) = (place(map, from), place(map, to));
     match (a.parse::<i64>(), b.parse::<i64>()) {
         (Ok(a), Ok(b)) if b == a + 1 => format!("bar {a}"),

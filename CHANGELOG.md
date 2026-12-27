@@ -286,3 +286,6 @@
 - Fixed: in a narrow window the tempo under "More" could be dragged but not typed, because the first tap put "More" away. The tempo in the ruler's menu had the same fault.
 - Fixed: two Versions saved in the same millisecond (a script does) were one: the second replaced the first.
 - Fixed: a Version restored just after a save left installed plugins at their newer settings.
+- **Compare.** What's different between two Versions or Alternates, or between one of them and the song as it is. Tap the song's name, then Compare beside one, or `compare <version or alternate> [another]`. The list says it in words, track by track, and a tap on a line goes to its place. Over the tracks, new clips have an outline with a plus, clips that are gone are crossed-out ghosts, and moved ones have an arrow from where they were. Tracks that changed are taller while it's on. It follows what you do, and Swap looks at it the other way round. In the web page too.
+- **Every Version says what's new in it,** in the menu on the song's name and with `version.list --changes`, also in songs from before this.
+- Fixed: after `section.duplicate`, everything behind the copy got new ids, so it counted as other clips than before. Only the copy does now.

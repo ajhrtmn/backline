@@ -1,0 +1,21 @@
+# Compare: what was done since this morning's Version, in words and over the
+# tracks, then on a window as narrow as a phone.
+scale 2
+window 1400 800
+open @/Northern Lights.backline
+wait 1000
+prefs command=true
+say version.save "This morning"
+say fader.set Kick -3
+say clip.move "Lead Vox#1" 7.1
+say clip.delete "Bass#2"
+say clip.duplicate "Gtr Right#1"
+say track.add audio "Tambourine"
+say compare "This morning"
+prefs command=false
+wait 1000
+picture 28-compare
+click 230 22
+wait 1000
+picture 29-whats-new
+key escape

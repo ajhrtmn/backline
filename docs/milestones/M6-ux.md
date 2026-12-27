@@ -59,12 +59,12 @@ Each has a recommendation; the questions for AJ are collected in `M6.md`.
    under their track, fold with one arrow, and have a small header with a
    name and one button. Takes come first, then automation. A track that is
    folded shows a count ("5 takes", "3 lanes").
-6. ✓ (piece 11: the menu) **Where Versions and Alternates live.** The song's name in the top bar
+6. ✓ (piece 11: the menu; piece 12: Compare) **Where Versions and Alternates live.** The song's name in the top bar
    gets the Alternate's name beside it ("Demo Song · Radio edit") and opens a
    menu: switch, new, Sketch, save a Version. The History lane is a row above
    the ruler, off until asked for. Compare is a mode of the edit window with
    its list in the right pane, not a window of its own.
-7. **What counts as "changed" in words.** Compare's list is made of sentences
+7. ✓ (piece 12) **What counts as "changed" in words.** Compare's list is made of sentences
    ("Vox Lead: clip moved from bar 3 to bar 5"), grouped by track, and each
    one is a link to its place. The same sentences fill a Version's automatic
    summary.
@@ -89,7 +89,7 @@ Each has a recommendation; the questions for AJ are collected in `M6.md`.
 14. ✓ (piece 1) **The toolbar wraps onto a second line** at 1211 px (Keys, 1-key, `?`,
     cursor). The cursor readout moves up to the transport, which gives the
     room back.
-15. **Compare and the History lane need room for old and new together.** At
+15. ✓ (piece 12, for Compare) **Compare and the History lane need room for old and new together.** At
     32 px a clip's ghost and outline can't both be read; Compare gives tracks
     that changed a taller row while it is on.
 

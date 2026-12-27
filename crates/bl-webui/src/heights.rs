@@ -149,7 +149,13 @@ impl EditState {
     /// A track's height: its own, or the shared one, zoomed.
     pub fn height_of(&self, id: &str) -> f32 {
         let h = self.heights.get(id).copied().unwrap_or(self.row_height);
-        (h * self.tall).clamp(ROW_MIN, ROW_MAX)
+        let h = (h * self.tall).clamp(ROW_MIN, ROW_MAX);
+        // One that changed stands out while it's compared (M6-ux item 15).
+        // Not where the window shares its height out by itself.
+        match &self.compared {
+            Some(p) if !self.keep_fitting && p.touches(id) => h.max(crate::compared::TALL),
+            _ => h,
+        }
     }
 
     /// The height a track is being dragged to.

@@ -61,6 +61,8 @@ pub enum WindowChange {
     Print,
     /// Give up the bounce or freeze being made, and those waiting.
     StopPrinting,
+    /// Stop comparing.
+    CompareClose,
     /// Hidden tracks shown in the window, left out, or flipped.
     HiddenTracks(Option<bool>),
     /// Hear one take in place of what's on its track (`None`: stop). Names
@@ -324,6 +326,7 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 Ok(WindowChange::Print)
             }
             "bounce.stop" => Ok(WindowChange::StopPrinting),
+            "compare.close" => Ok(WindowChange::CompareClose),
             "tracks.hidden" => Ok(WindowChange::HiddenTracks(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
@@ -558,6 +561,15 @@ fn on_off(spec: &CommandSpec, w: &str) -> Result<bool> {
 }
 
 pub(crate) const SPECS: &[CommandSpec] = &[
+CommandSpec {
+    name: "compare.close",
+    aliases: &[],
+    usage: "compare.close",
+    summary: "Stop comparing: the window shows the song by itself again.",
+    positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
 CommandSpec {
     name: "start",
     aliases: &["start.page"],

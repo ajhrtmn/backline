@@ -34,6 +34,30 @@ fn row(ui: &mut egui::Ui, on: bool, text: impl Into<egui::WidgetText>) -> egui::
     ui.with_layout(across, |ui| ui.add(b)).inner
 }
 
+/// A row with Compare at its end: the name, and whether that was tapped.
+fn beside(
+    ui: &mut egui::Ui,
+    t: &Theme,
+    on: bool,
+    text: impl Into<egui::WidgetText>,
+    compare: bool,
+) -> (egui::Response, bool) {
+    let size = vec2(ui.available_width(), ROW);
+    let ends = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(size, ends, |ui| {
+        let words = RichText::new("Compare").size(t.size(0));
+        let b = egui::Button::new(words).min_size(vec2(0.0, ROW));
+        let tapped = compare
+            && ui
+                .add(b)
+                .on_hover_text("See what's different between this and the song as it is")
+                .explains("song.compare")
+                .clicked();
+        (row(ui, on, text), tapped)
+    })
+    .inner
+}
+
 impl App {
     /// The open one, if the song has others.
     fn open_alternate(&self) -> Option<&AlternateView> {
@@ -116,8 +140,13 @@ impl App {
                     true => format!("{} (sketch)", a.name),
                     false => a.name.clone(),
                 };
-                if row(ui, a.open, name).clicked() && !a.open {
+                let (r, compare) = beside(ui, t, a.open, name, !a.open);
+                if r.clicked() && !a.open {
                     out.push(format!("alt.switch {}", quote(&a.name)));
+                    ui.close();
+                }
+                if compare {
+                    out.push(format!("compare {}", quote(&format!("alt:{}", a.id))));
                     ui.close();
                 }
             }
@@ -172,7 +201,17 @@ impl App {
             if v.automatic {
                 name = name.italics();
             }
-            let r = row(ui, false, name).on_hover_text(match v.automatic {
+            let (r, compare) = beside(ui, t, false, name, true);
+            if compare {
+                out.push(format!("compare {}", quote(&format!("version:{}", v.id))));
+                ui.close();
+            }
+            // What's new in it; one that's scrolled away isn't worked out.
+            let seen = ui.is_rect_visible(r.rect);
+            let new = seen.then(|| self.summaries.of(&v.id)).flatten();
+            let new = small(new.unwrap_or(" "));
+            ui.add(egui::Label::new(new).truncate().selectable(false));
+            let r = r.on_hover_text(match v.automatic {
                 true => "Kept by Backline. Go back to it; the song as it is now is kept too",
                 false => "Go back to it; the song as it is now is kept as a Version too",
             });

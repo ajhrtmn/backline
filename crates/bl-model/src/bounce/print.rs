@@ -563,6 +563,7 @@ pub(super) fn song(
         tempo: r.snap.tempo.clone(),
         settings: Default::default(),
         master_lanes: Arc::default(),
+        master_inserts: Arc::default(),
         sections: Arc::default(),
         roots: tops,
     }

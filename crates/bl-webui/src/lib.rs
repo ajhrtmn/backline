@@ -9,6 +9,7 @@ pub mod app;
 pub mod auto_lanes;
 pub mod browser;
 pub mod budget;
+pub mod compared;
 pub mod edit;
 mod explain;
 pub mod fader;

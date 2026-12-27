@@ -19,7 +19,7 @@ fn folder(ws: &mut dyn Workspace) -> Result<&mut ProjectBundle> {
 }
 
 /// By name, whatever its capitals (no two are alike), or by id.
-fn find(b: &ProjectBundle, what: &str) -> Result<Alternate> {
+pub(crate) fn find(b: &ProjectBundle, what: &str) -> Result<Alternate> {
     let all = b.alternates();
     let name = what.trim().to_lowercase();
     let named = all.iter().find(|a| a.name.to_lowercase() == name);

@@ -37,6 +37,7 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 
 - **Work that ends later than it began** (a render, a recording, a file dialog) notes which Alternate it's for (`Project::alternate`) and finishes with `in_alternate`. The one that's open may be another by then.
 - A list beside the documents can be wrong as easily as they can. Ask the document whose it is (`began_as`), and never let the list keep a good song shut.
+- **A list of what changed is tested by doing it.** Compare's own test applies the list to A and asks for B; it found what reading didn't: ids that `section.duplicate` changed behind the copy, two swapped plugins told differently from each side, a damaged song with one id twice.
 
 ## Automation and lanes
 
@@ -90,6 +91,8 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   `ui.menu_button`, or `SubMenuButton` when `is_in_menu`. A menu with a value
   to click and type needs `CloseOnClickOutside`, and closes itself when
   something in it is chosen. Test with `tap_narrow` (`app/more_tests.rs`).
+- **A thousand of anything over the lanes is one `egui::Mesh`,** not a shape each: marks as strokes and texts took 3.3 ms a frame, as one mesh about 1.
+- **Taller rows cost more:** over a certain height a stereo waveform is drawn as two. 1,000 of them take 4.2 ms a frame (3 in short rows). The budget test has short rows, so measure what a feature makes of the rows as well (plan §2q has what to do about it).
 
 ## Bridge
 

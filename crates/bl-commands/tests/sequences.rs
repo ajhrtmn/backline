@@ -11,6 +11,8 @@ use bl_commands::{quote, run, CommandLog, Context};
 use bl_model::{limits, Clip, NewTake, Project, ProjectSnapshot, Recordings, TakePart};
 use proptest::prelude::*;
 
+mod common;
+
 const CTX: Context = Context {
     now_ms: 1_766_000_000_000,
 };
@@ -645,7 +647,7 @@ fn command() -> impl Strategy<Value = String> {
         1 => prop::sample::select(vec!["transport.play", "transport.record", "transport.goto 5.1", "transport.goto x", "select.range 0 1s", "select.clear"]).prop_map(String::from),
         2 => Just("undo".to_string()),
         1 => Just("redo".to_string()),
-        1 => prop::sample::select(vec!["tracks", "info", "help", "version.list", "help fader", "save", "assets.check"]).prop_map(String::from),
+        1 => prop::sample::select(vec!["tracks", "info", "help", "version.list", "version.list --changes", "compare Kick", "compare Vox Kick", "compare now version:Bass", "compare alt:", "compare \"\"", "help fader", "save", "assets.check"]).prop_map(String::from),
         // Garbage: random text, unbalanced quotes, stray flags.
         2 => ".{0,40}",
         1 => "[a-z.]{1,12}( [\"a-z0-9 -]{0,10}){0,4}",
@@ -898,6 +900,34 @@ proptest! {
         // And back to the start and here again, a step at a time.
         while p.undo().unwrap() { assert_sane(&p.snapshot())?; }
         let _ = again.undo();
+    }
+
+    /// Two songs that went different ways from one: what Compare lists is
+    /// what it takes to get from either to the other.
+    #[test]
+    fn what_compare_lists_makes_one_song_the_other(
+        first in proptest::collection::vec(command(), 0..25),
+        a in proptest::collection::vec(command(), 0..15),
+        b in proptest::collection::vec(command(), 0..25),
+        takes in proptest::collection::vec(recorded(), 0..4),
+    ) {
+        let mut p = Project::new(Some(1)).unwrap();
+        for line in ["track.add stack Drums", "track.add folder Gtrs", "track.add audio Kick --in Drums", "track.add audio Snare --in Drums", "track.add audio Vox --in Gtrs", "track.add audio Bass", "track.add instrument Keys", "clip.new Keys 0 4s", "clip.add Kick take 0 3s", "clip.add Vox take 1s 5s"] {
+            run(&mut p, line, &CTX).unwrap();
+        }
+        for line in &first { let _ = run(&mut p, line, &CTX); }
+        for t in &takes { record(&mut p, t); }
+        let was = p.snapshot();
+        let same = bl_model::compare(&was, &was);
+        prop_assert!(same.is_empty() && same.quiet.is_empty(), "{same:?}");
+        let mut other = Project::load(&p.save().unwrap(), Some(2)).unwrap();
+        for line in &a { let _ = run(&mut p, line, &CTX); }
+        for line in &b { let _ = run(&mut other, line, &CTX); }
+        let (p, other) = (p.snapshot(), other.snapshot());
+        for (x, y) in [(&was, &p), (&was, &other), (&p, &other)] {
+            let held = common::holds(x, y);
+            prop_assert!(held.is_ok(), "{}", held.unwrap_err());
+        }
     }
 
     #[test]

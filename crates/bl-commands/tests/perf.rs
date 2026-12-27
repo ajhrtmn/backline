@@ -2,12 +2,13 @@
 //! 8), from the command line to the song.
 //! Run in release: `cargo test --release -p bl-commands --test perf -- --ignored`.
 
+use bl_commands::compare::{summary, tell};
 use bl_commands::{run, write_line, Context};
 use bl_edit::lanes::FADER;
 use bl_edit::writing::Ride;
 use bl_model::{
-    Clip, LanePoint, LaneTarget, NodeId, NodeKind, Project, Strip, Written, GRAINS_PER_QUARTER,
-    MAX_LANE_POINTS,
+    compare, Clip, LanePoint, LaneTarget, NodeId, NodeKind, Project, ProjectSnapshot, Strip,
+    Written, GRAINS_PER_QUARTER, MAX_LANE_POINTS,
 };
 use std::time::Instant;
 
@@ -231,4 +232,86 @@ fn a_section_of_1024_tracks_moves_in_100_ms_as_one_undo_step() {
         assert!(there[4] <= budget * slack(), "{there:?}");
         assert!(back[4] <= budget * slack(), "{back:?}");
     }
+}
+
+/// 1,024 tracks of ten clips each: what's compared, as it is in memory once
+/// both are read.
+fn big_song() -> ProjectSnapshot {
+    let mut p = Project::new(Some(1)).unwrap();
+    for t in tracks(&mut p, 1_024, 0) {
+        for c in 0..10 {
+            let clip = Clip {
+                asset: format!("a{c}"),
+                start: c * 96_000,
+                length: 48_000,
+                ..Default::default()
+            };
+            p.add_clip(t, &clip).unwrap();
+        }
+    }
+    p.snapshot()
+}
+
+/// Found and said in words, the middle of nine.
+fn compared(what: &str, a: &ProjectSnapshot, b: &ProjectSnapshot, changes: usize) {
+    let mut took: Vec<f64> = (0..9)
+        .map(|_| {
+            let t = Instant::now();
+            let found = compare(a, b);
+            let told = tell(a, b, &found);
+            let said = summary(a, b, &found);
+            let took = t.elapsed().as_secs_f64() * 1e3;
+            assert_eq!(found.changes.len(), changes, "{said}");
+            assert_eq!(told.is_empty(), changes == 0);
+            took
+        })
+        .collect();
+    took.sort_by(f64::total_cmp);
+    println!(
+        "{what}: {:.2} ms (slowest {:.2}, budget 50)",
+        took[4], took[8]
+    );
+    assert!(took[4] < 50.0 * slack(), "{what}: {:.2} ms", took[4]);
+}
+
+#[test]
+#[ignore = "performance budget: run in release"]
+fn two_songs_of_10240_clips_are_compared_in_50_ms() {
+    let a = big_song();
+    // Nothing shared between them, as when each was read by itself.
+    let own = |s: &ProjectSnapshot| {
+        let mut s = s.clone();
+        for n in &mut s.roots {
+            n.clips = n.clips.to_vec().into();
+        }
+        s
+    };
+    compared("two songs that are the same", &a, &own(&a), 0);
+    let mut b = own(&a);
+    for n in b.roots.iter_mut().step_by(10) {
+        let mut clips = n.clips.to_vec();
+        clips[3].start += 4_800;
+        clips[7].gain_db -= 3.0;
+        n.clips = clips.into();
+    }
+    compared("two songs with 206 changes", &a, &b, 206);
+    let mut b = own(&a);
+    for (k, n) in b.roots.iter_mut().enumerate() {
+        let mut clips = n.clips.to_vec();
+        for (i, c) in clips.iter_mut().enumerate() {
+            match (k + i) % 3 {
+                0 => c.start += 4_800,
+                1 => c.length -= 1_000,
+                _ => c.gain_db -= 3.0,
+            }
+        }
+        n.clips = clips.into();
+    }
+    compared("two songs with 10,240 changes", &a, &b, 10_240);
+    let empty = Project::new(Some(2)).unwrap().snapshot();
+    compared("a whole song added", &empty, &a, 1_024);
+    // Every track in the opposite order: the worst for what stays put.
+    let mut b = own(&a);
+    b.roots.reverse();
+    compared("every track in the opposite order", &a, &b, 1_023);
 }

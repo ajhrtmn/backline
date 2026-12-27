@@ -118,6 +118,25 @@ impl bl_web::Song for Project {
         }
     }
 
+    fn now(&self) -> Option<bl_model::ProjectSnapshot> {
+        Some(self.model().snapshot())
+    }
+
+    fn versions(&self) -> Vec<bl_model::Version> {
+        self.model().versions()
+    }
+
+    fn compare_side(&self, what: &str) -> Result<(bl_commands::compare::Side, String), String> {
+        bl_commands::compare::side(&self.session, what).map_err(|e| e.to_string())
+    }
+
+    fn compare_read(
+        &mut self,
+        side: &bl_commands::compare::Side,
+    ) -> Result<bl_model::ProjectSnapshot, String> {
+        bl_commands::compare::read(&mut self.session, side).map_err(|e| e.to_string())
+    }
+
     fn recent_songs(&mut self) -> Vec<bl_commands::start::RecentSong> {
         self.kept.as_ref().map_or(Vec::new(), |k| k.recents.list())
     }

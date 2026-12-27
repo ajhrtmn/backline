@@ -21,6 +21,7 @@ use crate::{
     Section, SongSettings, Take, TempoChange, TempoId, TempoMap, GRAINS_PER_TICK, MAX_CHANGES,
     MAX_METER_BAR, MAX_TICK, TICKS_PER_QUARTER,
 };
+use std::collections::HashSet;
 use std::sync::Arc;
 
 mod clips;
@@ -77,6 +78,7 @@ pub fn on_timeline(s: &ProjectSnapshot) -> Vec<OnTimeline> {
         tempo,
         settings,
         master_lanes,
+        master_inserts: _,
         sections,
         roots: _, // below, with what's in them
     } = s;
@@ -320,6 +322,7 @@ fn arrange_tempos(
     };
     let mut out: Vec<TempoChange> = Vec::with_capacity(all.len() + 2 * landings.len());
     let mut left = all[0].bpm;
+    let mut landed: HashSet<&TempoId> = HashSet::new();
     for l in landings {
         let Some((x, y)) = l.of else {
             out.push(seam(l.at, left, false));
@@ -335,7 +338,9 @@ fn arrange_tempos(
             out.push(seam(l.at, bpm, all[i].ramp && climbs));
         }
         for e in &all[first..last] {
-            let id = match (l.copy, e.id.is_start() || is_seam(&e.id)) {
+            let copy = l.copy && landed.contains(&e.id);
+            landed.insert(&e.id);
+            let id = match (copy, e.id.is_start() || is_seam(&e.id)) {
                 (false, false) => e.id.0.clone(),
                 (true, false) => String::new(),
                 // One that's there already keeps its name.
@@ -599,7 +604,7 @@ impl Project {
         for l in &a.landings {
             let Some((x, y)) = l.of else { continue };
             for s in was.iter().filter(|s| s.from < y && x < s.to) {
-                let known = l.copy || now.iter().any(|n| n.id == s.id);
+                let known = now.iter().any(|n| n.id == s.id);
                 now.push(Section {
                     id: if known {
                         Default::default()

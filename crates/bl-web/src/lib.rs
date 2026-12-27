@@ -20,9 +20,10 @@ pub use view::{
     NodeView, ParamView, SendView, SongView, VersionView, MASTER,
 };
 
+use bl_commands::compare::{self, Side};
 use bl_commands::{library::SoundLibrary, start::RecentSong, CommandLog, Context};
 use bl_edit::writing::WriteMode;
-use bl_model::{LaneTarget, Project};
+use bl_model::{LaneTarget, Project, ProjectSnapshot};
 use bl_templates::{MemoryStore, TemplateStore};
 
 /// What a GUI needs from a song: run a command line, and a view to draw.
@@ -83,6 +84,20 @@ pub trait Song {
     fn recent_songs(&mut self) -> Vec<RecentSong> {
         Vec::new()
     }
+    /// The song as it is, to compare (M6 piece 12). `None` where nothing is.
+    fn now(&self) -> Option<ProjectSnapshot> {
+        None
+    }
+    fn versions(&self) -> Vec<bl_model::Version> {
+        Vec::new()
+    }
+    /// What a word in `compare` means here, and what it's called.
+    fn compare_side(&self, _what: &str) -> Result<(Side, String), String> {
+        Err("there's nothing here to compare".into())
+    }
+    fn compare_read(&mut self, _side: &Side) -> Result<ProjectSnapshot, String> {
+        Err("there's nothing here to compare".into())
+    }
 }
 
 impl Song for Session {
@@ -108,6 +123,18 @@ impl Song for Session {
     fn with_templates(&mut self, look: &mut dyn FnMut(&mut dyn TemplateStore)) -> bool {
         look(&mut self.templates);
         true
+    }
+    fn now(&self) -> Option<ProjectSnapshot> {
+        Some(self.project.snapshot())
+    }
+    fn versions(&self) -> Vec<bl_model::Version> {
+        self.project.versions()
+    }
+    fn compare_side(&self, what: &str) -> Result<(Side, String), String> {
+        compare::side(&self.project, what).map_err(|e| e.to_string())
+    }
+    fn compare_read(&mut self, side: &Side) -> Result<ProjectSnapshot, String> {
+        compare::read(&mut self.project, side).map_err(|e| e.to_string())
     }
 }
 

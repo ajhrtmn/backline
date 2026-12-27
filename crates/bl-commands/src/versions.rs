@@ -22,6 +22,9 @@ pub(crate) fn find(ws: &dyn Workspace, what: &str) -> Result<(Version, bool)> {
         .ok_or_else(|| CommandError::Failed(format!("there's no Version called \"{what}\"")))
 }
 
+/// Versions a list says what's new in: each has to be read.
+const MOST_TOLD: usize = 20;
+
 pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "version.save",
@@ -42,10 +45,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "version.list",
         aliases: &["versions"],
-        usage: "version.list [--yours]",
-        summary: "List the song's Versions, oldest first, or only those you saved.",
+        usage: "version.list [--yours] [--changes]",
+        summary: "List the song's Versions, oldest first, or only those you saved; --changes says what's new in each of the last 20.",
         positional: (0, 0),
-        flags: &[("yours", false)],
+        flags: &[("yours", false), ("changes", false)],
         run: |ws, a, _| {
             let mut all = ws.project().versions();
             if all.is_empty() {
@@ -59,6 +62,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             if all.is_empty() {
                 return Ok(Outcome::said("none but those Backline kept by itself"));
             }
+            let mut told = match a.has("changes") {
+                true => crate::compare::version_summaries(ws.project(), &all, MOST_TOLD),
+                false => Default::default(),
+            };
             let lines: Vec<String> = all
                 .iter()
                 .map(|v| {
@@ -69,7 +76,9 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                     } else {
                         ""
                     };
-                    format!("{}  (id {}{made})", v.name, v.id)
+                    let new = told.remove(&v.id);
+                    let new = new.map_or(String::new(), |t| format!("\n    {t}"));
+                    format!("{}  (id {}{made}){new}", v.name, v.id)
                 })
                 .collect();
             Ok(Outcome::said(lines.join("\n")))
