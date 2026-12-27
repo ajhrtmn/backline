@@ -23,8 +23,8 @@ before it's done. This page says how to run each layer and what it covers.
 | Compare by ear, with real renders | `build/tests/cpp/BacklineTests --only` with a name from `tests/cpp/Hearing.cpp`; `BL_FUZZ_HEARING=4000 BL_FUZZ_SEED=7 … --only "sides meanwhile"` for a longer random run | every push, four platforms |
 | What an edit costs and what's heard of it | `BL_MEASURE=1 build/tests/cpp/BacklineTests --only measure` (optimised build, two minutes; `--only "measure tempo"` for just the tempo map) | — |
 | A real audio interface: takes that line up, playing at 64 samples | `BL_DEVICE="<its name>" BL_DEVICE_OUT=3 BL_DEVICE_IN=5 build/tests/cpp/BacklineTests --only "real device"`: the first of the two outputs it plays on, and the input that hears that one. On an Apollo 3 and 5 are its VIRTUAL channels, so no cable. Very quiet; the interface goes to 48 kHz and back. `BL_DEVICE_SECONDS` plays for longer | never: by hand, on a quiet machine |
+| What a newcomer looks for, and Show Actions on Screen | `cargo test -p bl-webui --lib -- newcomer shown` | every push, with everything in Rust |
 | App smoke test + screenshots | `Backline --smoke-test` with `BL_SCREENSHOT_DIR` set | every push, four platforms |
-| The classic window (until M6 closes) | `Backline --smoke-test --classic` | every push, Linux |
 
 On Windows with Smart App Control on, locally built executables may be
 blocked. Run the Rust tests together (`-p bl-model -p bl-assets -p
@@ -283,9 +283,6 @@ The nightly job uploads those files as an artifact and opens an issue.
 - (Closed Dec 21, 2026) RF64/BW64 (WAV over 4 GiB): JUCE writes and reads it; bl-project reads its header and samples itself (`rf64.rs`), as hound can't.
 - Links inside a project are tested on macOS and Linux CI only (Windows needs
   Developer Mode to create them).
-- The classic window's undo, redo and Versions buttons run commands (Dec 21,
-  2026); its transport, record, open/save dialogs and diagnostics buttons are
-  shell actions, not song edits. The canvas GUI runs every edit as a command.
 - (Closed Dec 21, 2026) The metronome plays its whole level, -60 to +6 dB: past the -14..0 dB Tracktion's click volume plays, its own click sounds are written quieter or louder (`EditBinder::setClickSounds`).
 - Recording is tested with a device that has no hardware (the smoke test,
   `tests/cpp/Taking.cpp`, and "M6: the transport" in the C++ tests). A real

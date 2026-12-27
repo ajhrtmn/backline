@@ -6,7 +6,7 @@ Kept current with each milestone. Decisions are recorded in `docs/decisions/`. T
 
 ```
  ┌───────────────────────── app/ (C++, JUCE GUI) ─────────────────────────┐
- │ MainWindow · ArrangeView · DiagnosticsPanel · LookAndFeel (tokens)     │
+ │ CanvasWindow (the canvas, bl-webui) · panels · LookAndFeel (tokens)    │
  └──────────────┬───────────────────────────────────────┬─────────────────┘
                 │                                       │
  ┌──────────────▼──────────── engine/ (C++) ─────────────▼─────────────────┐
@@ -57,7 +57,9 @@ Kept current with each milestone. Decisions are recorded in `docs/decisions/`. T
   - *Crashes:* the WAV's sizes are brought up to date every second and a journal beside it says what the file is. `unfinished_recordings` finds those at the next start; the app offers to keep them.
 - **The cycle** (`engine/src/Cycle.cpp`, the only place that sets Tracktion's loop): the playhead loops only while it really is in the cycle, or on its way in. From past its end it plays straight on. To record round one shorter than two seconds Tracktion is started with a longer one, and the audio thread puts the right one back before the first block plays (`rt_hold`).
 - **Overload:** Backline turns off Tracktion's habit of playing a silent block after one that took too long. That block's input was lost and the song waited; now a late block can click, and the take has every sample.
-- **The app's window:** `app/src/CanvasWindow.h`; `BacklineApplication.h` is the shell (files, session, engine, menus). `mainComponent` is null unless `--classic`. The canvas gets every key except the shell's own (`shellKey`). Its view and place are kept in `SessionState::canvasState`.
+- **The app's window:** `app/src/CanvasWindow.h`; `BacklineApplication.h` is the shell (files, session, engine, menus). It's the only one: the classic window went when M6 closed. The canvas gets every key except the shell's own (`shellKey`). Its view and place are kept in `SessionState::canvasState`.
+- **Show Actions on Screen** (`bl-webui/src/app/shown.rs`): `App::run_now` names a command before it runs (ids as names, by the view) and shows it if it wasn't refused; `shortcuts` says which key it came from. What the shell does itself goes through `show_action`. It asks for frames only while a line fades.
+- **The ruler's words** are `bl_edit::ruler::labels`: bars, beats once there's room, the time close up.
 - **Time selection:** `EditState.range` (from, to, first and last track). A `range.*` line without `--from` gets the selection filled in (`App::fill_range`) before it runs, so the command log always holds the whole command.
 - **Bars that fold:** `bl-webui/src/fold.rs` picks what fits from measured widths and priorities; `app/bar.rs` lists the groups. Add a group there, not a second row.
 - **Musical typing** (`keys.musical`, a window command: `bl-commands/src/window.rs`, never logged or undone). Key map and never-stick rules in `bl-edit/src/musical.rs`; the window's key events become `LiveNote`s in `bl-webui/src/live.rs`, which lets go of every held note when a release could be missed (typing off, selection moves, the command line takes the keyboard, focus lost). Each canvas frame hands them to the shell, which calls `EditBinder::playLive` → `InstrumentPlugin::playLive` → `Instr::play_live`: a 256-slot `rtrb` queue drained at the start of the next block, before that block's MIDI and after any silence. Key-to-sound is one block plus the device's own latency; the synth adds none.

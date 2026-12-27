@@ -1,0 +1,40 @@
+# What a newcomer looks for: how to add a track, the song's menu, where you
+# are close up, and what's done shown on screen.
+scale 2
+window 1400 800
+open @/Northern Lights.backline
+wait 1000
+prefs right=false
+prefs left=false
+say actions.show on
+say fader.set "Lead Vox" -3.5
+say clip.mute "Bass#2"
+say section.add Verse 5.1 13.1
+key escape
+key cmd+z
+wait 300
+picture 38-actions
+say actions.show off
+prefs command=false
+click 40 92
+wait 500
+picture 39-add-a-track
+key escape
+prefs origin=1200000
+prefs zoom=130
+wait 1200
+picture 40-beats
+prefs origin=1200000
+prefs zoom=0.5
+wait 1200
+picture 41-close-up
+run track.delete Drums
+run track.delete Bass
+run track.delete Guitars
+run track.delete Piano
+run track.delete Pad
+run track.delete Vocals
+run track.delete Plate
+run track.delete Echo
+wait 500
+picture 42-empty

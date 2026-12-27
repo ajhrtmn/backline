@@ -104,3 +104,53 @@ Each has a recommendation; the questions for AJ are collected in `M6.md`.
 - Audio in the web page: after v1 (§2j). Compare's list and picture work
   there; A/B and null listen don't.
 - Fonts for Chinese and Arabic names: still waiting for AJ (M5).
+
+# M6 — closing UX pass (Dec 27, 2026)
+
+Looked at as somebody new would: every picture of tours 1 to 17 (36 of them,
+from 420 to 1600 points wide), taken anew from the app, then the code behind
+what looked wrong. The items above are all closed. Tests for what was mended:
+`crates/bl-webui/src/app/newcomer_tests.rs` and `shown_tests.rs`. Pictures:
+`docs/images/m6-17/`, from `scripts/showcase/tour-18.txt`.
+
+## Mended
+
+1. **There was no way on screen to add a track.** Only the system's menu bar
+   and the command line could, so the web page had none, and an empty song
+   said to type `track.add audio Vox`. Now "+ Track" stands over the track
+   names and in the middle of an empty song. The new track is selected and
+   scrolled to, however long the song is.
+2. **Close up, the ruler was empty** (picture 37 of piece 16): with less than a
+   bar in view nothing said where you are, just where clicks are drawn out.
+   It numbers beats once there's room, and says the time when even a beat is
+   wider than half the window (`bl-edit/src/ruler.rs`).
+3. **The song's name didn't look like a menu,** and Versions, Alternates,
+   Compare and History are all in it. It has the arrow every other menu has.
+4. **Comping sections was only found inside the History lane.** Both are in
+   the View menu now, and Comp Sections says what it needs first.
+5. **Compare's A and B** were named under other buttons, away from the two that
+   play them. The names stand right above them.
+6. **Show Actions on Screen** was only in the classic window. It's in the
+   canvas now, so in the web page too: each command as it could be typed, with
+   tracks and clips by name, its key beside it, and gone after seven seconds.
+7. **By touch** (BL-TCH-01): the Pencil's "On a wave" and its menu, the History
+   lane's marks and comping sections were only tried with a pointer that
+   hovers. Each has a test with a finger now. All three worked.
+
+## Not mended, and why
+
+- **Tracks change colour when one is added, moved or bounced above them**
+  (picture 23): a track's colour is its place in the list. It needs a colour
+  of its own, kept with the song. M7b colours many tracks at once (plan §2y)
+  and should begin with that.
+- **A switch in a menu looks like the row that's chosen** ("Show Automatic Ones"
+  beside the open Alternate): both are filled. A tick would tell them apart,
+  in every menu at once.
+- **New Alternate, Rename and Save a Version** put the start of a command in the
+  command bar to finish. It works, also by touch, but a field with a name in
+  it would be kinder, as saving a strip has.
+- **Small targets:** the zoom controls and "+ Track" over the headers are 18 and
+  20 points high. Each has a bigger way to the same thing. The touch pass
+  (plan §2v, end) goes through all of them.
+- **The web page's older DOM version** (`classic.html`) is still served beside
+  the canvas. It isn't the classic window, and M6b decides what the page is.

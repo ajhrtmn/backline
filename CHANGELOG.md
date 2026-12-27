@@ -303,3 +303,8 @@
 - **Comp a whole song.** With its sections as the grid, choose for each one which Alternate it's from: "Comp sections" in the History lane, then tap or swipe. It becomes an Alternate of its own, and any choice can be changed later. Typed: `song.comp`, `section.choose Chorus="Radio edit"`.
 - **Draw out clicks.** Zoom in with the Pencil until the wave is a line, and draw over a click, swipe to smooth it, or put the recording back; a plain tap does it to the samples under it. In a stereo clip you draw on the side you're over. Your recording's file is never changed: the few samples you drew are kept beside it, in `Clip Patches/`. A line along the clip's foot shows where. Splits, loops, takes, stretching and another tempo keep it. Typed: `clip.smooth <clip> <from> <to>`, `clip.patch <clip> 96000=0.1,96012=-0.05`, `clip.patch <clip> off`.
 - Normalize no longer counts a click that's been drawn out.
+- **"+ Track"** over the track names, and in the middle of an empty song: audio, instrument, aux or stack. The new one is selected and scrolled to.
+- **The ruler says where you are however close you look:** beats have numbers when there's room (`13.2`), and closer still it says the time.
+- **Show Actions on Screen** (View menu, or `actions.show`): each thing you do is written in the corner for a few seconds, with its key, for a stream or a lesson. In the web page too. Paths and names stay hidden in stream-safe mode.
+- The song's name looks like the menu it is, History and Comp Sections are in the View menu, and Compare names A and B right above the buttons that play them.
+- **The classic window is gone** (`--classic`). The canvas has all of it.
