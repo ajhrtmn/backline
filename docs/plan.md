@@ -1548,7 +1548,8 @@ pulled forward on its own.
 - **Controller lanes come first in M7b**: a sustain pedal that isn't recorded is
   the one gap here that loses something the player did.
 - **Encoders:** check MP3 and FLAC licences for `deny.toml` before choosing.
-- **Left out on purpose:** surround and Atmos, notation beyond §2t, and
+- **Surround and Atmos** were left out here; since Dec 27, 2026 they have §2ab.
+- **Left out on purpose:** notation beyond §2t, and
   anything that needs generative AI.
 
 ### A second look for gaps (Dec 27, 2026)
@@ -1844,6 +1845,70 @@ and exported in one go; all of it but the client's page with the network off.
 with markup; a delivery stopped half way. **Watch out for:** the approval belongs to
 the exact mix that was heard, never to a later one.
 
+## 2ab. Mono, stereo, surround and Atmos (Dec 27, 2026, AJ; ready from M7, built after v1)
+
+"Consider the mono versus stereo versus surround versus Atmos view for everything."
+Until today surround and Atmos were left out on purpose. Now they come after v1, and
+nothing built before then may stand in their way.
+
+**One idea carries it: a track, a bus and the song each have a format,** which is a
+list of named channels (mono, stereo, 5.1, 7.1, 7.1.4) or an **object** (a mono or stereo sound
+with a place in the room). Every view draws from that list and none asks "is it
+stereo?". Someone who works in stereo never meets any of it: the word "format"
+shows up once there's more than one in a song.
+
+| View | Mono | Stereo | Surround | Atmos: a bed and objects |
+|---|---|---|---|---|
+| **Track header, strip** | One bar, a dot | Two bars | A bar a channel in the room's order, named on hover and tap | The same for the bed; an object has one or two bars and its place |
+| **Waveform** | One | One, or left over right in tall rows | Folded: the loudest of all. Open: a lane a channel, grouped front, sides, back, top | As mono or stereo |
+| **Clip editing** | As now | As now | An edit is on all channels; one can be muted or replaced | As now; the place is automation, not the clip |
+| **Pan** | Left to right | Balance, or each side, or width | A room from above: a dot, spread, centre and LFE amounts | The same with height, as a room you turn. By finger, by numbers, on a path in time |
+| **Automation** | One lane | One, or left and right | X, Y, spread | X, Y, Z, size, drawn as a path in the room beside its lanes |
+| **Meters** | Peak and loudness | And correlation | Loudness over all channels as BS.1770 weighs them; correlation in pairs | And loudness of the room folded to stereo, which is what gets checked |
+| **Analyzer, scope** | One curve | Two, or middle and sides | One by group, the loudest behind | The same |
+| **Plugins** | Mono in | Stereo; mono in, stereo out | One that knows the format; else one a channel, linked; else on chosen channels. Which it is, is said on the slot | On the bed or on the object |
+| **Sends, busses, stacks** | To anything | To anything | A bus has a format; going to a smaller one folds down by the standard, going to a bigger one doesn't invent sound | Stack to object, or into the bed |
+| **Freeze, bounce, stems** | One channel | Two | All, in the standard order, with the layout in the file | With the object's place |
+| **Compare, the board, the song page** | As now | As now | "Now 5.1", said in words; heard in stereo | "Vox moved up and back" is a sentence like any other |
+| **Listening** | Mono key | Speakers or headphones | Speakers, or folded to stereo, or on headphones as a room | The same, and every fold a listener may get, one key each |
+| **Export** | One file | Stereo | One file or one a channel | The master file (ADM), the open format for listeners (IAMF), headphones, stereo and 5.1, in one go |
+
+**What has to be right early** (each is cheap now and expensive later)
+- **From now on:** new code takes a list of channels, not left and right. Rust's meters
+  do. 14 places in it take exactly two; they're looked at when touched.
+- **M7, with the mixer as a desk:** `format` in the song (default stereo, a mono source
+  stays mono), channel names from one table, plugins' ins and outs read and kept, the
+  mono switch as a fold like the others.
+- **M7b:** panning written as a place with named coordinates, so a stereo pan is a
+  room with one of them used, and old songs read the same.
+- **M6b:** the web page folds to what the device has.
+- An ADR before any of it, and a spike: Tracktion with a 7.1.4 bus and a
+  12-channel plugin, on all four systems.
+
+**After v1, in this order:** listening on headphones and folds; 5.1 and 7.1; beds and
+objects with the room pan; the exports.
+
+**What there is to build on** (licences read Dec 27, 2026)
+- `libadm` reads and writes the open master format (ITU BS.2076) and `libear` plays it
+  on any speakers: both the EBU's, Apache 2.0. `libiamf` is the open format for
+  listeners, BSD.
+- A master in that format isn't Dolby's property, and other makers write it; Dolby
+  has a profile of it that shops ask for. **Dolby's own renderer needs Dolby's
+  licence,** and so does the name. So Backline says "ADM master" and "immersive", and
+  "Atmos" only when someone who knows has read the terms. To settle: whether files we
+  write pass a distributor's check, tried with real ones.
+- Headphone listening needs a set of head measurements we may ship, and one of your own
+  if you have it.
+
+**Small machines:** a 7.1.4 mix is six times a stereo one. The rule in §2q holds: it opens and
+exports on all of them, and folds to headphones while playing where that's all it
+can do.
+
+**Done when** a song goes mono, stereo, 7.1.4 and back with nothing lost; a sweep on every
+channel comes out of that channel only, in every view, freeze and export; the stereo
+fold is within 0.1 dB of the standard's sums; and a stereo song looks, sounds and costs
+exactly what it did.
+
 ## 3. Repo layout (git repo `backline`; on AJ's PC at `~/backline` in WSL Ubuntu)
 
 ```
@@ -1897,7 +1962,7 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |
 
-After v1: **Video (§2h)**: picture tracks in the same timeline, film-style editing, titles and compositing, render, all as commands; Contour native pitch editor, Circuits synths, AAF/OMF, native tablet and phone apps (licences first, §2z), the phone companion's extras.
+After v1: **surround and Atmos (§2ab)**; **Video (§2h)**: picture tracks in the same timeline, film-style editing, titles and compositing, render, all as commands; Contour native pitch editor, Circuits synths, AAF/OMF, native tablet and phone apps (licences first, §2z), the phone companion's extras.
 
 **M1 status, Dec 19, 2026.** Done: transport, record/play with arming and takes, metronome, count-in, save/load, undo, autosave and recovery, Versions, the command layer and CLI, out-of-process VST3/AU scan, ASIO on Windows (Steinberg SDK, GPLv3 option). Left: CLAP hosting (not in JUCE 8 / Tracktion 3.2; revisit when either adds it, or host it through a CLAP-to-JUCE wrapper), and the exit tests that need a real audio device (one hour at 64 samples, a recorded take placed correctly in another DAW).
 
