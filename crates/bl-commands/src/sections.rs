@@ -11,10 +11,10 @@ use crate::lookup::path_of;
 use crate::registry::CommandSpec;
 use crate::time::song_place;
 use crate::{Args, Outcome, Result};
-use bl_edit::sections::{self, Arranged};
+use bl_edit::sections;
 use bl_edit::{Division, Grid};
 use bl_model::{
-    quarters, ProjectSnapshot, Section, SectionEdit, SectionId, TempoMap, MAX_TICK,
+    quarters, NodeId, ProjectSnapshot, Section, SectionEdit, SectionId, TempoMap, MAX_TICK,
     TICKS_PER_QUARTER,
 };
 use std::sync::Arc;
@@ -41,7 +41,7 @@ pub(crate) fn said(map: &TempoMap, from: i64, to: i64) -> String {
 }
 
 /// A place in the song, in ticks.
-fn tick(a: &Args, text: &str, map: &Arc<TempoMap>) -> Result<i64> {
+pub(crate) fn tick(a: &Args, text: &str, map: &Arc<TempoMap>) -> Result<i64> {
     let text = text.trim();
     let whole = |t: &str| t.parse::<i64>().ok().filter(|n| *n >= 0);
     let in_ticks = |q: f64| (q * TICKS_PER_QUARTER as f64).round() as i64;
@@ -66,7 +66,11 @@ fn tick(a: &Args, text: &str, map: &Arc<TempoMap>) -> Result<i64> {
 }
 
 /// Which of the song's sections is meant, and the how manieth it is.
-fn section<'a>(a: &Args, text: &str, all: &'a [Section]) -> Result<(usize, &'a Section)> {
+pub(crate) fn section<'a>(
+    a: &Args,
+    text: &str,
+    all: &'a [Section],
+) -> Result<(usize, &'a Section)> {
     let text = text.trim();
     let nth = text.strip_prefix('#').and_then(|n| n.parse::<usize>().ok());
     if let Some(n) = nth.and_then(|n| n.checked_sub(1)) {
@@ -98,8 +102,8 @@ fn section<'a>(a: &Args, text: &str, all: &'a [Section]) -> Result<(usize, &'a S
 }
 
 /// What to say about freezes that no longer fit.
-fn live(s: &ProjectSnapshot, done: &Arranged) -> String {
-    match done.thawed[..] {
+pub(crate) fn live(s: &ProjectSnapshot, thawed: &[NodeId]) -> String {
+    match *thawed {
         [] => String::new(),
         [one] => format!(
             "; \"{}\" was frozen as it was before and plays live now (track.freeze freezes it again)",
@@ -113,7 +117,7 @@ fn live(s: &ProjectSnapshot, done: &Arranged) -> String {
 }
 
 /// Where a section is after a change.
-fn now(s: &ProjectSnapshot, id: Option<&SectionId>) -> String {
+pub(crate) fn now(s: &ProjectSnapshot, id: Option<&SectionId>) -> String {
     let found = s.sections.iter().find(|x| Some(&x.id) == id);
     found.map_or_else(String::new, |x| said(&s.tempo, x.from, x.to))
 }
@@ -247,7 +251,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             }
             let after = ws.project().snapshot();
             let at = now(&after, Some(&x.id));
-            Ok(Outcome::changed(format!("moved \"{}\" to {at}{}", x.name, live(&after, &done))))
+            Ok(Outcome::changed(format!("moved \"{}\" to {at}{}", x.name, live(&after, &done.thawed))))
         },
     },
     CommandSpec {
@@ -263,7 +267,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let done = sections::duplicate_section(ws.project_mut(), &x.id)?;
             let s = ws.project().snapshot();
             let at = now(&s, done.section.as_ref());
-            Ok(Outcome::changed(format!("\"{}\" again: {at}{}", x.name, live(&s, &done))))
+            Ok(Outcome::changed(format!("\"{}\" again: {at}{}", x.name, live(&s, &done.thawed))))
         },
     },
     CommandSpec {
@@ -288,7 +292,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let done = sections::insert_section(ws.project_mut(), at, long, a.at(0))?;
             let s = ws.project().snapshot();
             let at = now(&s, done.section.as_ref());
-            Ok(Outcome::changed(format!("put in \"{}\": {at}{}", a.at(0), live(&s, &done))))
+            Ok(Outcome::changed(format!("put in \"{}\": {at}{}", a.at(0), live(&s, &done.thawed))))
         },
     },
     CommandSpec {
@@ -306,7 +310,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let s = ws.project().snapshot();
             let was = said(&map, x.from, x.to);
             Ok(Outcome::changed(format!(
-                "deleted \"{}\" and what was in it ({was}){}", x.name, live(&s, &done)
+                "deleted \"{}\" and what was in it ({was}){}", x.name, live(&s, &done.thawed)
             )))
         },
     },

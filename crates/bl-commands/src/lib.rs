@@ -22,6 +22,7 @@
 pub mod alternates;
 mod args;
 mod automation;
+mod bring;
 pub mod compare;
 mod comping;
 mod edit;

@@ -50,15 +50,21 @@ impl Project {
     /// Save the current state as a named Version. `now_ms` is wall-clock time
     /// supplied by the caller (keeps this crate deterministic and WASM-friendly).
     pub fn save_version(&mut self, name: &str, now_ms: i64) -> Result<Version> {
-        self.keep_version(name, now_ms, false)
+        self.keep_version_as(name, now_ms, false, false)
     }
 
     /// One Backline makes by itself, marked so: before a restart, say.
     pub fn save_automatic_version(&mut self, name: &str, now_ms: i64) -> Result<Version> {
-        self.keep_version(name, now_ms, true)
+        self.keep_version_as(name, now_ms, true, false)
     }
 
-    fn keep_version(&mut self, name: &str, now_ms: i64, automatic: bool) -> Result<Version> {
+    pub(crate) fn keep_version_as(
+        &mut self,
+        name: &str,
+        now_ms: i64,
+        automatic: bool,
+        quietly: bool,
+    ) -> Result<Version> {
         self.doc().commit();
         let frontiers = self.doc().oplog_frontiers();
         let peer = self.peer_id();
@@ -71,6 +77,9 @@ impl Project {
         v.insert("author_peer", peer as i64)?;
         if automatic {
             v.insert("automatic", true)?;
+        }
+        if quietly {
+            self.next_edit_is_setup();
         }
         self.doc().commit();
         Ok(Version {
@@ -175,8 +184,12 @@ impl Project {
             .find(|v| v.id == version_id)
             .map(|v| v.name)
             .unwrap_or_default();
-        let safety =
-            self.keep_version(&format!("{BEFORE_RESTORING}{name}\u{201d}"), now_ms, true)?;
+        let safety = self.keep_version_as(
+            &format!("{BEFORE_RESTORING}{name}\u{201d}"),
+            now_ms,
+            true,
+            false,
+        )?;
 
         // Remember every Version (reverting would drop the ones made later).
         let LoroValue::Map(saved) = self.doc().get_map("versions").get_deep_value() else {

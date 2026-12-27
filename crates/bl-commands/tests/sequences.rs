@@ -937,3 +937,228 @@ proptest! {
         let _ = run(&mut p, &format!("track.add audio {line}"), &CTX);
     }
 }
+
+/// A part to bring: whatever's called one thing in either song.
+fn part_command() -> impl Strategy<Value = String> {
+    let place =
+        || prop_oneof![4 => pos(), 2 => (1i64..12, 1i64..5).prop_map(|(b, q)| format!("{b}.{q}"))];
+    let track = || {
+        prop::sample::select(vec![
+            "Kick", "Snare", "Bass", "Vox", "Drums", "Gtrs", "Keys", "nope",
+        ])
+    };
+    let section = prop_oneof![3 => (1usize..5).prop_map(|n| format!("#{n}")), 1 => prop::sample::select(vec!["A", "B", ""]).prop_map(String::from)];
+    let at = proptest::option::of(1i64..14);
+    prop_oneof![
+        3 => track().prop_map(|t| format!("bring there --track {t}")),
+        3 => (section, at).prop_map(|(s, at)| {
+            let at = at.map_or(String::new(), |b| format!(" --at {b}"));
+            format!("bring there --section {}{at}", quote(&s))
+        }),
+        4 => (place(), place(), prop::sample::select(vec!["", " --tracks all", " --tracks Vox", " --tracks Drums", " --tracks Kick..Keys"]))
+            .prop_map(|(a, b, t)| format!("bring there --from {} --to {}{t}", quote(&a), quote(&b))),
+    ]
+}
+
+/// Which samples of which files a track has, on its playlist or in a take:
+/// what must never get less.
+type Has = std::collections::HashMap<(bl_model::NodeId, String), Vec<(i64, i64)>>;
+
+fn has(s: &ProjectSnapshot) -> Has {
+    let mut all = Has::new();
+    for (_, n) in s.walk() {
+        for c in n.every_clip().filter(|c| !c.is_midi() && !c.is_looped()) {
+            let at = (c.offset, c.offset.saturating_add(c.length));
+            all.entry((n.id, c.asset.clone())).or_default().push(at);
+        }
+    }
+    for l in all.values_mut() {
+        l.sort_unstable();
+        let mut one: Vec<(i64, i64)> = Vec::new();
+        for (a, b) in l.drain(..) {
+            match one.last_mut() {
+                // Cuts between samples meet to within a splinter.
+                Some(last) if a <= last.1 + 100 => last.1 = last.1.max(b),
+                _ => one.push((a, b)),
+            }
+        }
+        *l = one;
+    }
+    all
+}
+
+/// What a stretch of a track plays: which part of which file, how loud.
+fn plays(
+    s: &ProjectSnapshot,
+    n: &bl_model::NodeSnapshot,
+    (from, to): (i64, i64),
+) -> Vec<(i64, i64, String, i64, i64)> {
+    let clips: Vec<Clip> = n
+        .clips
+        .iter()
+        .filter(|c| !c.muted && !c.is_midi())
+        .cloned()
+        .collect();
+    let layout = bl_model::layout(&clips, s.sample_rate);
+    let mut out: Vec<(i64, i64, String, i64, i64)> = Vec::new();
+    for p in &layout.pieces {
+        let (a, b) = (p.start.max(from), p.end.min(to));
+        let Some(c) = clips.iter().find(|c| c.id == p.clip) else {
+            continue;
+        };
+        if b - a <= 100 {
+            continue; // a splinter
+        }
+        let one = (
+            a,
+            b,
+            c.asset.clone(),
+            c.start - c.offset,
+            (c.gain_db * 100.0).round() as i64,
+        );
+        match out.last_mut() {
+            Some(l) if a - l.1 <= 100 && (&l.2, l.3, l.4) == (&one.2, one.3, one.4) => l.1 = b,
+            _ => out.push(one),
+        }
+    }
+    out
+}
+
+fn near(a: &[(i64, i64, String, i64, i64)], b: &[(i64, i64, String, i64, i64)]) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(x, y)| {
+            (x.0 - y.0).abs() <= 100
+                && (x.1 - y.1).abs() <= 100
+                && x.2 == y.2
+                && (x.3 - y.3).abs() <= 2
+                && x.4 == y.4
+        })
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(
+        std::env::var("PROPTEST_CASES").ok().and_then(|v| v.parse().ok()).unwrap_or(64)
+    ))]
+
+    /// Two Alternates that went their own ways, and parts of one brought into
+    /// the other: it's sane, one Undo takes it back whole, a stretch plays
+    /// what it does there, and nothing this song had is gone.
+    #[test]
+    fn random_brings_never_lose_anything(
+        base in proptest::collection::vec(command(), 4..40),
+        clips in proptest::collection::vec(clip_command(), 4..20),
+        ours in proptest::collection::vec(command(), 0..25),
+        theirs in proptest::collection::vec(command(), 0..25),
+        brings in proptest::collection::vec(part_command(), 1..6),
+        files in proptest::collection::vec((0usize..3, 0i64..900_000, 2_000i64..400_000, 0i64..90_000, any::<bool>()), 3..14),
+    ) {
+        let mut p = Project::new(Some(7)).unwrap();
+        for line in ["track.add stack Drums", "track.add audio Kick --in Drums", "track.add audio Vox", "track.add audio Bass", "track.add instrument Keys", "section.add A 1 3", "section.add B 3 6"] {
+            run(&mut p, line, &CTX).unwrap();
+        }
+        // Some recordings from before the fork, some only on one side.
+        let put = |p: &mut Project, which: bool| {
+            for (k, (track, start, length, offset, early)) in files.iter().enumerate() {
+                let name = ["Kick", "Vox", "Bass"][*track];
+                let s = p.snapshot();
+                let there = s.walk().into_iter().find(|(_, n)| n.name == name).map(|(_, n)| n.id);
+                if let Some(id) = there.filter(|_| *early == which) {
+                    let c = Clip { asset: format!("file{}", k % 5), start: *start, length: *length, offset: *offset, ..Clip::default() };
+                    let _ = p.add_clip(id, &c);
+                }
+            }
+        };
+        put(&mut p, true);
+        for line in base.iter().chain(&clips) {
+            let _ = run(&mut p, line, &CTX);
+        }
+        // Theirs is a Version here, which reads as an Alternate does.
+        let fork = p.save_version("fork", 1).unwrap();
+        put(&mut p, false);
+        for line in &theirs {
+            if !line.starts_with("version.") && !line.starts_with("undo") {
+                let _ = run(&mut p, line, &CTX);
+            }
+        }
+        p.save_version("there", i64::MAX - 1).unwrap();
+        p.restore_version(&fork.id, 3).unwrap();
+        for line in &ours {
+            if !line.starts_with("version.") && !line.starts_with("undo") {
+                let _ = run(&mut p, line, &CTX);
+            }
+        }
+        let there = p.versions().into_iter().find(|v| v.name == "there").unwrap();
+        let there = p.snapshot_at(&there.id).unwrap();
+        for line in &brings {
+            let was = p.snapshot();
+            let versions = p.versions().len();
+            let Ok(done) = run(&mut p, line, &CTX) else {
+                prop_assert_eq!(&p.snapshot(), &was, "refused, yet changed: {}", line);
+                prop_assert_eq!(p.versions().len(), versions);
+                continue;
+            };
+            let now = p.snapshot();
+            assert_sane(&now)?;
+            if std::env::var_os("BL_FUZZ_STATS").is_some() {
+                eprintln!("stats: {} {}", done.changed, done.message);
+            }
+            if !done.changed {
+                prop_assert_eq!(&now, &was, "{}", line);
+                continue;
+            }
+            // No track, bus or section went.
+            for (_, n) in was.walk() {
+                prop_assert!(now.find(n.id).is_some(), "{}: {} is gone", line, n.name);
+            }
+            for x in was.sections.iter() {
+                prop_assert!(now.sections.iter().any(|y| y.id == x.id), "{}", line);
+            }
+            // No id twice.
+            let mut ids = std::collections::HashSet::new();
+            for (_, n) in now.walk() {
+                for c in n.clips.iter() {
+                    prop_assert!(ids.insert(c.id.clone()), "{}: {} is there twice", line, c.id);
+                }
+            }
+            // Shorter sections cut bars out; the Version has those.
+            let end = |s: &ProjectSnapshot| s.sections.iter().map(|x| x.to - x.from).sum::<i64>();
+            if was.tempo.one_tempo() && end(&now) >= end(&was) {
+                let after = has(&now);
+                for (k, l) in has(&was) {
+                    let have = after.get(&k);
+                    for (a, b) in l {
+                        let kept = have.is_some_and(|h| h.iter().any(|x| x.0 <= a + 100 && x.1 >= b - 100));
+                        prop_assert!(kept, "{}: {:?} {}..{} is gone, there's {:?}", line, k, a, b, have);
+                    }
+                }
+            }
+            // What was asked for is what's there.
+            if line.contains("--track ") && was.tempo.tempos() == there.tempo.tempos() {
+                let kin = bl_model::Kin::of(&now, &there);
+                let name = line.rsplit(' ').next().unwrap();
+                if let Some((_, n)) = there.walk().into_iter().find(|(_, n)| n.name == name) {
+                    if n.kind == bl_model::NodeKind::AudioTrack {
+                        if let Some(here) = kin.here(n.id).and_then(|id| now.find(id)) {
+                            let all = (0, i64::MAX);
+                            let (x, y) = (plays(&now, here, all), plays(&there, n, all));
+                            prop_assert!(near(&x, &y), "{}:\n{:?}\n{:?}", line, x, y);
+                        }
+                    }
+                }
+            }
+            // Again there's nothing to do.
+            // Unless a run of tracks has one more in it now.
+            let wider = line.contains("..") && done.message.contains("new here");
+            if !line.contains("--at") && !wider && !done.message.contains("left out") {
+                let again = run(&mut p, line, &CTX).unwrap();
+                prop_assert!(!again.changed, "{} twice: {}", line, again.message);
+            }
+            let whole = Project::load(&p.save().unwrap(), Some(9)).unwrap();
+            prop_assert_eq!(&whole.snapshot(), &now);
+            prop_assert!(p.undo().unwrap());
+            prop_assert_eq!(&p.snapshot(), &was, "undone: {}", line);
+            prop_assert!(p.redo().unwrap());
+            prop_assert_eq!(&p.snapshot(), &now, "redone: {}", line);
+        }
+    }
+}

@@ -128,6 +128,7 @@ pub fn on_timeline(s: &ProjectSnapshot) -> Vec<OnTimeline> {
             lanes,
             children: _,
             frozen,
+            origin: _,
         } = n;
         has(OnTimeline::Clips, !clips.is_empty());
         has(OnTimeline::Lanes, !lanes.is_empty());

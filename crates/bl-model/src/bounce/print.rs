@@ -305,6 +305,7 @@ fn bus(id: NodeId, kind: NodeKind, children: Vec<NodeSnapshot>) -> NodeSnapshot 
         lanes: Arc::default(),
         children,
         frozen: None,
+        origin: None,
     }
 }
 

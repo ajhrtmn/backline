@@ -83,6 +83,7 @@ fn node(n: &NodeSnapshot, depth: usize, out: &mut impl Write) -> fmt::Result {
         lanes,
         children,
         frozen,
+        origin: _,
     } = n;
     write!(
         out,

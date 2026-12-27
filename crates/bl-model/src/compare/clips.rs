@@ -62,7 +62,7 @@ fn on_its_own(c: &Clip, other: &Clip, map: &Arc<TempoMap>, there: &TempoMap) -> 
 
 /// What's different between a clip and itself. `None`: its number in the
 /// pile and no more, or something that's nothing about it.
-fn parts(a: &Clip, b: &Clip, maps: &Both<&Arc<TempoMap>>) -> Vec<ClipPart> {
+pub(crate) fn parts(a: &Clip, b: &Clip, maps: &Both<&Arc<TempoMap>>) -> Vec<ClipPart> {
     let Clip {
         id: _,
         asset,
@@ -204,6 +204,7 @@ fn bare(n: &NodeSnapshot) -> NodeSnapshot {
         lanes: n.lanes.clone(),
         children: Vec::new(),
         frozen: n.frozen.clone(),
+        origin: n.origin,
     }
 }
 

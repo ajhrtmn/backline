@@ -8,10 +8,15 @@ use loro::{LoroDoc, LoroResult, LoroValue, OnPush, UndoItemMeta, UndoManager};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
+/// Steps that can be undone; older ones are let go.
+const MOST: usize = 10_000;
+
 pub(crate) struct Steps {
     undo: UndoManager,
     /// The last number given to steps that belong together; each carries it.
     last: i64,
+    /// The one steps made now get.
+    joined: Option<i64>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -23,10 +28,14 @@ enum Way {
 impl Steps {
     pub(crate) fn new(doc: &LoroDoc) -> Steps {
         let mut undo = UndoManager::new(doc);
-        undo.set_max_undo_steps(10_000);
+        undo.set_max_undo_steps(MOST);
         // A plugin's state being saved isn't something you did (ADR-0006).
         undo.add_exclude_origin_prefix(crate::plugin_state::STATE_ORIGIN);
-        Steps { undo, last: 0 }
+        Steps {
+            undo,
+            last: 0,
+            joined: None,
+        }
     }
 
     pub(crate) fn group_start(&mut self) -> LoroResult<()> {
@@ -55,7 +64,39 @@ impl Steps {
         self.go(doc, Way::Forward)
     }
 
+    /// How many steps there are to undo.
+    pub(crate) fn count(&self) -> usize {
+        self.undo.undo_count()
+    }
+
+    /// Take back the step that was just made and failed, and nothing before
+    /// it: there were `before` then. One whose edits come to nothing Loro
+    /// passes over and undoes the step under it, something else you did;
+    /// that's put back.
+    pub(crate) fn take_back(&mut self, before: usize) -> Result<()> {
+        if self.count() <= before && before < MOST {
+            return Ok(());
+        }
+        let done = Arc::new(AtomicI64::new(0));
+        let seen = done.clone();
+        self.undo.set_on_pop(Some(Box::new(move |_, _, meta| {
+            seen.store(group_of(&meta.value).unwrap_or(0), Ordering::Relaxed);
+        })));
+        let out = self.undo.undo();
+        self.undo.set_on_pop(None);
+        out?;
+        if self.count() < before.min(MOST - 1) {
+            let (joined, group) = (self.joined, done.load(Ordering::Relaxed));
+            self.mark((group != 0).then_some(group));
+            let out = self.undo.redo();
+            self.mark(joined);
+            out?;
+        }
+        Ok(())
+    }
+
     fn mark(&mut self, group: Option<i64>) {
+        self.joined = group;
         let numbered = |g: i64| -> OnPush {
             Box::new(move |_, _, _: Option<DiffEvent>| {
                 let mut meta = UndoItemMeta::new();

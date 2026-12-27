@@ -102,7 +102,7 @@ fn arrange_lanes(p: &mut Project, a: &Arrangement) -> Result<()> {
 }
 
 /// What was frozen and fresh, and no longer is.
-fn thawed(before: &ProjectSnapshot, p: &Project) -> Vec<NodeId> {
+pub(crate) fn thawed(before: &ProjectSnapshot, p: &Project) -> Vec<NodeId> {
     let was = before.walk();
     let mut frozen = was
         .iter()

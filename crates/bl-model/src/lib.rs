@@ -24,6 +24,7 @@ use std::sync::Arc;
 mod arrange;
 mod automation;
 mod bounce;
+mod bring;
 mod cache;
 mod changes;
 mod clips;
@@ -62,6 +63,7 @@ pub use automation::{
     Written, WrittenSpan, MAX_LANES, MAX_LANE_PLACE, MAX_LANE_POINTS, MAX_STAIRS,
 };
 pub use bounce::{freezes_as, Bounce, Bounced, PrintJob, Printed};
+pub use bring::{Aside, Kept, Kin, Passage, TakeIds};
 pub use changes::TempoEdit;
 pub use clips::{db_to_gain, ClipId, Edge, Fade, FadeShape, GainPoint, MAX_GAIN_POINTS};
 pub use comp::Swapped;
@@ -415,6 +417,10 @@ pub struct NodeSnapshot {
     /// Its freeze, if it has one (fresh or out of date; see [`freeze`]).
     #[serde(default)]
     pub frozen: Option<Frozen>,
+    /// The track it was brought over from, in another Alternate or Version
+    /// ([`Kin`]). Says nothing about how it sounds or looks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<NodeId>,
 }
 
 fn yes() -> bool {
@@ -827,7 +833,7 @@ impl Project {
     /// If any of them fails, the ones already made are taken back and the
     /// song is as it was.
     pub fn together<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
-        let before = self.doc.oplog_frontiers();
+        let before = self.undo.count();
         if self.undo.group_start().is_err() {
             // Already inside one (a command made of other grouped edits):
             // the outer group is the undo step and takes back a failure.
@@ -836,8 +842,8 @@ impl Project {
         let out = f(self);
         self.doc.commit();
         self.undo.group_end();
-        if out.is_err() && self.doc.oplog_frontiers() != before {
-            self.undo.undo(&self.doc)?;
+        if out.is_err() {
+            self.undo.take_back(before)?;
         }
         out
     }
@@ -1008,6 +1014,7 @@ fn read_strip(id: TreeID, m: &LoroMap) -> Option<NodeSnapshot> {
         lanes: Arc::default(),
         children: Vec::new(),
         frozen: freeze::read_frozen(m),
+        origin: get_str(m, bring::ORIGIN).and_then(|s| s.parse().ok()),
     })
 }
 

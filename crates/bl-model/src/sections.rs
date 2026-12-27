@@ -209,7 +209,7 @@ impl Project {
         }
     }
 
-    fn write_section(&self, s: &Section) -> Result<()> {
+    pub(crate) fn write_section(&self, s: &Section) -> Result<()> {
         let key = format!("{SECTION}{}", s.id);
         let m = self.sections_map().insert_container(&key, LoroMap::new())?;
         m.insert("at", vec![LoroValue::I64(s.from), LoroValue::I64(s.to)])?;

@@ -282,7 +282,18 @@ impl Project {
     /// A new take: `t` with an id of its own, and its clips too. Which of
     /// them are on top, and which takes they came from, is kept.
     pub(crate) fn write_take(&self, meta: &LoroMap, t: &Take) -> Result<TakeId> {
-        let id = TakeId(self.fresh_id("k"));
+        self.write_take_as(meta, t, None)
+    }
+
+    /// The same under an id it had in another Alternate, if nothing here has
+    /// that.
+    pub(crate) fn write_take_as(
+        &self,
+        meta: &LoroMap,
+        t: &Take,
+        id: Option<TakeId>,
+    ) -> Result<TakeId> {
+        let id = id.unwrap_or_else(|| TakeId(self.fresh_id("k")));
         let m = meta.insert_container(&format!("{TAKE}{id}"), LoroMap::new())?;
         m.insert("name", limits::name(&t.name).as_str())?;
         m.insert("number", t.number)?;

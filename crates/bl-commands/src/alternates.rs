@@ -49,7 +49,8 @@ fn sketch(b: &ProjectBundle, named: Option<&str>) -> Result<Alternate> {
     }))
 }
 
-/// Whether running `line` leaves the Alternate that's open for another: what
+/// Whether running `line` leaves the Alternate that's open for another, or
+/// takes the place of a lot of what's in it: what
 /// is still on its way into the song (hands on controls, settings of
 /// installed plugins) is to be in it before.
 pub fn leaves_song(line: &str) -> bool {
@@ -59,7 +60,7 @@ pub fn leaves_song(line: &str) -> bool {
         .is_some_and(|c| {
             matches!(
                 c.name,
-                "alt.new" | "alt.switch" | "alt.remove" | "sketch" | "sketch.drop"
+                "bring" | "alt.new" | "alt.switch" | "alt.remove" | "sketch" | "sketch.drop"
             )
         })
 }

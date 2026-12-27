@@ -536,3 +536,39 @@ fn a_mark_moves_with_edits_only() {
     p.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
     assert_ne!(p.mark(), was);
 }
+
+/// Edits that come to nothing, in a group that fails: what was done before
+/// them isn't taken back with them.
+#[test]
+fn a_failure_that_changed_nothing_undoes_nothing() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let t = p.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
+    p.set_fader_db(t, -6.0).unwrap();
+    let was = p.snapshot();
+    let failed: Result<()> = p.together(|p| {
+        p.set_fader_db(t, 3.0)?;
+        p.set_fader_db(t, -6.0)?;
+        Err(ModelError::Invalid("no".into()))
+    });
+    assert!(failed.is_err());
+    assert_eq!(p.snapshot(), was);
+    p.undo().unwrap();
+    assert_eq!(p.snapshot().roots[0].fader_db, 0.0);
+
+    // Also after something that's two steps and undone as one.
+    let v = p.save_version("v", 1).unwrap();
+    p.set_fader_db(t, -9.0).unwrap();
+    p.delete_node(t).unwrap();
+    let was = p.snapshot();
+    p.restore_version(&v.id, 2).unwrap();
+    let restored = p.snapshot();
+    let failed: Result<()> = p.together(|p| {
+        p.set_fader_db(t, 3.0)?;
+        p.set_fader_db(t, 0.0)?;
+        Err(ModelError::Invalid("no".into()))
+    });
+    assert!(failed.is_err());
+    assert_eq!(p.snapshot(), restored);
+    p.undo().unwrap();
+    assert_eq!(p.snapshot(), was);
+}

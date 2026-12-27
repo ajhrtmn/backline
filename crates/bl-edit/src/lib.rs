@@ -19,8 +19,10 @@
 //! | [`writer`] | Whose hands are on what, in which mode, and what's written when |
 //! | [`writing`] | What a hand did to a control while the song played, as points in its lane |
 //! | [`sections`] | A section moved, copied, deleted or put in, with everything on the timeline |
+//! | [`bring`] | A section, range, track or stack from another Alternate or Version into this song |
 //! | [`pads`] | Chord pads: the song key's chords on eight pads, voiced as triads or sevenths |
 
+pub mod bring;
 pub mod capture;
 pub mod following;
 pub mod grid;

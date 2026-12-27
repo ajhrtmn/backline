@@ -146,10 +146,10 @@ pub(crate) const SPECS: &[CommandSpec] = &[
 ];
 
 /// A stretch of time on some tracks.
-struct Range {
-    from: i64,
-    to: i64,
-    tracks: HashSet<NodeId>,
+pub(crate) struct Range {
+    pub from: i64,
+    pub to: i64,
+    pub tracks: HashSet<NodeId>,
 }
 
 impl Range {
@@ -218,7 +218,7 @@ fn longest(rate: u32) -> i64 {
     (MAX_SECONDS * f64::from(rate)) as i64
 }
 
-fn range(a: &Args, s: &ProjectSnapshot) -> Result<Range> {
+pub(crate) fn range(a: &Args, s: &ProjectSnapshot) -> Result<Range> {
     let grid = Grid::new(Division::Quarter, s.tempo.clone());
     let at = |flag: &str| -> Result<i64> {
         let text = a

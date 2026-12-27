@@ -27,6 +27,7 @@ use std::sync::Arc;
 mod clips;
 mod order;
 mod plugins;
+pub(crate) use clips::parts as clip_parts;
 pub use order::steady;
 #[cfg(test)]
 mod tests;
@@ -544,6 +545,7 @@ fn node(
         lanes: auto,
         children: _, // by themselves
         frozen,
+        origin: _, // which track it is, not how it is
     } = a;
     settings! { out, on,
         Kind: kind, &b.kind;
