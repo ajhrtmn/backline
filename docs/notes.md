@@ -341,3 +341,19 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   skips painting there (`BL_SMOKE_NO_GL=skip`) and runs the rest.
 - CI uses the newest stable Rust, which can be newer than the one here. Its
   clippy can fail on lines that are silent locally.
+
+## Sound in a page (M6b, ADR-0019; the code is in `spikes/web-audio`)
+
+- A call into WebAssembly may move its memory, and every view of it from
+  before is dead. Call first, then make the view: `const at = x.make(); new
+  Float32Array(x.memory.buffer, at, n)`. Not in one expression.
+- An iPhone starts sound only inside a tap, and each new `AudioContext` needs
+  its own. A private tab there has no file store ("UnknownError").
+- A message sent just before `suspend()` may only be read after waking.
+- Firefox gives 0 for `baseLatency`: it doesn't say how big its buffer is.
+- A sound output shifts by a few milliseconds in its first second. That's no
+  dropout.
+- Serve with `Cache-Control: no-store` while testing (`test/serve.py`), or the
+  browser runs the old file. `test/drive.mjs` runs a script in a real Chrome or
+  Firefox.
+- GitHub Pages addresses mind capitals: `/Backline/` isn't there.

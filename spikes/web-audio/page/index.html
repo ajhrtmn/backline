@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Sound test">
+<title>Backline sound test</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>Backline sound test</h1>
+  <p>A test page, not the app. It plays a 16-track song and measures how well this device keeps up. Nothing you do here leaves your device.</p>
+</header>
+<main>
+  <section class="transport">
+    <button id="play" class="big">Play</button>
+    <output id="now">Your first tap makes the song, about 100 MB in this browser. The numbers follow within half a minute.</output>
+  </section>
+  <section>
+    <h2>Pads</h2>
+    <div id="keys" class="pads"></div>
+    <div id="drums" class="pads"></div>
+  </section>
+  <section>
+    <h2>Tracks</h2>
+    <div id="tracks"></div>
+  </section>
+  <section>
+    <h2>Tests</h2>
+    <p>Each one adds its numbers to the report below.</p>
+    <div class="tests">
+      <div><button id="buffers">Smallest buffer</button><span>Plays with less and less time to spare. About a minute.</span></div>
+      <div><button id="ten">Ten minutes</button><span>Plays on and counts every dropout. Lock the screen or open another app on the way: the report says what happened.</span></div>
+      <div><button id="trip">Round trip</button><span>Five short chirps, heard by the microphone. Turn it up, no headphones; then again with Bluetooth ones, held to the microphone.</span></div>
+      <div><button id="take">Record</button><span>A take from the microphone while the song plays. Tap again to stop and hear it. Try locking the screen halfway.</span></div>
+      <div><button id="midi">MIDI</button><span>Looks for a MIDI keyboard and plays it on the keys.</span></div>
+      <div><button id="fill">Storage</button><span>Writes up to 1 GB, reads it back and removes it.</span></div>
+      <div><button id="lasting">Lasting storage</button><span>Asks this browser not to delete what the page keeps.</span></div>
+      <div><button id="way">Shared memory</button><span>Opens the page the other way: threads that share memory.</span></div>
+      <div><button id="forget">Remove everything</button><span>Deletes the song and all else this page keeps.</span></div>
+    </div>
+    <label><input type="checkbox" id="awake" checked> Keep the screen on while playing</label>
+  </section>
+  <section>
+    <h2>Report</h2>
+    <p>Copy it and send it to whoever gave you this page.</p>
+    <textarea id="report" readonly rows="18" aria-label="Report"></textarea>
+    <button id="copy">Copy the report</button>
+  </section>
+</main>
+<footer><a href="https://github.com/ajhrtmn/backline/tree/main/spikes/web-audio">Source</a>, GPL-3.0-or-later</footer>
+<script type="module" src="page.js"></script>
+</body>
+</html>

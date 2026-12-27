@@ -1,0 +1,33 @@
+/* Colours, sizes and radii come from design/tokens.json (page.js); these are
+   what shows if that can't be read. */
+:root {
+  --bg: #111315; --panel: #15181a; --raise: #1b1f21; --line: #262b2e; --text: #e6e8e6; --muted: #9aa3a0;
+  --signal: #4fd18b; --accentDeep: #3b1240; --accentDim: #7e2a8a; --accent: #e879f9; --accentBright: #f5b8ff;
+  --size-3: 13px; --size-4: 15px; --size-5: 18px; --size-6: 22px;
+  --space-0: 4px; --space-1: 8px; --space-2: 12px; --space-3: 16px; --space-4: 24px;
+  --radius-control: 6px; --finger: 44px; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 720px; padding: var(--space-3); padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom)); background: var(--bg); color: var(--text); font: var(--size-4)/1.45 system-ui, sans-serif; }
+h1 { font-size: var(--size-6); margin: 0; }
+h2 { font-size: var(--size-5); margin: var(--space-4) 0 var(--space-1); }
+p, span, footer { color: var(--muted); }
+p { margin: var(--space-1) 0; }
+button { min-height: var(--finger); padding: 0 var(--space-3); font: inherit; color: inherit; background: var(--raise); border: 1px solid var(--line); border-radius: var(--radius-control); touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+button:active, button[aria-pressed="true"] { background: var(--accentDeep); border-color: var(--accentDim); color: var(--accentBright); }
+:focus-visible { outline: 2px solid var(--accentBright); outline-offset: 2px; }
+.transport { display: flex; gap: var(--space-2); align-items: center; position: sticky; top: 0; padding: var(--space-2) 0; background: var(--bg); z-index: 1; }
+.big { min-width: 96px; min-height: 56px; font-size: var(--size-5); }
+.pads { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: var(--space-1); margin-bottom: var(--space-1); }
+.pads button { min-height: 64px; padding: 0; font-size: var(--size-3); touch-action: none; }
+.track { display: grid; grid-template-columns: 6.5em var(--finger) 1fr; gap: var(--space-2); align-items: center; min-height: var(--finger); }
+.track button { padding: 0; }
+.track div { position: relative; }
+.track i { position: absolute; left: 0; bottom: 4px; height: 3px; width: 100%; background: var(--signal); transform: scaleX(0); transform-origin: left; }
+input[type="range"] { width: 100%; height: var(--finger); margin: 0; accent-color: var(--accent); }
+input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--accent); }
+label { display: flex; gap: var(--space-1); align-items: center; min-height: var(--finger); }
+.tests div { display: grid; grid-template-columns: 10em 1fr; gap: var(--space-2); align-items: center; margin-bottom: var(--space-1); }
+textarea { width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-control); font: var(--size-3)/1.4 ui-monospace, monospace; padding: var(--space-1); }
+a { color: var(--accentBright); }
+@media (max-width: 480px) { .pads { grid-template-columns: repeat(4, minmax(0, 1fr)); } .tests div { grid-template-columns: 1fr; gap: 0; margin-bottom: var(--space-2); } }
