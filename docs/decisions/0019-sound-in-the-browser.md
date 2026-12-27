@@ -1,6 +1,6 @@
 # ADR-0019: Sound in the browser: the engine inside the audio thread, by messages
 
-- Status: proposed; waits for the rest of the iPhone's numbers and AJ's yes
+- Status: proposed; the numbers are in, it waits for AJ's yes
 - Date: 2026-12-27
 
 ## Context
@@ -29,7 +29,7 @@ instruments and a limiter.
 | First answer after the tap (30 s allowed) | 9.9 s | not timed | not timed |
 | Page hidden | plays on | not tried | plays on, 147 s of it seen, and 10 s while recording |
 | Round trip, speaker to microphone | not tried | not tried | 126.8 ms, five times the same |
-| A take | pretend microphone: no sample lost; left in the middle, 4.9 s of about 5 still there | not tried | never stopped, then the page reloaded: 151 s still there; *what it holds of a locked screen: open* |
+| A take | pretend microphone: no sample lost; left in the middle, 4.9 s of about 5 still there | not tried | 45.5 s recorded, 45.5 kept, the microphone heard on through 25 s away from the page; one never stopped, then the page reloaded: 151 s still there |
 | MIDI | yes | yes | none |
 | Room for files | 10 GB | 10 GB | 38 GB; 1 GB in a private tab |
 | Private window | files work | files work | no files: the song stays in memory |
@@ -71,6 +71,9 @@ Android phone.
 - 127 ms from speaker to microphone is too long to hear yourself through the
   page. A take is moved back by what was measured; whether that stays the same
   from day to day is for piece 8 to find out.
+- Only one tab can hold a song's files. With the page open twice, the iPhone's
+  second tab was most likely refused for that ("InvalidStateError") and played
+  from memory. The studio says the song is open in another tab.
 - Stop ends a take too. AJ pressed the big Stop twice and the spike recorded on.
 - Where there's no file store the song stays in memory, and the page says it
   goes when the tab closes.

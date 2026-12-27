@@ -91,10 +91,11 @@ Android and Chromebook results are missing.
 - **Budget:** the page under 1 MB, a first answer within 30 seconds of the first tap.
 - **Hostile:** the page hidden, asleep and woken; headphones pulled out; a device at 44.1 kHz; no microphone allowed; storage refused (a private window).
 - **Built (Dec 27, 2026), not closed yet.** The page is up at https://ajhrtmn.github.io/backline/, 451 KB, and holds nothing of the studio. The numbers and the choice are in ADR-0019, which waits for AJ's yes.
-- **Ten minutes:** no dropout in Chrome or Firefox on AJ's PC; one on their iPhone (57 ms), just after the page was left. Round trip there: 126.8 ms. An ordinary tab keeps files, with room for 38 GB. *Open on the iPhone:* the take itself, Bluetooth, the home screen, and storage after a week.
+- **Ten minutes:** no dropout in Chrome or Firefox on AJ's PC; one on their iPhone (57 ms), just after the page was left. Round trip there: 126.8 ms. An ordinary tab keeps files, with room for 38 GB. A take there was whole, also while the page was away. *Open on the iPhone:* Bluetooth, the home screen, headphones pulled out, and storage after a week.
 - **Hostile, tried on the PC:** hidden (Chrome), asleep and woken (both), sound at 44.1 kHz (the browser converts it; not on a device of that rate), microphone refused (Chrome), private windows (both). *Not tried:* headphones pulled out. Storage refused: seen on the iPhone.
 - **Tests:** 14 in Rust and 4 of the page's own threads in Node.
 - **Not measured:** Android and Chromebook.
+- **The budgets marked \*:** a 5-minute WAV within 5 s stands: the iPhone makes and stores the test song (98 MB) in 0.4 s, and Chrome wrote 1,082 MB a second. Under 250 MB for a 16-track song stands: the engine with 5.5 s of every track takes 74. Play within 150 ms stands as an aim: the browser's own part is 11 ms on the iPhone and up to 48 on the PC. Those that name a Chromebook stay aims.
 
 ### 2. What's played, out of the bridge
 - **Delivers:** `EngineSong`, its lanes, modulation and steps in a crate without C++ types; the bridge only translates. Nothing changes on screen or in sound.

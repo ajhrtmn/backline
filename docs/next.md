@@ -4,7 +4,7 @@
 
 **Model and effort:** Opus 5.6, high. One chat, this piece only.
 
-**State:** the page is up (https://ajhrtmn.github.io/backline/) and measured in Chrome and Firefox on AJ's PC: ten minutes, no dropout. ADR-0019 proposes messages, not shared memory. **Open:** one take on AJ's iPhone (all its other numbers are in), then AJ's yes to the ADR. A week later: is the song still there? What's left is to fill in the ADR's table, settle the budgets marked *, close piece 1 in `M6b.md` and write this file for piece 2.
+**State:** the page is up (https://ajhrtmn.github.io/backline/) and measured in Chrome and Firefox on AJ's PC: ten minutes, no dropout. ADR-0019 proposes messages, not shared memory. The iPhone's numbers are in too. **Open:** AJ's yes to the ADR. Then set it to accepted, close piece 1 in `M6b.md` and write this file for piece 2. Around January 3: is the song still on AJ's iPhone (the report's "Song" and "Here before" lines)?
 
 **First:** the last finished CI and nightly on main.
 
