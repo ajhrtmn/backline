@@ -28,7 +28,7 @@ function show() {
   due = true;
   setTimeout(() => {
     due = false;
-    $("report").value = ["Backline sound test, 1", ...[...lines].map(([k, v]) => `${k}: ${v}`), "", "What happened:", ...events].join("\n");
+    $("report").value = ["Backline sound test, 2", ...[...lines].map(([k, v]) => `${k}: ${v}`), "", "What happened:", ...events].join("\n");
   }, 100);
 }
 
@@ -58,7 +58,7 @@ async function open() {
   bytes = WebAssembly.validate(simd) ? simd : plain; // an older browser gets the plain one
   others = plain;
   const o = await ask("open", { bytes, rate: RATE });
-  note("Files", o.files ? "private file store works" : `no file store (${o.why}); the song stays in memory`);
+  note("Files", o.files ? "private file store works" : `no file store (${o.why}); the song stays in memory. A private tab has none: try an ordinary one`);
   if (o.visits) note("Here before", o.visits.length ? o.visits.map((d) => new Date(d).toISOString().slice(0, 16)).join(", ") : "no, first visit");
   if (o.rescued) note("A take that was cut short", `${o.rescued.toFixed(1)} s of it were still there`);
 }
@@ -106,10 +106,12 @@ function dropped() {
   if (!s) return null;
   return { events: s.underrunEvents ?? s.fallbackFramesEvents ?? 0, ms: s.underrunDuration !== undefined ? s.underrunDuration * 1000 : s.fallbackFramesDuration ?? 0 };
 }
+// Late against the browser's own buffer, so not where it doesn't tell its size.
+const late = () => (ctx.baseLatency ? `${last.late ?? 0} late blocks` : "late blocks not known here");
 const load = (m) => (100 * m.busy) / ((m.blocks * 128000) / RATE);
 function numbers() {
   const d = dropped();
-  return `${last.gaps ?? 0} gaps (${(last.lost ?? 0).toFixed(0)} ms lost), ${last.late ?? 0} late blocks, longest pause ${(last.longest ?? 0).toFixed(0)} ms, `
+  return `${last.gaps ?? 0} gaps (${(last.lost ?? 0).toFixed(0)} ms lost), ${late()}, longest pause ${(last.longest ?? 0).toFixed(0)} ms, `
     + `waited for storage ${last.starved ?? 0}, load ${load(last).toFixed(1)}%${last.fine ? "" : " (rough clock)"}`
     + (d ? `, browser counted ${d.events} (${d.ms.toFixed(0)} ms)` : "");
 }
@@ -243,19 +245,26 @@ function test(id, run) {
   };
 }
 
+/** An iPhone starts a new sound only inside a tap: wait for one, anywhere. */
+async function tapped() {
+  const before = $("now").textContent;
+  say("Your phone wants a tap for each step: tap anywhere to go on.");
+  await new Promise((go) => document.addEventListener("click", () => { ctx.resume().then(go); }, { once: true, capture: true }));
+  say(before);
+}
 async function buffers() {
   await play(false);
   const found = [];
   for (const hint of [0, 0.01, 0.02, 0.04, 0.08, "playback"]) {
     say(`Trying a buffer of ${hint === 0 ? "as little as possible" : hint === "playback" ? "as much as it likes" : `${hint * 1000} ms`}`);
     await connect(hint);
-    if (ctx.state !== "running") throw new Error("the browser wants a tap before each start");
+    if (ctx.state !== "running") await tapped();
     await play(true);
     node.port.postMessage({ clear: 1 });
     const before = dropped();
     await sleep(8000);
     const after = dropped();
-    found.push(`${hint}: ${latency()}, ${last.gaps} gaps, ${last.late} late, longest ${last.longest.toFixed(0)} ms, load ${load(last).toFixed(1)}%${after ? `, browser ${after.events - before.events}` : ""}`);
+    found.push(`${hint}: ${latency()}, ${last.gaps} gaps, ${late()}, longest ${last.longest.toFixed(0)} ms, load ${load(last).toFixed(1)}%${after ? `, browser ${after.events - before.events}` : ""}`);
     note("Buffers", `\n  ${found.join("\n  ")}`);
     await play(false);
   }
