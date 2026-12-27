@@ -297,3 +297,55 @@ fn the_menu_smooths_whats_selected_and_puts_it_all_back() {
     assert_eq!((h.patches(), h.peak(23_990, 24_010)), (0, 0.9));
     let _ = Action::SetTool(Tool::Smart);
 }
+
+/// A finger: it isn't anywhere before it lands or once it's lifted.
+#[test]
+fn a_finger_alone_draws_smooths_and_puts_back() {
+    let finger = |h: &mut Hand, path: &[Pos2]| {
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        h.step(vec![Event::PointerGone]);
+        h.step(vec![Event::PointerMoved(path[0]), button(path[0], true)]);
+        for p in path {
+            h.step(vec![Event::PointerMoved(*p)]);
+        }
+        h.step(vec![
+            button(path[path.len() - 1], false),
+            Event::PointerGone,
+        ]);
+        h.settle();
+    };
+    let mut h = hand();
+    let line = [23_998, 24_001, 24_005].map(|s| h.at(s, 0.25));
+    finger(&mut h, &line);
+    assert_eq!(h.patches(), 1, "drawn over, in the channel it's on");
+    // What the Pencil does there is a menu in the toolbar, by a tap too.
+    let tap = |h: &mut Hand, says: &str| {
+        let at = h.shapes.iter().rev().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == says => Some(t.pos + t.galley.size() / 2.0),
+            _ => None,
+        });
+        finger(h, &[at.unwrap_or_else(|| panic!("no {says:?}"))]);
+    };
+    for (does, name) in [(Does::PutBack, "Put back"), (Does::Smooth, "Smooth")] {
+        let now = h.app.edit.clicks.does;
+        let open = h.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with("On a wave") => {
+                Some(t.galley.text().to_owned())
+            }
+            _ => None,
+        });
+        tap(&mut h, &open.expect("its menu"));
+        tap(&mut h, name);
+        assert!(h.app.edit.clicks.does == does && now != does, "{name}");
+        let spot = h.at(24_001, 0.5);
+        finger(&mut h, &[spot]);
+        let left = usize::from(does == Does::Smooth);
+        assert_eq!(h.patches(), left, "{name}: {:?}", h.app.answer);
+    }
+    assert!(h.peak(24_000, 24_003) < 0.25);
+}

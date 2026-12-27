@@ -349,3 +349,48 @@ fn comping_says_what_it_needs_and_fits_a_phone() {
     }
     assert!(!h.app.life.comping);
 }
+
+/// A finger: it isn't anywhere before it lands or once it's lifted.
+#[test]
+fn a_finger_alone_goes_along_the_marks_and_comps_sections() {
+    let finger = |h: &mut Hand, path: &[egui::Pos2]| {
+        let go = |h: &mut Hand, e: Vec<egui::Event>| frame(&mut h.app, &mut h.song, &h.ctx, e);
+        go(h, vec![egui::Event::PointerGone]);
+        go(
+            h,
+            vec![egui::Event::PointerMoved(path[0]), press(path[0], true)],
+        );
+        for p in path {
+            go(h, vec![egui::Event::PointerMoved(*p)]);
+        }
+        let last = path[path.len() - 1];
+        go(h, vec![press(last, false), egui::Event::PointerGone]);
+        h.settle();
+    };
+    let mut h = Hand::new();
+    h.say("history on");
+    let edit = all_drawn_at(&mut h.app, &mut h.song, &h.ctx, "Edit")[0];
+    let y = edit.center().y - ROW;
+    finger(&mut h, &[egui::pos2(900.0, y), egui::pos2(500.0, y)]);
+    assert!(h.app.life.is_past(), "dragged into the past");
+    assert_eq!(h.app.history_mark().as_deref(), Some("first"));
+    finger(&mut h, &[egui::pos2(900.0, y)]);
+    assert_ne!(h.app.history_mark().as_deref(), Some("first"));
+    let now = all_drawn_at(&mut h.app, &mut h.song, &h.ctx, "Now");
+    if let Some(at) = now.last() {
+        finger(&mut h, &[at.center()]);
+    }
+    assert!(!h.app.life.is_past(), "Now takes it back");
+
+    let mut h = sectioned();
+    h.say("history.comp on");
+    let y = row_of(&mut h, "Other");
+    let cells = all_drawn_at(&mut h.app, &mut h.song, &h.ctx, "Chorus");
+    let cell = cells.iter().find(|r| (r.center().y - y).abs() < 6.0);
+    finger(&mut h, &[cell.expect("its cell").center()]);
+    let is = |s: &str| Some(s.to_owned());
+    assert_eq!(sources(&h), [is("Main"), is("Other"), is("Main")]);
+    let y = row_of(&mut h, "Main");
+    finger(&mut h, &[egui::pos2(480.0, y), egui::pos2(930.0, y)]);
+    assert_eq!(sources(&h), [is("Main"), is("Main"), is("Main")]);
+}
