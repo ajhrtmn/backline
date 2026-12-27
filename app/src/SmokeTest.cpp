@@ -104,13 +104,6 @@ struct SmokeTest::Device : juce::Thread
 //==============================================================================
 SmokeTest::SmokeTest (BacklineApplication& a) : app (a)
 {
-    if (app.mainComponent != nullptr)
-    {
-        // Once the window has had time to paint.
-        app.mainComponent->setDiagnosticsVisible (true);
-        startTimer (1500);
-        return;
-    }
     device = std::make_unique<Device> (*app.engine, *this);
     if (const auto tour = juce::SystemStats::getEnvironmentVariable ("BL_TOUR", {}); tour.isNotEmpty())
         addTour (juce::File (tour));
@@ -160,17 +153,11 @@ void SmokeTest::finish()
 
 void SmokeTest::timerCallback()
 {
-    if (app.mainComponent != nullptr)
-    {
-        stopTimer();
-        checkShell();
-        return checkClassic();
-    }
     runCanvasStep();
 }
 
 //==============================================================================
-// Whichever window: what the shell around it does.
+// What the shell around the window does.
 
 void SmokeTest::checkShell()
 {
@@ -301,11 +288,7 @@ void SmokeTest::addCanvasSteps()
         }
         return false;
     });
-    step ("the shell's own checks", [this]
-    {
-        expect (app.mainWindow == nullptr && app.mainComponent == nullptr, "the classic window opened");
-        checkShell();
-    }, {});
+    step ("the shell's own checks", [this] { checkShell(); }, {});
     picture ("1-demo");
 
     // A song in a folder, made, closed and opened again.
@@ -342,6 +325,13 @@ void SmokeTest::addCanvasSteps()
         app.canvasWindow->view->filesDropped ({ wav.getFullPathName() }, app.canvasWindow->view->getWidth() / 2,
                                               app.canvasWindow->view->getHeight() * 2 / 3);
     }, [this] { return app.project->clips().size() == 1 && app.binder->getNumBoundClips() == 1; });
+    step ("at the song's rate, with its copy in the cache", [this]
+    {
+        if (app.project->clips().size() == 1)
+            expect (app.project->clips()[0].length == 48000 * 4, "clip length not in the song's samples");
+        expect (songFolder.getChildFile ("Project/Cache").getNumberOfChildFiles (juce::File::findFiles, "*.wav") == 1,
+                "no converted copy in the cache");
+    }, {});
     const auto cmd = juce::ModifierKeys::commandModifier;
     step ("undo takes the clip away", key (KP ('z', cmd, 'z')), [this] { return app.binder->getNumBoundClips() == 0; });
     step ("redo brings it back", key (KP ('z', cmd | juce::ModifierKeys::shiftModifier, 'Z')),
@@ -494,6 +484,40 @@ void SmokeTest::addCanvasSteps()
             expect (app.getMenuForIndex (i, names[i]).getNumItems() > 0, "the " + names[i] + " menu is empty");
         app.toggleDiagnostics();
     }, [this] { return app.diagnosticsWindow != nullptr; });
+    // What's done is written on the picture, and nothing in it says who
+    // or where you are (plan 2i).
+    type ("actions.show on");
+    step ("a Version is restored, stream-safe", [this]
+    {
+        app.toggleStreamSafe();
+        const auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getFullPathName();
+        expect (! toJuce (redact_text (toRust ("saved to " + home + "/Music/x"))).contains (home), "stream-safe mode left the home folder on screen");
+        expect (app.captureSession().streamSafe && app.captureSession().canvasState.contains ("actions=true"), "the session doesn't remember them");
+        expect (app.canvasWindow->getName().contains ("STREAM SAFE"), "the title doesn't say it's stream-safe");
+        const auto was = app.project->nodes()[0].fader_db;
+        app.saveVersion ("before the fader");
+        const auto saved = app.project->versions();
+        expect (app.runCommand ("fader.set " + toJuce (app.project->nodes()[0].id) + " -20").ok, "couldn't move a fader");
+        app.restoreVersion (toJuce (saved.back().id), "before the fader");
+        expect (app.project->nodes()[0].fader_db == was, "restore didn't bring the fader back");
+        expect (app.project->versions().size() == saved.size() + 1, "restore didn't keep a safety Version");
+        const auto bad = app.runCommand ("fader.set Nobody 0");
+        expect (! bad.ok && bad.message.contains ("Nobody"), "a bad command wasn't refused readably");
+    }, {});
+    type ("mute Smoke on");
+    picture ("6c-actions");
+    step ("the song's settings reach the engine", [this]
+    {
+        for (const juce::String line : { "tempo 96", "song.meter 6/8", "click always" })
+            expect (app.runCommand (line).ok, line + " failed");
+        const auto* tempo = app.edit->tempoSequence.getTempo (0);
+        const auto* meter = app.edit->tempoSequence.getTimeSig (0);
+        expect (tempo != nullptr && std::abs (tempo->getBpm() - 96.0) < 1e-6, "tempo didn't reach the engine");
+        expect (meter != nullptr && meter->numerator == 6 && meter->denominator == 8, "meter didn't reach the engine");
+        expect (app.edit->clickTrackEnabled && ! app.edit->clickTrackRecordingOnly, "click setting didn't reach the engine");
+        app.toggleStreamSafe();
+    }, {});
+    type ("actions.show off");
     step ("diagnostics", [this]
     {
         expect (rt::getViolationCount() == 0, "real-time violations: " + juce::String ((juce::int64) rt::getViolationCount()));
@@ -514,174 +538,5 @@ void SmokeTest::addCanvasSteps()
     step ("the start page", [view] { view->showStart (true); }, {});
     picture ("9-start-page");
 }
-
-//==============================================================================
-// The classic window (`--classic`), until M6 closes.
-
-void SmokeTest::checkClassic()
-{
-    auto& arrange = app.mainComponent->getArrangeView();
-    auto& diag = app.mainComponent->getDiagnostics();
-
-    // 1. The demo project is bound and shown.
-    expect (app.binder->getNumBoundTracks() == app.project->nodes().size(), "binder track count != project nodes");
-    expect (arrange.getNumRows() == (int) app.project->nodes().size(), "arrange rows != project nodes");
-    expect (app.mainComponent->isDiagnosticsVisible(), "diagnostics panel not visible");
-
-    screenshot ("1-demo-arrange", *app.mainWindow);
-
-    // 2. A project round-trips through a folder on disk and into the UI.
-    juce::TemporaryFile tmp (".backline");
-    auto folder = tmp.getFile();
-    try
-    {
-        auto created = project_create_at (toRust (folder.getFullPathName()), "Smoke");
-        auto stack = created->add_node ("", "summing_stack", "Drums");
-        created->add_node (rust::Str (stack.data(), stack.size()), "audio_track", "Kick");
-        created->save_to_disk();
-        created->close_session();
-
-        app.adopt (project_open_at (toRust (folder.getFullPathName())));
-        expect (app.project->is_on_disk(), "reopened project not on disk");
-        expect (! app.project->previous_session_unclean(), "clean close reported as unclean");
-        expect (app.project->nodes().size() == 2, "reopened project lost tracks");
-        expect (arrange.getNumRows() == 2, "arrange didn't switch to the reopened project");
-        expect (app.binder->getNumBoundTracks() == 2, "binder didn't switch to the reopened project");
-
-        // Import a 44.1 kHz file into the 48 kHz project by dropping it on "Kick".
-        auto wav = folder.getSiblingFile (folder.getFileNameWithoutExtension() + "-tone.wav");
-        writeTestTone (wav, 44100.0, 44100);
-        app.importAudio ({ wav.getFullPathName() }, 1, 48000);
-        wav.deleteFile();
-        expect (app.project->clips().size() == 1, "import didn't add a clip");
-        expect (app.binder->getNumBoundClips() == 1, "imported clip not placed in the engine");
-        screenshot ("2-imported-audio", *app.mainWindow);
-        if (app.project->clips().size() == 1)
-            expect (app.project->clips()[0].length == 48000, "clip length not in project samples");
-        expect (folder.getChildFile ("Project/Cache").getNumberOfChildFiles (juce::File::findFiles, "*.wav") == 1,
-                "no converted copy in the cache");
-        app.undo();
-        expect (app.project->clips().empty() && app.binder->getNumBoundClips() == 0, "undo didn't remove the clip");
-        app.redo();
-        expect (app.binder->getNumBoundClips() == 1, "redo didn't restore the clip");
-
-        // Warm restart: remember the view, close, restore, compare.
-        auto drumsId = arrange.nodeId (0);
-        arrange.setCollapsedNodeIds ({ drumsId });
-        arrange.setPixelsPerSecond (123.0);
-        app.edit->getTransport().setPosition (te::TimePosition::fromSeconds (4.5));
-        juce::TemporaryFile sessionTmp (".json");
-        expect (app.captureSession().save (sessionTmp.getFile()), "couldn't write the session file");
-        app.closeCurrentSession();
-        arrange.setCollapsedNodeIds ({});
-        arrange.setPixelsPerSecond (40.0);
-        app.edit->getTransport().setPosition (te::TimePosition());
-        app.restoreSession (SessionState::load (sessionTmp.getFile()));
-        expect (app.project->is_on_disk() && juce::File (toJuce (app.project->root_path())) == folder, "warm restart didn't reopen the project");
-        expect (arrange.getCollapsedNodeIds() == juce::StringArray { drumsId }, "warm restart lost collapsed stacks");
-        expect (arrange.getPixelsPerSecond() == 123.0, "warm restart lost the zoom");
-        expect (std::abs (app.edit->getTransport().getPosition().inSeconds() - 4.5) < 1e-6, "warm restart lost the playhead");
-        expect (! app.project->previous_session_unclean(), "warm restart reported an unclean session");
-
-        // Versions: save, change, restore through the panel's handlers.
-        app.showVersions();
-        app.saveVersion ("smoke start");
-        expect (app.versionsPanel != nullptr && app.versionsPanel->getNumVersions() == 1, "Versions panel didn't list the new Version");
-        auto kickId = arrange.nodeId (1);
-        app.project->set_fader_db (toRust (kickId), -20.0);
-        app.rebind();
-        auto vs = app.project->versions();
-        app.restoreVersion (toJuce (vs[0].id), "smoke start");
-        expect (app.project->nodes()[1].fader_db == 0.0, "restore didn't bring the fader back");
-        expect (app.versionsPanel->getNumVersions() == 2, "restore didn't keep a safety Version");
-        screenshot ("3-versions-window", *app.versionsWindow);
-        screenshot ("4-after-restore", *app.mainWindow);
-        app.versionsWindow = nullptr;
-        app.versionsPanel = nullptr;
-
-        // Note for dev: lands in the project's Lyrics & Notes/Dev notes with a Version mark.
-        auto noteFolder = app.saveDevNote ("smoke test note");
-        expect (noteFolder.getChildFile ("note.md").existsAsFile(), "dev note not written");
-        expect (noteFolder.isAChildOf (folder.getChildFile ("Lyrics & Notes")), "dev note not in the project folder");
-        expect (toJuce (app.project->versions().back().name).startsWith ("Dev note: "), "dev note didn't mark a Version");
-
-        // Command bar, action overlay and stream-safe mode (ADR-0004, plan §2i).
-        {
-            auto before = app.project->nodes().size();
-            app.mainComponent->setActionOverlayVisible (true);
-            app.mainComponent->setStreamSafe (true);
-            app.mainComponent->openCommandBar();
-            auto& bar = app.mainComponent->getCommandBar();
-            expect (bar.runLine ("track.add audio \"Smoke Bass\"").ok, "command bar couldn't add a track");
-            expect (bar.runLine ("fader.set \"Smoke Bass\" -6").ok, "command bar couldn't set a fader");
-            expect (app.project->nodes().size() == before + 1, "command didn't add a node");
-            expect (app.binder->getNumBoundTracks() == app.project->nodes().size(), "command didn't rebind the engine");
-            auto bad = bar.runLine ("fader.set Nobody 0");
-            expect (! bad.ok && bad.message.contains ("Nobody"), "a bad command wasn't refused readably");
-            expect (app.mainComponent->getActionOverlay().getNumShown() == 2, "overlay didn't show the two commands");
-            expect (app.mainComponent->getActionOverlay().getLatest().startsWith ("fader.set"), "overlay shows the wrong command");
-            auto home = juce::File::getSpecialLocation (juce::File::userHomeDirectory).getFullPathName();
-            expect (! toJuce (redact_text (toRust ("saved to " + home + "/Music/x")) ).contains (home), "stream-safe mode left the home folder on screen");
-            expect (app.captureSession().streamSafe && app.captureSession().actionOverlay, "session doesn't remember stream-safe/overlay");
-            app.mainComponent->resized();
-            screenshot ("5-command-bar-and-overlay", *app.mainWindow);
-            app.mainComponent->getCommandBar().close();
-            app.mainComponent->setStreamSafe (false);
-            app.mainComponent->setActionOverlayVisible (false);
-        }
-
-        // Recording: refused readably with nothing armed; arming, settings
-        // and the arm button reach the engine.
-        {
-            for (auto& n : app.project->nodes())
-                if (n.armed) app.project->run_command (toRust ("arm " + toJuce (n.id) + " off"), app.nowMs());
-            juce::String why;
-            app.onto ({}, {}, &why);
-            expect (why.isNotEmpty(), "recording with nothing armed wasn't refused");
-            expect (! app.recorder->isRecording(), "recorder says it's recording with nothing armed");
-            auto& bar = app.mainComponent->getCommandBar();
-            expect (bar.runLine ("tempo 96").ok && bar.runLine ("song.meter 6/8").ok && bar.runLine ("click always").ok
-                        && bar.runLine ("countin 2").ok, "song settings commands failed");
-            auto* tempo = app.edit->tempoSequence.getTempo (0);
-            auto* sig = app.edit->tempoSequence.getTimeSig (0);
-            expect (tempo != nullptr && std::abs (tempo->getBpm() - 96.0) < 1e-6, "tempo didn't reach the engine");
-            expect (sig != nullptr && sig->numerator == 6 && sig->denominator == 8, "meter didn't reach the engine");
-            expect (app.edit->clickTrackEnabled && ! app.edit->clickTrackRecordingOnly, "click setting didn't reach the engine");
-            int track = -1;
-            for (int i = 0; i < (int) app.project->nodes().size(); ++i)
-                if (arrange.nodeHoldsClips (i)) track = i; // the last one, so it isn't hidden in a collapsed stack
-            expect (track >= 0, "no audio track to arm");
-            if (track >= 0)
-            {
-                arrange.onArm (track, true);
-                expect (app.project->nodes()[(size_t) track].armed, "the arm button didn't arm the track");
-                app.mainComponent->repaint();
-                screenshot ("6-armed-track", *app.mainWindow);
-                arrange.onArm (track, false);
-                expect (! app.project->nodes()[(size_t) track].armed, "the arm button didn't disarm the track");
-            }
-        }
-
-        // Transport: seek from the ruler and return to start.
-        arrange.onSeek (2.0);
-        expect (std::abs (app.edit->getTransport().getPosition().inSeconds() - 2.0) < 1e-6, "ruler seek didn't move the transport");
-        app.mainComponent->onReturnToStart();
-        expect (app.edit->getTransport().getPosition().inSeconds() == 0.0, "return to start didn't");
-        app.autosaveNow();
-        app.closeCurrentSession();
-
-    }
-    catch (const std::exception& e) { failures.add (juce::String ("disk round trip threw: ") + e.what()); }
-    folder.deleteRecursively();
-
-    // 3. Diagnostics are live and nothing broke the real-time rules.
-    diag.refresh();
-    const auto& s = diag.getStats();
-    expect (s.rtViolations == 0, "real-time violations: " + juce::String ((juce::int64) s.rtViolations));
-    expect (s.uiFrameMs > 0.0f, "no UI frame time reported (arrange never painted?)");
-
-    finish();
-}
-
 
 } // namespace bl

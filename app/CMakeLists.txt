@@ -18,16 +18,8 @@ target_sources(Backline PRIVATE
     src/CanvasWindow.h
     src/BacklineLookAndFeel.h
     src/BacklineLookAndFeel.cpp
-    src/MainComponent.h
-    src/MainComponent.cpp
-    src/ArrangeView.h
-    src/ArrangeView.cpp
     src/DiagnosticsPanel.h
     src/DiagnosticsPanel.cpp
-    src/CommandBar.h
-    src/CommandBar.cpp
-    src/ActionOverlay.h
-    src/ActionOverlay.cpp
     src/VersionsPanel.h
     src/VersionsPanel.cpp
     src/CanvasComponent.h

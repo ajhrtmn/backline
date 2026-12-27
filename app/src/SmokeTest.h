@@ -61,7 +61,6 @@ private:
     void timerCallback() override;
     void expect (bool ok, const juce::String& what);
     void checkShell();
-    void checkClassic();
     void addCanvasSteps();
     void runCanvasStep();
     /** Do `act`, then wait until it has been drawn and `done` is true. */

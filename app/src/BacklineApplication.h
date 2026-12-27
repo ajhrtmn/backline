@@ -1,6 +1,5 @@
 // Backline — the application: the open song, the engine it plays in, and the
-// window that shows it. The canvas is the window; `--classic` opens the old
-// one instead, until M6 closes.
+// window that shows it.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
@@ -11,11 +10,11 @@
 #include "EditBinder.h"
 #include "Folders.h"
 #include "MidiInputs.h"
-#include "MainComponent.h"
 #include "Recorder.h"
 #include "RealtimeGuard.h"
 #include "SessionState.h"
 #include "DevNotes.h"
+#include "DiagnosticsPanel.h"
 #include "SmokeTest.h"
 #include "SongExport.h"
 #include "SongHearing.h"
@@ -56,38 +55,6 @@ struct BacklineUI : te::UIBehaviour
     }
 };
 
-/** The classic window. */
-class MainWindow : public juce::DocumentWindow
-{
-public:
-    MainWindow (MainComponent* content, juce::MenuBarModel* menu)
-        : DocumentWindow ("Backline", Theme::colour (tokens::color::bg), DocumentWindow::allButtons)
-    {
-        setUsingNativeTitleBar (true);
-       #if JUCE_MAC
-        juce::MenuBarModel::setMacMainMenu (menu);
-       #else
-        setMenuBar (menu);
-       #endif
-        setContentOwned (content, false);
-        setResizable (true, true);
-        centreWithSize (1280, 800);
-        setVisible (true);
-        content->grabKeyboardFocus();
-    }
-
-    ~MainWindow() override
-    {
-       #if JUCE_MAC
-        juce::MenuBarModel::setMacMainMenu (nullptr);
-       #else
-        setMenuBar (nullptr);
-       #endif
-    }
-
-    void closeButtonPressed() override { juce::JUCEApplication::getInstance()->systemRequestedQuit(); }
-};
-
 class BacklineApplication : public juce::JUCEApplication,
                             public juce::MenuBarModel
 {
@@ -110,7 +77,6 @@ public:
         }
 
         smokeTest = commandLine.contains ("--smoke-test");
-        const bool classic = commandLine.contains ("--classic");
 
         try { init_logging (toRust (getLogDirectory().getFullPathName())); }
         catch (const std::exception& e) { DBG ("logging failed: " << e.what()); }
@@ -155,10 +121,7 @@ public:
         loadReader = std::make_unique<LoadReader> (engine->getDeviceManager());
         transport->onLost = [this] (const juce::String& why) { tell ("Stopped", why); };
 
-        if (classic)
-            openClassicWindow();
-        else
-            openCanvasWindow();
+        openCanvasWindow();
         transportTimer.startTimerHz (60);
         updateWindowTitle();
 
@@ -205,7 +168,6 @@ public:
         versionsPanel = nullptr;
         versionsWindow = nullptr;
         closeCurrentSession();
-        mainWindow = nullptr;
         exporter = nullptr;
         printer = nullptr;
         hearing = nullptr;
@@ -241,9 +203,7 @@ public:
     // Menu bar
     juce::StringArray getMenuBarNames() override
     {
-        if (canvasWindow != nullptr)
-            return { "File", "Edit", "Track", "Transport", "View", "Help" };
-        return { "File", "Edit", "Transport", "View" };
+        return { "File", "Edit", "Track", "Transport", "View", "Help" };
     }
 
     /** The canvas's own menus, with the shell's items (files, windows of
@@ -309,56 +269,9 @@ public:
         return m;
     }
 
-    juce::PopupMenu getMenuForIndex (int index, const juce::String& name) override
+    juce::PopupMenu getMenuForIndex (int, const juce::String& name) override
     {
-        if (canvasWindow != nullptr)
-            return canvasMenu (name);
-        juce::PopupMenu m;
-       #if JUCE_MAC
-        const juce::String mod ("Cmd");
-       #else
-        const juce::String mod ("Ctrl");
-       #endif
-        if (index == 0)
-        {
-            m.addItem (menuNew,  "New Project..." + juce::String ("\t") + mod + "+N");
-            m.addItem (menuOpen, "Open Project..." + juce::String ("\t") + mod + "+O");
-            m.addSeparator();
-            m.addItem (menuSave, "Save" + juce::String ("\t") + mod + "+S");
-            m.addItem (menuReveal, "Reveal Project Folder", project->is_on_disk());
-            m.addSeparator();
-            m.addItem (menuVersions, "Versions...\t" + mod + "+Shift+V");
-            m.addItem (menuAudioSettings, "Audio Settings...");
-            m.addItem (menuPlugins, "Plugins...");
-           #if ! JUCE_MAC
-            m.addSeparator();
-            m.addItem (menuQuit, "Quit");
-           #endif
-        }
-        else if (index == 1)
-        {
-            m.addItem (menuUndo, "Undo\t" + mod + "+Z");
-            m.addItem (menuRedo, "Redo\t" + mod + "+Shift+Z");
-        }
-        else if (index == 2)
-        {
-            const bool recording = recorder != nullptr && recorder->isRecording();
-            m.addItem (menuPlay, juce::String (edit->getTransport().isPlaying() ? "Stop" : "Play") + "\tSpace");
-            m.addItem (menuRecord, juce::String (recording ? "Stop Recording" : "Record") + "\tR", true, recording);
-        }
-        else
-        {
-            m.addItem (menuCommandBar, "Command Bar...\t" + mod + "+K");
-            m.addItem (menuStreamSafe, "Stream-Safe Mode\t" + mod + "+Alt+S", true, mainComponent->isStreamSafe());
-            m.addItem (menuActionOverlay, "Show Actions on Screen", true, mainComponent->isActionOverlayVisible());
-            m.addSeparator();
-            m.addItem (menuDiagnostics, "Diagnostics\t" + mod + "+Alt+D", true, mainComponent->isDiagnosticsVisible());
-            m.addItem (menuLogs, "Reveal Logs");
-            m.addSeparator();
-            m.addItem (menuDevNote, "Note for Dev...\t" + mod + "+Alt+N");
-            m.addItem (menuRestart, "Restart Backline (keep my place)\t" + mod + "+Alt+R");
-        }
-        return m;
+        return canvasWindow != nullptr ? canvasMenu (name) : juce::PopupMenu();
     }
 
     void menuItemSelected (int id, int) override
@@ -371,31 +284,22 @@ public:
         }
         switch (id)
         {
-            case menuNew:         newProject(); break;
-            case menuOpen:        openProject(); break;
             case menuSave:        saveProject(); break;
             case menuReveal:      juce::File (toJuce (project->root_path())).revealToUser(); break;
             case menuQuit:        systemRequestedQuit(); break;
-            case menuUndo:        undo(); break;
-            case menuRedo:        redo(); break;
-            case menuCommandBar:    mainComponent->openCommandBar(); break;
             case menuStreamSafe:    toggleStreamSafe(); break;
-            case menuActionOverlay: mainComponent->setActionOverlayVisible (! mainComponent->isActionOverlayVisible()); menuItemsChanged(); break;
             case menuDiagnostics: toggleDiagnostics(); break;
             case menuLogs:        getLogDirectory().revealToUser(); break;
             case menuRestart:     restartKeepingPlace(); break;
             case menuVersions:      showVersions(); break;
             case menuDevNote:       noteForDev(); break;
-            case menuAudioSettings: showAudioSettings(); break;
             case menuPlugins:       showPlugins(); break;
-            case menuPlay:          playPause(); break;
-            case menuRecord:        toggleRecord(); break;
             default: break;
         }
     }
 
 private:
-    enum MenuIds { menuNew = 1, menuOpen, menuSave, menuReveal, menuQuit, menuUndo, menuRedo, menuDiagnostics, menuLogs, menuRestart, menuVersions, menuAudioSettings, menuDevNote, menuCommandBar, menuStreamSafe, menuActionOverlay, menuPlay, menuRecord, menuPlugins, menuCanvas = 1000 };
+    enum MenuIds { menuSave = 1, menuReveal, menuQuit, menuDiagnostics, menuLogs, menuRestart, menuVersions, menuDevNote, menuStreamSafe, menuPlugins, menuCanvas = 1000 };
 
     BacklineLookAndFeel lookAndFeel;
     std::unique_ptr<te::Engine> engine;
@@ -432,10 +336,7 @@ private:
     std::deque<BridgePrintJob> printsWaiting;
     std::tuple<bool, int, uint32_t> printShown { false, -2, 0 };
     static constexpr juce::uint32 mostWaitMs = 1000;
-    /** One of these is the app's window: the canvas, or the classic one. */
     std::unique_ptr<CanvasWindow> canvasWindow;
-    MainComponent* mainComponent = nullptr; // owned by the classic window; null with the canvas
-    std::unique_ptr<MainWindow> mainWindow;
     std::unique_ptr<juce::FileChooser> chooser;
     std::optional<rust::Box<Sounds>> sounds;
     juce::File smokeLibrary;
@@ -466,28 +367,6 @@ private:
     //==============================================================================
     // Windows
 
-    void openClassicWindow()
-    {
-        mainComponent = new MainComponent (*engine, *project, *binder);
-        mainComponent->onNew  = [this] { newProject(); };
-        mainComponent->onOpen = [this] { openProject(); };
-        mainComponent->onSave = [this] { saveProject(); };
-        mainComponent->onUndo = [this] { undo(); };
-        mainComponent->onRedo = [this] { redo(); };
-        mainComponent->onRestart = [this] { restartKeepingPlace(); };
-        mainComponent->onPlayPause = [this] { playPause(); };
-        mainComponent->onRecord = [this] { toggleRecord(); };
-        mainComponent->getArrangeView().onArm = [this] (int node, bool on) { armTrack (node, on); };
-        mainComponent->onVersions = [this] { showVersions(); };
-        mainComponent->onDevNote = [this] { noteForDev(); };
-        mainComponent->getCommandBar().onRun = [this] (const juce::String& line) { return runCommand (line); };
-        mainComponent->onViewChanged = [this] { menuItemsChanged(); };
-        mainComponent->onReturnToStart = [this] { movePlayhead (0); };
-        mainComponent->getArrangeView().onSeek = [this] (double seconds) { movePlayhead ((int64_t) std::llround (seconds * songRate)); };
-        mainComponent->onFilesDropped = [this] (const juce::StringArray& files, int node, int64_t start) { importAudio (files, node, start); };
-        mainWindow = std::make_unique<MainWindow> (mainComponent, this);
-    }
-
     void openCanvasWindow()
     {
         canvasWindow = std::make_unique<CanvasWindow> (*project);
@@ -502,12 +381,6 @@ private:
         previewOnCanvas();
         lostShown = true; // a new window knows of none
         showLostSettings();
-    }
-
-    /** Whichever window the app has. */
-    juce::DocumentWindow* appWindow() const
-    {
-        return canvasWindow != nullptr ? static_cast<juce::DocumentWindow*> (canvasWindow.get()) : mainWindow.get();
     }
 
     /** Keys for the shell's own menu items; the canvas has the rest. */
@@ -528,22 +401,14 @@ private:
 
     void toggleStreamSafe()
     {
-        if (mainComponent != nullptr)
-            mainComponent->setStreamSafe (! stream_safe());
-        else
-        {
-            set_stream_safe (! stream_safe());
-            say (stream_safe() ? "Stream-safe mode is on: paths and names are hidden" : "Stream-safe mode is off");
-        }
+        set_stream_safe (! stream_safe());
+        say (stream_safe() ? "Stream-safe mode is on: paths and names are hidden" : "Stream-safe mode is off");
         updateWindowTitle();
         menuItemsChanged();
     }
 
-    /** The classic window has its own panel; the canvas, a window. */
     void toggleDiagnostics()
     {
-        if (mainComponent != nullptr)
-            return mainComponent->setDiagnosticsVisible (! mainComponent->isDiagnosticsVisible());
         if (diagnosticsWindow != nullptr && diagnosticsWindow->isVisible())
             return diagnosticsWindow.reset();
         auto* panel = new DiagnosticsPanel (*engine);
@@ -568,24 +433,13 @@ private:
         canvasWindow->view->requestFrame();
     }
 
+    /** What the shell did, for View > Show Actions on Screen. */
     void showAction (const juce::String& what, const juce::String& keys = {})
     {
-        if (mainComponent != nullptr)
-            mainComponent->showAction (what, keys);
-        if (canvasWindow != nullptr)
-        {
-            canvasWindow->view->gui().show_action (toRust (what), toRust (keys));
-            canvasWindow->view->requestFrame();
-        }
-    }
-
-    /** A notice with a button in the classic window; the canvas says it. */
-    void showNotice (const juce::String& text, const juce::String& button, std::function<void()> onClick)
-    {
-        if (mainComponent != nullptr)
-            mainComponent->showNotice ("  " + text, button, std::move (onClick));
-        else
-            say (text);
+        if (canvasWindow == nullptr)
+            return;
+        canvasWindow->view->gui().show_action (toRust (what), toRust (keys));
+        canvasWindow->view->requestFrame();
     }
 
     //==============================================================================
@@ -608,7 +462,7 @@ private:
 
     void updateWindowTitle()
     {
-        auto* window = appWindow();
+        auto* window = canvasWindow.get();
         if (window == nullptr)
             return;
         auto title = toJuce (project->title());
@@ -618,8 +472,7 @@ private:
             title << juce::String::fromUTF8 ("  —  ") << juce::File (toJuce (project->root_path())).getFileName();
         else
             title << "  (not saved)";
-        // The classic window has a badge for it; here the title says so.
-        if (canvasWindow != nullptr && stream_safe())
+        if (stream_safe())
             title << juce::String::fromUTF8 ("  ·  STREAM SAFE");
         window->setName (juce::String::fromUTF8 ("Backline  ·  ") + title);
     }
@@ -659,44 +512,23 @@ private:
             s.projectPath = toJuce (project->root_path());
         if (edit != nullptr)
             s.playheadSeconds = edit->getTransport().getPosition().inSeconds();
-        if (mainComponent != nullptr)
-        {
-            auto& arrange = mainComponent->getArrangeView();
-            s.pixelsPerSecond = arrange.getPixelsPerSecond();
-            s.scroll = mainComponent->getScroll();
-            s.collapsedNodes = arrange.getCollapsedNodeIds();
-            s.diagnosticsVisible = mainComponent->isDiagnosticsVisible();
-            s.streamSafe = mainComponent->isStreamSafe();
-            s.actionOverlay = mainComponent->isActionOverlayVisible();
-        }
-        else
-            s.streamSafe = stream_safe();
+        s.streamSafe = stream_safe();
         if (canvasWindow != nullptr)
+        {
             s.canvasState = toJuce (canvasWindow->view->gui().prefs());
-        if (auto* window = appWindow())
-            s.windowState = window->getWindowStateAsString();
+            s.windowState = canvasWindow->getWindowStateAsString();
+        }
         return s;
     }
 
     /** Apply the view parts of a session to whatever project is open. */
     void applyView (const SessionState& s)
     {
-        if (auto* window = appWindow(); window != nullptr && s.windowState.isNotEmpty())
+        if (auto* window = canvasWindow.get(); window != nullptr && s.windowState.isNotEmpty())
             window->restoreWindowStateFromString (s.windowState);
         // BACKLINE_STREAM_SAFE=1 wins over a session saved with it off.
         const bool safe = s.streamSafe || stream_safe();
-        if (mainComponent != nullptr)
-        {
-            auto& arrange = mainComponent->getArrangeView();
-            arrange.setPixelsPerSecond (s.pixelsPerSecond);
-            arrange.setCollapsedNodeIds (s.collapsedNodes);
-            mainComponent->setDiagnosticsVisible (s.diagnosticsVisible);
-            mainComponent->setStreamSafe (safe);
-            mainComponent->setActionOverlayVisible (s.actionOverlay);
-            mainComponent->resized();
-            mainComponent->setScroll (s.scroll);
-        }
-        else if (safe != stream_safe())
+        if (safe != stream_safe())
             set_stream_safe (safe);
         if (canvasWindow != nullptr && s.canvasState.isNotEmpty())
             canvasWindow->view->gui().apply_prefs (toRust (s.canvasState));
@@ -724,7 +556,7 @@ private:
 
     void saveSessionIfChanged()
     {
-        if (smokeTest || appWindow() == nullptr)
+        if (smokeTest || canvasWindow == nullptr)
             return;
         auto s = captureSession();
         if (s == lastSavedSession)
@@ -788,8 +620,7 @@ private:
             return;
         newBuildOffered = true;
         log_info ("new build detected");
-        showNotice ("A new build of Backline is ready. Your song is saved; restarting keeps your place" + juce::String (canvasWindow != nullptr ? " (Help > Restart Backline)." : "."),
-                    "Restart into new build", [this] { restartKeepingPlace(); });
+        say ("A new build of Backline is ready. Your song is saved; restarting keeps your place (Help > Restart Backline).");
     }
 
     //==============================================================================
@@ -820,8 +651,6 @@ private:
             return;
         const bool changed = now.playing != transportState.playing || now.recording != transportState.recording;
         transportState = now;
-        if (mainComponent != nullptr)
-            mainComponent->setTransportInfo ((double) now.position / songRate, now.playing, now.recording);
         if (canvasWindow != nullptr)
             canvasWindow->view->requestFrame();
         if (changed)
@@ -929,17 +758,6 @@ private:
         tickTransport();
     }
 
-    void playPause()
-    {
-        const bool busy = transport->isBusy();
-        showAction (busy ? "stop" : "play", "Space");
-        if (busy)
-            transport->stop(); // what was recorded arrives in bringIn
-        else
-            refused ("Can't play", transport->play (*project, onto().nodes));
-        tickTransport();
-    }
-
     /** What Record goes onto (`Project::record_onto`); nothing, and why in
         `why`, when it can't. */
     BridgeOnto onto (const rust::String& on = {}, const rust::Vec<rust::String>& recent = {}, juce::String* why = nullptr) const
@@ -967,17 +785,6 @@ private:
     }
 
     /** Record into the armed tracks, or stop and keep the takes. */
-    void toggleRecord()
-    {
-        const bool recording = recorder->isRecording();
-        showAction (recording ? "stop recording" : "record", "R");
-        if (recording && ! recorder->isPunchedIn())
-            transport->stop();
-        else
-            refused ("Can't record yet", record());
-        tickTransport();
-    }
-
     /** What the canvas asked of the transport this frame. */
     void followTransport (const CanvasFrame& f)
     {
@@ -1030,15 +837,6 @@ private:
         autosaveNow();
     }
 
-    /** The arm button on a track header: the same as the `arm` command. */
-    void armTrack (int node, bool on)
-    {
-        auto id = mainComponent->getArrangeView().nodeId (node);
-        auto r = runCommand ("arm " + id + (on ? " on" : " off"));
-        if (! r.ok)
-            tell ("Can't arm that", r.message);
-    }
-
     /** The plugin list: scan for VST3 (and AU on macOS) plugins, out of
         process; the list is kept between runs. */
     void showPlugins()
@@ -1067,20 +865,6 @@ private:
         o.launchAsync();
     }
 
-    void showAudioSettings()
-    {
-        auto* selector = new juce::AudioDeviceSelectorComponent (engine->getDeviceManager().deviceManager,
-                                                                 0, 256, 0, 256, true, true, true, false);
-        selector->setSize (560, 520);
-        juce::DialogWindow::LaunchOptions o;
-        o.content.setOwned (selector);
-        o.dialogTitle = "Audio Settings";
-        o.dialogBackgroundColour = Theme::colour (tokens::color::panel);
-        o.resizable = true;
-        o.useNativeTitleBar = true;
-        o.launchAsync();
-    }
-
     void refreshVersions()
     {
         if (versionsPanel != nullptr)
@@ -1092,7 +876,7 @@ private:
         try
         {
             keepPluginStates();
-            if (! buttonCommand ("version.save " + quoted (name), {}, "Couldn't save the Version"))
+            if (! buttonCommand ("version.save " + quoted (name), "Couldn't save the Version"))
                 return refreshVersions();
             if (project->is_on_disk())
                 project->save_to_disk();
@@ -1105,10 +889,9 @@ private:
     {
         try
         {
-            if (! buttonCommand ("version.restore " + quoted (id), {}, "Couldn't restore the Version"))
+            if (! buttonCommand ("version.restore " + quoted (id), "Couldn't restore the Version"))
                 return refreshVersions();
-            showNotice ("Restored \"" + name + "\". Your previous state was saved as a Version; Undo also takes it back.",
-                                       "OK", [this] { if (mainComponent != nullptr) mainComponent->hideNotice(); });
+            say ("Restored \"" + name + "\". Your previous state was saved as a Version; Undo also takes it back.");
         }
         catch (const std::exception& e) { showError ("Couldn't restore the Version", e); }
         refreshVersions();
@@ -1165,9 +948,7 @@ private:
         catch (const std::exception& e) { log_warn (toRust (juce::String ("dev note Version failed: ") + e.what())); }
 
         juce::Image shot;
-        if (mainWindow != nullptr && ! smokeTest)
-            shot = mainWindow->createComponentSnapshot (mainWindow->getLocalBounds());
-        else if (canvasWindow != nullptr)
+        if (canvasWindow != nullptr)
             shot = canvasWindow->view->takeSnapshot(); // asked for as the note opened
 
         auto folder = writeDevNote (devNotesFolder(), n, shot);
@@ -1191,8 +972,7 @@ private:
                 return;
             auto folder = saveDevNote (text);
             if (folder.isDirectory())
-                showNotice ("Note saved for the next batch of fixes.", "Show note",
-                                           [this, folder] { folder.revealToUser(); if (mainComponent != nullptr) mainComponent->hideNotice(); });
+                say ("Note saved for the next batch of fixes: " + folder.getFileName());
             else
                 tell ("Couldn't save the note", "The note folder couldn't be written: " + devNotesFolder().getFullPathName());
         }), true);
@@ -1210,7 +990,8 @@ private:
        #endif
     }
 
-    CommandBar::Result runCommand (const juce::String& line)
+    struct Ran { bool ok = true; juce::String message; };
+    Ran runCommand (const juce::String& line)
     {
         try
         {
@@ -1443,8 +1224,6 @@ private:
 
     void showSong()
     {
-        if (mainComponent != nullptr)
-            mainComponent->setProject (*project);
         if (canvasWindow != nullptr)
             canvasWindow->view->setProject (*project);
     }
@@ -1849,16 +1628,10 @@ private:
                            rust::Slice<const bool> (on.get(), n));
     }
 
-    // The buttons and menu run the same commands as the command bar (M1 gap).
-    void undo() { buttonCommand ("undo", shortcut ("Z"), "Undo failed"); }
-    void redo() { buttonCommand ("redo", shortcut ("Shift+Z"), "Redo failed"); }
-
-    /** A button's command: shown like a typed one, an error shown as one. */
-    bool buttonCommand (const juce::String& line, const juce::String& keys, const juce::String& failTitle)
+    /** A button's command: an error is shown as one. */
+    bool buttonCommand (const juce::String& line, const juce::String& failTitle)
     {
         const auto r = runCommand (line);
-        if (keys.isNotEmpty())
-            showAction (line, keys);
         if (! r.ok)
             tell (failTitle, r.message);
         return r.ok;
@@ -1878,31 +1651,6 @@ private:
         if (! smokeTest)
             juce::AlertWindow::showAsync (juce::MessageBoxOptions().withIconType (juce::MessageBoxIconType::InfoIcon)
                                               .withTitle (title).withMessage (toJuce (redact_text (toRust (message)))).withButton ("OK"), nullptr);
-    }
-
-    /** Import WAV files onto a track, one after another from `start`. */
-    void importAudio (const juce::StringArray& files, int nodeIndex, int64_t start)
-    {
-        auto& arrange = mainComponent->getArrangeView();
-        if (! project->is_on_disk())
-            return tell ("Save the project first", "Audio is copied into the project folder, so save the project (Ctrl/Cmd+S) before importing.");
-        if (! arrange.nodeHoldsClips (nodeIndex))
-            return tell ("Drop onto a track", "Drop audio files onto an audio track's lane, not a stack.");
-
-        auto trackId = arrange.nodeId (nodeIndex);
-        int imported = 0;
-        for (auto& f : files)
-        {
-            try
-            {
-                auto clip = project->import_audio (toRust (trackId), toRust (f), start);
-                start += clip.length;
-                ++imported;
-            }
-            catch (const std::exception& e) { showError ("Couldn't import " + juce::File (f).getFileName(), e); }
-        }
-        if (imported > 0)
-            rebind();
     }
 
     /** The sound library (bl-library): one for the app, whatever song is

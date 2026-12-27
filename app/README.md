@@ -9,10 +9,9 @@ document holds and turns gestures into edits through the bridge.
 | `BacklineApplication.h` | The application: windows, menus, timers (autosave, session, new-build watcher, transport), open/save, import, Versions, dev notes, warm restart |
 | `CanvasWindow.h` | The app's window: the canvas under the system's title bar and menus |
 | `SmokeTest.h/.cpp` | `--smoke-test`: drives the app through its window, with an audio device that has no hardware |
-| `MainComponent` | The main window: top bar, notice bar, arrange view, diagnostics, keys, file drops |
-| `ArrangeView` | Tracks and stacks on the left, clips on a timeline, ruler, playhead, zoom |
-| `VersionsPanel` | Save a Version with a name; list and restore |
-| `DiagnosticsPanel` | Audio load, dropouts, RT violations, frame time, device, recent log |
+| `CanvasComponent` | The canvas in that window: `bl-webui` drawn with OpenGL, its keys, pointer and dropped files |
+| `VersionsPanel` | File > Versions: save one with a name, list and restore |
+| `DiagnosticsPanel` | Help > Diagnostics: audio load, dropouts, RT violations, frame time, device, recent log |
 | `BacklineLookAndFeel` | Colours and fonts from `bl/Tokens.h` (generated from `design/tokens.json`) |
 
 Rules: no literal colours, sizes or fonts (use the tokens); every action is
