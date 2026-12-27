@@ -311,10 +311,19 @@ static void anyRunOfEdits()
                 const auto plan = bl::engine_plan (s.binder->getSong(), *wanted);
                 fulls += plan.full ? 1 : 0;
                 ++steps;
+                auto copies = s.song->copies_version();
                 s.apply();
                 if (k % 8 == 0)
                     s.settle(); // the graph gets built from it, too
                 fresh.binder->rebuild (*s.song, s.files());
+                // A stretched copy that's done in between is in one engine and
+                // not in the other: once more, as the app does (followCopies).
+                for (int again = 0; again < 100 && copies != s.song->copies_version(); ++again)
+                {
+                    copies = s.song->copies_version();
+                    s.apply();
+                    fresh.binder->rebuild (*s.song, s.files());
+                }
                 const auto have = everything (s), want = everything (fresh);
                 const bool same = have == want && bl::EditBinder::describe (*s.edit) == bl::EditBinder::describe (*fresh.edit);
                 CHECK (same);

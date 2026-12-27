@@ -7,7 +7,7 @@ wait 1000
 prefs command=true
 say version.save "This morning"
 say fader.set Kick -3
-say clip.move "Lead Vox#1" 7.1
+say clip.move "Lead Vox#1" 15s
 say clip.delete "Bass#2"
 say clip.duplicate "Gtr Right#1"
 say track.add audio "Tambourine"

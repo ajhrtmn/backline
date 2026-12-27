@@ -198,6 +198,17 @@ impl<'a> Routes<'a> {
         })
     }
 
+    /// Whether it's routed through a bus that's muted or off. The engine
+    /// plays nothing that goes there, so what it sends elsewhere on the way
+    /// isn't heard either. A muted stack goes on playing what's in it.
+    fn ends_in_silence(&self, i: usize) -> bool {
+        let quiet = |k: usize| self.nodes[k].mute || !self.on[k];
+        let stack = |k: usize| self.nodes[k].kind == NodeKind::SummingStack;
+        let way = std::iter::successors(Some(i), |&k| self.next(k)).take(self.nodes.len());
+        way.filter_map(|k| self.outs[k])
+            .any(|k| quiet(k) && !stack(k))
+    }
+
     /// Itself soloed, or inside something that is.
     fn in_a_solo(&self, i: usize) -> bool {
         let mut up = std::iter::successors(Some(i), |&k| self.parents[k]);
@@ -363,6 +374,8 @@ impl Making<'_> {
             n.lanes = lanes_for(&n.lanes, |t| !matches!(t, LaneTarget::Plugin { .. }));
         }
         n.mute &= !self.alone || self.scope.contains(&i);
+        // The bus it ends in may not be in the print to silence it.
+        n.mute |= !self.alone && !self.scope.contains(&i) && self.r.ends_in_silence(i);
         self.route(i, &mut n);
         Some(n)
     }

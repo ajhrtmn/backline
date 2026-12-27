@@ -576,6 +576,29 @@ fn a_solo_counts_in_the_print_also_on_what_plays_elsewhere() {
     );
 }
 
+/// Found by the nightly's random songs (seed 25085): the engine doesn't play
+/// what goes to a bus that's muted or off, nor what that sends elsewhere.
+#[test]
+fn whats_sent_by_a_track_whose_own_bus_is_silent_isnt_in_a_print() {
+    let quiet = |change: &dyn Fn(&mut Project, NodeId, NodeId)| {
+        let mut s = song();
+        let bus = s.p.add_node(None, NodeKind::AuxTrack, "Bus").unwrap();
+        let last = s.p.add_node(None, NodeKind::AuxTrack, "Last").unwrap();
+        s.p.set_output(s.vox, Output::Bus(bus)).unwrap();
+        s.p.set_output(bus, Output::Bus(last)).unwrap();
+        change(&mut s.p, bus, last);
+        let b = s.p.plan_bounce(&Bounced::Whole(s.room)).unwrap();
+        let print = b.songs().next().unwrap().clone();
+        let find = |id| print.walk().iter().any(|(_, n)| n.id == id && n.mute);
+        assert!(!find(s.kick), "it plays elsewhere");
+        find(s.vox)
+    };
+    assert!(!quiet(&|_, _, _| {}));
+    assert!(quiet(&|p, bus, _| p.set_mute(bus, true).unwrap()));
+    assert!(quiet(&|p, bus, _| p.set_active(bus, false).unwrap()));
+    assert!(quiet(&|p, _, last| p.set_mute(last, true).unwrap()));
+}
+
 #[test]
 fn a_folder_isnt_sent_to_a_bus() {
     let Song {
