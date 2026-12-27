@@ -1610,7 +1610,7 @@ song viewer (M6b), Marks on exports (M8).
   **Approve** or **Changes**. Their notes arrive as to-dos. Each round is a Version,
   so "round 3" always means one exact song, and what changed since round 2 is
   written by Compare. A link can end on a date or allow streaming only.
-- **Delivery.** One button with a named set ("streaming", "stems for the mix
+- **Delivery.** (In full under Sending it off, below.) One button with a named set ("streaming", "stems for the mix
   engineer", "vinyl"): files checked for length, level, true peak and clipping,
   named by rule, with a sheet of what's in it. Remembered per client.
 - **Credits and splits.** Who played and wrote what, suggested from who recorded
@@ -1619,6 +1619,55 @@ song viewer (M6b), Marks on exports (M8).
 - **Left out on purpose:** taking payments and holding contracts (link to the tools
   people use), a chat to rival their messenger, and anything that reports on people:
   no time sheets unless you switch time on for yourself, no scores, no velocity.
+
+### Sending it off: exactly what they asked for (Dec 27, 2026, AJ; M8, sets kept per client M8c)
+
+"Mix alternates, stem and multitrack export wizards to get exactly what you need
+to send off." This is the Mix Export wizard. The first question is who it's for, and
+the answer fills in the rest; everything it filled in can be opened and changed.
+
+| For | What it makes, unless you change it |
+|---|---|
+| **Mastering** | The mix, 24-bit or float, at the song's own rate, not limited: it asks about plugins on the master that make it loud and offers a second one with them on, as a reference |
+| **Someone to mix it** | Multitracks: every track from the song's start, dry or as you hear it (or both), with the rough mix, tempo and meter map as MIDI, markers and a sheet |
+| **A label or a distributor** | The master and the mix alternates they list, titles, ISRC and credits filled in |
+| **Film, TV and games** | Full, instrumental, underscore (no lead), 60, 30 and 15 second cuts from sections, and stems that add up to the mix |
+| **A stage** | Backing stems, a click and count-in on their own channel, optional guide cues |
+| **Another studio or a remix** | DAWproject and multitracks; vocal and instrumental, key and tempo in the names |
+| **Yourself** | What you sent last time |
+
+- **Mix alternates are a rule, not a render you set up.** Instrumental, a cappella, TV
+  (no lead, backing stays), clean, vocal up and vocal down by an amount. Each is a
+  few words about what's muted or moved, worked out from what tracks are for (lead,
+  backing, drums…), guessed from their names and changed by a tap. It's never saved
+  into the song, so an instrumental can't be left muted by accident. A clean one uses
+  a word list you mark on the lyrics or the track: mute, reverse or your own clip.
+- **Stems that add up.** Groups by stack or by what tracks are for. Shared reverbs and
+  sidechains go where you say: each stem with its own share, or as stems of their
+  own. It plays them against the mix and says how close the sum is. A plugin on the
+  master that squashes everything makes an exact sum impossible, and it says so
+  instead of passing.
+- **Multitracks that line up.** All from the same first sample and equally long, mono
+  stays mono, tails kept, silent and hidden tracks left out unless ticked. Edits and
+  comps are printed; takes and unprinted plugins can go along.
+- **Names made by rule**, with an example as you type: song, what it is, tempo, key,
+  Version, date. No two alike, safe on every system, in the order of the mixer.
+- **A check before it's sent**, not after: missing files, a take still being
+  chosen, muted or soloed tracks, clipping, true peak, a cut-off tail, silence at the
+  start, wrong length, stand-ins. Each says what's wrong and goes to its place.
+- **One pass.** What can be worked out together is played once; the work goes on in the
+  background and can be stopped, or picked up again after a crash. A change made
+  meanwhile doesn't get into half the files: a set is of one Version, kept with it,
+  and "send it again" after a fix makes only the files that differ.
+- **Out as** a folder or a zip with a sheet anyone can read and check sums, or straight
+  into a review link (M8b). Kept as a set to use again; ours are plain files too
+  (§2r), so a studio can pass its own on. From the command line: `export.set`.
+
+**Exists already:** freeze and bounce in place print any track, off the audio thread
+(M6), and `song.export` writes the mix. **Done when** each set above opens in Reaper
+lined up to the sample; stems without a master plugin null against the mix below
+-90 dB; every mix alternate leaves the song exactly as it was; and a set of 12 mixes and
+100 tracks is made in one go, stopped, and picked up again.
 
 ### The board: every piece of work, whatever it's made of
 
@@ -1734,7 +1783,7 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M6b** | **Backline Web as a free studio** (§2z): sound in the browser, recording, mixing, instruments, the step sequencer, export, a touch layout for phones and tablets; the **song viewer**, local (§2) | On a Chromebook, two takes over a beat, comped, mixed and exported with no account; the song nulls below -90 dB against the desktop; 16 tracks for 10 minutes with no dropout |
 | **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), what's using the processor and memory (§2q), macros, scripts, the Mods folder and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
 | **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, Clean up (files, Versions and Alternates by size and use), managing samples and loops and keeping clips as yours (§2g), tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
-| **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
+| **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard with mix alternates, stems and multitracks (§2aa, Sending it off), MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
 | **M8b** | Sharing a song (§2, ADR-0016; threat model and spike first, outside security review last): sealed packets, change files, stand-ins, direct connections, the mailbox and its hosts, the **WordPress plugin** with the song viewer, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
 | **M8c** | From first idea to delivered (§2aa): a board of songs, videos and artwork with stages, to-dos and checks, albums, review rounds with a client, delivery sets, credits and splits | A client hears a mix two taps from the open song, and their notes are to-dos at the right bars; an album of 12 songs exports in one go; everything but the client's page works offline |
 | **M8d** | Make it your own (§2r): extensions and their starter, passing mods on, a song that opens without them, a fork that builds with one command, walk-throughs CI follows | An extension made from the starter adds a command, a panel and a check; one that hangs, or asks for a file it wasn't given, is stopped while the song plays on; a fresh fork builds and passes CI with none of our keys |
