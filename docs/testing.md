@@ -20,6 +20,7 @@ before it's done. This page says how to run each layer and what it covers.
 | Bounce and freeze fuzz | `BL_SONGS=40 BL_SEED=1000 build-release/tests/cpp/BacklineTests --only "after any bounce"` (six at once, each with its own `HOME`); a wrong one is printed in as few lines as show it, and `BL_SONG="…; …"` plays that again | 12 songs every push |
 | Compare by ear, with real renders | `build/tests/cpp/BacklineTests --only` with a name from `tests/cpp/Hearing.cpp`; `BL_FUZZ_HEARING=4000 BL_FUZZ_SEED=7 … --only "sides meanwhile"` for a longer random run | every push, four platforms |
 | What an edit costs and what's heard of it | `BL_MEASURE=1 build/tests/cpp/BacklineTests --only measure` (optimised build, two minutes; `--only "measure tempo"` for just the tempo map) | — |
+| A real audio interface: takes that line up, playing at 64 samples | `BL_DEVICE="<its name>" BL_DEVICE_OUT=3 BL_DEVICE_IN=5 build/tests/cpp/BacklineTests --only "real device"`: the first of the two outputs it plays on, and the input that hears that one. On an Apollo 3 and 5 are its VIRTUAL channels, so no cable. Very quiet; the interface goes to 48 kHz and back. `BL_DEVICE_SECONDS` plays for longer | never: by hand, on a quiet machine |
 | App smoke test + screenshots | `Backline --smoke-test` with `BL_SCREENSHOT_DIR` set | every push, four platforms |
 | The classic window (until M6 closes) | `Backline --smoke-test --classic` | every push, Linux |
 
@@ -275,7 +276,9 @@ The nightly job uploads those files as an artifact and opens an issue.
 - Recording is tested with a device that has no hardware (the smoke test,
   `tests/cpp/Taking.cpp`, and "M6: the transport" in the C++ tests). A real
   interface, its latency and its drivers still need a
-  person (M1's device exit tests).
+  person (M1's device exit tests), with `tests/cpp/Device.cpp`. Playing on an
+  Apollo has passed; its recording test hasn't had a real run yet, because
+  macOS gave the program that started it no microphone (Dec 27, 2026).
 - On runners with no usable OpenGL (`BL_SMOKE_NO_GL=skip`) the smoke test
   skips painting and pictures, out loud; everything else runs, since frames
   are laid out without it.

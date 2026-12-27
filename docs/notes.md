@@ -202,6 +202,14 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 
 ## C++ tests
 
+- **A Mac without microphone access records silence,** and says nothing: the
+  permission belongs to whatever started the program (Terminal, an editor),
+  not to the test. `Device.cpp` says so when a whole take is silent.
+- An optimiser may leave out a `new` that's deleted straight away: call
+  `::operator new` by name where a test counts allocations.
+- `library_open` with no home has none of the computer's own folders in it.
+  A Mac with Apple's loops has tens of thousands of files there.
+
 - `scripts/cpp-tests.sh` runs the C++ tests in four parts at once, each with
   an empty HOME. After changing them, build first: it runs what's there.
 - `BacklineTests --only` with a name that matches nothing passes with "0

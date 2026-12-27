@@ -18,6 +18,7 @@ void writingTests();
 void usageTests();
 void blendingTests();
 void cuttingTests();
+void deviceTests();
 void bouncingTests();
 void sectionTests();
 void keptStateTests();
@@ -2135,6 +2136,7 @@ int main (int argc, char** argv)
     usageTests();
     blendingTests();
     cuttingTests();
+    deviceTests();
 
     std::cout << "\n" << checks << " checks, " << failures << " failed\n";
     return failures == 0 ? 0 : 1;
