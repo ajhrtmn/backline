@@ -2086,8 +2086,9 @@ int main (int argc, char** argv)
         CHECK (bl::rt::getViolationCount() == before);
         {
             bl::rt::ScopedNoAlloc guard;
-            auto* inside = new int (2);
-            delete inside;
+            // Called by name: an optimiser may leave out a `new` that's
+            // deleted straight away, and clang does.
+            ::operator delete (::operator new (sizeof (int)));
         }
         CHECK (bl::rt::getViolationCount() == before + 1);
     });

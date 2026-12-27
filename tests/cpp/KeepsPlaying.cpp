@@ -251,7 +251,8 @@ static void anyRunOfEdits()
         const int cases = fromEnvironment ("BL_FUZZ_CASES", 6), first = fromEnvironment ("BL_FUZZ_SEED", 1);
         std::unique_ptr<Stage> stage, freshStage;
         int fulls = 0, steps = 0, changed = 0, switches = 0;
-        for (int c = 0; c < cases && failures == 0; ++c)
+        const int before = failures; // another test's say nothing about this one
+        for (int c = 0; c < cases && failures == before; ++c)
         {
             // New engines now and then: Tracktion keeps a little of every song
             // it built from nothing, and hundreds of runs would crawl.

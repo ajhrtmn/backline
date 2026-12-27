@@ -390,3 +390,15 @@ fn a_sound_is_found_however_its_path_is_typed() {
     assert!(!l.favourite(typed, None).unwrap());
     assert!(l.favourite("nowhere/at/all.wav", None).is_err());
 }
+
+/// Tests and the app's smoke test say so: a Mac can have tens of thousands
+/// of Apple's loops, and they'd be listened to for hours.
+#[test]
+fn without_a_home_none_of_this_computers_folders_are_looked_through() {
+    assert!(bl_library::usual_folders(None).is_empty());
+    let home = std::path::Path::new("/Users/someone");
+    assert_eq!(
+        bl_library::usual_folders(Some(home)).len(),
+        if cfg!(target_os = "macos") { 2 } else { 0 }
+    );
+}

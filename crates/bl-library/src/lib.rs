@@ -41,14 +41,14 @@ pub struct Library {
     notice: Option<String>,
 }
 
-/// Where Apple's loops live on a Mac; nowhere elsewhere.
+/// Where Apple's loops live on a Mac; nowhere elsewhere. Without a home it's
+/// a test's library, and none of this computer's folders are in it.
 pub fn usual_folders(home: Option<&Path>) -> Vec<PathBuf> {
-    if !cfg!(target_os = "macos") {
+    let Some(home) = home.filter(|_| cfg!(target_os = "macos")) else {
         return Vec::new();
-    }
-    let shared = Path::new("/Library/Audio/Apple Loops");
-    let own = home.map(|h| h.join("Library/Audio/Apple Loops"));
-    std::iter::once(shared.to_path_buf()).chain(own).collect()
+    };
+    let loops = "Library/Audio/Apple Loops";
+    vec![Path::new("/").join(loops), home.join(loops)]
 }
 
 impl Library {
