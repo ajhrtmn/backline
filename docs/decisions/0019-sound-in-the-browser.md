@@ -29,7 +29,7 @@ instruments and a limiter.
 | First answer after the tap (30 s allowed) | 9.9 s | not timed | not timed |
 | Page hidden | plays on | not tried | plays on, 147 s of it seen, and 10 s while recording |
 | Round trip, speaker to microphone | not tried | not tried | 126.8 ms, five times the same |
-| A take | pretend microphone: no sample lost; left in the middle, 4.9 s of about 5 still there | not tried | *open* |
+| A take | pretend microphone: no sample lost; left in the middle, 4.9 s of about 5 still there | not tried | never stopped, then the page reloaded: 151 s still there; *what it holds of a locked screen: open* |
 | MIDI | yes | yes | none |
 | Room for files | 10 GB | 10 GB | 38 GB; 1 GB in a private tab |
 | Private window | files work | files work | no files: the song stays in memory |

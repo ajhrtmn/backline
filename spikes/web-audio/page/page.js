@@ -2,6 +2,8 @@
 // is made in sound.js, all files are disk.js's. Nothing is sent anywhere.
 
 const query = new URLSearchParams(location.search);
+// Each build has its own address, so a phone never mixes old files with new.
+const VERSION = new URL(import.meta.url).search;
 const RATE = Number(query.get("rate")) || 48000;
 const SHARED = query.get("way") === "shared";
 const NAMES = ["Kick", "Snare", "Clap", "Hats", "Open hat", "Toms", "Ride", "Bass", "Sub", "Keys left", "Keys right", "Pad", "Strings", "Arp", "Lead", "Bells"];
@@ -28,7 +30,7 @@ function show() {
   due = true;
   setTimeout(() => {
     due = false;
-    $("report").value = ["Backline sound test, 4", ...[...lines].map(([k, v]) => `${k}: ${v}`), "", "What happened:", ...events].join("\n");
+    $("report").value = ["Backline sound test, 5", ...[...lines].map(([k, v]) => `${k}: ${v}`), "", "What happened:", ...events].join("\n");
   }, 100);
 }
 
@@ -44,7 +46,7 @@ function ask(job, more = {}, move = []) {
 }
 async function open() {
   if (worker) return;
-  worker = new Worker("disk.js");
+  worker = new Worker(`disk.js${VERSION}`);
   worker.onerror = (e) => event(`worker failed: ${e.message}`);
   worker.onmessage = ({ data }) => {
     if (data.made) say(`Making the song: ${data.made} of 16`);
@@ -54,7 +56,7 @@ async function open() {
     waiting.delete(data.id);
     if (data.error) w.no(new Error(data.error)); else w.ok(data.ok);
   };
-  const [simd, plain] = await Promise.all(["engine.wasm", "engine-plain.wasm"].map(async (f) => (await fetch(f)).arrayBuffer()));
+  const [simd, plain] = await Promise.all(["engine.wasm", "engine-plain.wasm"].map(async (f) => (await fetch(f + VERSION)).arrayBuffer()));
   bytes = WebAssembly.validate(simd) ? simd : plain; // an older browser gets the plain one
   others = plain;
   const o = await ask("open", { bytes, rate: RATE });
@@ -81,7 +83,7 @@ async function connect(hint = "interactive") {
   mine.onstatechange = () => { if (mine === ctx) event(`sound is ${mine.state}`); };
   mine.onerror = () => { event("the browser lost the sound device"); if (mine === ctx) say("The browser lost the sound device. Tap Stop, then Play; if that doesn't help, reload the page."); };
   await Promise.race([mine.resume(), sleep(1500)]);
-  await mine.audioWorklet.addModule("sound.js");
+  await mine.audioWorklet.addModule(`sound.js${VERSION}`);
   const shared = SHARED ? new SharedArrayBuffer(128 + 16 * 8 * (1 << 18)) : undefined;
   node = new AudioWorkletNode(mine, "sound", { numberOfInputs: 1, outputChannelCount: [2], processorOptions: { bytes, shared } });
   node.onprocessorerror = () => event("the audio thread failed");
@@ -241,7 +243,22 @@ $("play").onclick = async () => {
 
 // ------------------------------------------------------------------- tests
 
-let busy = false, taking = 0;
+let busy = false, taking = 0, gone = [];
+/** How loud a take is while the page was away, beside the rest of it. */
+function loudness(sound) {
+  const sum = [0, 0], count = [0, 0];
+  for (let i = 0; i < sound.length; i++) {
+    const ms = (i / RATE) * 1000;
+    // Half a second off each end: the clocks differ a little.
+    const away = gone.some(([a, b]) => ms > a + 500 && ms < b - 500), near = gone.some(([a, b]) => ms > a - 500 && ms < b + 500);
+    if (near && !away) continue;
+    const k = away ? 1 : 0;
+    sum[k] += sound[i] * sound[i];
+    count[k]++;
+  }
+  const db = (k) => (count[k] ? `${(10 * Math.log10(sum[k] / count[k] + 1e-12)).toFixed(0)} dB over ${(count[k] / RATE).toFixed(1)} s` : "nothing to tell");
+  return `loudness while away ${db(1)}, otherwise ${db(0)}`;
+}
 /** One test at a time; whatever goes wrong is said, and the page goes on. */
 function test(id, run) {
   $(id).onclick = async () => {
@@ -357,6 +374,7 @@ test("take", async () => {
     await play(true);
     node.port.postMessage({ clear: 1, take: true });
     taking = Date.now();
+    gone = [];
     $("take").textContent = "Stop recording";
     event("a take begins");
     say("Recording. Tap Stop recording when you're done.");
@@ -373,7 +391,7 @@ test("take", async () => {
   await play(false);
   let quiet = 0;
   for (const v of sound ?? []) if (v === 0) quiet++;
-  note("Take", `${s.toFixed(1)} s by the clock, ${(frames / RATE).toFixed(1)} s heard, ${(kept / RATE).toFixed(1)} s kept, ${((100 * quiet) / Math.max(1, kept)).toFixed(0)}% exact silence, ${last.noMic ?? 0} blocks with no microphone, ${last.gaps ?? 0} gaps`);
+  note("Take", `${s.toFixed(1)} s by the clock, ${(frames / RATE).toFixed(1)} s heard, ${(kept / RATE).toFixed(1)} s kept, ${((100 * quiet) / Math.max(1, kept)).toFixed(0)}% exact silence, ${last.noMic ?? 0} blocks with no microphone, ${last.gaps ?? 0} gaps; ${loudness(sound ?? [])}`);
   event("the take ends");
   hush();
   if (!kept) return say("Nothing was recorded: see Take in the report.");
@@ -463,6 +481,7 @@ document.addEventListener("visibilitychange", () => {
   if (!away) return;
   const wall = (Date.now() - away.wall) / 1000, sound = (ctx?.currentTime ?? 0) - away.sound;
   event(`page back after ${wall.toFixed(1)} s${playing ? `; sound went on for ${sound.toFixed(1)} s of them` : ""}${ctx ? `, sound is ${ctx.state}` : ""}`);
+  if (taking) gone.push([away.wall - taking, Date.now() - taking]);
   if (!playing) return;
   wake();
   if (ctx.state !== "running") say("The sound was stopped while you were away. Tap Stop, then Play.");

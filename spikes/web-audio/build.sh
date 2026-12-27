@@ -13,6 +13,8 @@ mkdir -p out
 cp page/* ../../design/tokens.json out/
 cp target/simd/wasm32-unknown-unknown/release/web_audio_spike.wasm out/engine.wasm
 cp target/plain/wasm32-unknown-unknown/release/web_audio_spike.wasm out/engine-plain.wasm
+v=$(cat out/*.js out/*.wasm out/style.css | sha256sum | cut -c1-8)
+sed -i "s|\"page.js\"|\"page.js?$v\"|; s|\"style.css\"|\"style.css?$v\"|" out/index.html
 # What goes public is exactly this and nothing more.
 want="disk.js engine-plain.wasm engine.wasm index.html page.js sound.js style.css sw.js tokens.json"
 have=$(cd out && find . -type f | sed 's|^\./||' | LC_ALL=C sort | xargs)

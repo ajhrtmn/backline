@@ -356,4 +356,7 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - Serve with `Cache-Control: no-store` while testing (`test/serve.py`), or the
   browser runs the old file. `test/drive.mjs` runs a script in a real Chrome or
   Firefox.
+- GitHub Pages lets a browser keep a file for ten minutes, so a phone can run
+  old code after an update. `build.sh` gives each build's files their own
+  address (`page.js?81c98d82`).
 - GitHub Pages addresses mind capitals: `/Backline/` isn't there.
