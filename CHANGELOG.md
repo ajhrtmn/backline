@@ -308,3 +308,4 @@
 - **Show Actions on Screen** (View menu, or `actions.show`): each thing you do is written in the corner for a few seconds, with its key, for a stream or a lesson. In the web page too. Paths and names stay hidden in stream-safe mode.
 - The song's name looks like the menu it is, History and Comp Sections are in the View menu, and Compare names A and B right above the buttons that play them.
 - **The classic window is gone** (`--classic`). The canvas has all of it.
+- Fixed: far beyond any song's end, the ruler's times ran out of numbers. There are none there now.

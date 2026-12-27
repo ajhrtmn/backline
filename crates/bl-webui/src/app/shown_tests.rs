@@ -141,7 +141,9 @@ fn a_key_is_shown_beside_what_it_did() {
     w.run("track.add audio Whistle");
     w.later(20.0);
     w.press(egui::Key::Z, egui::Modifiers::COMMAND);
-    assert_eq!(w.says(), ["undo", "Ctrl+Z"]);
+    // Cmd+Z on a Mac.
+    let undo = w.app.edit.keymap.label_for(Action::Undo, false).unwrap();
+    assert_eq!(w.says(), ["undo".to_string(), undo]);
     // One that only changes what you see has no command: it says what it does.
     w.later(20.0);
     let zoom = w.app.edit.keymap.label_for(Action::ZoomIn, false).unwrap();

@@ -92,8 +92,10 @@ fn times(out: &mut Vec<Label>, rate: u32, from: f64, to: f64, per_point: f64) {
     }
     let taken: Vec<f64> = out.iter().map(|l| l.at).filter(|a| *a <= to).collect();
     let first = (nanos(from) / step as f64).ceil() as i64;
-    for k in (first..).take(MOST) {
-        let at = (k * step) as f64 / 1e9 * second;
+    // Past 292 years there's no such number of nanoseconds, so no time either.
+    let places = (0..MOST as i64).map_while(|k| first.checked_add(k)?.checked_mul(step));
+    for time in places {
+        let at = time as f64 / 1e9 * second;
         if at > to {
             break;
         }
@@ -101,7 +103,7 @@ fn times(out: &mut Vec<Label>, rate: u32, from: f64, to: f64, per_point: f64) {
         if taken.iter().all(free) {
             out.push(Label {
                 at,
-                says: clock(k * step, step),
+                says: clock(time, step),
                 bar: false,
             });
         }
@@ -171,6 +173,24 @@ mod tests {
         // Every sample four points wide.
         let got = says(&map, 0.0, 400.0, 0.25);
         assert_eq!(got, ["1", "0:00.001", "0:00.002"]);
+    }
+
+    #[test]
+    fn further_than_time_can_be_counted_there_is_no_time_and_no_harm() {
+        let map = steady(120.0, 4, 4);
+        for from in [4e14, 5e14, 1e17, 1e30, -1e17, -1e30] {
+            for per_point in [0.01, 1.0, 1e6, 1e12] {
+                let mut out = Vec::new();
+                times(
+                    &mut out,
+                    map.rate(),
+                    from,
+                    from + 900.0 * per_point,
+                    per_point,
+                );
+                assert!(out.len() <= MOST, "{from} {per_point}");
+            }
+        }
     }
 
     #[test]
