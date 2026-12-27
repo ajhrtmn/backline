@@ -2002,12 +2002,7 @@ int main (int argc, char** argv)
         bl::SessionState s;
         s.projectPath = "C:/Songs/My Song.backline";
         s.playheadSeconds = 83.25;
-        s.pixelsPerSecond = 120.0;
-        s.scroll = { 400, 88 };
-        s.collapsedNodes = { "1@42", "3@7" };
-        s.diagnosticsVisible = true;
         s.streamSafe = true;
-        s.actionOverlay = true;
         s.windowState = "10 20 1280 800";
         s.canvasState = "tab=mixer\nzoom=12.5\n";
         s.writtenByVersion = "0.1.0";
@@ -2021,12 +2016,12 @@ int main (int argc, char** argv)
         CHECK (out == bl::SessionState {});
         CHECK (bl::SessionState::load (juce::File()) == bl::SessionState {});
 
-        // Bad values are clamped; unknown keys and wrong types are ignored.
-        CHECK (bl::SessionState::fromJson (R"({"px_per_s": -5, "scroll_x": -9, "playhead_s": "x", "future_key": 1, "collapsed": [1, "a"]})", out));
-        CHECK (out.pixelsPerSecond == 1.0);
-        CHECK (out.scroll.x == 0);
+        // Bad values are clamped; unknown keys and wrong types are ignored,
+        // as are those of the window Backline had until M6.
+        CHECK (bl::SessionState::fromJson (R"({"playhead_s": "x", "stream_safe": true, "window": 3, "future_key": 1, "px_per_s": -5, "collapsed": [1, "a"]})", out));
+        CHECK (out.playheadSeconds == 0.0 && out.streamSafe && out.windowState.isEmpty());
+        CHECK (bl::SessionState::fromJson (R"({"playhead_s": -4.5})", out));
         CHECK (out.playheadSeconds == 0.0);
-        CHECK (out.collapsedNodes == juce::StringArray { "a" });
     });
 
     run ("bridge: commands run from C++ and mistakes arrive as exceptions", []

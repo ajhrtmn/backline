@@ -19,12 +19,7 @@ struct SessionState
 {
     juce::String projectPath;          // empty = nothing on disk was open
     double playheadSeconds = 0.0;
-    double pixelsPerSecond = 40.0;
-    juce::Point<int> scroll;           // arrange viewport position
-    juce::StringArray collapsedNodes;  // node ids of collapsed stacks
-    bool diagnosticsVisible = false;
     bool streamSafe = false;           // plan §2i: hide paths, names, emails
-    bool actionOverlay = false;        // show each action on screen
     juce::String windowState;          // from DocumentWindow::getWindowStateAsString
     juce::String canvasState;          // the canvas's own preferences and place (Canvas::prefs)
     juce::String writtenByVersion;
