@@ -1060,6 +1060,38 @@ on processing power and RAM."
   strips in view (300 strips: 0.4 ms a frame, M3) and the edit window
   only the visible rows.
 
+### A small machine loses nothing, a big one is put to work (Dec 27, 2026, AJ)
+
+"Don't punish low powered systems when possible but reward extra power and RAM and
+processing and GPU when possible."
+
+**The rule:** a small machine has every feature, every song opens on it, and what it
+exports is the same to the last bit. It may draw less finely or take longer, never
+sound worse in a file or refuse. A big machine gets something for it without asking.
+Each feature's piece says what it does at both ends, and is measured at both.
+
+| | Small (two cores, 4 GB, shared graphics) | Big (many cores, 32 GB and up, a graphics card) |
+|---|---|---|
+| **Processing** | Tracks that aren't being played or changed freeze by themselves if you allow it; bigger buffers for them than for the one you're recording | Tracks spread over every fast core; smaller buffers held; exports and analysis on all the cores the music leaves free |
+| **Memory** | Sounds streamed from disk, outlines kept small, old ones let go first | Whole songs, instruments and neighbouring Alternates kept ready, so opening and switching take no time |
+| **Graphics** | Fewer pictures a second while nothing needs more; one column of waveform for two pixels; no glow; the same layout and the same information | As many a second as the screen shows; waveforms and lanes held on the card; the detailed views on more things at once |
+| **Quality while playing** | Lighter oversampling and shorter reverb tails live, marked by a word; full quality in every export and freeze | Full quality live |
+| **Waiting** | Work in the background goes slower, one thing at a time, and stops while you record | Mixes and stems of several songs at once |
+
+- It's worked out from measuring (the budget above, and how long frames take), not
+  from a list of processors, and measured again when it changes: on battery, hot, or
+  on another screen. One setting overrules it: Quiet, Automatic, Everything.
+- Audio always comes before pictures, and pictures before background work.
+- The graphics card draws. Sound stays on the processor unless one day a measured case
+  (very long reverbs) is worth the delay it adds: own ADR.
+- No download or feature is held back for having the "wrong" computer.
+- **First piece of it (M7, with what's using the processor):** three levels of drawing
+  and the setting. Known already: 1,000 stereo waveforms in tall rows take 4.2 ms a
+  frame on AJ's PC, over the 4 ms meant for them; in short rows, where the two sides
+  are drawn as one, 3. Held on the card they'd take next to nothing.
+- **Proven in M9** on the 2018 Mac mini and the modest PC, and on a big machine: what it
+  does with twice the cores and four times the memory is written down as numbers.
+
 ## 2r. Windows, macros and extensions (Dec 20, 2026, AJ)
 
 "Multiple windows for the edit and mixer view as an option for power
