@@ -4,6 +4,7 @@
 //! something the rest of the window can't.
 
 use super::{App, View};
+use crate::explain::Explains;
 use bl_commands::quote;
 use bl_edit::Action;
 
@@ -99,12 +100,15 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Tracks", Do::Show("tracks"))),
         Some(("Mixer", Do::Show("mixer"))),
         None,
+        Some(("History", Do::Line("history"))),
+        Some(("Comp Sections", Do::Line("history.comp"))),
         Some(("Hidden Tracks", Do::Line("tracks.hidden"))),
         Some(("Left Pane", Do::Show("left"))),
         Some(("Right Pane", Do::Show("right"))),
         Some(("Command Bar", Do::Show("command"))),
         Some(("Processor and Memory", Do::Show("usage"))),
         Some(("Piano Roll", Do::Line("roll"))),
+        Some(("Show Actions on Screen", Do::Line("actions.show"))),
         None,
         Some(("Zoom In", Do::Key(Action::ZoomIn))),
         Some(("Zoom Out", Do::Key(Action::ZoomOut))),
@@ -214,6 +218,48 @@ impl App {
         }
     }
 
+    /// "+ Track" over the headers, or "+" where that's too long. Returns
+    /// where it ends.
+    pub(super) fn add_track_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        t: &crate::theme::Theme,
+        room: egui::Rect,
+    ) -> f32 {
+        let words = if room.width() >= 56.0 { "+ Track" } else { "+" };
+        let b = egui::Button::new(egui::RichText::new(words).size(t.size(0)));
+        let place = egui::Rect::from_center_size(room.center(), egui::vec2(room.width(), 20.0));
+        let layout = egui::Layout::left_to_right(egui::Align::Center);
+        let mut chosen = None;
+        let over = egui::UiBuilder::new().max_rect(place).layout(layout);
+        let r = ui.scope_builder(over, |ui| {
+            ui.spacing_mut().button_padding.x = 6.0;
+            let r = ui.add(b.min_size(egui::vec2(20.0, 20.0)));
+            egui::Popup::menu(&r).show(|ui| {
+                ui.set_min_width(170.0);
+                for (name, kind) in [
+                    ("Audio", "audio"),
+                    ("Instrument", "instrument"),
+                    ("Aux (for sends)", "aux"),
+                    ("Stack", "stack"),
+                ] {
+                    let item = egui::Button::selectable(false, name);
+                    if ui.add(item.min_size(egui::vec2(170.0, 26.0))).clicked() {
+                        chosen = Some(Do::Track(kind));
+                        ui.close();
+                    }
+                }
+            });
+            r.on_hover_text("Add a track. Audio files dropped below the last one make their own")
+                .explains("song.track")
+        });
+        if let Some(what) = chosen {
+            self.choose(what);
+            ui.ctx().request_repaint();
+        }
+        r.inner.rect.right()
+    }
+
     /// Lit when what it shows is showing.
     fn menu_lit(&self, what: Do) -> bool {
         match what {
@@ -226,6 +272,9 @@ impl App {
             Do::Line("transport.follow") => self.transport.follow,
             Do::Line("start") => self.saved.open,
             Do::Line("roll") => self.roll_open,
+            Do::Line("actions.show") => self.shown.on,
+            Do::Line("history") => self.life.open,
+            Do::Line("history.comp") => self.life.open && self.life.comping,
             Do::Line("tracks.hidden") => self.edit.show_hidden,
             Do::OnTrack("track.freeze") => self.selected().is_some_and(|n| n.frozen == 1),
             Do::OnTrack("track.hide") => self.selected().is_some_and(|n| n.hidden),
@@ -265,6 +314,11 @@ impl App {
         }
         if what == Do::Line("section.row") && self.view.sections.is_empty() {
             return Some("Make a section first");
+        }
+        if what == Do::Line("history.comp")
+            && (self.view.alternates.len() < 2 || self.view.sections.is_empty())
+        {
+            return Some("Make sections and an Alternate first");
         }
         if what == Do::Line("punch") && self.view.punch.is_none() {
             return Some("Set the punch range first");
@@ -319,6 +373,7 @@ impl App {
                     .unwrap_or_else(|| word.into());
                 self.menu_lines
                     .push(format!("track.add {kind} {}", quote(&name)));
+                self.new_track = Some(name);
             }
             Do::Section => {
                 let range = self.edit.range.as_ref();

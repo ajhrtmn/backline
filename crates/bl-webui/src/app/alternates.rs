@@ -118,6 +118,7 @@ impl App {
                 let name = menu::SubMenuButton::from_button(name.right_text(arrow));
                 name.config(config).ui(ui, show).0
             } else {
+                let name = name.right_text(RichText::new("▾").color(t.muted));
                 let name = menu::MenuButton::from_button(name);
                 name.config(config).ui(ui, show).0
             }

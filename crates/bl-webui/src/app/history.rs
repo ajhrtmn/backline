@@ -89,7 +89,7 @@ pub struct History {
     /// The last Alternate read from, saved: a Version in it never changes.
     past: Option<(String, Life)>,
     /// It shows sections to choose from, and what the hand has gone over.
-    comping: bool,
+    pub(super) comping: bool,
     swiped: Vec<Option<usize>>,
     /// The row a drag began in.
     dragged: Option<usize>,

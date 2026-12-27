@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc aa8d536847a53efca89f94a0d4016cb01ef93f18feccbb8afd59d1f9c0135c07 # shrinks to tempos = [(0, 20.0), (28260, 263.9011647280965), (29948, 20.0)], meters = [(1, 1, 0), (5, 2, 0)], from = 2266630.8314220053, zoom = 16.53668693512436, width = 400.0

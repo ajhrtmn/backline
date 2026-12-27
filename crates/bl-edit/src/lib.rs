@@ -34,6 +34,7 @@ pub mod overview;
 pub mod pads;
 pub mod peaks;
 pub mod roll;
+pub mod ruler;
 pub mod sections;
 pub mod step;
 pub mod timeline;

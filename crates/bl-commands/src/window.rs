@@ -40,6 +40,8 @@ pub enum WindowChange {
     TempoRow(Option<bool>),
     /// Show or hide the row of sections; `None` is the other way from now.
     SectionRow(Option<bool>),
+    /// Write what's done in the window's corner, for whoever watches.
+    ShowActions(Option<bool>),
     /// List this computer's MIDI inputs.
     MidiInputs,
     /// Switch MIDI input `device` (1-based; `None` = all) on, off or over.
@@ -486,6 +488,9 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
             "section.row" => Ok(WindowChange::SectionRow(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
+            "actions.show" => Ok(WindowChange::ShowActions(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
             "roll" => Ok(WindowChange::PianoRoll(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
@@ -909,6 +914,15 @@ CommandSpec {
     aliases: &[],
     usage: "section.row [on|off]",
     summary: "Show or hide the row of sections above the ruler.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "actions.show",
+    aliases: &[],
+    usage: "actions.show [on|off]",
+    summary: "Write each thing you do in the corner of the window, with its key, for a stream or a lesson.",
     positional: (0, 1),
     flags: &[],
     run: |_, _, _| Err(no_window()),

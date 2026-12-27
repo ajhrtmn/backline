@@ -398,6 +398,10 @@ impl Canvas {
         self.0.app_mut().say(text, refused);
     }
 
+    pub fn show_action(&mut self, what: &str, key: &str) {
+        self.0.app_mut().show_action(what, key);
+    }
+
     pub fn last_said(&self) -> String {
         self.0.app().answer().map_or(String::new(), |a| a.0.clone())
     }

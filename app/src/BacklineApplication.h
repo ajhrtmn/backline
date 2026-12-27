@@ -572,6 +572,11 @@ private:
     {
         if (mainComponent != nullptr)
             mainComponent->showAction (what, keys);
+        if (canvasWindow != nullptr)
+        {
+            canvasWindow->view->gui().show_action (toRust (what), toRust (keys));
+            canvasWindow->view->requestFrame();
+        }
     }
 
     /** A notice with a button in the classic window; the canvas says it. */

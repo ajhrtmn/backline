@@ -1043,7 +1043,6 @@ pub fn lanes(
     let bar = grid(view, Division::Bar).tightest(start, end);
     let bars_every = ((10.0 * tl.samples_per_px / bar).ceil() as i64).max(1);
     let lines = shown.lines(start, end, 4_000);
-    let label_bar = (60.0 * tl.samples_per_px / bar).ceil().max(1.0) as i64;
     // The sections on top, the tempo and meter, then the bars.
     let whole = Rect::from_min_size(area.min, vec2(area.width(), st.ruler));
     let (over, ruler) = whole.split_top_bottom_at_y(area.top() + st.ruler - RULER);
@@ -1066,19 +1065,22 @@ pub fn lanes(
             [pos2(x, ruler.bottom()), pos2(x, area.bottom())],
             Stroke::new(1.0, colour),
         );
-        if is_bar && bar_no % label_bar == 0 {
-            painter.line_segment(
-                [pos2(x, ruler.top() + 10.0), pos2(x, ruler.bottom())],
-                Stroke::new(1.0, t.muted),
-            );
-            painter.text(
-                pos2(x + 3.0, ruler.top() + 2.0),
-                Align2::LEFT_TOP,
-                format!("{}", bar_no + 1),
-                FontId::monospace(t.size(0)),
-                t.muted,
-            );
-        }
+    }
+    for l in bl_edit::ruler::labels(shown.map(), start, end, tl.samples_per_px) {
+        let x = area.left() + tl.x_of(l.at) as f32;
+        // A bar's mark is longer than a beat's or a time's.
+        let top = ruler.top() + if l.bar { 10.0 } else { 16.0 };
+        painter.line_segment(
+            [pos2(x, top), pos2(x, ruler.bottom())],
+            Stroke::new(1.0, t.muted),
+        );
+        painter.text(
+            pos2(x + 3.0, ruler.top() + 2.0),
+            Align2::LEFT_TOP,
+            l.says,
+            FontId::monospace(t.size(0)),
+            t.muted,
+        );
     }
 
     if tempo_row.height() > 0.0 {

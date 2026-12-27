@@ -192,6 +192,52 @@ fn a_frame_while_playing_with_1000_clips_in_view_is_under_4_ms() {
     assert!(typical < 4.0 * slack(), "{typical:.2} ms");
 }
 
+/// Show Actions on Screen: five lines there, and a line that names clips by
+/// their ids put in words among 10,240 of them.
+#[test]
+#[ignore = "timing: run by the budget step"]
+fn a_frame_with_actions_shown_is_under_4_ms_and_naming_one_under_5() {
+    let mut song = big_song();
+    let watched = |c: &mut Canvas, song: &mut Session| {
+        c.app_mut().run(song, "actions.show on", 0);
+        for i in 0..5 {
+            c.app_mut()
+                .run(song, &format!("tempo.row {}", ["on", "off"][i % 2]), 0);
+        }
+    };
+    let (typical, slow) = while_playing_in(&mut song, 1000, watched);
+    println!("frame while playing, actions shown: {typical:.2} ms typical, {slow:.2} ms at the 90th percentile");
+    assert!(typical < 4.0 * slack(), "{typical:.2} ms");
+    // It's no command, so it's refused and only the naming is timed.
+    let mut c = canvas(&mut song);
+    c.run(&mut song, 1920, 1080, 1.0, 0);
+    let ids: Vec<String> = song
+        .view()
+        .nodes
+        .iter()
+        .filter_map(|n| Some(n.clips.last()?.id.clone()))
+        .collect();
+    let line = format!("select.none {}", ids.join(","));
+    let mut time = |on: &str| {
+        c.app_mut().run(&mut song, &format!("actions.show {on}"), 0);
+        let mut ms: Vec<f64> = (0..50)
+            .map(|_| {
+                let t = Instant::now();
+                c.app_mut().run(&mut song, &line, 0);
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        ms.sort_by(f64::total_cmp);
+        ms[25]
+    };
+    let more = time("on") - time("off");
+    println!(
+        "a command on {} clips put in words: {more:.2} ms more",
+        ids.len()
+    );
+    assert!(more < 5.0 * slack(), "{more:.2} ms");
+}
+
 /// Comped from end to end: every clip meets the next in a crossfade.
 #[test]
 #[ignore = "timing: run by the budget step"]

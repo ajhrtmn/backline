@@ -277,10 +277,18 @@ impl App {
         if self.comparing.is_none() {
             return;
         }
+        let small = |s: String| RichText::new(s).size(t.size(0)).color(t.muted);
+        // What A and B are, right above the buttons that play them.
+        if let Some([a, b]) = self.comparing.as_ref().map(|c| &c.ends) {
+            ui.add(egui::Label::new(small(format!("A: {}", a.name))).truncate());
+            ui.add(
+                egui::Label::new(RichText::new(format!("B: {}", b.name)).color(t.text)).truncate(),
+            );
+            ui.add_space(t.gap(0));
+        }
         self.hear_controls(ui, t, out);
         ui.separator();
         let Some(c) = &mut self.comparing else { return };
-        let small = |s: String| RichText::new(s).size(t.size(0)).color(t.muted);
         ui.horizontal(|ui| {
             let close = ui.add(egui::Button::new("Close").min_size(vec2(0.0, ROW)));
             if close
@@ -297,9 +305,6 @@ impl App {
                 out.push(c.swapped());
             }
         });
-        let [a, b] = &c.ends;
-        ui.add(egui::Label::new(small(format!("A: {}", a.name))).truncate());
-        ui.add(egui::Label::new(RichText::new(format!("B: {}", b.name)).color(t.text)).truncate());
         ui.add_space(t.gap(0));
         let full = c.picked.and_then(|k| match c.rows.get(k) {
             Some(Row::Change(_, l)) => Some(l.text.as_str()),

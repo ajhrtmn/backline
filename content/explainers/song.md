@@ -63,6 +63,14 @@ Right-click the ruler to pick one from that bar on, or type meter.add 9 7/8.
 
 Try: Count out loud across the change. The click counts the new meter from its first bar.
 
+## track: Tracks
+
+A track holds one sound of the song: a voice, a guitar, a synth. Audio tracks are for recordings and sound files, instrument tracks for notes. An aux is for effects that several tracks send to, and a stack puts tracks together under one fader.
+
++ Track over the track names adds one. Audio files dropped below the last track make tracks of their own.
+
+Try: Drop a folder's worth of recordings on an empty song, and each gets its track.
+
 ## section: Section
 
 A part of the song with a name: intro, verse, chorus. They're in a row on top of the ruler.

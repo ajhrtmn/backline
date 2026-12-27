@@ -39,6 +39,7 @@ pub use printing::{PrintAsk, Printing};
 mod saved;
 mod sends;
 mod settings;
+mod shown;
 use egui::{vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke};
 pub use saved::{Saved, SongRequest};
 pub use settings::{AudioRequest, AudioSetup};
@@ -58,6 +59,8 @@ pub struct App {
     history: Vec<String>,
     /// Commands chosen from the menus, run on the next frame.
     menu_lines: Vec<String>,
+    /// The track they add, to be shown once it's there.
+    new_track: Option<String>,
     /// Audio files let go over the window, for the next frame.
     dropped: Vec<files::Drop>,
     /// Put the keyboard in the command bar on the next frame.
@@ -196,6 +199,8 @@ pub struct App {
     /// left them.
     held: Vec<hands::HeldNow>,
     standing: Vec<(String, bl_model::LaneTarget, f64)>,
+    /// What was done, shown in the corner for whoever watches.
+    pub(crate) shown: shown::Shown,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -363,6 +368,7 @@ impl App {
             line: String::new(),
             history: Vec::new(),
             menu_lines: Vec::new(),
+            new_track: None,
             dropped: Vec::new(),
             focus_line: false,
             answer: None,
@@ -436,6 +442,7 @@ impl App {
             modulation: Default::default(),
             held: Vec::new(),
             standing: Vec::new(),
+            shown: Default::default(),
         }
     }
 
@@ -447,6 +454,12 @@ impl App {
     }
 
     fn run_now(&mut self, song: &mut dyn Song, line: &str, now_ms: i64) {
+        let (said, added) = (self.to_show(line), self.shown_so_far());
+        self.run_it(song, line, now_ms);
+        self.has_run(line, said, added);
+    }
+
+    fn run_it(&mut self, song: &mut dyn Song, line: &str, now_ms: i64) {
         self.note = None; // about what was done before this
                           // A range command with no range means the time selection.
         let filled = self.fill_range(line);
@@ -582,6 +595,7 @@ impl App {
                     let said = if row.shown { "shown" } else { "hidden" };
                     (format!("the section row is {said}"), false)
                 }
+                Ok(bl_commands::WindowChange::ShowActions(on)) => self.shown.switch(on),
                 Ok(bl_commands::WindowChange::TempoRow(on)) => {
                     let row = &mut self.edit.tempo_row;
                     row.shown = on.unwrap_or(!row.shown);
@@ -1135,7 +1149,7 @@ impl App {
             e.division.as_str(),
             e.tempo_row.shown,
             e.section_row.shown
-        ) + &format!("keep_fitting={}\n", e.keep_fitting)
+        ) + &format!("keep_fitting={}\nactions={}\n", e.keep_fitting, self.shown.on)
             + &format!(
                 "low_latency_auto={}\nfollow={}\n",
                 self.low_latency_auto, self.transport.follow
@@ -1240,6 +1254,7 @@ impl App {
                 ("single_key", Some(b)) => self.edit.keymap.single_key = b,
                 ("keep_fitting", Some(b)) => self.edit.keep_fitting = b,
                 ("low_latency_auto", Some(b)) => self.low_latency_auto = b,
+                ("actions", Some(b)) => self.shown.on = b,
                 ("follow", Some(b)) => self.transport.follow = b,
                 ("big_song_seen", Some(b)) => self.big_song_seen = b,
                 ("usage", Some(b)) => self.usage.hidden = !b,
@@ -1439,7 +1454,7 @@ impl App {
                     .clamp(crate::browser::WIDTH_MIN, crate::browser::WIDTH_MAX);
             }
         }
-        egui::CentralPanel::default()
+        let middle = egui::CentralPanel::default()
             .frame(
                 egui::Frame::new()
                     .fill(self.theme.panel)
@@ -1451,7 +1466,9 @@ impl App {
                 _ if over == Some(true) => self.right_panel(ui, &mut commands),
                 View::Tracks => self.tracks(ui, &mut commands),
                 View::Mixer => self.mixer(ui, &mut commands),
-            });
+            })
+            .response
+            .rect;
         let t = self.theme.clone();
         self.edit.cheat_sheet_window(ctx, &t);
         self.naming_window(ctx, &mut commands);
@@ -1488,6 +1505,13 @@ impl App {
         for c in self.follow_hands(ctx, song, commands, now_ms) {
             self.run(song, &c, now_ms);
         }
+        // A new one is chosen, and scrolled to.
+        if let Some(name) = self.new_track.take_if(|_| self.menu_lines.is_empty()) {
+            if let Some(n) = self.view.nodes.iter().rfind(|n| n.name == name) {
+                self.edit.selected_track = Some(n.id.clone());
+                self.edit.show_track = Some(n.id.clone());
+            }
+        }
         // A track moved by key is scrolled to once it's where it goes.
         if let Some(id) = self.edit.show_track.take() {
             self.edit.reveal_now = Some(id);
@@ -1496,6 +1520,8 @@ impl App {
         self.bring_in(song, now_ms);
         self.say_what_is_new(ctx, song);
         self.follow_history(ctx, song);
+        // Last, so what this frame did is in it.
+        self.shown.show(ctx, &t, middle);
     }
 
     /// What the last command said, and whether it was an error.
@@ -1601,8 +1627,19 @@ impl App {
                     continue;
                 }
             }
-            if let Some(note) = self.edit.key(chord, &self.view, out) {
-                self.note = Some(note);
+            let had = out.len();
+            let note = self.edit.key(chord, &self.view, out);
+            if self.shown.on {
+                let label = chord.label(ctx.os().is_mac());
+                let action = self.edit.keymap.action(chord);
+                match action.filter(|_| out.len() == had && note.is_none()) {
+                    // It only changed what's seen, so there's no command.
+                    Some(a) => self.shown.add(&a.describe(), &label),
+                    None => self.shown.pressed(&out[had..], label),
+                }
+            }
+            if note.is_some() {
+                self.note = note;
             }
         }
     }
@@ -1621,12 +1658,14 @@ impl App {
         ui.allocate_rect(area, Sense::hover());
         if view.nodes.is_empty() {
             ui.painter().text(
-                area.center(),
+                area.center() - vec2(0.0, 24.0),
                 Align2::CENTER_CENTER,
-                "No tracks yet. Try “track.add audio Vox” below.",
+                "No tracks yet. Add one, or drop audio files here.",
                 FontId::proportional(t.size(2)),
                 t.muted,
             );
+            let room = Rect::from_center_size(area.center() + vec2(0.0, 8.0), vec2(60.0, 24.0));
+            self.add_track_button(ui, &t, room);
             return;
         }
         // The master bus is pinned under the tracks, always in view, with a
@@ -1719,7 +1758,8 @@ impl App {
         let shown = |n: &&NodeView| !is_stack(n) && (self.edit.show_hidden || !n.away);
         let count = view.nodes.iter().filter(shown).count();
         let set = |words: String| g.layout_no_wrap(words, FontId::proportional(t.size(0)), t.muted);
-        left.min.x += 8.0;
+        left.min.x += 4.0;
+        left.min.x = self.add_track_button(ui, &t, left) + 6.0;
         let words = [format!("{count} tracks"), count.to_string()].map(set);
         if let Some(w) = words.into_iter().find(|w| w.size().x <= left.width()) {
             let at = egui::pos2(left.left(), corner.center().y - w.size().y / 2.0);
@@ -3178,11 +3218,15 @@ mod inspector_tests;
 #[cfg(test)]
 mod more_tests;
 #[cfg(test)]
+mod newcomer_tests;
+#[cfg(test)]
 mod play_tests;
 #[cfg(test)]
 mod range_tests;
 #[cfg(test)]
 mod section_tests;
+#[cfg(test)]
+mod shown_tests;
 #[cfg(test)]
 mod slot_tests;
 #[cfg(test)]

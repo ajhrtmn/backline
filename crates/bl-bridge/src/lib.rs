@@ -1160,6 +1160,8 @@ mod ffi {
         fn clear_printing(self: &mut Canvas);
         /// Say something in the window; `refused` shows it as a problem.
         fn say(self: &mut Canvas, text: &str, refused: bool);
+        /// Something the shell did, for View > Show Actions on Screen.
+        fn show_action(self: &mut Canvas, what: &str, key: &str);
         /// What the last command or `say` said ("" when nothing yet).
         fn last_said(self: &Canvas) -> String;
         /// The window's preferences and its place in the song, as text to
