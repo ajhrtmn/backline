@@ -80,7 +80,7 @@ Git's ideas, mapped onto the timeline instead of text files. Because the Loro do
 | stash | **Sketch** | Try an idea in a throwaway alternate; keep it, bring parts over, or drop it |
 | bisect | **When did it change?** | Stretch goal: Backline plays versions in a binary search and you say "good" or "bad" until it finds where a sound changed |
 | push / pull | Collaboration sync | Already part of M8b; alternates and versions sync like everything else |
-| gc | **Clean up** | Only removes audio no version references, after showing what will go and asking first |
+| gc | **Clean up** | Shows every file by size, use and age, and removes what no version references, or whole versions and alternates you pick; it says what will go and asks first |
 
 Rules:
 - Undo stays per-user and linear for the current session; Versions are the persistent history across sessions and collaborators.
@@ -351,6 +351,41 @@ markup in them, in the dashboard and on public pages; a subscriber asking for an
 editor's songs; hosts that cut uploads and time short; two sites with one song; the
 plugin updated, or removed, half-way through a sync.
 
+### Clean up: what a song's folder holds, and what can go (Dec 27, 2026, AJ; M7b, then M8b)
+
+"If a project starts getting bloated, there would be a view that shows the files
+being used in any capacity in the song, and what files are no longer used in any
+version or alternate. Or if it is used, how many times and where, and how long ago
+it was, so you can delete files and alternatives and versions as needed, at least
+and especially locally."
+
+The song viewer's Media page shows it (M6b); Clean up in Backline does it (M7b).
+
+- **Every file, biggest first:** its size, how many times it's used and where (the
+  song now, a take, a muted clip, a freeze, which Versions, which Alternates), and
+  when it was last used by any of them. A use is a link to its place. What's used
+  nowhere is a group of its own, at the top, with how much it would free.
+- **Versions and Alternates by weight:** the space only this one keeps, so what
+  freeing it gives is known before it's gone. What's in it that nothing else has is
+  told by Compare. Backline's own automatic Versions can go in one step: "older
+  than a month, but the last of each day".
+- **Also counted:** copies made to be fast (stretched audio, waveforms) are listed
+  apart and can always go: they're made again. Old Copies and Autosave too.
+- **Deleting takes two steps.** What goes is named with its size, then moves to Old
+  Copies with a date, out of every total; emptying that is a second, separate
+  choice. Until then it can be put back. A file Undo could still bring back counts
+  as used. A file only this computer has says so before anything else.
+- **Every part of it is a command** (`files.list`, `files.clean`, `version.remove`),
+  as everything is; the list is a pure function of the songs and the folder.
+- **On the stored copy** (WordPress or another host, M8b): the same page, with its
+  own totals. It keeps everything unless you say otherwise: cleaning up here never
+  deletes there, and the other way round. What's only there says so.
+- **Exit test:** after any random run of cleaning up, every Version and Alternate
+  that's left opens with all its sounds; a power cut at any step loses nothing.
+  **Budget:** 2,000 files over 200 Versions listed in under 500 ms, off the window's
+  thread. **Watch out for:** two songs that share a file, a folder opened on two
+  computers, a Version whose history can't be read (its files are kept).
+
 ## 2a. Design goals: three "paradise" targets
 
 Backline should be a full-spectrum tool for audio artists. M3 (mixer), M9 (polish) and every UI review are judged against these three targets. The references below shape workflow and feel only. Every screen is drawn in Backline's own design system: no copied layouts, faceplates, names or trade dress.
@@ -566,6 +601,50 @@ AJ wants the browser to use Logic's sound library where it's installed, plus any
 - **Needs:** a song key (`song.key C minor`, also in the top bar, with key changes later on the chord track); the time-stretch engine (M6, Tracktion's stretchers; preview can use a lighter one sooner); and the Apple Loops reader (CAF/AIFF metadata chunks).
 - **Licensing.** Apple's loops come with Apple's software, and their license allows using them in your own music. Backline must never ship, bundle or upload them (no copies in a mailbox, no web companion). It only reads files already on the user's Mac. Check the current license text before M5 ships. In collaboration, a clip made from an Apple Loop travels as the rendered audio in the project, as with any audio clip.
 - **Not on Windows/Linux:** there, users point Backline at their own folders. A small library of free loops bundled with Backline (CC0 or our own recordings) is a possible later addition.
+
+### Your own samples and loops (Dec 27, 2026, AJ; M7b)
+
+"Sample and loop management features, and an easy way to add clips from any song to
+sample and loop libs." M5 built finding, hearing and dropping in; this adds keeping
+the library in order and filling it from your own work.
+
+- **Save a clip to the library:** from the clip's menu, by dragging it onto the
+  Loops tab, or `library.keep <clip>`. Two kinds: a **loop** (whole bars, with its
+  key, tempo and where it repeats) or a **sample** (one sound, with its root note).
+  Backline picks by the clip's length and says which; one tap changes it. Several
+  clips at once, a time range, or a take work too.
+- **As you hear it or as it was recorded:** trims, fades, gain and stretch written
+  in, or the untouched stretch of the file; with the track's plugins if you ask
+  (that's a bounce). A MIDI clip is kept as notes, with its patch beside it, so it
+  drops back in as an instrument track.
+- **From any song, open or not.** The song viewer's Media page (M6b) lists every
+  recording and clip of every song: hear it, then "Save to library". That song isn't
+  changed.
+- **Its own folder, plain files.** Kept sounds go to a folder you choose, as ordinary
+  WAV and MIDI files with key, tempo and tags written inside, so other programs read
+  them too. Copied in, so cleaning up or deleting the song never takes them away. It
+  remembers which song they came from.
+- **Managing:** rename, tag, set key, tempo, type and root (one or many at a time);
+  move between folders; collections ("Drum fills for the EP") that hold sounds from
+  anywhere; doubles found by content; files that are gone, with a search for where
+  they went; what's biggest, and what no song of yours uses.
+- **Editing a sound** ("so you can pick start and end and suchlike valuable things"):
+  its waveform, large, in the bottom pane, looping as you drag.
+  - *Start and end*, snapping to where it's silent, to the attack or to the beat;
+    fades at both; the loop's own start and end with a short crossfade so the seam
+    can't be heard; reverse; gain, or as loud as the others.
+  - *What it is:* key, root note, tempo and number of beats, each with a guess you can
+    correct (half and double tempo are one tap), and where beat one is.
+  - *Slice* at the attacks or on the grid: into separate samples, or onto pads.
+  - *The file stays as it was.* The edit is a small note beside it that preview and
+    drop-in follow; "Save as a new sound" writes a file. One sound can have several
+    edits, and a clip already in a song doesn't change when its sound is edited.
+- **Files in folders you only pointed at are never changed or moved** unless you say
+  so for that folder; their names, tags and corrections are kept beside, in the
+  library. Deleting goes to the system's bin.
+- **Exit test:** a loop kept from a song at 97 BPM drops into one at 120 on the beat
+  and in key; a kept sound still plays when its song is gone; tagging 1,000 sounds is
+  one step to undo. **Budget:** keeping a clip under 200 ms, off the window's thread.
 
 ## 2h. Video: audio-first picture editing (after v1)
 
@@ -1330,6 +1409,8 @@ pulled forward on its own.
 | | Tap tempo | Nothing |
 | **Everyday basics** | Change any key, with clashes shown; export and share a set | Three fixed sets |
 | | Find missing files: search a folder, match by content, fix them all at once | `doctor` lists them |
+| | Clean up: every file, Version and Alternate by size and use, and safe deleting (§"Clean up") | Nothing is ever deleted |
+| | Manage samples and loops, and keep any song's clips as yours (§2g) | Finding, hearing, starring and dropping in |
 | | Notes on a track and on the song | Lyrics & Notes for the song |
 | | Tuner, on any input | Nothing |
 | | Export MP3 and FLAC, dither when going to 16 or 24 bits | Export has its wizard in M8 |
@@ -1421,6 +1502,61 @@ installed from the browser on iPhone, iPad and Android.
   each only if it sounds the same and is at least as fast. A thin C++ layer for
   VST3 and Audio Units may stay.
 
+## 2aa. From first idea to delivered (Dec 27, 2026, AJ; M8c)
+
+"All the tools and features you could want or need while mixing, producing and
+mastering and collaborating and project management and client communications, local
+where smart and possible, but the same simple hosting rules as the rest. It's all
+very Apple-like and as one click as possible."
+
+**The rule for every feature here and elsewhere**
+- **On your computer first.** It works whole with no account, server or internet.
+  Only what another person must see goes anywhere, and only when you send it.
+- **One way to host.** Whatever is shared uses the song's own sealed packets and
+  mailbox (ADR-0016): the same invite, the same hosts, the same page. No feature
+  brings its own server, login or subscription.
+- **One click, with a sensible answer already in it.** The usual thing happens on the
+  first tap; choices are there after it, never before it. If a step can be worked
+  out, it isn't asked.
+- **Never a second app to keep up.** What Backline already knows (Versions, exports,
+  comments, takes) fills these in by itself.
+
+**What the plan had already:** producing (§2b, §2u, M7), mixing and mastering chains
+(§2k, §2l, reference track §2y), sharing, comments and the private page (M8b), the
+song viewer (M6b), Marks on exports (M8).
+
+**What was missing**
+- **A song as a project.** On the start page each song has a stage (idea, tracking,
+  editing, mixing, mastering, delivered; yours to rename), a date if there is one,
+  and a to-do list. A to-do can point at a place, a track or a comment, and a tap
+  goes there; a comment becomes a to-do in one tap. "What's next" lists them over all
+  songs. No boards, no time sheets unless you switch time on.
+- **An album.** Songs in an order, with gaps, fades between them, and one place to
+  hear and match their loudness and tone against each other. Changing a song's mix
+  updates the album. Exports a set of masters, a single file, and what a distributor
+  or a pressing plant wants (titles, ISRC, credits, DDP if a licence allows).
+- **Clients.** "Send for review" makes the mix, puts it on the private page and
+  copies the link. They listen in any browser with nothing to install, comment at a
+  time in the song, compare with the last one matched in loudness, and press
+  **Approve** or **Changes**. Their notes arrive as to-dos. Each round is a Version,
+  so "round 3" always means one exact song, and what changed since round 2 is
+  written by Compare. A link can end on a date or allow streaming only.
+- **Delivery.** One button with a named set ("streaming", "stems for the mix
+  engineer", "vinyl"): files checked for length, level, true peak and clipping,
+  named by rule, with a sheet of what's in it. Remembered per client.
+- **Credits and splits.** Who played and wrote what, suggested from who recorded
+  which take; a split sheet everyone can agree to, exported as PDF. It says it's a
+  record, not legal advice.
+- **Left out on purpose:** taking payments and holding contracts (link to the tools
+  people use), a chat to rival their messenger, and anything that reports on people.
+
+**Exit test:** from an open song to a client hearing it in a browser in two taps; the
+client's three notes are three to-dos at the right bars; an album of 12 songs matched
+and exported in one go; all of it but the client's page with the network off.
+**Hostile:** a client's page guessed, shared on or reopened after it ended; a comment
+with markup; a delivery stopped half way. **Watch out for:** the approval belongs to
+the exact mix that was heard, never to a later one.
+
 ## 3. Repo layout (git repo `backline`; on AJ's PC at `~/backline` in WSL Ubuntu)
 
 ```
@@ -1466,9 +1602,10 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M6** | *Pieces and decisions: `docs/milestones/M6.md`.* Takes/playlists and comping, cycle, punch, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, drawing out clicks, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
 | **M6b** | **Backline Web as a free studio** (§2z): sound in the browser, recording, mixing, instruments, the step sequencer, export, a touch layout for phones and tablets; the **song viewer**, local (§2) | On a Chromebook, two takes over a beat, comped, mixed and exported with no account; the song nulls below -90 dB against the desktop; 16 tracks for 10 minutes with no dropout |
 | **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), what's using the processor and memory (§2q), macros and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
-| **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
+| **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, Clean up (files, Versions and Alternates by size and use), managing samples and loops and keeping clips as yours (§2g), tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
 | **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard, MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
 | **M8b** | Sharing a song (§2, ADR-0016; threat model and spike first, outside security review last): sealed packets, change files, stand-ins, direct connections, the mailbox and its hosts, the **WordPress plugin** with the song viewer, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
+| **M8c** | From first idea to delivered (§2aa): songs with stages, dates and to-dos, albums, review rounds with a client, delivery sets, credits and splits | A client hears a mix two taps from the open song, and their notes are to-dos at the right bars; an album of 12 songs exports in one go; everything but the client's page works offline |
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |
 
