@@ -341,6 +341,8 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   skips painting there (`BL_SMOKE_NO_GL=skip`) and runs the rest.
 - CI uses the newest stable Rust, which can be newer than the one here. Its
   clippy can fail on lines that are silent locally.
+- A push to main cancels the run before it, and the Mac apps finish last. Several
+  pushes close together and nobody has built them: commit as you go, push once.
 
 ## Sound in a page (M6b, ADR-0019; the code is in `spikes/web-audio`)
 

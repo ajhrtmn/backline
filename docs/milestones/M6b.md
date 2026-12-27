@@ -30,7 +30,7 @@ For AJ to do: 7, before January 22.
 
 | What | Why |
 |---|---|
-| The engine lives whole inside the page's audio thread, with its own memory. The page sends it changes and sound as messages. No shared memory | Works from any web host, with no special headers. The spike checks it's fast enough; the way back is shared memory with a service worker that adds the headers |
+| The engine lives whole inside the page's audio thread, with its own memory. The page sends it changes and sound as messages. No shared memory | Works from any web host, with no special headers. The spike found it fast enough (ADR-0019); the way back is shared memory with a service worker that adds the headers |
 | Sound is read from storage while it plays, a few seconds ahead | All of it at once is 920 MB for 16 tracks of 5 minutes |
 | The engine is built and judged on the desktop first, against Tracktion, with no browser near it | Piece 9 of M6 left a maker of random songs that judges exactly this. A fault is found in seconds, not by ear in a page |
 | One set of rules for what's played: it moves out of the C++ bridge | Two would drift apart |
@@ -66,7 +66,7 @@ devices; it may change them, and says so here.
 
 | # | Piece | Needs | Model, effort |
 |---|---|---|---|
-| 1 | Spike: sound in the browser (ADR-0019) | — | Opus 5.6, high |
+| 1 | Spike: sound in the browser (ADR-0019), done | — | Opus 5.6, high |
 | 2 | What's played, out of the bridge | — | Opus 5.6, high |
 | 3 | Our engine: clips and the mixer | 2 | Opus 5.6, high |
 | 4 | Our engine: automation, tempo and instruments | 3 | Opus 5.6, high |
@@ -90,7 +90,7 @@ Android and Chromebook results are missing.
 - **Exit test:** ten minutes on Chrome and Firefox on AJ's PC and on their iPhone, with the late blocks written down; Android and Chromebook listed as not measured. The ADR names one way and what would make us change it.
 - **Budget:** the page under 1 MB, a first answer within 30 seconds of the first tap.
 - **Hostile:** the page hidden, asleep and woken; headphones pulled out; a device at 44.1 kHz; no microphone allowed; storage refused (a private window).
-- **Built (Dec 27, 2026), not closed yet.** The page is up at https://ajhrtmn.github.io/backline/, 451 KB, and holds nothing of the studio. The numbers and the choice are in ADR-0019, which waits for AJ's yes.
+- **Built and closed (Dec 27, 2026).** The page is up at https://ajhrtmn.github.io/backline/, 451 KB, and holds nothing of the studio. The numbers and the choice are in ADR-0019: messages, not shared memory.
 - **Ten minutes:** no dropout in Chrome or Firefox on AJ's PC; one on their iPhone (57 ms), just after the page was left. Round trip there: 126.8 ms. An ordinary tab keeps files, with room for 38 GB. A take there was whole, also while the page was away. *Open on the iPhone:* Bluetooth, the home screen, headphones pulled out, and storage after a week.
 - **Hostile, tried on the PC:** hidden (Chrome), asleep and woken (both), sound at 44.1 kHz (the browser converts it; not on a device of that rate), microphone refused (Chrome), private windows (both). *Not tried:* headphones pulled out. Storage refused: seen on the iPhone.
 - **Tests:** 14 in Rust and 4 of the page's own threads in Node.

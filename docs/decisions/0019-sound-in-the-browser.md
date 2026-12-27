@@ -1,6 +1,6 @@
 # ADR-0019: Sound in the browser: the engine inside the audio thread, by messages
 
-- Status: proposed; the numbers are in, it waits for AJ's yes
+- Status: accepted (AJ, Dec 27, 2026)
 - Date: 2026-12-27
 
 ## Context
