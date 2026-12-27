@@ -1593,7 +1593,20 @@ folder. It isn't a note about the work; it is the work, seen from outside.
 | Loro | MIT | Ours already: a board is one of its movable lists. No other library is needed |
 | Opusonix, AudioFarm, Vantom | Not open | For musicians. Worth having: reviewing with no account, a person per stage, tasks kept beside the project's folder without touching it, handing over a project with its history |
 
-**Order:** the board for songs alone, on this computer, first; then releases and
+**What apps for producers advertise** (TrackIT is the one AJ saw; these are from AJ's
+own search results, not tried by us), and what we'd take:
+
+| App | Idea | In Backline |
+|---|---|---|
+| **TrackIT** | "How many tracks do you have unfinished?": columns with progress on each card, checklists, an "Idea Drop" for loose audio and MIDI, notes on the waveform, bought once | **The idea tray:** drop a voice memo, a riff or a MIDI file on the board before it's a song; hum into it from the phone companion. One tap makes it a song. Progress is the stage's own checks, not a number you type. **"Unfinished"** is a view of its own: songs by how close they are |
+| Sondbord | Every card is a song with a player, stacked mixes, key, tempo, lyrics | The card plays; stacks are Versions; the rest is in the song already |
+| Bounce.fm | An album's progress to show a label; a stem mixer in the browser | A release can be shared as a read-only page; stems on the review page, if you tick it |
+| StudioTrackr | Picks up new bounces from a watched folder; "Radio Mode", levels matched; dictated notes; plays in the car | **Radio:** play everything in a stage back to back, loudness-matched, and speak or tap a note as it plays; it lands as a to-do at that second |
+| Opusonix | Loudness-matched A/B, spoken and video notes, a client's intake form | Compare by ear (M6 piece 13) on the review page; an intake form that makes the card: names, deadline, references, files |
+| Vantom | Finds projects of nine DAWs without moving them, a changelog of its own | Songs from other programs are guests, as video is: a card, its bounces and notes, opened where it was made. The changelog is Compare's |
+| dBdone | Makes a preview by itself; points and awards | The preview is each Version's mixdown (M6b). No points: finishing is the reward |
+
+**Order:** the board, the idea tray and Radio for songs alone, on this computer, first; then releases and
 checks; then review with others (needs M8b); then video and graphics.
 
 **Exit test:** from an open song to a client hearing it in a browser in two taps; the
