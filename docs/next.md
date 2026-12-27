@@ -4,7 +4,7 @@
 
 **Model and effort:** Opus 5.6, high. One chat, this piece only.
 
-**State:** M6 is built; piece 17 of `M6.md` says whether its last runs passed. M6b is planned in `docs/milestones/M6b.md`, with the look behind it in `M6b-ux.md`. AJ said yes to a public test page on GitHub Pages (Dec 27), and it may be a playground people can try. Marked as a test, linked from nowhere; the studio stays offline. Pages isn't switched on yet. Devices: AJ's iPhone and this PC. Android and Chromebook stay open.
+**State:** the page is up (https://ajhrtmn.github.io/backline/) and measured in Chrome and Firefox on AJ's PC: ten minutes, no dropout. ADR-0019 proposes messages, not shared memory. **Open:** AJ's iPhone report from an ordinary tab (ten minutes, round trip, a take with the screen locked), then AJ's yes to the ADR. A week later: is the song still there? What's left is to fill in the ADR's table, settle the budgets marked *, close piece 1 in `M6b.md` and write this file for piece 2.
 
 **First:** the last finished CI and nightly on main.
 
@@ -16,7 +16,8 @@ section docs/milestones/M6b.md Decisions
 section docs/milestones/M6b.md Decided here
 section docs/milestones/M6b.md 1.
 section docs/milestones/M6b.md Risks
-section docs/decisions/0018-our-own-engine.md Decision
+section docs/decisions/0019-sound-in-the-browser.md Context
+section docs/decisions/0019-sound-in-the-browser.md Decision
 ```
 
 **Where it starts**
