@@ -8,8 +8,9 @@
 //! stretched copy (`copies.rs`). Clip positions and lengths are in project
 //! samples, counted in the sound as it plays.
 
-use crate::copies::{Copies, Settings, Source, Want};
+use crate::copies::{patch_of, Copies, Settings, Source, Want};
 use crate::{ProjectBundle, ProjectError, Result};
+use bl_assets::kept::PATCHES;
 use bl_assets::{AssetKind, PROJECT_DIR};
 use bl_model::{Clip, NodeId, Recorded, Stretch};
 use rubato::audioadapter_buffers::direct::InterleavedSlice;
@@ -517,6 +518,9 @@ impl ProjectBundle {
         if id.contains('@') {
             return self.copies().path(id).map_err(ProjectError::Media);
         }
+        if let Some((_, p)) = patch_of(id) {
+            return Ok(PATCHES.path(self.root(), &p.file)?);
+        }
         self.playable(id)
     }
 
@@ -536,6 +540,7 @@ impl ProjectBundle {
         Ok(Source {
             file,
             hash: asset.hash.clone(),
+            root: self.root().to_path_buf(),
         })
     }
 
@@ -559,7 +564,7 @@ impl ProjectBundle {
     /// name in the cache, so it is never mistaken for these.
     pub fn stretch_with(&mut self, settings: Settings) {
         self.copies.0.stop();
-        self.copies.0 = Copies::new(self.cache_dir(), settings);
+        self.copies.0 = Copies::new(self.root(), settings);
     }
 
     /// The song plays these stretched sounds now, and no others.
@@ -919,13 +924,14 @@ mod tests {
         let (track, map) = (b.project().snapshot(), b.project().tempo_map());
         let clips = track.find(t).unwrap().clips.clone();
         let sound = bl_model::courses(&clips, &map).remove(0).sound;
-        let id = copy_id(&a.asset_id, &sound, 3, 48_000);
+        let id = copy_id(&a.asset_id, &sound, 3, &Default::default(), 48_000);
         assert!(b.playable_path(&id).is_err(), "nobody asked for it yet");
         b.want_copies(vec![Want {
             id: id.clone(),
             asset: a.asset_id.clone(),
             sound,
             transpose: 3,
+            patches: Default::default(),
             uses: Vec::new(),
         }]);
         b.copies().wait(std::time::Duration::from_secs(60)).unwrap();

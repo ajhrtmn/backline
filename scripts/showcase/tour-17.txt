@@ -1,0 +1,19 @@
+# Drawing out clicks: waves so close that they're lines, with a click in one
+# and one that was smoothed beside it, and the Pencil's menu.
+scale 2
+window 1400 800
+open @/Northern Lights.backline
+wait 1000
+prefs right=false
+say clip.patch "Hats#1" 90=0.9,93=-0.85,96=0.7,99=-0.4,102=0.2
+say clip.patch "Hats#1" 180=0.9,183=-0.85,186=0.7,189=-0.4,192=0.2
+say clip.smooth "Hats#1" 178 195
+prefs origin=0
+prefs zoom=0.3
+prefs command=false
+wait 500
+click 472 63
+wait 1500
+click 920 63
+wait 700
+picture 37-clicks

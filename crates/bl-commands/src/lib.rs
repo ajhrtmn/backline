@@ -37,6 +37,7 @@ mod midifx;
 mod mixer;
 mod modulators;
 mod notes;
+mod patching;
 mod printing;
 mod range;
 mod recording;

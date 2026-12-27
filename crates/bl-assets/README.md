@@ -12,6 +12,8 @@ breaking clips.
   inside its folder, or the project is refused (`BadManifest`).
 - `safe_file_name`: turns any text into a name every OS accepts.
 - `write_atomic`: temp file, flush, rename: a crash leaves old or new, never torn.
+- `kept`: small files named by their content (plugin states, drawn-out clicks),
+  checked when they're read.
 - `bwf`: read and write the Broadcast WAV `bext` chunk (timeline position) by
   streaming, so other DAWs place our files correctly.
 

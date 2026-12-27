@@ -42,6 +42,7 @@ mod hosted;
 pub use airwindows::AIRWINDOWS;
 pub use gainmatch::GainMatch;
 pub use hosted::{engine_setting, hosted_id, hosted_kind, HostedId, HOSTED_PREFIX};
+pub mod mend;
 mod midifx;
 pub use midifx::{
     make_midi_fx, midi_fx_spec, Events, MidiChain, MidiFx, NoteMap, ARP_MODES, ARP_RATES,

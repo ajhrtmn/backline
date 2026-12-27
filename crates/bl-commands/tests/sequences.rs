@@ -222,6 +222,12 @@ fn clip_command() -> impl Strategy<Value = String> {
             None => format!("clip.join {}", quote(&a)),
         }),
         2 => (1usize..4).prop_map(|n| format!("clip.join Keys#{n}")),
+        1 => (clip_ref(), pos(), pos()).prop_map(|(c, a, b)| format!("clip.smooth {c} {} {}", quote(&a), quote(&b))),
+        1 => (clip_ref(), pos(), number()).prop_map(|(c, at, v)| format!("clip.patch {c} {}", quote(&format!("{at}={v}")))),
+        1 => (clip_ref(), prop::option::of((pos(), pos()))).prop_map(|(c, r)| match r {
+            Some((a, b)) => format!("clip.patch {c} off {} {}", quote(&a), quote(&b)),
+            None => format!("clip.patch {c} off"),
+        }),
         1 => Just("clip.list".to_string()),
     ]
 }

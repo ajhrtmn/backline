@@ -35,6 +35,8 @@ pub enum Zone {
     Move,
     /// Cut where you click.
     Cut,
+    /// Draw on the wave itself.
+    Wave,
 }
 
 impl Zone {
@@ -48,6 +50,7 @@ impl Zone {
             Zone::Select => "text",
             Zone::Move => "grab",
             Zone::Cut => "cut",
+            Zone::Wave => "pencil",
         }
     }
 }
@@ -118,6 +121,8 @@ pub struct Shown {
     /// The height of the strip above an in-place piano roll: all of it moves
     /// the clip, since the roll takes the rest.
     pub header: Option<f32>,
+    /// Its wave is so close that it's a line through its samples.
+    pub samples: bool,
 }
 
 /// How near (px) the gain line must be to grab it.
@@ -179,6 +184,7 @@ pub fn hit(tool: Tool, b: ClipBox, shown: Shown, x: f32, y: f32) -> Option<Zone>
         .is_some_and(|g| g.is_finite() && (y - g).abs() <= GAIN_REACH);
     Some(match tool {
         Tool::Select => Zone::Select,
+        Tool::Pencil if shown.samples => Zone::Wave,
         Tool::Gain | Tool::Pencil => Zone::Gain,
         Tool::Scissors => Zone::Cut,
         Tool::Trim => {
@@ -240,6 +246,7 @@ mod tests {
             gain_y,
             fades,
             header: None,
+            samples: false,
         }
     }
 
@@ -272,6 +279,12 @@ mod tests {
         );
         assert_eq!(hit(Tool::Trim, B, plain, 350.0, 50.0), Some(Zone::TrimEnd));
         assert_eq!(hit(Tool::Pencil, B, plain, 350.0, 90.0), Some(Zone::Gain));
+        let close = Shown {
+            samples: true,
+            ..plain
+        };
+        assert_eq!(hit(Tool::Pencil, B, close, 350.0, 90.0), Some(Zone::Wave));
+        assert_eq!(hit(Tool::Gain, B, close, 350.0, 90.0), Some(Zone::Gain));
         for (x, y) in [(100.0, 20.0), (300.0, 60.0), (499.0, 99.0)] {
             assert_eq!(hit(Tool::Scissors, B, plain, x, y), Some(Zone::Cut));
         }

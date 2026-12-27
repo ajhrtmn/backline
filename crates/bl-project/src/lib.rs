@@ -30,6 +30,7 @@ pub mod history;
 mod join;
 pub mod media;
 pub mod mixes;
+pub mod patched;
 pub mod print;
 pub mod recording;
 mod rf64;
@@ -148,8 +149,7 @@ struct OpenCopies(Copies);
 
 impl OpenCopies {
     fn of(folder: &ProjectFolder) -> OpenCopies {
-        let cache = folder.root().join(PROJECT_DIR).join(media::CACHE_DIR);
-        OpenCopies(Copies::new(cache, Settings::default()))
+        OpenCopies(Copies::new(folder.root(), Settings::default()))
     }
 }
 

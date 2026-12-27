@@ -1662,8 +1662,14 @@ pub(crate) fn draws(auto: &AutoLanes) -> String {
     format!("Draws: {} ▾", auto.draws.map_or("Freehand", shape_name))
 }
 
-/// What the Pencil draws in a lane, by the tools.
-pub(crate) fn pencil_menu(ui: &mut egui::Ui, t: &Theme, auto: &mut AutoLanes) {
+/// What the Pencil draws in a lane, by the tools; and what it does to a
+/// `wave`, where there's no room for a menu about that.
+pub(crate) fn pencil_menu(
+    ui: &mut egui::Ui,
+    t: &Theme,
+    auto: &mut AutoLanes,
+    wave: Option<&mut crate::clicks::Clicks>,
+) {
     ui.menu_button(draws(auto), |ui| {
         if ui
             .selectable_label(auto.draws.is_none(), "Freehand")
@@ -1677,6 +1683,11 @@ pub(crate) fn pencil_menu(ui: &mut egui::Ui, t: &Theme, auto: &mut AutoLanes) {
                 auto.draws = Some(s);
                 ui.close();
             }
+        }
+        if let Some(wave) = wave {
+            ui.separator();
+            ui.weak("On a wave");
+            wave.choices(ui);
         }
     })
     .response

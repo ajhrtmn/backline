@@ -10,8 +10,9 @@
 use super::bridge_clip;
 use super::ffi::BridgeClip;
 use super::loops::{go_round, heard_notes};
-use bl_model::{courses, parts, Clip, TempoMap};
-use bl_project::copies::{copy_id, Use, Want};
+use super::patching::patched;
+use bl_model::{courses, parts, Clip, Sound, TempoMap};
+use bl_project::copies::{self, copy_id, Use, Want};
 
 /// One track's clips as the engine plays them, in the song's time, and the
 /// stretched copies they need. Muted ones stay in the song and don't play,
@@ -41,7 +42,8 @@ pub(super) fn engine_clips(
         .collect();
     let mut wants = Vec::new();
     for p in parts(clips, map.rate()) {
-        let (c, course) = (&clips[p.clip], &heard[p.clip].0);
+        let c = &clips[p.clip];
+        let (course, patches) = &copies::heard(c, &heard[p.clip].0);
         let (start, end) = (p.start, p.end);
         let mut b = bridge_clip(node, c);
         b.fade_in = p.fade_in.length;
@@ -54,13 +56,20 @@ pub(super) fn engine_clips(
         b.length = end - start;
         let into = start - c.start;
         b.offset = course.offset.saturating_add(into);
-        b.asset = copy_id(&c.asset, &course.sound, c.stretch.transpose, map.rate());
+        b.asset = copy_id(
+            &c.asset,
+            &course.sound,
+            c.stretch.transpose,
+            patches,
+            map.rate(),
+        );
         if b.asset != c.asset {
             wants.push(Want {
                 id: b.asset.clone(),
                 asset: c.asset.clone(),
                 sound: course.sound.clone(),
                 transpose: c.stretch.transpose,
+                patches: patches.clone(),
                 uses: vec![Use {
                     start,
                     end,
@@ -72,7 +81,10 @@ pub(super) fn engine_clips(
         if course.repeat.length > 0 {
             go_round(course, into, &mut b);
         }
-        out.push(b);
+        match course.sound {
+            Sound::Recording => patched(b, patches, &mut out),
+            _ => out.push(b),
+        }
     }
     (out, wants)
 }

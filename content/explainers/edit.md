@@ -104,9 +104,11 @@ Try: Even out loud and quiet phrases here first. The compressor then has much le
 
 ## pencil: Pencil tool
 
-Draws: gain points in audio clips, notes in MIDI clips, and lines, curves or stairs in automation lanes.
+Draws: gain points in audio clips, notes in MIDI clips, and lines, curves or stairs in automation lanes. Zoom in until the wave is a line, and it draws on the wave itself, to take out a click.
 
-Try: Draw a dip in the gain line over one loud breath.
+"On a wave" in the toolbar says what a stroke does there. Draw over: the clip plays the line you draw. Smooth: swipe over the click, and it's filled in from the sound on both sides. Put back: the recording plays there again. A line along the clip's foot shows where something was drawn. Your recording's file is never changed.
+
+Try: Smooth a click a lip or a cable made, and listen to the word it was in.
 
 ## scissors: Scissors tool
 

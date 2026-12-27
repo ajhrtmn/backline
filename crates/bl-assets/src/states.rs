@@ -1,83 +1,42 @@
 //! Installed plugins' state files (ADR-0006): `Plugin States/<hash>.state`
-//! in the project folder, named by the BLAKE3 hash of their bytes, written
-//! atomically and only once. The song keeps the hash.
-//!
-//! Reading checks everything a damaged or hostile folder could get wrong:
-//! the hash's form (so it can't name a path), the size cap, and that the
-//! bytes still hash to their name.
+//! in the project folder, kept as every file named by its content is
+//! ([`crate::kept`]).
 
-use crate::{write_atomic, AssetError, Result};
-use std::fs;
-use std::io::Read;
-use std::path::{Path, PathBuf};
+use crate::kept::Shelf;
+use crate::Result;
+use std::path::Path;
 
 pub const STATES_DIR: &str = "Plugin States";
 /// The largest state kept; bigger ones aren't saved (ADR-0006).
 pub const MAX_STATE_BYTES: usize = 64 << 20;
 
-fn is_hash(h: &str) -> bool {
-    h.len() == 64
-        && h.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-fn path_of(root: &Path, hash: &str) -> PathBuf {
-    root.join(STATES_DIR).join(format!("{hash}.state"))
-}
+const STATES: Shelf = Shelf {
+    dir: STATES_DIR,
+    ending: "state",
+    most: MAX_STATE_BYTES,
+    what: "plugin state",
+};
 
 /// Keep `bytes` as a plugin state; returns its hash. Writes nothing when
 /// the same state is already there.
 pub fn write_state(root: impl AsRef<Path>, bytes: &[u8]) -> Result<String> {
-    if bytes.is_empty() {
-        return Err(AssetError::BadManifest("an empty plugin state".into()));
-    }
-    if bytes.len() > MAX_STATE_BYTES {
-        return Err(AssetError::BadManifest(format!(
-            "a plugin state of {} MiB is over the {} MiB kept",
-            bytes.len() >> 20,
-            MAX_STATE_BYTES >> 20
-        )));
-    }
-    let hash = blake3::hash(bytes).to_hex().to_string();
-    let dir = root.as_ref().join(STATES_DIR);
-    fs::create_dir_all(&dir)?;
-    let path = path_of(root.as_ref(), &hash);
-    let same = fs::metadata(&path).is_ok_and(|m| m.len() == bytes.len() as u64)
-        && read_state(root.as_ref(), &hash).is_ok();
-    if !same {
-        write_atomic(&path, bytes)?;
-    }
-    Ok(hash)
+    STATES.write(root.as_ref(), bytes)
 }
 
 /// The state kept under `hash`, checked.
 pub fn read_state(root: impl AsRef<Path>, hash: &str) -> Result<Vec<u8>> {
-    if !is_hash(hash) {
-        return Err(AssetError::BadManifest(format!(
-            "\"{}\" isn't a state hash",
-            hash.chars().take(80).collect::<String>()
-        )));
-    }
-    let path = path_of(root.as_ref(), hash);
-    let f = fs::File::open(&path)?;
-    let mut bytes = Vec::new();
-    f.take(MAX_STATE_BYTES as u64 + 1).read_to_end(&mut bytes)?;
-    if bytes.is_empty() || bytes.len() > MAX_STATE_BYTES {
-        return Err(AssetError::BadManifest(format!(
-            "plugin state {hash} is the wrong size"
-        )));
-    }
-    if blake3::hash(&bytes).to_hex().as_str() != hash {
-        return Err(AssetError::BadManifest(format!(
-            "plugin state {hash} is damaged"
-        )));
-    }
-    Ok(bytes)
+    STATES.read(root.as_ref(), hash)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    fn path_of(root: &Path, hash: &str) -> PathBuf {
+        STATES.path(root, hash).unwrap()
+    }
 
     #[test]
     fn a_state_round_trips_once_per_content() {

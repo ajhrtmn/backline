@@ -1,5 +1,6 @@
 use super::*;
 use crate::copies::Settings;
+use crate::wav::Frames;
 use bl_model::{ClipId, Edge, FadeShape, NodeId, NodeKind};
 
 /// A second of noise at `rate`, `channels` wide, imported at `at`.

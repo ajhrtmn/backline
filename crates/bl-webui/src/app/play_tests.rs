@@ -52,6 +52,8 @@ fn at(position: i64, playing: bool) -> Option<State> {
 
 fn with_engine() -> (Session, App, egui::Context) {
     let (song, mut app, ctx) = edit_window(44.0);
+    // Not what this computer can do: a busy one would show its notice.
+    app.budget = 10_000.0;
     app.set_transport(at(0, false));
     (song, app, ctx)
 }

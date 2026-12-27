@@ -53,10 +53,11 @@ fn even(speed: f64) -> Sound {
 
 fn want(asset: &str, sound: Sound, start: i64, length: i64) -> Want {
     Want {
-        id: copy_id(asset, &sound, 0, RATE),
+        id: copy_id(asset, &sound, 0, &Patches::default(), RATE),
         asset: asset.into(),
         sound,
         transpose: 0,
+        patches: Patches::default(),
         uses: vec![Use {
             start,
             end: start + length,
@@ -429,7 +430,7 @@ fn a_recording_that_is_missing_or_broken_is_a_reason_not_a_crash() {
     let c = b.copies();
     b.want_copies(vec![want("a-none", even(1.1), 0, SEC)]);
     assert!(c.wait(LONG).unwrap_err().contains("no asset"));
-    let id = copy_id("a-none", &even(1.1), 0, RATE);
+    let id = copy_id("a-none", &even(1.1), 0, &Patches::default(), RATE);
     assert!(c.hurry(&[&id]).is_err());
     let file = b.playable(&ids[0]).unwrap();
     std::fs::write(&file, b"RIFF not really").unwrap();

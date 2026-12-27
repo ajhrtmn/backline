@@ -256,3 +256,63 @@ fn importing_the_same_file_twice_and_odd_paths() {
     fs::write(&empty, b"").unwrap();
     assert!(b.import_audio(&empty, t, 0).is_err());
 }
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(48))]
+    /// A song from somebody else says a clip plays a patch: whatever its file
+    /// has in it, under a name that's right, nothing panics, and the clip is
+    /// still played, drawn, smoothed and joined.
+    #[test]
+    fn a_patch_file_with_anything_in_it_never_breaks_a_song(
+        shape in (1u16..4, prop::sample::select(vec![8_000u32, 48_000]), 0usize..200),
+        flips in proptest::collection::vec((any::<prop::sample::Index>(), any::<u8>()), 0..8),
+        nan in any::<bool>(),
+        (from, length) in (0i64..1_200, 1i64..300),
+        speed in prop::sample::select(vec!["", "2x", "0.5x"]),
+    ) {
+        let d = tempfile::tempdir().unwrap();
+        let src = d.path().join("in.wav");
+        fs::write(&src, wav(2, 48_000, 16, false, 1_000)).unwrap();
+        let mut b = ProjectBundle::create(d.path().join("P.backline"), "P", Some(1)).unwrap();
+        let t = b.project_mut().add_node(None, bl_model::NodeKind::AudioTrack, "T").unwrap();
+        b.import_audio(&src, t, 0).unwrap();
+        let id = b.project().snapshot().roots[0].clips[0].id.clone();
+        let mut bytes = wav(shape.0, shape.1, 32, true, shape.2);
+        if nan && bytes.len() > 4 {
+            let at = bytes.len() - 4;
+            bytes[at..].copy_from_slice(&f32::NAN.to_le_bytes());
+        }
+        for (i, v) in &flips {
+            let i = i.index(bytes.len());
+            bytes[i] = *v;
+        }
+        let file = bl_assets::kept::PATCHES.write(b.root(), &bytes).unwrap();
+        b.project_mut().patch_clip(&id, from, length, &file).unwrap();
+        if let Some(x) = speed.strip_suffix('x') {
+            let to = (1_000.0 / x.parse::<f64>().unwrap()) as i64;
+            b.project_mut().stretch_clip(&id, bl_model::Edge::End, to).unwrap();
+        }
+        let c = b.project().clip(&id).unwrap().1;
+        let peak = b.peak_heard(&c, 0, 1_000).unwrap();
+        prop_assert!(peak.is_finite());
+        let patch = &c.patches.all()[0];
+        if b.copies().has_patch(patch) {
+            // Then it's one the engine can be given.
+            prop_assert!(!nan || !flips.is_empty());
+        }
+        for piece in [None, Some(0), Some(9)] {
+            let ask = bl_edit::overview::Ask {
+                asset: c.asset.clone(),
+                patches: c.patches.clone(),
+                piece,
+            };
+            b.want_waves(vec![ask]);
+            while b.waves().busy() && b.waves().take().is_empty() {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        b.smooth(&id, 400, 420).unwrap();
+        let right = b.project_mut().split_clip(&id, c.end() / 2).unwrap();
+        b.join_clips(&[id, right]).unwrap();
+    }
+}

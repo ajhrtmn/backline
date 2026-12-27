@@ -177,6 +177,8 @@ pub enum ClipPart {
     Slip,
     File,
     Speed,
+    /// Short stretches of it played from files of their own.
+    Patches,
     /// Whether and what of it repeats.
     Loop,
     /// Whether it follows the song or keeps its own time.

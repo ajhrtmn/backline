@@ -139,36 +139,54 @@ impl Floats {
 
     /// Write the header, now that the length is known. Gives the frames.
     pub fn finish(mut self) -> io::Result<u64> {
-        let align = self.channels * 4;
-        let data = self.frames * u64::from(align);
-        let riff = HEAD - 8 + data;
-        let long = riff > u64::from(u32::MAX);
-        let small = |n: u64| if long { u32::MAX } else { n as u32 }.to_le_bytes();
-        let mut h = Vec::with_capacity(HEAD as usize);
-        h.extend_from_slice(if long { b"RF64" } else { b"RIFF" });
-        h.extend_from_slice(&small(riff));
-        h.extend_from_slice(b"WAVE");
-        h.extend_from_slice(if long { b"ds64" } else { b"JUNK" });
-        h.extend_from_slice(&28u32.to_le_bytes());
-        for n in [riff, data, self.frames] {
-            h.extend_from_slice(&if long { n } else { 0 }.to_le_bytes());
-        }
-        h.extend_from_slice(&0u32.to_le_bytes());
-        h.extend_from_slice(b"fmt ");
-        h.extend_from_slice(&16u32.to_le_bytes());
-        h.extend_from_slice(&3u16.to_le_bytes());
-        h.extend_from_slice(&self.channels.to_le_bytes());
-        h.extend_from_slice(&self.rate.to_le_bytes());
-        h.extend_from_slice(&(self.rate * u32::from(align)).to_le_bytes());
-        h.extend_from_slice(&align.to_le_bytes());
-        h.extend_from_slice(&32u16.to_le_bytes());
-        h.extend_from_slice(b"data");
-        h.extend_from_slice(&small(data));
+        let h = header(self.channels, self.rate, self.frames);
         self.out.seek(SeekFrom::Start(0))?;
         self.out.write_all(&h)?;
         self.out.flush()?;
         Ok(self.frames)
     }
+}
+
+fn header(channels: u16, rate: u32, frames: u64) -> Vec<u8> {
+    let align = channels * 4;
+    let data = frames * u64::from(align);
+    let riff = HEAD - 8 + data;
+    let long = riff > u64::from(u32::MAX);
+    let small = |n: u64| if long { u32::MAX } else { n as u32 }.to_le_bytes();
+    let mut h = Vec::with_capacity(HEAD as usize);
+    h.extend_from_slice(if long { b"RF64" } else { b"RIFF" });
+    h.extend_from_slice(&small(riff));
+    h.extend_from_slice(b"WAVE");
+    h.extend_from_slice(if long { b"ds64" } else { b"JUNK" });
+    h.extend_from_slice(&28u32.to_le_bytes());
+    for n in [riff, data, frames] {
+        h.extend_from_slice(&if long { n } else { 0 }.to_le_bytes());
+    }
+    h.extend_from_slice(&0u32.to_le_bytes());
+    h.extend_from_slice(b"fmt ");
+    h.extend_from_slice(&16u32.to_le_bytes());
+    h.extend_from_slice(&3u16.to_le_bytes());
+    h.extend_from_slice(&channels.to_le_bytes());
+    h.extend_from_slice(&rate.to_le_bytes());
+    h.extend_from_slice(&(rate * u32::from(align)).to_le_bytes());
+    h.extend_from_slice(&align.to_le_bytes());
+    h.extend_from_slice(&32u16.to_le_bytes());
+    h.extend_from_slice(b"data");
+    h.extend_from_slice(&small(data));
+    h
+}
+
+/// A short 32-bit float WAV, whole, from its channels.
+pub(crate) fn floats(x: &[Vec<f32>], rate: u32) -> Vec<u8> {
+    let frames = x.first().map_or(0, Vec::len);
+    let mut out = header(x.len() as u16, rate, frames as u64);
+    out.reserve(frames * x.len() * 4);
+    for i in 0..frames {
+        for c in x {
+            out.extend_from_slice(&c[i].to_le_bytes());
+        }
+    }
+    out
 }
 
 #[cfg(test)]

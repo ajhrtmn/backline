@@ -7,6 +7,8 @@ free.
 - **Scopes**: tracks and stacks form a movable tree. Summing and folder
   stacks hold tracks and more stacks, up to `limits::MAX_DEPTH`.
 - **Clips** point at assets by id; audio never goes in the document.
+  `patches.rs` says which of a recording's frames a clip plays from a small
+  file instead (a click drawn out).
 - **What's heard of overlapping clips:** `layout.rs` (which clip wins, and the
   crossfades), `parts.rs` (each part with its fades and gain). `join.rs` makes
   one clip of several from it.

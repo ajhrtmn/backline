@@ -573,6 +573,7 @@ fn clip_from_fields(
         recorded: None,
         own_time: num(v, "own_time").map(limits::tempo),
         from_take: text(v, "from_take").and_then(TakeId::stored),
+        patches: crate::Patches::read(v),
     };
     // A loop that makes no sense (a damaged song): the clip plays once.
     if !c.loop_ok() {
@@ -800,7 +801,7 @@ fn write_fields(m: &Slots, c: &Clip) -> Result<()> {
         Some(t) => m.insert("from_take", t.0.as_str())?,
         None => take_out(m, "from_take")?,
     }
-    Ok(())
+    c.patches.write(m.map, m.new)
 }
 
 /// Layers stay well inside i64 even after a lifetime of moves.

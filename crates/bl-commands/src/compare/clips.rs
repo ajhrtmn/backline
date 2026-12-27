@@ -203,6 +203,7 @@ fn roughly(h: ClipPart) -> Option<&'static str> {
         ClipPart::Slip => "another part plays",
         ClipPart::File => "another sound",
         ClipPart::Speed => "stretch",
+        ClipPart::Patches => "patches",
         ClipPart::Loop => "loop",
         ClipPart::OwnTime => "what tempo they keep",
         ClipPart::Notes => "notes",
@@ -239,6 +240,11 @@ fn details(maps: &Both<&TempoMap>, t: &Told, a: &Clip, b: &Clip) -> Vec<String> 
             ClipPart::File => "another sound".into(),
             ClipPart::Speed if a.stretch == b.stretch => "stretch".into(),
             ClipPart::Speed => format!("stretch {} to {}", a.stretch, b.stretch),
+            ClipPart::Patches => match (a.patches.is_empty(), b.patches.is_empty()) {
+                (true, _) => "patched".into(),
+                (_, true) => "no longer patched".into(),
+                _ => "patched elsewhere".into(),
+            },
             ClipPart::Loop => match (a.is_looped(), b.is_looped()) {
                 (false, true) => "loops".into(),
                 (true, false) => "no longer loops".into(),

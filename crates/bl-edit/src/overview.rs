@@ -5,6 +5,7 @@
 //! ([`PIECE`] frames, as [`Peaks`]) for what is on screen.
 
 use crate::Peaks;
+use bl_model::Patches;
 
 /// Frames in a pair at the finest level.
 pub const PAIR: usize = 256;
@@ -26,6 +27,8 @@ fn unit(v: f32) -> i16 {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Ask {
     pub asset: String,
+    /// What the clip that's drawn plays in place of some of it.
+    pub patches: Patches,
     /// The outline, or a piece's samples.
     pub piece: Option<u64>,
 }
@@ -110,6 +113,16 @@ fn levels(finest: Vec<Pair>) -> Vec<Vec<Pair>> {
         out.push(next);
     }
     out
+}
+
+/// One pair: the lowest and highest of some samples.
+pub fn pair_of(x: &[f32]) -> Pair {
+    let mut p = [i16::MAX, i16::MIN];
+    for v in x {
+        let v = unit(*v);
+        p = [p[0].min(v), p[1].max(v)];
+    }
+    p
 }
 
 /// Makes an outline from samples as they are read.

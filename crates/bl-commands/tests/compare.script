@@ -334,6 +334,15 @@
   Bass: clip at bar 5.1 +384t: ends at bar 5.2, not bar 5.2 +576t
   Bass: clip added at bar 5.2
   = 2 clips on Bass
+> clip.smooth Bass#1 8.4s 8.41s
+  Bass: clip at bar 5.1 +384t: patched
+  = 1 clip on Bass
+> clip.patch Bass#1 8.42s=0.1,8.421s=0.2
+  Bass: clip at bar 5.1 +384t: patched elsewhere
+  = 1 clip on Bass
+> clip.patch Bass#1 off
+  Bass: clip at bar 5.1 +384t: no longer patched
+  = 1 clip on Bass
 > clip.join Bass#1,Bass#2
   Bass: clip added at bar 5.1 +384t
   Bass: clip removed from bar 5.1 +384t

@@ -84,6 +84,7 @@ pub(crate) fn parts(a: &Clip, b: &Clip, maps: &Both<&Arc<TempoMap>>) -> Vec<Clip
         recorded,
         own_time,
         from_take: _, // changes nothing about it
+        patches,
     } = a;
     let c = counted(a, b, maps);
     let (x, y) = (&c.a, &c.b);
@@ -106,6 +107,7 @@ pub(crate) fn parts(a: &Clip, b: &Clip, maps: &Both<&Arc<TempoMap>>) -> Vec<Clip
     let tempo = matches!((recorded, &b.recorded), (Some(r), Some(s)) if r != s);
     let speed = *stretch != b.stretch || tempo;
     add(speed, ClipPart::Speed);
+    add(*patches != b.patches, ClipPart::Patches);
     // Trimmed at the start, it begins as much later in its source.
     let origin = |c: &Clip| c.start.saturating_sub(c.offset);
     let slid = match long && start {

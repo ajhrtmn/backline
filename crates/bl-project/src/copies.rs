@@ -14,12 +14,13 @@ mod make;
 mod next;
 mod room;
 
-use crate::media::AudioInfo;
+use crate::media::{AudioInfo, CACHE_DIR};
+use bl_assets::PROJECT_DIR;
 use bl_dsp::stretcher::{Light, Stretcher};
 use bl_dsp::time_map::TimeMap;
-use bl_model::{Along, Repeat, Sound};
+use bl_model::{Along, Clip, Course, Patch, Patches, Repeat, Sound};
 use std::collections::{HashMap, HashSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -49,6 +50,8 @@ pub struct Want {
     pub asset: String,
     pub sound: Sound,
     pub transpose: i8,
+    /// Drawn over the recording before anything is done to it.
+    pub patches: Patches,
     pub uses: Vec<Use>,
 }
 
@@ -66,6 +69,8 @@ pub enum Have {
 pub struct Source {
     pub file: PathBuf,
     pub hash: String,
+    /// The folder of the song it's in, where its patches are.
+    pub root: PathBuf,
 }
 
 /// Quick copies hold this much more at both ends, to fade one into the next.
@@ -74,7 +79,7 @@ pub fn quick_margin(rate: u32) -> i64 {
 }
 
 /// Everything that decides how a sound turns out, but for its recording.
-fn sound_key(h: &mut blake3::Hasher, sound: &Sound, transpose: i8, rate: u32) {
+fn sound_key(h: &mut blake3::Hasher, sound: &Sound, transpose: i8, patches: &Patches, rate: u32) {
     let mut n = |v: u64| {
         h.update(&v.to_le_bytes());
     };
@@ -101,16 +106,65 @@ fn sound_key(h: &mut blake3::Hasher, sound: &Sound, transpose: i8, rate: u32) {
             }
         }
     }
+    // Without any it's named as it was before there were patches.
+    let (from, to) = sound.window();
+    for (heard, p) in patches.heard_in(from, to) {
+        for v in [heard.from, heard.to, p.from] {
+            h.update(&v.to_le_bytes());
+        }
+        h.update(p.file.as_bytes());
+    }
+}
+
+/// What's read for a clip, and the patches over it. Where a patched
+/// recording goes round as it is, the engine can't be sent past the patches
+/// piece by piece: its loop is copied with them in it, at its own speed.
+pub fn heard(c: &Clip, course: &Course) -> (Course, Patches) {
+    let mut course = course.clone();
+    let (from, to) = match course.repeat {
+        r if r.length > 0 && course.sound == Sound::Recording => (r.from, r.end()),
+        _ => course.sound.window(),
+    };
+    let patches = c.patches.around(from, to);
+    if !patches.is_empty() && course.sound == Sound::Recording && course.repeat.length > 0 {
+        course.sound = Sound::Even {
+            speed: 1.0,
+            from: from.max(0) as u64,
+            to: to.max(0) as u64,
+        };
+        course.offset -= from;
+        course.repeat.from = 0;
+    }
+    (course, patches)
+}
+
+/// What the engine calls a stretch of a recording that's heard from a
+/// patch's file.
+pub fn patch_id(asset: &str, p: &Patch) -> String {
+    format!("{asset}!{}+{}+{}", p.file, p.from, p.length)
+}
+
+/// The asset and the patch such a name is about.
+pub fn patch_of(id: &str) -> Option<(&str, Patch)> {
+    let (asset, rest) = id.split_once('!')?;
+    let mut parts = rest.splitn(3, '+');
+    let p = Patch {
+        file: parts.next()?.into(),
+        from: parts.next()?.parse().ok()?,
+        length: parts.next()?.parse().ok()?,
+        layer: 0,
+    };
+    Some((asset, p))
 }
 
 /// One name for "this asset, heard like this": the asset's own id when it's
 /// played as recorded. The engine keys its files by it.
-pub fn copy_id(asset: &str, sound: &Sound, transpose: i8, rate: u32) -> String {
+pub fn copy_id(asset: &str, sound: &Sound, transpose: i8, patches: &Patches, rate: u32) -> String {
     if *sound == Sound::Recording || asset.is_empty() {
         return asset.to_string();
     }
     let mut h = blake3::Hasher::new();
-    sound_key(&mut h, sound, transpose, rate);
+    sound_key(&mut h, sound, transpose, patches, rate);
     format!("{asset}@{}", &h.finalize().to_hex()[..24])
 }
 
@@ -121,7 +175,7 @@ pub fn piece_id(id: &str, from: i64) -> String {
 
 /// The asset an engine name is about.
 pub fn asset_of(id: &str) -> &str {
-    id.split_once('@').map_or(id, |(asset, _)| asset)
+    id.split_once(['@', '!']).map_or(id, |(asset, _)| asset)
 }
 
 /// Whether an engine name is a quick copy's.
@@ -146,6 +200,8 @@ struct Piece {
 /// The recording at the song's rate, and how its frames are laid out.
 struct Ready {
     file: PathBuf,
+    /// The song's folder.
+    root: PathBuf,
     info: AudioInfo,
     map: TimeMap,
 }
@@ -185,6 +241,9 @@ struct State {
     /// Good copies asked for since there were last none to make.
     asked: usize,
     problems: Vec<String>,
+    /// How many frames the patches' files that were looked at have; none
+    /// for one that can't be played, which was said once.
+    patches: HashMap<String, Option<i64>>,
     workers: Vec<JoinHandle<()>>,
     stop: bool,
 }
@@ -197,6 +256,8 @@ struct Shared {
     /// Where it was when the workers last looked.
     seen: AtomicI64,
     version: AtomicU64,
+    /// The song's folder.
+    root: PathBuf,
     cache: PathBuf,
     settings: Settings,
 }
@@ -240,8 +301,9 @@ impl std::fmt::Debug for Copies {
 }
 
 impl Copies {
-    /// For the cache folder `cache`, which needn't be there yet.
-    pub fn new(cache: PathBuf, settings: Settings) -> Copies {
+    /// For the song in folder `root`, whose cache needn't be there yet.
+    pub fn new(root: &Path, settings: Settings) -> Copies {
+        let cache = root.join(PROJECT_DIR).join(CACHE_DIR);
         // A crash may have left some behind.
         let _ = std::fs::remove_dir_all(cache.join(QUICK_DIR));
         let made = std::fs::read_dir(cache.join(STRETCHED_DIR));
@@ -256,6 +318,7 @@ impl Copies {
             playhead: AtomicI64::new(0),
             seen: AtomicI64::new(0),
             version: AtomicU64::new(next_version()),
+            root: root.into(),
             cache,
             settings,
         }))
@@ -342,6 +405,38 @@ impl Copies {
     /// It's open again, or gone.
     pub fn come_to(&self, alternate: &str) {
         self.0.lock().away.remove(alternate);
+    }
+
+    /// Whether a patch's file is there and whole; its recording plays in
+    /// its place if not, which is said once. Each is read once, so one that
+    /// comes back is heard when the song is next opened.
+    pub fn has_patch(&self, p: &Patch) -> bool {
+        let mut st = self.0.lock();
+        if let Some(there) = st.patches.get(&p.file) {
+            return *there == Some(p.length);
+        }
+        let read = crate::patched::frames_in(&self.0.root, &p.file).and_then(|n| {
+            let fits = n == p.length;
+            fits.then_some(n)
+                .ok_or_else(|| "it isn't as long as the song says".into())
+        });
+        if let Err(e) = &read {
+            tracing::warn!("a patch isn't played: {e}");
+            let why = "a drawn-out click's file is missing or damaged, so the recording plays there as it was";
+            if !st.problems.iter().any(|p| p == why) {
+                st.problems.push(why.into());
+            }
+        }
+        st.patches.insert(p.file.clone(), read.clone().ok());
+        if read.is_err() {
+            self.0.moved_on(); // so that it's said
+        }
+        read.is_ok()
+    }
+
+    /// It was just written, so it needn't be read.
+    pub(crate) fn patch_written(&self, file: &str, frames: i64) {
+        self.0.lock().patches.insert(file.into(), Some(frames));
     }
 
     /// Another rate or song state is in the engine: quick copies it stopped
@@ -595,7 +690,7 @@ impl Shared {
         h.update(self.settings.stretcher.name().as_bytes());
         h.update(&[0]);
         h.update(hash.as_bytes());
-        sound_key(&mut h, &w.sound, w.transpose, rate);
+        sound_key(&mut h, &w.sound, w.transpose, &w.patches, rate);
         let name = format!("{}.wav", &h.finalize().to_hex()[..32]);
         self.cache.join(STRETCHED_DIR).join(name)
     }

@@ -428,10 +428,11 @@ fn after_a_tempo_change_48_tracks_have_something_to_play() {
         for n in &s.roots {
             for (c, course) in n.clips.iter().zip(courses(&n.clips, &s.tempo)) {
                 wants.push(Want {
-                    id: copy_id(&c.asset, &course.sound, 0, s.sample_rate),
+                    id: copy_id(&c.asset, &course.sound, 0, &c.patches, s.sample_rate),
                     asset: c.asset.clone(),
                     sound: course.sound.clone(),
                     transpose: 0,
+                    patches: Default::default(),
                     uses: vec![Use {
                         start: c.start,
                         end: c.end(),
@@ -484,6 +485,7 @@ fn a_ten_minute_files_waveform_is_there_at_once() {
     let get = |piece| loop {
         let ask = Ask {
             asset: asset.clone(),
+            patches: Default::default(),
             piece,
         };
         b.want_waves(vec![ask]);
@@ -525,6 +527,78 @@ fn a_thousand_track_song_has_its_fingerprint_in_30_ms() {
     middle_of_nine("a fingerprint of 10,240 clips", 30.0, |_| {
         let t = Instant::now();
         assert_eq!(bl_project::mixes::fingerprint(&s, 48_000, "a").len(), 32);
+        t.elapsed()
+    });
+}
+
+/// A thousand clicks drawn out of one clip: what opening the song and
+/// reading it cost more than without them.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn a_thousand_patches_add_under_a_millisecond_to_opening_a_song() {
+    let song = |many: i64| {
+        let mut p = Project::new(Some(1)).unwrap();
+        let t = p.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
+        let c = Clip {
+            asset: "a".into(),
+            length: 48_000 * 600,
+            ..Default::default()
+        };
+        let id = p.add_clip(t, &c).unwrap();
+        for k in 0..many {
+            p.patch_clip(&id, k * 20_000, 40, &format!("{k:064x}"))
+                .unwrap();
+        }
+        p.save().unwrap()
+    };
+    let (without, with) = (song(0), song(1_000));
+    let open = |bytes: &[u8]| {
+        let t = Instant::now();
+        let p = Project::load(bytes, Some(2)).unwrap();
+        let s = p.snapshot();
+        let took = t.elapsed();
+        (took, s.roots[0].clips[0].patches.all().len())
+    };
+    assert_eq!((open(&without).1, open(&with).1), (0, 1_000));
+    middle_of_nine("1,000 patches in a song", 1.0, |_| {
+        let bare = (0..5).map(|_| open(&without).0).min().unwrap();
+        open(&with).0.saturating_sub(bare)
+    });
+}
+
+/// A patch written, and the song's patches weighed, among a thousand.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn drawing_on_a_ten_minute_recording_is_instant() {
+    let d = tempfile::tempdir().unwrap();
+    let mut b = ProjectBundle::create(d.path().join("P.backline"), "P", Some(1)).unwrap();
+    let t = b
+        .project_mut()
+        .add_node(None, NodeKind::AudioTrack, "Vox")
+        .unwrap();
+    let file = d.path().join("long.wav");
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: 48_000,
+        bits_per_sample: 24,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(&file, spec).unwrap();
+    for i in 0..48_000 * 600 * 2 {
+        w.write_sample((i * 7919) % 2_000_000).unwrap();
+    }
+    w.finalize().unwrap();
+    b.import_audio(&file, t, 0).unwrap();
+    let id = b.project().snapshot().roots[0].clips[0].id.clone();
+    for k in 0..1_000 {
+        let at = k * 20_000;
+        b.draw_patch(&id, &[(at, 0.1), (at + 40, k as f32 / 1_000.0)], None)
+            .unwrap();
+    }
+    middle_of_nine("smoothing a click", 30.0, |i| {
+        let t = Instant::now();
+        b.smooth(&id, 25_000_000 + i * 1_000, 25_000_100 + i * 1_000)
+            .unwrap();
         t.elapsed()
     });
 }

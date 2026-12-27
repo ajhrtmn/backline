@@ -48,6 +48,22 @@ pub enum Sound {
     Along(Arc<Along>),
 }
 
+impl Sound {
+    /// The recording's frames it's made of; more, if it isn't sure.
+    pub fn window(&self) -> (i64, i64) {
+        let whole = |n: u64| i64::try_from(n).unwrap_or(i64::MAX);
+        match self {
+            Sound::Recording => (0, i64::MAX),
+            Sound::Even { from, to, .. } => (whole(*from), whole(*to)),
+            Sound::Along(a) if a.repeat.length > 0 => (a.repeat.from, a.repeat.end()),
+            Sound::Along(a) => {
+                let long = a.points.last().map_or(0, |p| whole(p.0));
+                (a.from, a.from.saturating_add(long))
+            }
+        }
+    }
+}
+
 /// A stretch of a recording laid along the song's map.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Along {

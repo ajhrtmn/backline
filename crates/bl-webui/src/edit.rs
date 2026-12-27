@@ -46,6 +46,8 @@ pub struct ClipHit {
     /// Where another clip meets its start and its end: the fades there are
     /// a crossfade.
     pub joins: [Option<std::sync::Arc<CrossfadeView>>; 2],
+    /// Where its wave is, when that's close enough to draw on.
+    pub wave: Option<crate::waves::Strips>,
 }
 
 impl ClipHit {
@@ -77,6 +79,7 @@ impl ClipHit {
                 (start, end)
             }),
             header: self.rolled.then_some(ROLL_HEADER),
+            samples: self.wave.is_some(),
         }
     }
 }
@@ -200,6 +203,8 @@ pub struct EditState {
     pub range: Option<TimeRange>,
     /// Where a drag selecting time was pressed: a place, and a track's id.
     selecting: Option<(i64, String)>,
+    /// The Pencil on a wave.
+    pub clicks: crate::clicks::Clicks,
     /// The scissors went down on a clip and are still held.
     cutting: bool,
     /// The scissors cut every track (Alt/Option without a key).
@@ -271,6 +276,7 @@ impl Default for EditState {
             selected_track: None,
             range: None,
             selecting: None,
+            clicks: Default::default(),
             cutting: false,
             cut_all: false,
             playhead: None,
@@ -333,6 +339,7 @@ pub fn model(c: &ClipView) -> Clip {
         recorded: c.recorded.clone(),
         own_time: c.own_time,
         from_take: None,
+        patches: c.patches.clone(),
     }
 }
 
@@ -800,9 +807,16 @@ impl EditState {
         if draws {
             rest -= button(crate::auto_lanes::draws(&self.auto));
         }
+        let on_wave = self.tool == Tool::Pencil && self.hits.iter().any(|h| !h.midi);
         let scissors = self.tool == Tool::Scissors;
         if scissors {
             rest -= button(crate::scissors::ALL.into());
+        }
+        // In words where there's room for them; else one menu has it all.
+        let says_wave = tools + modes + 2.0 * t.gap(2) + button(self.clicks.word(true)) <= rest;
+        let own_menu = on_wave && (says_wave || !draws);
+        if own_menu {
+            rest -= button(self.clicks.word(says_wave));
         }
         const MENU: f32 = 84.0;
         // The grid's word is the first to go.
@@ -819,7 +833,11 @@ impl EditState {
                 ui.menu_button(now, |ui| self.tools(ui));
             }
             if draws {
-                crate::auto_lanes::pencil_menu(ui, t, &mut self.auto);
+                let wave = (on_wave && !own_menu).then_some(&mut self.clicks);
+                crate::auto_lanes::pencil_menu(ui, t, &mut self.auto, wave);
+            }
+            if own_menu {
+                self.clicks.menu(ui, says_wave);
             }
             if scissors {
                 ui.toggle_value(&mut self.cut_all, crate::scissors::ALL)
@@ -1113,7 +1131,7 @@ pub fn lanes(
                 continue;
             }
             let r = Rect::from_min_max(pos2(x0, lane.top() + 2.0), pos2(x1, lane.bottom() - 2.0));
-            let hit = ClipHit {
+            let mut hit = ClipHit {
                 clip: c.clone(),
                 track: n.id.clone(),
                 track_path: n.path.clone(),
@@ -1124,6 +1142,7 @@ pub fn lanes(
                     && row.height() >= ROLL_IN_PLACE
                     && r.width() > ROLL_EDGE + zones::EDGE + 24.0,
                 joins: c.joins.clone(),
+                wave: None,
             };
             let mut m = model(c);
             if let Some(Gesture::Fade { out, len }) = pulled_on(st, &c.id) {
@@ -1147,7 +1166,7 @@ pub fn lanes(
                     colour
                 },
             };
-            st.waves.draw(&painter, &m, &c.asset, &view.tempo, &spot);
+            hit.wave = st.waves.draw(&painter, &m, &c.asset, &view.tempo, &spot);
             let crossed = hit
                 .joins
                 .each_ref()
@@ -1317,6 +1336,7 @@ pub fn lanes(
             Zone::Loop => "edit.loop",
             Zone::Move => "edit.smart",
             Zone::Cut => "edit.scissors",
+            Zone::Wave => "edit.pencil",
         };
         crate::explain::here(ui.ctx(), topic);
         ui.ctx().set_cursor_icon(match z {
@@ -1327,7 +1347,7 @@ pub fn lanes(
             Zone::Loop => CursorIcon::Copy,
             Zone::Gain => CursorIcon::ResizeVertical,
             Zone::Select => CursorIcon::Text,
-            Zone::Cut => CursorIcon::Crosshair,
+            Zone::Cut | Zone::Wave => CursorIcon::Crosshair,
             Zone::Move => {
                 if st.drag.is_some() {
                     CursorIcon::Grabbing
@@ -1351,8 +1371,24 @@ pub fn lanes(
         }
         cuts = cut(ui, t, &painter, view, st, rows, &resp, pointer, out);
     }
+    if st.tool == Tool::Pencil {
+        let mut clicks = std::mem::take(&mut st.clicks);
+        let under = |p: Pos2| {
+            let hit = hit_at(st, p)?.0;
+            let strip = hit.wave.as_ref()?.at(p.y);
+            Some((hit, strip))
+        };
+        let to = (&tl, area.left());
+        let (has, on) = clicks.stroke(ui, t, &painter, to, &resp, &under, out);
+        st.clicks = clicks;
+        if let Some(hit) = on {
+            st.selected_clip = Some(hit.clip.id.clone());
+            st.selected_track = Some(hit.track.clone());
+        }
+        cuts |= has;
+    }
     if cuts {
-        // The scissors have it.
+        // The scissors have it, or the Pencil on a wave.
     } else if resp.drag_started() {
         let press = ui
             .input(|i| i.pointer.press_origin())
@@ -1536,6 +1572,10 @@ pub fn lanes(
             {
                 out.push(format!("clip.normalize {id}"));
                 ui.close();
+            }
+            if audio {
+                let range = st.range.as_ref().map(|r| (r.from, r.to));
+                crate::clicks::menu(ui, view, &id, out, range);
             }
             if audio
                 && !at_speed
@@ -2031,6 +2071,7 @@ fn folded_lane(
                 midi: child.kind == "instrument_track",
                 rolled: false,
                 joins: [None, None],
+                wave: None,
             });
         }
     }
@@ -2569,7 +2610,7 @@ fn gesture(
                 end: end.clamp(first, most),
             }
         }
-        Zone::Select | Zone::Cut => return None,
+        Zone::Select | Zone::Cut | Zone::Wave => return None,
     })
 }
 

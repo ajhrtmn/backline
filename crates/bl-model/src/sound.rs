@@ -118,13 +118,18 @@ fn clip(c: &Clip, out: &mut impl Write) -> fmt::Result {
         recorded,
         own_time,
         from_take: _,
+        patches,
     } = c;
     write!(
         out,
         "\n.{asset}|{start}|{length}|{offset}|{gain_db}|{fade_in:?}|{fade_out:?}|{gain_points:?}\
          |{notes:?}|{muted}|{layer}|{stretch:?}|{repeat:?}|{place:?}|{shape:?}|{recorded:?}\
          |{own_time:?}"
-    )
+    )?;
+    match patches.is_empty() {
+        true => Ok(()), // as it was written before there were any
+        false => write!(out, "|{:?}", patches.all()),
+    }
 }
 
 /// The song as it would be without one plugin, or with one of its settings

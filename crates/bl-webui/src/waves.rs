@@ -10,7 +10,7 @@
 
 use bl_edit::overview::{Ask, Made, Overview, PAIR, PIECE};
 use bl_edit::{Peaks, Timeline};
-use bl_model::{Clip, TempoMap};
+use bl_model::{Clip, Patches, TempoMap};
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{pos2, Color32, Pos2, Rect, Shape, Stroke};
 use std::collections::HashMap;
@@ -37,8 +37,62 @@ struct File {
     outline: Option<Overview>,
     pieces: HashMap<u64, Piece>,
     failed: bool,
+    /// The last frame it was wanted in.
+    used: u64,
     /// Moves on when there's more of it.
     version: u64,
+}
+
+/// Where a clip's wave is on screen: one strip for both channels, or two.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Strips {
+    body: Rect,
+    two: bool,
+}
+
+/// One of them: the channel it is, if it isn't all of them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Strip {
+    pub channel: Option<usize>,
+    middle: f32,
+    half: f32,
+}
+
+impl Strips {
+    fn of(r: Rect, lanes: usize) -> Strips {
+        Strips {
+            body: Rect::from_min_max(
+                pos2(r.left(), r.top() + 3.0),
+                pos2(r.right(), r.bottom() - 1.0),
+            ),
+            two: lanes > 1 && r.height() >= TWO_LANES,
+        }
+    }
+
+    fn strip(&self, k: usize) -> Strip {
+        let h = self.body.height() / if self.two { 2.0 } else { 1.0 };
+        Strip {
+            channel: self.two.then_some(k),
+            middle: self.body.top() + k as f32 * h + h / 2.0,
+            half: (h / 2.0 - 0.5).max(0.5),
+        }
+    }
+
+    /// The one at a height.
+    pub fn at(&self, y: f32) -> Strip {
+        self.strip(usize::from(self.two && y >= self.body.center().y))
+    }
+}
+
+impl Strip {
+    /// Louder than full scale stops at the edge.
+    pub fn y(&self, v: f32) -> f32 {
+        self.middle - v.clamp(-1.0, 1.0) * self.half
+    }
+
+    pub fn level(&self, y: f32) -> f32 {
+        ((self.middle - y) / self.half).clamp(-1.0, 1.0)
+    }
 }
 
 /// What a shape was made for: the same again needs no work.
@@ -54,6 +108,7 @@ struct Key {
     pixel: f32,
     colour: Color32,
     version: u64,
+    whole: bool,
 }
 
 struct Drawn {
@@ -62,9 +117,12 @@ struct Drawn {
     used: u64,
 }
 
+/// A recording, as clips with these patches play it.
+type Heard = (String, Patches);
+
 #[derive(Default)]
 pub struct Waves {
-    files: HashMap<String, File>,
+    files: HashMap<Heard, File>,
     drawn: HashMap<String, Drawn>,
     asks: Vec<Ask>,
     frame: u64,
@@ -112,7 +170,13 @@ impl Waves {
     }
 
     pub fn put(&mut self, ask: Ask, made: Made) {
-        let f = self.files.entry(ask.asset).or_default();
+        // One patch more, and it's another sound: the ones before it go.
+        let seen = self.frame.saturating_sub(1);
+        self.files.retain(|(asset, patches), f| {
+            patches.is_empty() || *asset != ask.asset || *patches == ask.patches || f.used >= seen
+        });
+        let f = self.files.entry((ask.asset, ask.patches)).or_default();
+        f.used = f.used.max(self.frame);
         f.version += 1;
         match (ask.piece, made) {
             (None, Made::Outline(o)) => f.outline = Some(o),
@@ -157,6 +221,7 @@ impl Waves {
         }
     }
 
+    /// Gives where it is, when it's close enough to draw on.
     pub(crate) fn draw(
         &mut self,
         painter: &egui::Painter,
@@ -164,61 +229,44 @@ impl Waves {
         asset: &str,
         map: &TempoMap,
         spot: &Spot,
-    ) {
+    ) -> Option<Strips> {
         let (r, shown) = (spot.r, spot.shown);
         let (from, to) = (r.left().max(shown.left()), r.right().min(shown.right()));
         if asset.is_empty() || to <= from || !r.y_range().intersects(shown.y_range()) {
-            return;
+            return None;
         }
-        let file = self.files.entry(asset.to_string()).or_default();
-        if file.failed {
-            return;
-        }
-        let Some(outline) = &file.outline else {
-            let ask = Ask {
-                asset: asset.into(),
-                piece: None,
-            };
-            if !self.asks.contains(&ask) {
-                self.asks.push(ask);
-            }
-            return;
-        };
         let look = Look {
             c,
             map,
             spot,
             pixel: 1.0 / painter.pixels_per_point().max(0.25),
         };
-        // Its samples, where the outline is too coarse.
-        let (a, b) = (look.frame(from), look.frame(to));
         let per_px = c.stretch.speed.max(1e-6) * spot.tl.samples_per_px;
-        if per_px < PAIR as f64 && a.is_finite() && b.is_finite() {
-            let (a, b) = if c.is_looped() || b < a {
-                // Every pass on screen, however many, reads the same frames.
-                let (a, b) = c.recording_window(map);
-                (a as f64, b as f64)
-            } else {
-                (a, b)
-            };
-            let last = outline.frames().saturating_sub(1) / PIECE;
-            let k = |x: f64| ((x.max(0.0) as u64) / PIECE).min(last);
-            // More than a wide screen could show is a loop of a long file:
-            // the outline does for the rest.
-            for k in (k(a - 1.0)..=k(b + 1.0)).take(16) {
-                if let Some(p) = file.pieces.get_mut(&k) {
-                    p.used = self.frame;
-                    continue;
-                }
-                let ask = Ask {
-                    asset: asset.into(),
-                    piece: Some(k),
-                };
-                if !self.asks.contains(&ask) {
-                    self.asks.push(ask);
-                }
-            }
+        let heard = (asset.to_string(), c.patches.clone());
+        let file = self.files.entry(heard.clone()).or_default();
+        file.used = self.frame;
+        if file.failed {
+            return None;
         }
+        let whole = ask_for(
+            file,
+            &heard,
+            &look,
+            (from, to),
+            per_px,
+            self.frame,
+            &mut self.asks,
+        );
+        // Until what was just drawn has been read, the wave as it was.
+        let other = |f: &(&Heard, &File)| f.0 .0 == heard.0 && f.0 .1 != heard.1;
+        let before = (!whole)
+            .then(|| self.files.iter().filter(other).max_by_key(|f| f.1.used))
+            .flatten()
+            .map(|f| f.1)
+            .filter(|f| f.outline.is_some());
+        let file = before.or_else(|| self.files.get(&heard))?;
+        let outline = file.outline.as_ref()?;
+        let strips = look.is_line(per_px).then(|| Strips::of(r, outline.lanes()));
         let key = Key {
             r,
             from,
@@ -229,19 +277,74 @@ impl Waves {
             pixel: look.pixel,
             colour: spot.colour,
             version: file.version,
+            whole,
         };
         let used = self.frame;
         if let Some(d) = self.drawn.get_mut(&c.id.0).filter(|d| d.key == key) {
             d.used = used;
             painter.extend(d.shapes.iter().cloned());
-            return;
+            return strips;
         }
         self.made += 1;
         let shapes = look.shapes(file, outline, from, to, per_px);
         painter.extend(shapes.iter().cloned());
         self.drawn
             .insert(c.id.0.clone(), Drawn { key, shapes, used });
+        strips
     }
+}
+
+/// Ask for what isn't here yet of the wave between two places on screen: its
+/// outline, and its samples where that's too coarse. Whether it all is.
+fn ask_for(
+    file: &mut File,
+    heard: &Heard,
+    look: &Look,
+    (from, to): (f32, f32),
+    per_px: f64,
+    frame: u64,
+    asks: &mut Vec<Ask>,
+) -> bool {
+    let mut add = |piece| {
+        let ask = Ask {
+            asset: heard.0.clone(),
+            patches: heard.1.clone(),
+            piece,
+        };
+        if !asks.contains(&ask) {
+            asks.push(ask);
+        }
+    };
+    let Some(outline) = &file.outline else {
+        add(None);
+        return false;
+    };
+    let (a, b) = (look.frame(from), look.frame(to));
+    if per_px >= PAIR as f64 || !a.is_finite() || !b.is_finite() {
+        return true;
+    }
+    let (a, b) = if look.c.is_looped() || b < a {
+        // Every pass on screen, however many, reads the same frames.
+        let (a, b) = look.c.recording_window(look.map);
+        (a as f64, b as f64)
+    } else {
+        (a, b)
+    };
+    let last = outline.frames().saturating_sub(1) / PIECE;
+    let k = |x: f64| ((x.max(0.0) as u64) / PIECE).min(last);
+    let mut whole = true;
+    // More than a wide screen could show is a loop of a long file:
+    // the outline does for the rest.
+    for k in (k(a - 1.0)..=k(b + 1.0)).take(16) {
+        match file.pieces.get_mut(&k) {
+            Some(p) => p.used = frame,
+            None => {
+                whole = false;
+                add(Some(k));
+            }
+        }
+    }
+    whole
 }
 
 struct Look<'a> {
@@ -302,32 +405,56 @@ impl Look<'_> {
         let n = (((to - from) / self.pixel).ceil() as usize).clamp(1, 1 << 15);
         let frames = self.frames(from, n);
         let gains = self.gains(from, n);
-        let two = outline.lanes() > 1 && r.height() >= TWO_LANES;
-        let body = Rect::from_min_max(
-            pos2(r.left(), r.top() + 3.0),
-            pos2(r.right(), r.bottom() - 1.0),
-        );
+        let strips = Strips::of(r, outline.lanes());
         let mut out = Vec::new();
-        for lane in 0..if two { 2 } else { 1 } {
-            let h = body.height() / if two { 2.0 } else { 1.0 };
-            let top = body.top() + lane as f32 * h;
+        for lane in 0..if strips.two { 2 } else { 1 } {
+            let strip = strips.strip(lane);
             let place = Lane {
-                heard: if two {
-                    lane..lane + 1
-                } else {
-                    0..outline.lanes()
-                },
-                middle: top + h / 2.0,
-                half: (h / 2.0 - 0.5).max(0.5),
+                heard: strip.channel.map_or(0..outline.lanes(), |k| k..k + 1),
+                strip,
             };
-            let near = per_px * f64::from(self.pixel) < AS_LINE;
-            let line = near.then(|| self.line(file, &place, from, &frames, &gains));
+            let line = self
+                .is_line(per_px)
+                .then(|| self.line(file, &place, from, &frames, &gains));
             match line.flatten() {
                 Some(shapes) => out.extend(shapes),
                 None => out.push(self.solid(file, outline, &place, from, &frames, &gains)),
             }
         }
+        self.marks(&frames, from, &mut out);
         out
+    }
+
+    /// So close that a line is drawn through the samples.
+    fn is_line(&self, per_px: f64) -> bool {
+        per_px * f64::from(self.pixel) < AS_LINE
+    }
+
+    /// A line along the clip's foot where a patch plays, at least as wide as
+    /// can be seen.
+    fn marks(&self, frames: &[f64], from: f32, out: &mut Vec<Shape>) {
+        if self.c.patches.is_empty() {
+            return;
+        }
+        let r = self.spot.r;
+        let x = |i: usize| (from + i as f32 * self.pixel).clamp(r.left(), r.right());
+        let mut began = None;
+        for i in 0..frames.len() {
+            let here = frames.get(i + 1).is_some_and(|b| {
+                let (a, b) = (frames[i].floor() as i64, b.ceil() as i64);
+                self.c.patches.heard_in(a, b.max(a + 1)).next().is_some()
+            });
+            match (began, here) {
+                (None, true) => began = Some(i),
+                (Some(k), false) => {
+                    let (a, b) = (x(k), x(i).max(x(k) + 3.0).min(r.right()));
+                    let foot = Rect::from_min_max(pos2(a, r.bottom() - 3.0), pos2(b, r.bottom()));
+                    out.push(Shape::rect_filled(foot, 0.0, self.spot.colour));
+                    began = None;
+                }
+                _ => {}
+            }
+        }
     }
 
     /// The clip's level at each column's middle.
@@ -448,14 +575,12 @@ impl Look<'_> {
 /// A strip of the clip one channel is drawn in, or both.
 struct Lane {
     heard: std::ops::Range<usize>,
-    middle: f32,
-    half: f32,
+    strip: Strip,
 }
 
 impl Lane {
-    /// Louder than full scale stops at the edge.
     fn y(&self, v: f32) -> f32 {
-        self.middle - v.clamp(-1.0, 1.0) * self.half
+        self.strip.y(v)
     }
 }
 
@@ -558,6 +683,7 @@ mod tests {
     fn ask(piece: Option<u64>) -> Ask {
         Ask {
             asset: "a".into(),
+            patches: Patches::default(),
             piece,
         }
     }
@@ -781,9 +907,11 @@ mod tests {
                 Made::Piece(vec![Peaks::new(vec![0.0; PIECE as usize].into())]),
             );
         }
-        let held = w.files["a"].pieces.len();
+        let held = w.files[&("a".into(), Patches::default())].pieces.len();
         assert!((300..=420).contains(&held), "{held}");
-        assert!(w.files["a"].pieces.contains_key(&599));
+        assert!(w.files[&("a".into(), Patches::default())]
+            .pieces
+            .contains_key(&599));
     }
 
     proptest! {

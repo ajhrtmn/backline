@@ -1402,6 +1402,7 @@ mod loops;
 mod matcher;
 mod meters;
 mod modulation;
+mod patching;
 mod preview;
 mod printing;
 mod publish;

@@ -39,6 +39,7 @@ mod layout;
 mod midifx;
 mod modulators;
 mod parts;
+mod patches;
 mod plugin_state;
 pub use freeze::Frozen;
 pub use plugin_state::{Slot, STATE_ORIGIN};
@@ -78,6 +79,7 @@ pub use notes::{
     parse_pitch, pitch_name, Note, NoteId, Notes, MAX_NOTES_PER_CLIP, MAX_TICK, TICKS_PER_QUARTER,
 };
 pub use parts::{parts, GainTable, Part};
+pub use patches::{Patch, Patched, Patches, MAX_PATCHES, MAX_PATCH_FRAMES};
 pub use place::{Heard, NoteClock, Place, Shape};
 pub use recorded::Recorded;
 pub use repeat::{Pass, Repeat, MAX_PASSES};
@@ -264,6 +266,10 @@ pub struct Clip {
     /// nothing about how it plays.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from_take: Option<TakeId>,
+    /// Short stretches of its recording it plays from files of their own:
+    /// clicks drawn out (M6 piece 16).
+    #[serde(default, skip_serializing_if = "Patches::is_empty")]
+    pub patches: Patches,
 }
 
 /// As derived, with the stretch and the loop only when there is one, and
@@ -298,6 +304,9 @@ impl std::fmt::Debug for Clip {
         }
         if let Some(bpm) = self.own_time {
             s.field("own_time", &bpm);
+        }
+        if !self.patches.is_empty() {
+            s.field("patches", &self.patches.all());
         }
         s.finish()
     }

@@ -219,6 +219,7 @@ fn healed(l: &Clip, r: &Clip, was: Repeat, map: &TempoMap) -> Option<Clip> {
         &r.from_take,
     ) && l.asset == r.asset
         && l.gain_db == r.gain_db
+        && l.patches == r.patches
         && l.recorded == r.recorded
         && l.notes == r.notes;
     if !same || l.place.is_some() != r.place.is_some() || ends(l).1 != ends(r).0 {

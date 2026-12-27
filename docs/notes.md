@@ -243,6 +243,8 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 
 ## Waiting and timing in tests
 
+- **`App::new` measures the computer** (`budget::measure`): on a busy one its budget is the lowest, 16, and a notice takes room in the top bar. A test about what fits sets `app.budget`.
+
 - **Two engines built one after the other from a song in a folder** can differ by a stretched copy that got finished in between. Look at `copies_version` around both, and build again if it changed (`KeepsPlaying.cpp`). Random lines in C++ also come out differently on Windows for the same seed: arguments are worked out in another order there.
 
 - **Never wait a fixed time for another thread in a test,** wait for what it does (`killed_after` in `bl-record/src/tape/tests.rs`). To see such a test fail at home: sixteen copies of the test program at once under `taskset -c 0`.

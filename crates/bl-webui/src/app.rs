@@ -3168,6 +3168,8 @@ mod around_tests;
 #[cfg(test)]
 mod auto_tests;
 #[cfg(test)]
+mod click_tests;
+#[cfg(test)]
 mod cut_tests;
 #[cfg(test)]
 mod fade_tests;

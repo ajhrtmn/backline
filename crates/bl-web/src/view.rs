@@ -443,6 +443,9 @@ pub struct ClipView {
     /// Which of the song's files it plays (empty for MIDI), for drawing it.
     #[serde(skip)]
     pub asset: String,
+    /// The clicks drawn out of it.
+    #[serde(skip)]
+    pub patches: bl_model::Patches,
     pub start: i64,
     pub length: i64,
     pub offset: i64,
@@ -512,6 +515,7 @@ impl ClipView {
         ClipView {
             id: c.id.0.clone(),
             asset: c.asset.clone(),
+            patches: c.patches.clone(),
             start: c.start,
             length: c.length,
             offset: c.offset,

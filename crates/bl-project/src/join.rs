@@ -5,10 +5,11 @@
 //! engine, so the joined clip plays as they did.
 
 use crate::copies::{copy_id, Source, Want};
-use crate::wav::{Floats, Frames};
+use crate::patched::Patched;
+use crate::wav::Floats;
 use crate::{ProjectBundle, ProjectError, Result};
 use bl_assets::AssetKind;
-use bl_model::{courses, db_to_gain, Clip, ClipId, Course, GainTable, Join, Part};
+use bl_model::{courses, db_to_gain, Clip, ClipId, Course, GainTable, Join, Part, Patches, Sound};
 use std::path::{Path, PathBuf};
 
 /// Frames worked out at a time.
@@ -20,7 +21,7 @@ struct Voice<'a> {
     clip: &'a Clip,
     course: &'a Course,
     line: GainTable,
-    file: Frames,
+    file: Patched,
     channels: usize,
 }
 
@@ -116,7 +117,13 @@ impl ProjectBundle {
         for part in &plan.parts {
             let (clip, course) = (&plan.clips[part.clip], &heard[part.clip]);
             let file = self.sound_file(clip, course, map.rate())?;
-            let file = Frames::open(&file).map_err(failed)?;
+            // What was made of the recording has its patches in it already.
+            let patches = match course.sound {
+                Sound::Recording => clip.patches.clone(),
+                _ => Patches::default(),
+            };
+            let all = (0, i64::MAX);
+            let file = Patched::open(&file, self.root(), &patches, all).map_err(failed)?;
             voices.push(Voice {
                 part,
                 clip,
@@ -149,7 +156,9 @@ impl ProjectBundle {
     /// the good stretched copy, made now if it has to be.
     fn sound_file(&self, clip: &Clip, course: &Course, rate: u32) -> Result<PathBuf> {
         let transpose = clip.stretch.transpose;
-        let id = copy_id(&clip.asset, &course.sound, transpose, rate);
+        let (from, to) = course.sound.window();
+        let patches = clip.patches.around(from, to);
+        let id = copy_id(&clip.asset, &course.sound, transpose, &patches, rate);
         if id == clip.asset {
             return self.playable(&clip.asset);
         }
@@ -159,6 +168,7 @@ impl ProjectBundle {
             asset: clip.asset.clone(),
             sound: course.sound.clone(),
             transpose,
+            patches,
             uses: Vec::new(),
         };
         let made = self.copies().made(&want, rate, &source);

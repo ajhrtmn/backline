@@ -188,6 +188,18 @@ to CI.
   `app/slot_tests.rs`, also with a finger, which is nowhere before it lands.
   Budgets: `bl-dsp` and `bl-commands` `tests/perf.rs`, and "budget: a cut
   through" with `BL_BUDGET=1`.
+- **Clicks drawn out (M6 piece 16):** `tests/cpp/Patching.cpp` has the exit
+  test in real renders: a click drawn in and smoothed out in a plain clip, one
+  at another rate, faded with a gain line, cut through the click, looped and
+  moved; a hundred random patches over each other among cuts against the same
+  worked out by hand; one drawn while it plays; files gone or broken. Below
+  it: `patches/tests.rs` in `bl-model` (against the plain way, frame by
+  frame), `patched/tests.rs` in `bl-project` (random drawings, limits, damage),
+  `patching.rs` in `bl-bridge`, `tests/patching.rs` in `bl-commands` (random
+  runs with cuts, loops and stretches, undone), `mend.rs` in `bl-dsp`, and
+  `hostile.rs` (a patch file with anything in it). The window:
+  `app/click_tests.rs`, on a real song in a folder. Budgets: `bl-project`
+  `tests/perf.rs`, and "a song with 1,000 patches" with `BL_BUDGET=1`.
 - **Sections (M6 piece 10):** `bl-edit/src/sections/tests.rs` has the exit
   test, a song with everything on its timeline that's the same after a section
   goes and comes back, and the same with random stretches moved several times.

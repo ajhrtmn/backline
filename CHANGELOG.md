@@ -301,3 +301,5 @@
 - Waveform outlines on disk have a limit now, as the other caches do.
 - Fixed: when a command failed after its edits came to nothing, the step before it was undone too.
 - **Comp a whole song.** With its sections as the grid, choose for each one which Alternate it's from: "Comp sections" in the History lane, then tap or swipe. It becomes an Alternate of its own, and any choice can be changed later. Typed: `song.comp`, `section.choose Chorus="Radio edit"`.
+- **Draw out clicks.** Zoom in with the Pencil until the wave is a line, and draw over a click, swipe to smooth it, or put the recording back; a plain tap does it to the samples under it. In a stereo clip you draw on the side you're over. Your recording's file is never changed: the few samples you drew are kept beside it, in `Clip Patches/`. A line along the clip's foot shows where. Splits, loops, takes, stretching and another tempo keep it. Typed: `clip.smooth <clip> <from> <to>`, `clip.patch <clip> 96000=0.1,96012=-0.05`, `clip.patch <clip> off`.
+- Normalize no longer counts a click that's been drawn out.

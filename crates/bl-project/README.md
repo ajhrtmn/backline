@@ -18,6 +18,8 @@ and is what the app opens.
 - **Mixes** (`mixes.rs`): renders of a song kept in `Project/Cache/Compare/`
   under a fingerprint of what can be heard, readable while they're written, with
   their loudness. For Compare by ear.
+- **Patches** (`patched.rs`): draws and smooths clicks out of a clip into small
+  files of their own, and reads a recording as a clip with them plays it.
 - **Joins** (`join.rs`): writes what's heard of some clips into a new file and
   puts one clip in their place. The old files stay.
 

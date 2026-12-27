@@ -8,11 +8,13 @@
 
 use crate::copies::Source;
 use crate::media::{at_rate, CACHE_DIR};
+use crate::patched::{Over, Patched};
 use crate::rf64::{for_samples, head};
 use crate::shelf;
 use bl_assets::ProjectFolder;
-use bl_edit::overview::{Ask, Made, Outliner, Overview, Pair, MOST_PAIRS, PAIR, PIECE};
+use bl_edit::overview::{pair_of, Ask, Made, Outliner, Overview, Pair, MOST_PAIRS, PAIR, PIECE};
 use bl_edit::Peaks;
+use bl_model::Patches;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -186,7 +188,8 @@ fn work(s: &Shared) {
 }
 
 fn read(s: &Shared, job: &Job) -> Result<Made, String> {
-    let Source { file, hash } = &job.source;
+    let Source { file, hash, root } = &job.source;
+    let patches = &job.ask.patches;
     let short = &hash.get(..16).unwrap_or(hash);
     let kept = s
         .cache
@@ -194,19 +197,54 @@ fn read(s: &Shared, job: &Job) -> Result<Made, String> {
         .join(format!("{short}-{}.{WAVE_END}", job.rate));
     if job.ask.piece.is_none() {
         if let Some(o) = load(&kept) {
-            return Ok(Made::Outline(o));
+            if patches.is_empty() {
+                return Ok(Made::Outline(o));
+            }
+            let path = at_rate(file, hash, &s.cache, job.rate).map_err(|e| e.to_string())?;
+            return patched(o, &path, root, patches).map(Made::Outline);
         }
     }
     let path = at_rate(file, hash, &s.cache, job.rate).map_err(|e| e.to_string())?;
     if let Some(k) = job.ask.piece {
-        return piece(&path, k).map(Made::Piece);
+        return piece(&path, root, patches, k).map(Made::Piece);
     }
     let o = outline(&path, &s.stop)?;
     if let Err(e) = keep(&kept, &o) {
         // Read again next time, then.
         tracing::warn!("a waveform wasn't kept: {e}");
     }
-    Ok(Made::Outline(o))
+    match patches.is_empty() {
+        true => Ok(Made::Outline(o)),
+        false => patched(o, &path, root, patches).map(Made::Outline),
+    }
+}
+
+/// The recording's outline as a clip with these patches plays it: only the
+/// pairs a patch is in are read again.
+fn patched(o: Overview, path: &Path, root: &Path, patches: &Patches) -> Result<Overview, String> {
+    let mut file = Patched::open(path, root, patches, (0, i64::MAX))?;
+    let channels = usize::from(file.info().channels).max(1);
+    let mut lanes: Vec<Vec<Pair>> = (0..o.lanes()).map(|l| o.finest(l).to_vec()).collect();
+    let long = PAIR as i64;
+    let mut done = -1;
+    for (h, _) in patches.heard_in(0, i64::try_from(o.frames()).unwrap_or(i64::MAX)) {
+        for k in (h.from / long).max(done + 1)..=(h.to - 1) / long {
+            let at = k as u64 * PAIR as u64;
+            let n = (o.frames() - at).min(PAIR as u64) as usize;
+            let mut x = vec![vec![0.0; n]; channels];
+            file.read(
+                at,
+                &mut x.iter_mut().map(Vec::as_mut_slice).collect::<Vec<_>>(),
+            )?;
+            for (lane, x) in lanes.iter_mut().zip(&x) {
+                if let Some(p) = lane.get_mut(k as usize) {
+                    *p = pair_of(x);
+                }
+            }
+            done = k;
+        }
+    }
+    Overview::new(o.frames(), lanes).ok_or_else(|| "it doesn't fit its recording".into())
 }
 
 fn outline(path: &Path, stop: &AtomicBool) -> Result<Overview, String> {
@@ -227,7 +265,7 @@ fn outline(path: &Path, stop: &AtomicBool) -> Result<Overview, String> {
     o.finish().ok_or_else(long)
 }
 
-fn piece(path: &Path, k: u64) -> Result<Vec<Peaks>, String> {
+fn piece(path: &Path, root: &Path, patches: &Patches, k: u64) -> Result<Vec<Peaks>, String> {
     let h = head(path)?;
     let channels = usize::from(h.info.channels).max(1);
     let mut lanes = vec![Vec::new(); channels.min(2)];
@@ -238,6 +276,14 @@ fn piece(path: &Path, k: u64) -> Result<Vec<Peaks>, String> {
         }
         i = (i + 1) % channels;
     })?;
+    let at = k.saturating_mul(PIECE);
+    let from = i64::try_from(at).unwrap_or(i64::MAX);
+    let within = (from, from.saturating_add(PIECE as i64));
+    let over = Over::read(root, patches, within, h.info.channels);
+    over.lay(
+        at,
+        &mut lanes.iter_mut().map(Vec::as_mut_slice).collect::<Vec<_>>(),
+    );
     Ok(lanes.into_iter().map(|l| Peaks::new(l.into())).collect())
 }
 
@@ -340,6 +386,7 @@ mod tests {
     fn ask(asset: &str, piece: Option<u64>) -> Ask {
         Ask {
             asset: asset.into(),
+            patches: Patches::default(),
             piece,
         }
     }

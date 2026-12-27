@@ -96,6 +96,7 @@ pub(crate) fn same_sound(c: &Clip, s: &Clip, map: &TempoMap) -> bool {
         && c.stretch == s.stretch
         && c.own_time == s.own_time
         && c.muted == s.muted
+        && c.patches == s.patches
         && !c.is_looped()
         && !s.is_looped()
         && (c.start - c.offset).abs_diff(s.start - s.offset) <= SAME_PLACE;

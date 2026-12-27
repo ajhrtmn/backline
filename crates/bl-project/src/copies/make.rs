@@ -3,8 +3,9 @@
 use super::next::Job;
 use super::{quick_margin, run_from, Good, Piece, Ready, Shared, Source, Want};
 use crate::media::at_rate;
+use crate::patched::Patched;
 use crate::wav::{Floats, Frames};
-use bl_dsp::stretcher::{Failed, Job as Stretch, Light};
+use bl_dsp::stretcher::{Failed, Job as Stretch, Light, Read, Write};
 use bl_dsp::time_map::TimeMap;
 use bl_model::Sound;
 use std::io::ErrorKind;
@@ -187,7 +188,13 @@ impl Shared {
         let map = map_of(&want.sound, info.frames)
             .or_else(|| TimeMap::even(1, 1)) // nothing of it is heard
             .ok_or_else(|| because("it has no length"))?;
-        Ok(Ready { file, info, map })
+        let root = source.root.clone();
+        Ok(Ready {
+            file,
+            root,
+            info,
+            map,
+        })
     }
 
     /// Samples `from..to` by the light stretcher, and a margin at both ends.
@@ -212,9 +219,14 @@ impl Shared {
             semitones: i32::from(want.transpose),
         };
         let mut from = Reader::open(r, want)?;
-        let mut y = Light.piece(&job, part, &mut |at, x| from.read(at, x), &|| {
-            go.load(Ordering::Relaxed)
-        })?;
+        let mut y = if as_it_is(want) {
+            let mut y = vec![vec![0.0; (part.1 - part.0) as usize]; job.channels];
+            from.read(part.0, &mut y)?;
+            y
+        } else {
+            let go = || go.load(Ordering::Relaxed);
+            Light.piece(&job, part, &mut |at, x| from.read(at, x), &go)?
+        };
         if y.first().is_none_or(|c| c.is_empty()) {
             y = vec![vec![0.0]; job.channels]; // past the recording's end
         }
@@ -245,7 +257,10 @@ impl Shared {
             let s = &self.settings.stretcher;
             let mut from = Reader::open(r, want)?;
             let mut read = |at: u64, x: &mut [Vec<f32>]| from.read(at, x);
-            let made = s.stretch(&job, &mut read, &mut write, &go);
+            let made = match as_it_is(want) {
+                true => copy(&job, &mut read, &mut write, &go),
+                false => s.stretch(&job, &mut read, &mut write, &go),
+            };
             match disk {
                 Some(e) => Err(e.into()),
                 None => Ok(made?),
@@ -302,16 +317,44 @@ impl Shared {
     }
 }
 
+/// Neither faster nor higher: a loop with patches in it. It's copied to the
+/// last bit, which no stretcher promises.
+fn as_it_is(want: &Want) -> bool {
+    matches!(want.sound, Sound::Even { speed, .. } if speed == 1.0) && want.transpose == 0
+}
+
+fn copy(
+    job: &Stretch,
+    read: &mut Read,
+    write: &mut Write,
+    go: &dyn Fn() -> bool,
+) -> Result<(), Failed> {
+    const PIECE: u64 = 1 << 16;
+    let end = job.map.frames_out();
+    let mut at = 0;
+    while at < end {
+        if !go() {
+            return Err(Failed::Stopped);
+        }
+        let mut x = vec![vec![0.0; PIECE.min(end - at) as usize]; job.channels];
+        read(at, &mut x)?;
+        write(&x.iter().map(Vec::as_slice).collect::<Vec<_>>())?;
+        at += PIECE;
+    }
+    Ok(())
+}
+
 /// A sound's source frames, from its recording, going round if it does.
 struct Reader<'a> {
-    file: Frames,
+    file: Patched,
     sound: &'a Sound,
 }
 
 impl<'a> Reader<'a> {
     fn open(r: &Ready, want: &'a Want) -> Result<Self, Failed> {
         Ok(Reader {
-            file: Frames::open(&r.file).map_err(Failed::Because)?,
+            file: Patched::open(&r.file, &r.root, &want.patches, want.sound.window())
+                .map_err(Failed::Because)?,
             sound: &want.sound,
         })
     }

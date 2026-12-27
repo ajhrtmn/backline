@@ -13,11 +13,12 @@ use super::ffi::{
     BridgeNote, BridgePlan, BridgeSend, BridgeSettings, BridgeStep, BridgeTempo, StepKind,
 };
 use super::lanes::{same_curve, Place, Played, RowLanes};
+use super::patching::or_recording;
 use bl_dsp::automation::{Curve, LaneSet};
 use bl_dsp::hands::{Key, Table};
 use bl_dsp::StripGains;
 use bl_model::{LaneTarget, Strip, TempoMap};
-use bl_project::copies::{asset_of, is_quick, Copies, Have, Want};
+use bl_project::copies::{asset_of, is_quick, patch_of, Copies, Have, Want};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -58,6 +59,8 @@ struct RowClips {
     whole: Arc<[BridgeClip]>,
     /// The stretched copies that takes.
     wants: Arc<[Want]>,
+    /// Some of its clips play a patch.
+    patched: bool,
     /// Its clips with the copies there are (dress.rs).
     clips: Arc<[BridgeClip]>,
     /// While quick copies hand over to good ones: the song sample from
@@ -71,6 +74,7 @@ impl RowClips {
         RowClips {
             source,
             clips: whole.clone(),
+            patched: whole.iter().any(|c| patch_of(&c.asset).is_some()),
             whole,
             wants: wants.into(),
             over: None,
@@ -243,7 +247,7 @@ impl EngineSong {
         let at = copies.playhead_at();
         let as_then = last.copies.as_ref().is_some_and(|c| c.1 == version);
         for (n, row) in self.nodes.iter().zip(&mut self.clips) {
-            if row.wants.is_empty() {
+            if row.wants.is_empty() && !row.patched {
                 continue;
             }
             let old = last.by_id.get(&n.id).map(|&k| &last.clips[k]);
@@ -255,6 +259,10 @@ impl EngineSong {
             row.over = None;
             let mut clips = Vec::with_capacity(row.whole.len());
             for c in row.whole.iter() {
+                if let Some(c) = or_recording(c, copies) {
+                    clips.push(c);
+                    continue;
+                }
                 let have = copies.have(&c.asset);
                 if let Some(o) = old.filter(|_| playing && have == Have::Whole) {
                     // Another clip may play the same sound elsewhere.

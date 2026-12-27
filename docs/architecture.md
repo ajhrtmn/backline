@@ -200,6 +200,13 @@ My Song.backline/
 
 **Song comping (M6 piece 15).** A song put together from sections of several Alternates is an Alternate like any other. What makes it a comp is `Section::source`: which Alternate, and at which moment of its history (`Mark::to_bytes`). `bl_edit::bring::choose` takes several choices as one undo step. For each it finds what the last choice brought by its sound (`Project::know_clips`), which goes without a trace; what's left is yours and is kept as Bring over keeps it. `mend` makes one clip again of what goes on across an edge, and `draw_in` takes a join's tail along before bars go in or out. The window shows `cells_in` in place of the lane's marks.
 
+**Clicks drawn out (M6 piece 16).** A clip says which frames of its recording it plays from a small file instead (`Clip::patches`), so whatever keeps a clip keeps them.
+- *In the song* each patch is an entry of its own in the clip's map, `patch/<from>/<length>/<hash>`: a stroke writes one, however many there are, and two people's are both kept. Its samples are in `Clip Patches/<hash>.wav` (`bl_assets::kept`, as plugin states are): at most a second each and 10 MB a song. Where they lie over each other the newest is heard (`Patches::heard_in`).
+- *Played,* a clip goes to the engine cut at a patch's edges, and between the recording's parts the patch's own file plays (`bl-bridge/src/patching.rs`). Such cuts are exact, and no recording is ever copied. Only a loop and a stretched clip read a copy with the patches in it, from `bl_project::copies`.
+- *Read* by anything else (waveforms, joins, Normalize, the stretchers), a recording goes through `bl_project::patched::Patched`.
+- A patch that's missing, damaged, of another length or not all numbers isn't played: the recording is, and it's said once.
+- *Smoothing* is `bl_dsp::mend`: the sound on each side carried on into the gap by linear prediction (Burg), one faded into the other.
+
 **What's kept ready, and what clears it.**
 
 | Store | Holds | Limit | Cleared |
@@ -209,7 +216,7 @@ My Song.backline/
 | `Cache/Waves/` | outlines | 256 MB | when the song is closed |
 | `Cache/Versions/` | songs as they were | 64 MB | when the song is closed |
 | `Autosave/` | the last of each Alternate | 20 each | as they're made |
-| `Plugin States/`, `Old Copies/`, `Audio Files/` | what can't be made again | none | never by itself: Clean up (plan §2) asks |
+| `Plugin States/`, `Clip Patches/`, `Old Copies/`, `Audio Files/` | what can't be made again | none | never by itself: Clean up (plan §2) asks |
 
 A new store that can be made again uses `bl_project::shelf` and gets a line here.
 

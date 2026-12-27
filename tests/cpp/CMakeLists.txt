@@ -1,5 +1,5 @@
 add_executable(BacklineTests TestMain.cpp KeepsPlaying.cpp TempoMap.cpp Following.cpp Taking.cpp
-    Exporting.cpp Comping.cpp Automating.cpp Writing.cpp Usage.cpp Blending.cpp Cutting.cpp
+    Exporting.cpp Comping.cpp Automating.cpp Writing.cpp Usage.cpp Blending.cpp Cutting.cpp Patching.cpp
     Bouncing.cpp Sections.cpp KeptStates.cpp Alternates.cpp Hearing.cpp Device.cpp)
 target_link_libraries(BacklineTests PRIVATE backline_engine)
 # JUCE and Tracktion headers compiled once, not on every test edit.
