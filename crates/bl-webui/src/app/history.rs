@@ -492,7 +492,7 @@ impl App {
                     names_in(ui, &t, &h.rows, rect);
                     egui::ScrollArea::horizontal()
                         .id_salt("history marks")
-                        .auto_shrink([false, false])
+                        .auto_shrink([false, true])
                         .stick_to_right(true)
                         // A drag goes along the song's life; the wheel or
                         // the bar moves the lane.
@@ -512,10 +512,10 @@ impl App {
         let h = &self.life;
         let at = h.at().and_then(|s| Some((s.clone(), h.mark(s)?.clone())));
         ui.horizontal_wrapped(|ui| {
-            if button(ui, "\u{25c0}", "The mark before") {
+            if button(ui, "Earlier", "The mark before") {
                 out.push("history.back".into());
             }
-            if button(ui, "\u{25b6}", "The mark after") {
+            if button(ui, "Later", "The mark after") {
                 out.push("history.forward".into());
             }
             let Some((spot, mark)) = &at else {
@@ -566,9 +566,8 @@ impl App {
                 out.push(format!("bring {word}"));
             }
         }
-        let track = self.edit.selected_track.as_ref();
-        let track = track.and_then(|id| self.view.nodes.iter().find(|n| n.id == *id));
-        if let Some(n) = track {
+        // The one the inspector shows, chosen or not.
+        if let Some(n) = self.inspected().filter(|n| n.id != MASTER) {
             let short: String = n.name.chars().take(18).collect();
             let r = ui
                 .add(button(&format!("Bring \u{201c}{short}\u{201d}")))

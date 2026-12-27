@@ -186,3 +186,37 @@ fn what_is_kept_ready_is_the_song_and_is_made_again_if_it_is_not() {
     b.tidy();
     b.close().unwrap();
 }
+
+/// Whatever was done to the tracks since, a Version by itself is that Version.
+#[test]
+fn a_version_by_itself_is_the_same_whatever_came_after() {
+    for since in 0..6 {
+        let mut p = bl_model::Project::new(Some(1)).unwrap();
+        let add =
+            |p: &mut bl_model::Project, up, kind, name: &str| p.add_node(up, kind, name).unwrap();
+        let s = add(&mut p, None, NodeKind::SummingStack, "Drums");
+        let kick = add(&mut p, Some(s), NodeKind::AudioTrack, "Kick");
+        let vox = add(&mut p, None, NodeKind::AudioTrack, "Vox");
+        let v = p.save_version("one", 1).unwrap();
+        let was = p.snapshot();
+        match since {
+            0 => drop(add(&mut p, None, NodeKind::AudioTrack, "New")),
+            1 => drop(add(&mut p, Some(s), NodeKind::AudioTrack, "In it")),
+            2 => p.delete_node(kick).unwrap(),
+            3 => p.move_node(vox, Some(s), Some(0)).unwrap(),
+            4 => {
+                p.delete_node(s).unwrap();
+                p.undo().unwrap();
+            }
+            _ => {
+                add(&mut p, None, NodeKind::AudioTrack, "New");
+                p.delete_node(vox).unwrap();
+                p.restore_version(&v.id, 5).unwrap();
+            }
+        }
+        let there = p.past().unwrap().place(&v.id).unwrap();
+        let alone = bl_model::Moment::read_alone(&there.alone().unwrap()).unwrap();
+        assert_eq!(alone, was, "{since}");
+        assert_eq!(there.song().unwrap(), was, "{since}");
+    }
+}

@@ -4,6 +4,11 @@
 #if JUCE_LINUX
  #include <pthread.h>
  #include <sched.h>
+#elif JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
 #endif
 
 namespace te = tracktion;
@@ -101,10 +106,6 @@ SongRender::SongRender (te::Engine& engine, rust::Box<EngineSong> song, const Fr
         return;
     }
     thread = std::thread ([this] { work(); });
-   #if JUCE_WINDOWS
-    if (part.giveWay)
-        te::graph::setThreadPriority (thread, 3); // below normal
-   #endif
 }
 
 SongRender::~SongRender()
@@ -132,6 +133,8 @@ void SongRender::letOthersFirst()
    #if JUCE_LINUX
     sched_param none {};
     pthread_setschedparam (pthread_self(), SCHED_IDLE, &none);
+   #elif JUCE_WINDOWS
+    SetThreadPriority (GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
    #endif
 }
 

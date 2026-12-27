@@ -59,8 +59,14 @@ impl Life {
         if let Some(s) = kept(&file) {
             return Ok(s);
         }
+        let song = place.song()?;
+        // Kept only if it reads as the very same song: from then on it's
+        // what's shown.
         let alone = place.alone()?;
-        let song = Moment::read_alone(&alone)?;
+        if !Moment::read_alone(&alone).is_ok_and(|s| s == song) {
+            tracing::warn!("a Version read by itself isn't the same: it isn't kept ready");
+            return Ok(song);
+        }
         // A full disk or a folder nobody may write to: it's read each time.
         if let Err(e) = fs::create_dir_all(dir)
             .map_err(ProjectError::from)
