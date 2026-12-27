@@ -1631,7 +1631,7 @@ the answer fills in the rest; everything it filled in can be opened and changed.
 | **Mastering** | The mix, 24-bit or float, at the song's own rate, not limited: it asks about plugins on the master that make it loud and offers a second one with them on, as a reference |
 | **Someone to mix it** | Multitracks: every track from the song's start, dry or as you hear it (or both), with the rough mix, tempo and meter map as MIDI, markers and a sheet |
 | **A label or a distributor** | The master and the mix alternates they list, titles, ISRC and credits filled in |
-| **Film, TV and games** | Full, instrumental, underscore (no lead), 60, 30 and 15 second cuts from sections, and stems that add up to the mix |
+| **Sync: film, TV, adverts and games** | The Sync Pack, below |
 | **A stage** | Backing stems, a click and count-in on their own channel, optional guide cues |
 | **Another studio or a remix** | DAWproject and multitracks; vocal and instrumental, key and tempo in the names |
 | **Yourself** | What you sent last time |
@@ -1662,6 +1662,33 @@ the answer fills in the rest; everything it filled in can be opened and changed.
 - **Out as** a folder or a zip with a sheet anyone can read and check sums, or straight
   into a review link (M8b). Kept as a set to use again; ours are plain files too
   (§2r), so a studio can pass its own on. From the command line: `export.set`.
+
+**Sync: a song in a film, a series, an advert or a game** ("making everything easy
+and intuitive for sync feels smart"). The people who ask are in a hurry and want
+the same things each time, so **Sync Pack** has them ready before they ask:
+
+- **The versions they need:** full, instrumental, clean, no lead, a cappella, the
+  stems, and cuts of 60, 30 and 15 seconds. A cut is an Alternate built from the
+  song's sections (M6 piece 7), on whole bars, with the song's real ending: it offers
+  two or three, you listen and pick, and it stays yours to edit. To the frame if a
+  length is given. A **sting** and a loop from the hook, if you tick them.
+- **What they search by, inside the files too:** tempo, key, length, whether it has
+  vocals and in which language, instruments (from the tracks), mood and "sounds
+  like" in your own words, the lyrics, ISRC and ISWC. Worked out where it can be.
+- **Can it be cleared?** The first question of all. One line from the splits: who
+  wrote it, who owns the recording, whether everyone has agreed, whom to write to.
+  Samples and loops are listed with where they came from and what their licence says
+  (§2g keeps that), so an uncleared one is found now and not by their lawyer.
+  "Unknown" is said as unknown. It's a record, not legal advice.
+- **One link, or one folder.** A private page that plays the versions side by side,
+  with downloads if you allow them (M8b), or a zip with the same sheet. **Answer a
+  Brief:** paste what they asked for ("uplifting, 120-ish, female vocal, by Friday")
+  and it finds your own songs that fit by tempo, key, length and your words, by
+  plain rules on your computer. It makes a card on the board with the date.
+- **To picture**, when they send one: the video track and spotting are §2h. Until then
+  a cut can be made to a length and a list of hit points.
+- **What was sent to whom** is on the song's card: which versions, when, and until
+  when it's on hold, with exclusive ones marked, so nothing is promised twice.
 
 **Exists already:** freeze and bounce in place print any track, off the audio thread
 (M6), and `song.export` writes the mix. **Done when** each set above opens in Reaper
@@ -1785,7 +1812,7 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, Clean up (files, Versions and Alternates by size and use), managing samples and loops and keeping clips as yours (§2g), tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
 | **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard with mix alternates, stems and multitracks (§2aa, Sending it off), MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
 | **M8b** | Sharing a song (§2, ADR-0016; threat model and spike first, outside security review last): sealed packets, change files, stand-ins, direct connections, the mailbox and its hosts, the **WordPress plugin** with the song viewer, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
-| **M8c** | From first idea to delivered (§2aa): a board of songs, videos and artwork with stages, to-dos and checks, albums, review rounds with a client, delivery sets, credits and splits | A client hears a mix two taps from the open song, and their notes are to-dos at the right bars; an album of 12 songs exports in one go; everything but the client's page works offline |
+| **M8c** | From first idea to delivered (§2aa): a board of songs, videos and artwork with stages, to-dos and checks, albums, review rounds with a client, delivery sets, the Sync Pack, credits and splits | A client hears a mix two taps from the open song, and their notes are to-dos at the right bars; an album of 12 songs exports in one go; everything but the client's page works offline |
 | **M8d** | Make it your own (§2r): extensions and their starter, passing mods on, a song that opens without them, a fork that builds with one command, walk-throughs CI follows | An extension made from the starter adds a command, a panel and a check; one that hangs, or asks for a file it wasn't given, is stopped while the song plays on; a fresh fork builds and passes CI with none of our keys |
 | **M9** | Performance on the reference machines, theme pass, accessibility, fuzzing of project files and plugin loads, onboarding + demo song | 64 tracks at 256 samples on the Intel Mac mini; 4-hour soak with no glitches |
 | **= Beta** | | |
