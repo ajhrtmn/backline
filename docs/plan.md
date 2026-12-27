@@ -1866,7 +1866,8 @@ now:
 
 | For | Feature | When |
 |---|---|---|
-| **Everyone** | Mute, solo, arm, colour, rename, route and hide many tracks at once, names numbered by rule | M7b, first |
+| **Everyone** | A colour of its own for each track, kept with the song: it's the track's place in the list now, so adding or bouncing one recolours those below it (M6's closing pass) | M7b, first |
+| | Mute, solo, arm, colour, rename, route and hide many tracks at once, names numbered by rule | M7b, first |
 | | Bring in tracks from another song, with or without their clips, plugins and sends | M7b |
 | | Markers: a named place on a key, beside sections (which are stretches); with zoom and what's shown, if you like | M7b |
 | **Tracking** | Headphone mixes: one per player from sends that ignore solo, a talkback key that dims the room | M8, with hardware |
@@ -1891,12 +1892,13 @@ and phones and tablets get it first as a web app.
 January 22, 2027, on web, iOS and Android
 ([notice](https://help.bandlab.com/hc/en-us/articles/63415042774553-An-update-to-BandLab-s-Free-Plan);
 read through search results, the page itself refuses automated readers).
-M6 still has pieces 8 to 17 to go, so M6b won't be ready by that date. The aim
-is a free place to go, not a race. Free means free: no account, no limit on
+M6 closed on Dec 27, 2026. We aim for that date and promise nothing (AJ, Dec 27;
+`docs/milestones/M6b.md`, decision 4). It's a free place to go, not a race. Free means free: no account, no limit on
 tracks but the machine's.
 
 **What parity means.** The BandLab column comes from its App Store pages and
-reviews; try the real thing before M6b starts, and correct this.
+reviews. More about what they have, pay and can take along is in
+`docs/milestones/M6b-ux.md`; AJ is asked to look at the real thing.
 
 | BandLab Studio | Backline Web | When |
 |---|---|---|
@@ -1916,26 +1918,18 @@ reviews; try the real thing before M6b starts, and correct this.
 
 - **Coming from BandLab:** a guide, and an import that takes a folder of stems
   and lines them up at 0:00 at the song's tempo.
-- **M6b, in order,** each a piece of its own:
-  1. **ADR and spike: sound in the browser.** The Rust DSP in WebAssembly on an
-     AudioWorklet. Tracktion can't run there, so the web needs its own small
-     engine behind the engine port, and both must null on the same song.
-     Shared memory needs two headers (COOP and COEP) that GitHub Pages doesn't
-     send, so the spike finds a way without them or around them: the studio must
-     be plain files that work from any web host, since the project runs no server.
-     It comes with every home too (the PHP file, the WordPress plugin and the
-     rest), so people can run their own copy. Measure on a Chromebook, an iPhone
-     and a cheap Android phone.
-  2. Songs with audio kept in the browser's storage, with a clear warning and
-     an easy way to save a copy: browsers may delete it.
-  3. Play and mix, with automation, tempo and stretched clips. Stretching uses
-     our own stretcher (ADR-0012).
-  4. Record: latency measured, takes and comping.
-  5. Instruments, step sequencer, effects.
-  6. Export and import; opening the same song on the desktop.
-  7. The song viewer, local (§2): it shares the web build, playback and touch.
-  8. Touch and install (below), the "Get Backline" menu (§2f), and the closing
-     UX pass.
+- **M6b's pieces, budgets and exit tests are in `docs/milestones/M6b.md`,** from a look
+  at the page and at BandLab on Dec 27, 2026 (`M6b-ux.md`). What that look changed here:
+  - The page has no EQ, reverb, delay, chorus, phaser or pitch: they're Tracktion's. Ours
+    are a piece of their own, for the desktop too.
+  - What's played is worked out inside the C++ bridge. It moves out first, so both
+    engines read one answer.
+  - The engine is built and judged on the desktop, against Tracktion, before it goes
+    into a page. The studio must be plain files that work from any web host, so it
+    does without shared memory, which needs headers GitHub Pages doesn't send.
+  - Sound is read from storage as it plays: 16 tracks of 5 minutes are 920 MB.
+  - It comes with every home too (the PHP file, the WordPress plugin and the rest), so
+    people can run their own copy.
 - **Done when:** on a Chromebook, a new user records two takes over a beat they
   made, comps, mixes and exports without an account; the song opens on the
   desktop and its mix nulls below -90 dB for what both can play; 16 audio tracks

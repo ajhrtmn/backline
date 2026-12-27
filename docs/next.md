@@ -1,31 +1,34 @@
-# Next: M6 piece 17, Closing
+# Next: M6b piece 1, the spike: sound in the browser
 
-**What it's for:** M6 is built: tempo, takes, comping, automation, bounce, sections, Alternates, Compare, song comping and drawing out clicks. This piece looks at all of it as somebody new would, mends what's awkward, takes the old window out and says what's true. After it you have a list to try by hand, and M7 can start.
+**What it's for:** M6b makes the web page a real, free studio: record, comp, mix and export with no account, also on a phone or a Chromebook. This piece makes a small page that plays 16 tracks and measures the machine it's opened on, so we know what works before we build on it. You open it on your devices and send back the numbers. After it, the song's playing rules move out of the C++ bridge, so our own engine can use them.
 
 **Model and effort:** Opus 5.6, high. One chat, this piece only.
 
-**State:** M6 pieces 1 to 16, 7a, 8a and 8b are built and pushed.
+**State:** M6 is built; piece 17 of `M6.md` says whether its last runs passed. M6b is planned in `docs/milestones/M6b.md`, with the look behind it in `M6b-ux.md`. AJ said yes to a public test page on GitHub Pages (Dec 27), and it may be a playground people can try. Marked as a test, linked from nowhere; the studio stays offline. Pages isn't switched on yet. Devices: AJ's iPhone and this PC. Android and Chromebook stay open.
 
-**First:** the last finished CI and nightly on main. The nightly stays red for `zbus` (RUSTSEC-2026-0724) until accesskit_unix takes zbus 6; ignoring it in `deny.toml` is AJ's to decide. The top bar's test failed on macOS Intel in M6.15 and was mended in 16.
+**First:** the last finished CI and nightly on main.
+
+**Not measured, and say so:** Android and Chromebook. The budgets marked * that name a Chromebook stay aims.
 
 **Read**
 ```gw
-section docs/milestones/M6.md 17.
-section docs/milestones/M6.md Exit tests
-section docs/milestones/M6.md Risks
-section docs/testing.md Known gaps
+section docs/milestones/M6b.md Decisions
+section docs/milestones/M6b.md Decided here
+section docs/milestones/M6b.md 1.
+section docs/milestones/M6b.md Risks
+section docs/decisions/0018-our-own-engine.md Decision
 ```
 
 **Where it starts**
-- The rules to look against: `docs/design/backline-rules.md`. How the last pass was written down: `docs/milestones/M5-ux.md`.
-- Pictures: `scripts/showcase.sh <folder>`, tours 1 to 17.
-- The classic window: what still opens it, what only it does, and what the tests need of it, before anything goes.
+- `scripts/build-web.sh` builds the Rust for the page; `bl_dsp::bench` times a typical strip; `bl_dsp::make` makes the compressor, and `instrument.rs` the instruments.
+- The spike is a folder of its own (`spikes/`), outside the app's build. ADR-0019 from `docs/decisions/0000-template.md`.
+- openDAW is AGPL: look at how it behaves, not at its code.
 
 **Watch out for**
-- Everything by a plain tap (BL-TCH-01): the Pencil's "On a wave", the History lane and section comping were only tried with a pointer in tests.
-- "Patch" means a saved track on screen; a click that's drawn out is only called one in `clip.patch`.
-- Take something out only once a search finds nothing that uses it, one commit for each.
+- A page may only make sound after a tap. An audio thread's module can't use what the page's has: no `fetch`, and wasm-bindgen's glue expects a `TextDecoder` that isn't there.
+- Phones need HTTPS for sound and microphone; localhost counts on this PC only.
+- What's published holds only that page: check that no studio file is among them before it goes up.
+- localhost:8080 has AJ's song: use another port.
+- A hidden browser pane slows timers. Measure in a window that's in front.
 
-**Open, not part of this:** v0.1's groundwork waits on the local branch `release-0.1` (development first, says AJ); its fix for Windows builds without Microsoft's runtime files is worth having sooner. One silent end of the C++ tests is unexplained (`docs/notes.md`). Nothing in M6 has been tried with a real plugin by hand.
-
-**Done when:** every exit test of M6 passes, the pass is written down with what was mended and what wasn't, the pictures are fresh, the classic window is gone, a long nightly has run, it's pushed, and this file is written anew for M7. The report has AJ's list to try by hand.
+**Done when:** the exit test of piece 1; ADR-0019 is written and AJ has said yes; the budgets marked * that this PC and the iPhone can settle are confirmed or changed. The report has a table of devices and numbers.

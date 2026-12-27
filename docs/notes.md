@@ -264,6 +264,7 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - The nightly must fit in 90 minutes on all three systems; it took 53 after
   piece 8a. It runs by itself every night: new fuzz tests get their many cases
   here (above), and a slow one its place in nightly.yml.
+- **Test a shared answer against one made from nothing.** `steps_of` builds both of its sides from the song that shares with the last one, so what's wrong in the sharing is wrong in both. For that, compare with `engine_song(&engine_song_blank())`. And see a new test fail without its fix.
 - What rounds to a sample goes wrong once in tens of thousands of cases: the
   128 of every push found nothing in `arrange`. Run a new random test once at
   60,000, and again after each fix.
@@ -298,6 +299,9 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   finds no audio device and says so in its log when you press play.
 - A build started in the background inside WSL dies when WSL goes idle. Run
   it as a background task from Windows.
+- Archiving a chat stops what it was running. M6's closing tests ended that way,
+  half done, with its hand-off already written. So write "pushed" in `next.md`
+  only once it is, and in a new chat look at `git status` before believing it.
 - **`/tmp` in WSL is emptied** when WSL goes idle between two commands. Keep nothing there.
 - Shell: run WSL commands from a script file in the scratchpad
   (`wsl.exe bash -lc "bash /mnt/c/.../x.sh"`); `$(...)` and nested quotes in
