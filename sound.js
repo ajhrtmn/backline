@@ -40,6 +40,7 @@ class Sound extends AudioWorkletProcessor {
     if (m.mute) x.mute(...m.mute);
     if (m.note) x.note(...m.note);
     if (m.clear) { x.clock_clear(); this.busy = this.blocks = this.noMic = 0; this.starvedBefore = x.starved(); }
+    if (m.rest) x.clock_rest();
     if (m.restart) x.clock_restart();
     if (m.allow) x.clock_allow(m.allow);
     if (m.stall) this.stall = m.stall; // only the self-check asks for this

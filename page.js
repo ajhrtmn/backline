@@ -156,7 +156,14 @@ async function awaken() {
   node.port.postMessage({ restart: 1 });
 }
 // Stopped means no work: the audio thread sleeps too.
-function idle() { clearTimeout(rest); rest = setTimeout(() => { if (!playing && !busy) ctx?.suspend(); }, 5000); }
+function idle() {
+  clearTimeout(rest);
+  rest = setTimeout(() => {
+    if (playing || busy || !ctx) return;
+    node.port.postMessage({ rest: 1 });
+    rest = setTimeout(() => ctx?.suspend(), 100); // once it has heard that
+  }, 5000);
+}
 async function play(on) {
   await ready();
   if (on) await awaken();
