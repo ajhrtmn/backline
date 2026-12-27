@@ -390,6 +390,27 @@ The song viewer's Media page shows it (M6b); Clean up in Backline does it (M7b).
 
 Backline should be a full-spectrum tool for audio artists. M3 (mixer), M9 (polish) and every UI review are judged against these three targets. The references below shape workflow and feel only. Every screen is drawn in Backline's own design system: no copied layouts, faceplates, names or trade dress.
 
+**Easy on the first day, deep for a career** (Dec 27, 2026, AJ: "easy for novices to
+use but overpowered for professionals and feature complete for them"). There's no
+beginner's mode and no pro version: it's one Backline, and every feature passes both
+halves before its piece is done.
+
+| The first day | The tenth year |
+|---|---|
+| A good result on the first tap, with nothing read and nothing set up | Every value can be typed, automated and set for many tracks at once |
+| What it did is said in plain words, and undo takes it back | A command, a key and a script for it (§2r); no dialog in the way of someone who knows |
+| Its word is explained where it stands (`?`) | Exact: samples, tenths of a dB, and the numbers behind the drawing |
+| Seven things on screen, not forty: more opens where you are | It keeps up with 200 tracks and a client in the room; views and keys are yours |
+| Nothing tells you you're doing it wrong | Nothing is simplified away: the depth is behind the simple control, not in another tool |
+
+How it's checked: each milestone's look at the screens (`Mx-ux.md`) walks one
+newcomer's job and one professional's job through every new feature and counts the
+steps. Before Beta both are done by people who have never seen it: a newcomer records,
+arranges and sends a song in their first hour with no help; an engineer does a real
+session (tracking a band, a 100-track mix, stems and a recall a week later) and
+writes down each time they wanted another program. That list is the last milestone's
+work.
+
 **A mixer's paradise.** The mixer window draws on Logic's and Pro Tools' mix windows for layout and speed, and on the console feel of a console-style DAW such as UAD Luna:
 - Tall, readable channel strips: input/trim, inserts with micro views, sends, I/O, pan, a long-throw fader, meters with peak hold and gain-reduction readout, track name and color.
 - Console feel: strips grouped into named sections like a desk (drums, music, vocals, returns, master), a scope or stack opening as its own bank, and the optional console-style default strip (in-line EQ and dynamics) sitting under the inserts.
@@ -1493,6 +1514,28 @@ pulled forward on its own.
 - **Left out on purpose:** surround and Atmos, notation beyond §2t, and
   anything that needs generative AI.
 
+### A second look for gaps (Dec 27, 2026)
+
+"Feature complete for professionals": the plan and the list of commands, read
+against a tracking session, a big mix, post work and a recall. Not in either until
+now:
+
+| For | Feature | When |
+|---|---|---|
+| **Everyone** | Mute, solo, arm, colour, rename, route and hide many tracks at once, names numbered by rule | M7b, first |
+| | Bring in tracks from another song, with or without their clips, plugins and sends | M7b |
+| | Markers: a named place on a key, beside sections (which are stretches); with zoom and what's shown, if you like | M7b |
+| **Tracking** | Headphone mixes: one per player from sends that ignore solo, a talkback key that dims the room | M8, with hardware |
+| | Input and output names per studio, so a song from another room opens with its routing asked once | M8 |
+| **Mixing** | Instruments with many outputs, each on its own strip | M7b |
+| | Dim, mono and a second pair of speakers on one key | M7b |
+| | Mix snapshots: faders and plugins of chosen tracks from another Version, without the rest. Compare already names what differs (M6 piece 12); this puts chosen lines of it into the song | M7b |
+| **Repair** | Hum, clicks, breaths and noise, by ordinary signal processing; a view of the sound by frequency, to paint out a cough | after M8, own ADR |
+| **MIDI** | Program and bank changes, aftertouch, system exclusive kept with the song | M7b, with controller lanes |
+| **With other machines** | Follow or send MIDI timecode; frames in the ruler | M8, with Link and clock |
+| **Getting around** | Everything by keyboard, and with a screen reader on the desktop as in the page | from now on in every piece; proven in M9 |
+| **Trust** | A plugin that crashes takes itself out and not the song, and says which it was | studied with the plugin manager (§2x) |
+
 ## 2z. A free studio in the browser (Dec 24, 2026, AJ)
 
 "With BandLab going paid, having some level of feature parity for the web
@@ -1809,7 +1852,7 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M6** | *Pieces and decisions: `docs/milestones/M6.md`.* Takes/playlists and comping, cycle, punch, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, drawing out clicks, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
 | **M6b** | **Backline Web as a free studio** (§2z): sound in the browser, recording, mixing, instruments, the step sequencer, export, a touch layout for phones and tablets; the **song viewer**, local (§2) | On a Chromebook, two takes over a beat, comped, mixed and exported with no account; the song nulls below -90 dB against the desktop; 16 tracks for 10 minutes with no dropout |
 | **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), what's using the processor and memory (§2q), macros, scripts, the Mods folder and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |
-| **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, Clean up (files, Versions and Alternates by size and use), managing samples and loops and keeping clips as yours (§2g), tuner, MP3/FLAC | Every row of §2y's table works from the window, the command line and undo |
+| **M7b** | What every professional DAW has (§2y): controller lanes and MPE, audio editing, groups and VCAs, reference track, plugin presets and A/B, your own keys, finding missing files, Clean up (files, Versions and Alternates by size and use), managing samples and loops and keeping clips as yours (§2g), tuner, MP3/FLAC | Every row of §2y's tables that says M7b works from the window, the command line and undo |
 | **M8** | Hardware insert with Ping and reamping (§2n), ARA2/Melodyne, MPC One+ (profile, Learn wizard, clock, .xpm), Ableton Link, Mackie/HUI, MIDI learn, Mix Export wizard with mix alternates, stems and multitracks (§2aa, Sending it off), MIDI mirroring, collect all files, DAWproject (AAF stretch), export **Marks** | Stems import into Reaper and line up to the sample; MPC kit round-trip keeps every pad |
 | **M8b** | Sharing a song (§2, ADR-0016; threat model and spike first, outside security review last): sealed packets, change files, stand-ins, direct connections, the mailbox and its hosts, the **WordPress plugin** with the song viewer, invites/roles, presence, comments, history, offline sync, frozen proxies, E2E encryption, web companion, shared alternates, **Who changed this** | Two desktops + one browser edit one song with no lost data across a forced disconnect |
 | **M8c** | From first idea to delivered (§2aa): a board of songs, videos and artwork with stages, to-dos and checks, albums, review rounds with a client, delivery sets, the Sync Pack, credits and splits | A client hears a mix two taps from the open song, and their notes are to-dos at the right bars; an album of 12 songs exports in one go; everything but the client's page works offline |
