@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Backline look book: a free, open-source DAW</title>
+<meta name="author" content="AJ Hartman">
+<meta name="description" content="Backline is a free, open-source DAW for recording, arranging, editing and mixing whole songs. This look book shows what it does.">
+<meta name="keywords" content="DAW, open source, free, digital audio workstation, recording, MIDI, mixing, version control for music">
+<!-- Made by scripts/lookbook.sh from the pictures scripts/showcase.sh takes.
+     Colours are design/tokens.json's; the script writes them in below. -->
+<style>
+/* TOKENS */
+@font-face { font-family: Cinzel; font-weight: 500; src: url(../../design/fonts/cinzel-500.ttf); }
+@font-face { font-family: Inter; font-weight: 400; src: url(../../design/fonts/inter-400.ttf); }
+@font-face { font-family: Inter; font-weight: 600; src: url(../../design/fonts/inter-600.ttf); }
+@font-face { font-family: Mono; font-weight: 500; src: url(../../design/fonts/jetbrains-mono-500.ttf); }
+@page { size: 1600px 900px; margin: 0; }
+* { box-sizing: border-box; margin: 0; }
+html { background: var(--bg); -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { font: 400 23px/1.5 Inter, sans-serif; color: var(--text); }
+section { position: relative; width: 1600px; height: 900px; padding: 72px 80px; overflow: hidden; background: var(--bg); break-after: page; }
+section:last-child { break-after: auto; }
+h1 { font: 500 128px/1 Cinzel, serif; color: var(--accentBright); letter-spacing: .01em; }
+h2 { font: 600 58px/1.1 Inter, sans-serif; letter-spacing: -.02em; max-width: 21ch; text-wrap: balance; }
+h3 { font: 600 25px/1.3 Inter, sans-serif; margin-bottom: 6px; }
+p { max-width: 58ch; color: var(--soft); text-wrap: pretty; }
+b { font-weight: 600; color: var(--text); }
+.shot { display: block; border-radius: 10px; outline: 1px solid var(--line); }
+.page { position: absolute; right: 80px; bottom: 34px; font: 500 16px Mono, monospace; color: var(--muted); }
+.two { display: grid; grid-template-columns: 470px 1fr; gap: 64px; height: 100%; align-items: center; }
+.two.flip { grid-template-columns: 1fr 470px; }
+.two .shot { width: 100%; }
+.stack > * + * { margin-top: 24px; }
+.list { display: grid; gap: 22px; margin-top: 34px; }
+.list p { font-size: 21px; }
+.head { display: flex; justify-content: space-between; align-items: end; gap: 64px; margin-bottom: 40px; }
+.head p { max-width: 46ch; padding-bottom: 6px; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+.pair figcaption { margin-top: 14px; font-size: 20px; color: var(--soft); }
+.pair .shot, .wide { width: 100%; }
+svg text { font-family: Inter, sans-serif; fill: var(--text); }
+svg .m { fill: var(--muted); }
+.cover { padding: 0; }
+.cover .shot { position: absolute; left: 640px; top: 150px; width: 1240px; }
+.cover .words { position: absolute; left: 80px; top: 226px; width: 530px; }
+.cover p { margin-top: 30px; font-size: 27px; line-height: 1.45; color: var(--text); }
+.cover small { position: absolute; left: 80px; bottom: 60px; width: 480px; font-size: 19px; color: var(--muted); }
+.facts { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); }
+.facts div { padding: 40px 36px 42px 0; border-bottom: 1px solid var(--line); }
+.facts div:not(:nth-child(3n+1)) { padding-left: 32px; border-left: 1px solid var(--line); }
+.facts strong { display: block; font: 500 64px/1.1 Mono, monospace; color: var(--accent); margin-bottom: 10px; }
+.facts p { font-size: 23px; line-height: 1.42; }
+.links { display: grid; grid-template-columns: auto 1fr; gap: 16px 36px; margin-top: 40px; font-size: 24px; }
+.links a { color: var(--accentBright); text-decoration: none; }
+</style>
+</head>
+<body>
+
+<section class="cover">
+  <img class="shot" src="shots/1-main.jpg" alt="The arrange window with a full song playing">
+  <div class="words">
+    <h1 style="font-size:104px">Backline</h1>
+    <p>A free, open-source DAW for making whole songs, where every idea you had on the way is kept.</p>
+  </div>
+  <small>Look book. Windows, macOS and Linux.<br>Every picture is the real app.</small>
+</section>
+
+<section>
+  <div class="head">
+    <h2>A song isn’t a file. It’s everything you tried.</h2>
+    <p>Most programs keep the last thing you did. Backline keeps the way there, in one folder, so trying something never costs you what you had.</p>
+  </div>
+  <svg viewBox="0 0 1440 600" width="1440" height="600" role="img" aria-label="A song's life: Main with its Versions, an Alternate that starts from one of them, a sketch that is dropped, and a chorus brought back into Main">
+    <g fill="none" stroke-width="6" stroke-linecap="round">
+      <path stroke="var(--accent)" d="M130 150H1390"/>
+      <path stroke="var(--frozen)" d="M420 150C490 150 490 340 560 340H1130"/>
+      <path stroke="var(--muted)" stroke-dasharray="2 15" d="M740 340C810 340 810 500 880 500H1050"/>
+      <path stroke="var(--signal)" d="M1010 340C1090 340 1090 150 1170 150"/>
+    </g>
+    <g fill="var(--accent)"><circle cx="130" cy="150" r="15"/><circle cx="420" cy="150" r="15"/><circle cx="760" cy="150" r="15"/><rect x="946" y="136" width="28" height="28" rx="3"/><path d="M1390 130l20 36h-40z"/></g>
+    <circle cx="1170" cy="150" r="17" fill="var(--bg)" stroke="var(--signal)" stroke-width="7"/>
+    <g fill="var(--frozen)"><circle cx="740" cy="340" r="15"/><circle cx="1010" cy="340" r="15"/></g>
+    <g font-size="26" font-weight="600">
+      <text x="115" y="62">Main</text>
+      <text x="115" y="110">First idea</text>
+      <text x="420" y="110" text-anchor="middle">Rough mix</text>
+      <text x="760" y="110" text-anchor="middle">With strings</text>
+      <text x="960" y="110" text-anchor="middle">Bounce</text>
+      <text x="1170" y="110" text-anchor="middle">New chorus</text>
+      <text x="1390" y="110" text-anchor="middle">Export</text>
+      <text x="580" y="270" style="fill:var(--frozen)">Radio edit</text>
+      <text x="880" y="552" class="m">Sketch, dropped</text>
+      <text x="1140" y="270" style="fill:var(--signal)">Bring over the chorus</text>
+    </g>
+    <g font-size="23">
+      <text x="184" y="62" class="m">the song itself</text>
+      <text x="115" y="200" class="m">a Version, named by you</text>
+      <text x="580" y="304" class="m">an Alternate: a whole song of its own</text>
+      <text x="880" y="584" class="m">to try something and throw it away</text>
+      <text x="1140" y="304" class="m">what it replaced is a take</text>
+    </g>
+  </svg>
+  <span class="page">2</span>
+</section>
+
+<section>
+  <div class="two">
+    <div class="stack">
+      <h2>Go back and listen</h2>
+      <p>The History lane sits above the ruler. Drag along the marks and the tracks show the song as it was. Press Play and you hear it, too.</p>
+      <div class="list">
+        <div><h3>Nothing is at risk</h3><p>While you look at the past nothing can be changed. Now takes you back.</p></div>
+        <div><h3>It says what was new</h3><p>Each mark is told in a few words: what came, went and moved.</p></div>
+      </div>
+    </div>
+    <img class="shot" src="shots/33-history.jpg" alt="The History lane above the tracks, showing the song as it was at First idea">
+  </div>
+  <span class="page">3</span>
+</section>
+
+<section>
+  <div class="head">
+    <h2>Hear what changed, not what you remember</h2>
+    <p>Compare lists every change and draws it over the tracks. Flip between the two while the song plays, from the same spot and at the same loudness.</p>
+  </div>
+  <div class="pair">
+    <figure><img class="shot" src="shots/28-compare.jpg" alt="Compare: a list of changes, and the removed bass clip drawn over its track"><figcaption>In words and in place: a bass clip that’s gone.</figcaption></figure>
+    <figure><img class="shot" src="shots/31-hear-the-difference.jpg" alt="Hearing only the difference between two mixes"><figcaption>Difference plays only what isn’t the same. Silence means nothing changed.</figcaption></figure>
+  </div>
+  <span class="page">4</span>
+</section>
+
+<section>
+  <div class="two flip">
+    <img class="shot" src="shots/35-brought-over.jpg" alt="The chorus from First idea is back in the song, its bass line too">
+    <div class="stack">
+      <h2>Take only the chorus</h2>
+      <p>Bring over a section, a stretch, a track or a whole stack from any Version or Alternate. It plays here as it did there, on this song’s bars.</p>
+      <div class="list">
+        <div><h3>Both can be heard</h3><p>A recording it replaces becomes a take beside it. Notes stay, muted.</p></div>
+        <div><h3>It comes with what it needs</h3><p>Plugins, automation, and the bus a new track goes to.</p></div>
+        <div><h3>One undo</h3><p>And the song from before is kept as a Version.</p></div>
+      </div>
+    </div>
+  </div>
+  <span class="page">5</span>
+</section>
+
+<section>
+  <div class="two">
+    <div class="stack">
+      <h2>Play it again, choose later</h2>
+      <p>Go round a section and every pass is a take. Pick the best one for each line: the joins are crossfaded for you, and no take is ever changed.</p>
+      <div class="list">
+        <div><h3>Recording never deletes</h3><p>What a new take covers is still there, whole.</p></div>
+        <div><h3>A crash doesn’t take it</h3><p>What was recorded is put back in the song when you open it again.</p></div>
+      </div>
+    </div>
+    <img class="shot" src="shots/9-takes.jpg" alt="Takes under a track, with a comp made from several of them">
+  </div>
+  <span class="page">6</span>
+</section>
+
+<section>
+  <div class="head">
+    <h2>Move the chorus. All of it.</h2>
+    <p>Sections carry everything in them, on every track: clips, takes, automation, tempo and meter. Put one back where it was and the cuts heal.</p>
+  </div>
+  <div class="pair">
+    <figure><img class="shot" src="shots/24-sections.jpg" alt="A song with its sections marked above the ruler"><figcaption>The song as written.</figcaption></figure>
+    <figure><img class="shot" src="shots/25-chorus-first.jpg" alt="The same song with a chorus moved to the start"><figcaption>One drag later, it opens with the chorus.</figcaption></figure>
+  </div>
+  <span class="page">7</span>
+</section>
+
+<section>
+  <div class="two flip">
+    <img class="shot" src="shots/7-close-up.jpg" alt="Close up on clips with fades and a gain line">
+    <div class="stack">
+      <h2>One tool that knows where it is</h2>
+      <p>At a clip’s edge it trims. In the corner it fades. Lower down it loops, and in the middle it moves.</p>
+      <div class="list">
+        <div><h3>Down to the sample</h3><p>Outlines are drawn from the recording at every zoom.</p></div>
+        <div><h3>In time</h3><p>Change the tempo and clips stay on their bars.</p></div>
+        <div><h3>Your keys</h3><p>Keymaps for editors, arrangers, and Backline’s own.</p></div>
+      </div>
+    </div>
+  </div>
+  <span class="page">8</span>
+</section>
+
+<section>
+  <div class="two">
+    <div class="stack">
+      <h2>See the whole mix at once</h2>
+      <p>Every insert, every send and its level, on every strip, with buses inside buses.</p>
+      <div class="list">
+        <div><h3>Blend on every plugin</h3><p>Yours too, not only ours.</p></div>
+        <div><h3>Gain match and delta</h3><p>Louder doesn’t fool you, and you can hear only what a plugin does.</p></div>
+        <div><h3>Loudness on the master</h3><p>LUFS and true peak against your target.</p></div>
+      </div>
+    </div>
+    <img class="shot" src="shots/20-sends.jpg" alt="The mixer with inserts, sends, faders and loudness">
+  </div>
+  <span class="page">9</span>
+</section>
+
+<section>
+  <div class="head">
+    <h2>Draw it, or do it by hand</h2>
+    <p>Automation with curves, stairs and swells, or ridden on a fader while the song plays. Lanes follow the clips when you move them.</p>
+  </div>
+  <img class="shot" style="width:1040px;margin:0 auto" src="shots/11-automation.jpg" alt="Automation lanes for level, send and pan">
+  <span class="page">10</span>
+</section>
+
+<section>
+  <div class="head">
+    <h2>Something to play</h2>
+    <p>A synth, an electric piano and drums, with a piano roll, chord pads and a loop browser that plays your own folders in the song’s key and tempo.</p>
+  </div>
+  <div class="pair">
+    <figure><img class="shot" src="shots/3-piano-roll.jpg" alt="The piano roll over the song"><figcaption>The piano roll, over the song it’s part of.</figcaption></figure>
+    <figure><img class="shot" src="shots/4-library.jpg" alt="The loop browser"><figcaption>No generative AI. The library is hand-made, or yours.</figcaption></figure>
+  </div>
+  <span class="page">11</span>
+</section>
+
+<section>
+  <div class="head">
+    <h2 style="max-width:24ch">Made to be relied on</h2>
+    <p>Each of these has a test behind it, run again as the code changes, on Windows, Linux and both kinds of Mac.</p>
+  </div>
+  <div class="facts">
+    <div><strong>12 ms</strong><p>to lay out the whole life of a song with 200 Versions and 9 Alternates. The limit is 200.</p></div>
+    <div><strong>46 ms</strong><p>to show an old Version of a song with 64 tracks. The limit is 100, however long the song has been worked on.</p></div>
+    <div><strong>0 KB</strong><p>left in memory after going through 50 of them. What isn’t in use is on disk, within limits.</p></div>
+    <div><strong>17 ms</strong><p>to search 20,000 loops as you type. The limit is 200.</p></div>
+    <div><strong>3 hours</strong><p>of simulated playing, 324,000 live notes and 10 million in clips, without one that hangs.</p></div>
+    <div><strong>1,350</strong><p>tests of the core on every push, and random songs pulled apart every night, looking for one that breaks.</p></div>
+  </div>
+  <p style="margin-top:26px;font-size:18px;color:var(--muted);max-width:none">Times measured on one PC, Ubuntu on Windows 11. How each is tested: docs/testing.md</p>
+  <span class="page">12</span>
+</section>
+
+<section>
+  <div class="two flip" style="grid-template-columns: 1fr 520px">
+    <div class="stack">
+      <h2>Free, for good</h2>
+      <p style="font-size:26px">No paid tier, no account, no telemetry. A song is a folder with ordinary WAV files in it, and it opens without us.</p>
+      <div class="links">
+        <span>Source and test builds</span><a href="https://github.com/ajhrtmn/backline">github.com/ajhrtmn/backline</a>
+        <span>License</span><span>GPL 3.0 or later (the app with JUCE: AGPLv3)</span>
+        <span>Today</span><span>In active development, before its first release</span>
+        <span>Windows</span><span>Test builds, not signed yet</span>
+        <span>macOS and Linux</span><span>Build it from source</span>
+      </div>
+    </div>
+    <img class="shot" src="shots/16-around-narrow.jpg" alt="Backline in a narrow window">
+  </div>
+  <span class="page">13</span>
+</section>
+</body>
+</html>

@@ -17,7 +17,8 @@ for i in $(seq "$parts"); do
 done
 bad=0
 for i in $(seq "$parts"); do
-  wait "${pids[$((i - 1))]}" || { bad=1; echo "part $i failed ($out/$i.log):"; }
+  # Above 128 it's a signal: 134 an abort, 139 a bad address, 143 somebody's kill.
+  wait "${pids[$((i - 1))]}" || { bad=$?; echo "part $i failed, [ "$bad" -eq 0 ] ($out/$i.log):"; }
   grep -E "^  FAIL|^\[ FAIL|EXCEPTION|checks, " "$out/$i.log" || { bad=1; tail -n 20 "$out/$i.log"; }
 done
-exit $bad
+[ "$bad" -eq 0 ]

@@ -26,6 +26,6 @@ section docs/decisions/0015-alternates-and-compare.md decision
 - Joins between sections from two Alternates: a brought recording goes on past its edge for a join's crossfade, but where bars were taken out there's a plain cut.
 - Everything by a plain tap, too (BL-TCH-01): a swipe is the quick way, not the only one.
 
-**Open, not part of this:** Compare lists a track brought from elsewhere as another track, though `Kin` knows it. The lane, Compare by ear, 7a and 11 are untried with a real plugin.
+**Open, not part of this:** one silent end of the C++ tests' part 2 is unexplained (`docs/notes.md`, C++ tests). Compare lists a track brought from elsewhere as another track, though `Kin` knows it. The lane, Compare by ear, 7a and 11 are untried with a real plugin.
 
 **Done when:** the exit test and all tests pass, it's pushed, the docs are true, and this file is written anew for piece 16. The report has numbers, what existing work was looked at and why it was used or not, and what AJ can try.

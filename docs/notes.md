@@ -204,6 +204,7 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 
 ## C++ tests
 
+- **A part of the C++ tests that ends without its "checks" line** died. `scripts/cpp-tests.sh` says how since Dec 27, 2026 (exit 134 is an abort, 139 a bad address). Before that, part 2 once ended silently in "the engine makes its graph again a thousand times": no crash in the kernel's log, and not again in 12 runs of it alone and one of all parts. If it comes back, the exit code is the first thing to look at.
 - **A Mac without microphone access records silence,** and says nothing: the
   permission belongs to whatever started the program (Terminal, an editor),
   not to the test. `Device.cpp` says so when a whole take is silent.

@@ -1,6 +1,9 @@
 # Code signing policy
 
-Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+**Today, no build of Backline is signed.** This is the policy that will hold
+once they are. Free code signing provided by
+[SignPath.io](https://about.signpath.io/), certificate by
+[SignPath Foundation](https://signpath.org/).
 
 ## What is signed
 
@@ -21,10 +24,17 @@ All team members use multi-factor authentication on GitHub and SignPath.
 
 ## Privacy
 
-Backline does not send any information to other networked systems unless you
-ask it to. Collaboration (sync server, invites, comments) and the web companion
+This program will not transfer any information to other networked systems
+unless specifically requested by the user or the person installing or operating
+it. Collaboration (sync server, invites, comments) and the web companion
 connect only when you turn them on, and only to the server you choose. Crash
 reports stay on your computer; nothing is uploaded.
+
+## Installing and removing
+
+Backline is a folder you unzip and changes nothing about your system. To remove
+it, delete that folder, and `%APPDATA%\Backline` for its settings, logs and
+crash reports. Your songs are wherever you saved them.
 
 ## Reporting a problem
 
