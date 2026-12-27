@@ -2,8 +2,8 @@
 //! forward again: whatever was deleted or restored on the way.
 
 use bl_model::{
-    Clip, ClipId, LanePoint, LaneTarget, LineShape, NodeId, NodeKind, NodeSnapshot, Project, Strip,
-    Written, WrittenSpan,
+    Bounced, Clip, ClipId, LanePoint, LaneTarget, LineShape, NodeId, NodeKind, NodeSnapshot,
+    Printed, Project, Strip, Written, WrittenSpan,
 };
 use proptest::prelude::*;
 
@@ -32,6 +32,9 @@ enum Do {
     Write(usize, usize, u8, i64, usize),
     /// A clip moved with a stretch of its track's lane, as one.
     Follow(usize, i64, usize),
+    /// Bounced, all of it or from here on.
+    Bounce(usize, Option<i64>),
+    Hide(usize),
     Save,
     Restore(usize),
     Undo,
@@ -63,6 +66,8 @@ fn any_do() -> impl Strategy<Value = Do> {
         2 => (n.clone(), n.clone(), 0u8..3, 0i64..9, 0usize..150)
             .prop_map(|(a, b, l, q, many)| Do::Write(a, b, l, q, many)),
         2 => (0usize..99, 0i64..9, 0usize..90).prop_map(|(c, q, many)| Do::Follow(c, q, many)),
+        2 => (n.clone(), proptest::option::of(0i64..9)).prop_map(|(n, q)| Do::Bounce(n, q)),
+        1 => n.clone().prop_map(Do::Hide),
         4 => Just(Do::Save),
         5 => n.prop_map(Do::Restore),
         2 => Just(Do::Undo),
@@ -253,6 +258,26 @@ impl Person {
                 let lanes = self.p.lanes_of(n).unwrap();
                 let off = bl_model::find_lane(&lanes, &setting(l))?.off;
                 self.p.set_lane_off(n, &setting(l), !off).ok()?;
+            }
+            Do::Bounce(n, from) => {
+                let n = self.node(n, None)?;
+                let of = match from {
+                    Some(q) => Bounced::Range(n, q * 12_000, i64::MAX),
+                    None => Bounced::Whole(n),
+                };
+                let b = self.p.plan_bounce(&of).ok()?;
+                let file = Printed {
+                    asset: "b".into(),
+                    start: 0,
+                    length: 48_000,
+                };
+                let files = vec![Some(file); b.songs().len()];
+                self.p.bounce(&b, &files, self.now).ok()?;
+            }
+            Do::Hide(n) => {
+                let n = self.node(n, None)?;
+                let hidden = self.p.snapshot().find(n)?.hidden;
+                self.p.set_hidden(n, !hidden).ok()?;
             }
             Do::Save => {
                 self.p.save_version("v", self.now).unwrap();

@@ -120,6 +120,10 @@ jobs:
       # real time: about a second and a half each.
       - name: Whatever is done while automation is written
         run: BL_FUZZ_SEED=$(( GITHUB_RUN_NUMBER * 1000 )) BL_FUZZ_WRITING=400 build/tests/cpp/BacklineTests --only "whatever is done mid-write"
+      # Songs of every shape, bounced and frozen twice each, a few seconds
+      # each. BL_SEED=<it> BL_SONGS=1 plays one again.
+      - name: Any song sounds the same after any bounce
+        run: BL_SEED=$(( GITHUB_RUN_NUMBER * 1000 )) BL_SONGS=200 build/tests/cpp/BacklineTests --only "after any bounce"
 
   advisories:
     name: Dependency advisories

@@ -26,7 +26,7 @@ public:
     int getNumVersions() const { return (int) versions.size(); }
 
 private:
-    struct Row { juce::String id, name; juce::Time when; };
+    struct Row { juce::String id, name; juce::Time when; bool bounced; };
     std::vector<Row> versions; // newest first
 
     juce::ListBox list { "Versions", this };

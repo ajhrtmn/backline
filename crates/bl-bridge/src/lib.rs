@@ -22,6 +22,9 @@ mod ffi {
         pan: f64,
         mute: bool,
         solo: bool,
+        /// Silent for another's sake: something else is soloed
+        /// (bl_model::silenced), or the folder it's in is muted.
+        silenced: bool,
         armed: bool,
         /// Summed to mono after its inserts.
         mono: bool,
@@ -352,6 +355,20 @@ mod ffi {
         name: String,
         created_ms: i64,
         author_peer: u64,
+        /// The song as it was before a bounce.
+        bounced: bool,
+    }
+
+    /// Something to bounce or freeze: `clips`, or `node`, all of it or from
+    /// `from` to `to` (song samples).
+    #[derive(Default)]
+    struct BridgePrintJob {
+        freeze: bool,
+        node: String,
+        clips: Vec<String>,
+        range: bool,
+        from: i64,
+        to: i64,
     }
 
     /// One input for the canvas GUI, from JUCE (ADR-0005). Positions are in
@@ -447,8 +464,10 @@ mod ffi {
         plugin_settings: Vec<BridgePluginWindow>,
         /// Low latency mode should be on in the engine now.
         low_latency: bool,
-        /// Tracks to freeze (node ids), oldest first.
-        freeze_requests: Vec<String>,
+        /// Give up the bounce or freeze being made, and those waiting; then
+        /// make these, oldest first.
+        stop_printing: bool,
+        prints: Vec<BridgePrintJob>,
         /// Audio device changes from the Settings window, oldest first.
         audio_requests: Vec<BridgeAudioRequest>,
         /// Ask for a folder and add it to the sound library.
@@ -659,9 +678,6 @@ mod ffi {
         // Projects on disk (a `My Song.backline` folder). Message thread only.
         /// Create a new project folder at `path` (must not already hold a song).
         fn project_create_at(path: &str, title: &str) -> Result<Box<Project>>;
-        /// Keep a freeze of a track: `path` is the rendered file (its
-        /// plugins, before the fader). Returns the asset id.
-        fn freeze_track(self: &mut Project, track_id: &str, path: &str) -> Result<String>;
         /// Open a project folder. Check `previous_session_unclean` and
         /// `newer_autosave` afterwards to offer recovery.
         fn project_open_at(path: &str) -> Result<Box<Project>>;
@@ -722,6 +738,31 @@ mod ffi {
         /// Put it where it goes, without the silence after `song_end`
         /// (frames). `silent` sounds weren't found. Gives what to say.
         fn finish_export(e: Box<Export>, song_end: u64, silent: u32) -> Result<String>;
+
+        // A bounce or a freeze (printing.rs, engine/src/SongPrint.h).
+        type Printing;
+        /// Begin one. Nothing in the song changes until it's finished.
+        fn start_printing(self: &Project, job: &BridgePrintJob) -> Result<Box<Printing>>;
+        /// Whether every stretched sound in it is there. They're made
+        /// first: ask again once `copies_version` has moved.
+        fn print_ready(self: &Project, p: &mut Printing) -> Result<bool>;
+        /// How many songs it's rendered from: a file each.
+        fn songs(self: &Printing) -> usize;
+        fn song(self: &Printing, i: usize) -> Result<Box<EngineSong>>;
+        /// The next samples of the song being rendered, left and right.
+        fn add(self: &mut Printing, left: &[f32], right: &[f32]) -> Result<()>;
+        /// Frames of silence since the last sound.
+        fn quiet_for(self: &Printing) -> u64;
+        /// That song is over; what's added now is the next one's.
+        fn end_song(self: &mut Printing) -> Result<()>;
+        fn is_freeze(self: &Printing) -> bool;
+        /// Ends what `end_song` is in the middle of, from another thread.
+        type PrintStop;
+        fn stopper(self: &Printing) -> Box<PrintStop>;
+        fn stop(self: &PrintStop);
+        /// Put it in the song, as one undo step. An error says why it isn't
+        /// (it was changed meanwhile). Gives what to say.
+        fn finish_printing(self: &mut Project, p: Box<Printing>, now_ms: i64) -> Result<String>;
 
         // Recording (ADR-0013; capture.rs).
         type Capture;
@@ -830,9 +871,6 @@ mod ffi {
         fn rt_stamp(self: &HandStamper, start: f64, length: f64);
         /// The song's time is about to change in the engine.
         fn hush_hands(self: &EngineSong);
-        /// While `on`, no hand on a control is heard: what's rendered is
-        /// the song.
-        fn hands_away(self: &EngineSong, on: bool);
         /// As often as the window looks: whether the song plays, the frame
         /// it's at, and whether the engine has the song as it is. True when
         /// automation was written, so the engine is to follow.
@@ -996,6 +1034,10 @@ mod ffi {
         fn drop_files(self: &mut Canvas, files: &[String], x: f32, y: f32);
         /// How much of the export is done, in percent; -1 when there's none.
         fn set_exporting(self: &mut Canvas, percent: i32);
+        /// The bounce or freeze being made: how much of it is done, in
+        /// percent (-1 while it waits), and how many more come after it.
+        fn set_printing(self: &mut Canvas, freeze: bool, percent: i32, waiting: u32);
+        fn clear_printing(self: &mut Canvas);
         /// Say something in the window; `refused` shows it as a problem.
         fn say(self: &mut Canvas, text: &str, refused: bool);
         /// What the last command or `say` said ("" when nothing yet).
@@ -1236,6 +1278,7 @@ mod matcher;
 mod meters;
 mod modulation;
 mod preview;
+mod printing;
 mod publish;
 mod sounds;
 mod steps;
@@ -1259,6 +1302,7 @@ use lanes::{fader_new, gains_new, setting_lanes_new, Fader, Gains, SettingLanes}
 use matcher::{matcher_new, Matcher};
 use meters::{meter_bank_new, MeterBank};
 use preview::{preview_new, Preview};
+use printing::{PrintStop, Printing};
 use sounds::{library_open, project_create_from, Sounds};
 use steps::{engine_song_blank, ClipSource, EngineSong};
 
@@ -1277,6 +1321,8 @@ pub struct Project {
     kept: Option<sounds::Kept>,
     /// The stretched copies last asked for.
     wanted: std::cell::RefCell<Vec<Arc<[Want]>>>,
+    /// Those a bounce or a freeze under way plays.
+    printing: std::cell::RefCell<std::sync::Weak<printing::Kept>>,
     /// Where the engine's playhead is, and, while a new tempo is on its way
     /// there, the tempo it still has and the one to come: playing goes on
     /// from the same beat, which is then at another sample.
@@ -1425,6 +1471,7 @@ impl Project {
             log: Default::default(),
             kept: None,
             wanted: Default::default(),
+            printing: Default::default(),
             playhead: Default::default(),
             playing: Default::default(),
             ahead: Default::default(),
@@ -1534,9 +1581,7 @@ fn source_clips(
         };
         return xfade::engine_clips(row, &[c], map);
     }
-    // Muted clips stay in the song; the engine skips them.
-    let playing: Vec<bl_model::Clip> = s.clips.iter().filter(|c| !c.muted).cloned().collect();
-    xfade::engine_clips(row, &playing, map)
+    xfade::engine_clips(row, &s.clips, map)
 }
 
 impl EngineSong {
@@ -1569,6 +1614,215 @@ impl EngineSong {
     }
     fn lines(&self, row: i32, slot: i32) -> Vec<BridgeLine> {
         lanes::lines(self, row, usize::try_from(slot).ok())
+    }
+}
+
+/// Whether a take of it, or of anything in it, is listened to.
+fn hears_a_take(listening: &Listening, n: &bl_model::NodeSnapshot) -> bool {
+    let inside = |c| hears_a_take(listening, c);
+    !listening.is_empty() && (listening.contains_key(&n.id) || n.children.iter().any(inside))
+}
+
+/// Every node as the engine needs it, depth first, and where its clips
+/// come from.
+fn flatten(
+    s: &bl_model::ProjectSnapshot,
+    listening: &Listening,
+) -> (Vec<BridgeNode>, Vec<ClipSource>, Vec<Vec<lanes::Played>>) {
+    #[allow(clippy::too_many_arguments)] // it calls itself, and nothing else does
+    fn go(
+        listening: &Listening,
+        snap: &bl_model::ProjectSnapshot,
+        n: &bl_model::NodeSnapshot,
+        depth: u32,
+        parent: i32,
+        parents_on: bool,
+        nodes: &mut Vec<BridgeNode>,
+        sources: &mut Vec<ClipSource>,
+    ) {
+        let me = nodes.len() as u32;
+        let on = n.on(parents_on);
+        // A fresh freeze plays its file instead of its clips and
+        // plugins (all baked in); an out-of-date one plays live.
+        let take = listening.get(&n.id);
+        let take = take.and_then(|id| n.takes.iter().find(|t| t.id == *id));
+        let frozen = n
+            .frozen
+            .as_ref()
+            .filter(|_| !hears_a_take(listening, n) && bl_model::freeze::is_fresh(snap, n));
+        let live = frozen.is_none();
+        nodes.push(BridgeNode {
+            id: n.id.to_string(),
+            // A frozen stack is one track, and what's in it is off.
+            kind: match live {
+                true => kind_str(n.kind),
+                false => kind_str(bl_model::NodeKind::AudioTrack),
+            }
+            .into(),
+            name: n.name.clone(),
+            depth,
+            parent,
+            fader_db: n.fader_db,
+            pan: n.pan,
+            mute: n.mute,
+            solo: n.solo,
+            silenced: false, // once they're all here
+            armed: n.armed,
+            mono: n.mono && live,
+            meter_pre: n.meter_pre,
+            active: on,
+            output: -1,
+            sends: Vec::new(),
+            inserts: n
+                .inserts
+                .iter()
+                .filter(|_| live)
+                .map(bridge_insert)
+                .collect(),
+            instrument: n
+                .instrument
+                .iter()
+                .filter(|_| live)
+                .map(bridge_insert)
+                .collect(),
+            midi_fx: n
+                .midi_fx
+                .iter()
+                .filter(|_| live)
+                .map(bridge_insert)
+                .collect(),
+        });
+        sources.push(ClipSource {
+            clips: take.map_or(&n.clips, |t| &t.clips).clone(),
+            on,
+            frozen: frozen.map(|f| (f.asset.clone(), f.length)),
+        });
+        for ch in &n.children {
+            go(
+                listening,
+                snap,
+                ch,
+                depth + 1,
+                me as i32,
+                on && live,
+                nodes,
+                sources,
+            );
+        }
+    }
+    let (mut nodes, mut sources) = (Vec::new(), Vec::new());
+    for r in &s.roots {
+        go(listening, s, r, 0, -1, true, &mut nodes, &mut sources);
+    }
+    for (n, silenced) in nodes.iter_mut().zip(bl_model::silenced(s)) {
+        n.silenced = silenced;
+    }
+    // Routing by index; a route to a bus that no longer exists is dropped.
+    let index: std::collections::HashMap<String, i32> = nodes
+        .iter()
+        .enumerate()
+        .map(|(i, n)| (n.id.clone(), i as i32))
+        .collect();
+    let by_id: std::collections::HashMap<bl_model::NodeId, &bl_model::NodeSnapshot> =
+        s.walk().into_iter().map(|(_, n)| (n.id, n)).collect();
+    let mut played = Vec::with_capacity(nodes.len());
+    for (n, source) in nodes.iter_mut().zip(&sources) {
+        played.push(Vec::new());
+        let Some(m) =
+            n.id.parse::<bl_model::NodeId>()
+                .ok()
+                .and_then(|id| by_id.get(&id))
+        else {
+            continue;
+        };
+        if let bl_model::Output::Bus(b) = m.output {
+            let there = by_id.get(&b).filter(|x| bl_model::can_go(m.kind, x.kind));
+            n.output = there.map_or(-1, |_| index.get(&b.to_string()).copied().unwrap_or(-1));
+        }
+        n.sends = m
+            .sends
+            .iter()
+            .filter_map(|x| {
+                Some(ffi::BridgeSend {
+                    to: *index.get(&x.to.to_string())?,
+                    level_db: x.level_db,
+                    pre: x.pre,
+                    on: x.on,
+                })
+            })
+            .collect();
+        if m.lanes.is_empty() {
+            continue;
+        }
+        // What a freeze has baked in doesn't move again.
+        let live = source.frozen.is_none();
+        let there = m.sends.iter().map(|x| x.to);
+        let list = lanes::played(
+            &m.lanes,
+            if live { &m.inserts } else { &[] },
+            m.instrument.as_ref().filter(|_| live),
+            m.midi_fx.iter().filter(|f| live && !f.bypass),
+            &there
+                .filter(|to| index.contains_key(&to.to_string()))
+                .collect::<Vec<_>>(),
+        );
+        // A lane that says when it's muted has the switch's place.
+        n.mute &= !list.iter().any(|l| l.place == lanes::Place::Mute);
+        if let Some(p) = played.last_mut() {
+            *p = list;
+        }
+    }
+    steps::mute_with_folders(&mut nodes);
+    steps::empty_stacks_are_busses(&mut nodes);
+    (nodes, sources, played)
+}
+
+/// A song as the engine plays it. What `last` already worked out is shared;
+/// stretched clips still need their copies (`EngineSong::dress`).
+fn song_from(
+    s: &bl_model::ProjectSnapshot,
+    master_inserts: &[bl_model::Insert],
+    listening: &Listening,
+    last: &EngineSong,
+) -> EngineSong {
+    let (nodes, sources, played) = flatten(s, listening);
+    let master = lanes::played(
+        &s.master_lanes,
+        master_inserts,
+        None,
+        std::iter::empty(),
+        &[],
+    );
+    EngineSong::new(
+        settings_of(s, master_inserts),
+        s.tempo.clone(),
+        nodes,
+        sources,
+        (played, master),
+        last,
+    )
+}
+
+fn settings_of(
+    s: &bl_model::ProjectSnapshot,
+    master_inserts: &[bl_model::Insert],
+) -> BridgeSettings {
+    let cycle = bl_commands::playable_cycle(s, 0).unwrap_or_default();
+    let st = s.settings;
+    BridgeSettings {
+        key: st.key.map(|k| k.to_string()).unwrap_or_default(),
+        click: match st.click {
+            bl_model::ClickMode::Off => 0,
+            bl_model::ClickMode::Recording => 1,
+            bl_model::ClickMode::Always => 2,
+        },
+        click_level_db: st.click_level_db,
+        count_in_bars: st.count_in_bars as u32,
+        master_inserts: master_inserts.iter().map(bridge_insert).collect(),
+        master_mono: st.master_mono,
+        master_fader_db: st.master_fader_db,
+        cycle_from: cycle.0,
+        cycle_to: cycle.1,
     }
 }
 
@@ -1612,155 +1866,12 @@ impl Project {
             .collect()
     }
 
-    /// Every node as the engine needs it, depth first, and where its clips
-    /// come from.
-    fn flatten(
-        &self,
-        listening: &Listening,
-    ) -> (Vec<BridgeNode>, Vec<ClipSource>, Vec<Vec<lanes::Played>>) {
-        #[allow(clippy::too_many_arguments)] // it calls itself, and nothing else does
-        fn go(
-            listening: &Listening,
-            snap: &bl_model::ProjectSnapshot,
-            n: &bl_model::NodeSnapshot,
-            depth: u32,
-            parent: i32,
-            parents_on: bool,
-            nodes: &mut Vec<BridgeNode>,
-            sources: &mut Vec<ClipSource>,
-        ) {
-            let me = nodes.len() as u32;
-            let on = n.on(parents_on);
-            // A fresh freeze plays its file instead of its clips and
-            // plugins (all baked in); an out-of-date one plays live.
-            let take = listening.get(&n.id);
-            let take = take.and_then(|id| n.takes.iter().find(|t| t.id == *id));
-            let frozen = n
-                .frozen
-                .as_ref()
-                .filter(|_| take.is_none() && bl_model::freeze::is_fresh(snap, n));
-            let live = frozen.is_none();
-            nodes.push(BridgeNode {
-                id: n.id.to_string(),
-                kind: kind_str(n.kind).into(),
-                name: n.name.clone(),
-                depth,
-                parent,
-                fader_db: n.fader_db,
-                pan: n.pan,
-                mute: n.mute,
-                solo: n.solo,
-                armed: n.armed,
-                mono: n.mono && live,
-                meter_pre: n.meter_pre,
-                active: on,
-                output: -1,
-                sends: Vec::new(),
-                inserts: n
-                    .inserts
-                    .iter()
-                    .filter(|_| live)
-                    .map(bridge_insert)
-                    .collect(),
-                instrument: n
-                    .instrument
-                    .iter()
-                    .filter(|_| live)
-                    .map(bridge_insert)
-                    .collect(),
-                midi_fx: n
-                    .midi_fx
-                    .iter()
-                    .filter(|_| live)
-                    .map(bridge_insert)
-                    .collect(),
-            });
-            sources.push(ClipSource {
-                clips: take.map_or(&n.clips, |t| &t.clips).clone(),
-                on,
-                frozen: frozen.map(|f| (f.asset.clone(), f.length)),
-            });
-            for ch in &n.children {
-                go(
-                    listening,
-                    snap,
-                    ch,
-                    depth + 1,
-                    me as i32,
-                    on,
-                    nodes,
-                    sources,
-                );
-            }
-        }
-        let s = self.model().snapshot();
-        let (mut nodes, mut sources) = (Vec::new(), Vec::new());
-        for r in &s.roots {
-            go(listening, &s, r, 0, -1, true, &mut nodes, &mut sources);
-        }
-        // Routing by index; a route to a bus that no longer exists is dropped.
-        let index: std::collections::HashMap<String, i32> = nodes
-            .iter()
-            .enumerate()
-            .map(|(i, n)| (n.id.clone(), i as i32))
-            .collect();
-        let by_id: std::collections::HashMap<bl_model::NodeId, &bl_model::NodeSnapshot> =
-            s.walk().into_iter().map(|(_, n)| (n.id, n)).collect();
-        let mut played = Vec::with_capacity(nodes.len());
-        for (n, source) in nodes.iter_mut().zip(&sources) {
-            played.push(Vec::new());
-            let Some(m) =
-                n.id.parse::<bl_model::NodeId>()
-                    .ok()
-                    .and_then(|id| by_id.get(&id))
-            else {
-                continue;
-            };
-            if let bl_model::Output::Bus(b) = m.output {
-                n.output = index.get(&b.to_string()).copied().unwrap_or(-1);
-            }
-            n.sends = m
-                .sends
-                .iter()
-                .filter_map(|x| {
-                    Some(ffi::BridgeSend {
-                        to: *index.get(&x.to.to_string())?,
-                        level_db: x.level_db,
-                        pre: x.pre,
-                        on: x.on,
-                    })
-                })
-                .collect();
-            if m.lanes.is_empty() {
-                continue;
-            }
-            // What a freeze has baked in doesn't move again.
-            let live = source.frozen.is_none();
-            let there = m.sends.iter().map(|x| x.to);
-            let list = lanes::played(
-                &m.lanes,
-                if live { &m.inserts } else { &[] },
-                m.instrument.as_ref().filter(|_| live),
-                m.midi_fx.iter().filter(|f| live && !f.bypass),
-                &there
-                    .filter(|to| index.contains_key(&to.to_string()))
-                    .collect::<Vec<_>>(),
-            );
-            // A lane that says when it's muted has the switch's place.
-            n.mute &= !list.iter().any(|l| l.place == lanes::Place::Mute);
-            if let Some(p) = played.last_mut() {
-                *p = list;
-            }
-        }
-        (nodes, sources, played)
-    }
-
     fn nodes(&self) -> Vec<BridgeNode> {
-        self.flatten(&self.listening).0
+        flatten(&self.model().snapshot(), &self.listening).0
     }
     fn clips(&self) -> Vec<BridgeClip> {
         let tempo = self.model().tempo_map();
-        let sources = self.flatten(&self.listening).1;
+        let sources = flatten(&self.model().snapshot(), &self.listening).1;
         (0..)
             .zip(&sources)
             .flat_map(|(row, s)| source_clips(row, s, &tempo).0)
@@ -1807,22 +1918,8 @@ impl Project {
     }
 
     fn song_for(&self, last: &EngineSong, listening: &Listening) -> Box<EngineSong> {
-        let (nodes, sources, played) = self.flatten(listening);
-        let master = lanes::played(
-            &self.model().snapshot().master_lanes,
-            &self.model().master_inserts(),
-            None,
-            std::iter::empty(),
-            &[],
-        );
-        let mut song = EngineSong::new(
-            self.settings(),
-            self.model().tempo_map(),
-            nodes,
-            sources,
-            (played, master),
-            last,
-        );
+        let (s, inserts) = (self.model().snapshot(), self.model().master_inserts());
+        let mut song = song_from(&s, &inserts, listening, last);
         if let Session::Disk(b) = &self.session {
             let new_time = song.tempo_map() != last.tempo_map();
             *self.ahead.borrow_mut() =
@@ -1846,11 +1943,15 @@ impl Project {
             }
         }
     }
-    /// Ask for the stretched copies of these songs, unless that's what was
-    /// asked for last.
+    /// Ask for the stretched copies of these songs, and of a print under
+    /// way, unless that's what was asked for last.
     fn want_copies(&self, b: &bl_project::ProjectBundle, songs: [&EngineSong; 2]) {
-        let mut wants = songs[0].wants();
-        for w in songs[1].wants() {
+        self.want(b, songs.into_iter().flat_map(EngineSong::wants));
+    }
+    fn want(&self, b: &bl_project::ProjectBundle, all: impl Iterator<Item = Arc<[Want]>>) {
+        let printing = self.printing.borrow().upgrade();
+        let mut wants: Vec<Arc<[Want]>> = Vec::new();
+        for w in all.chain(printing.iter().flat_map(|p| p.iter().cloned())) {
             if !wants.iter().any(|x| Arc::ptr_eq(x, &w)) {
                 wants.push(w);
             }
@@ -1889,29 +1990,7 @@ impl Project {
         self.bundle().map_or(Vec::new(), |b| b.copies().problems())
     }
     fn settings(&self) -> BridgeSettings {
-        let s = self.model().snapshot();
-        let cycle = bl_commands::playable_cycle(&s, 0).unwrap_or_default();
-        let st = s.settings;
-        BridgeSettings {
-            key: st.key.map(|k| k.to_string()).unwrap_or_default(),
-            click: match st.click {
-                bl_model::ClickMode::Off => 0,
-                bl_model::ClickMode::Recording => 1,
-                bl_model::ClickMode::Always => 2,
-            },
-            click_level_db: st.click_level_db,
-            count_in_bars: st.count_in_bars as u32,
-            master_inserts: self
-                .model()
-                .master_inserts()
-                .iter()
-                .map(bridge_insert)
-                .collect(),
-            master_mono: st.master_mono,
-            master_fader_db: st.master_fader_db,
-            cycle_from: cycle.0,
-            cycle_to: cycle.1,
-        }
+        settings_of(&self.model().snapshot(), &self.model().master_inserts())
     }
 
     fn snapshot_json(&self) -> String {
@@ -1960,6 +2039,7 @@ impl Project {
                 name: v.name,
                 created_ms: v.created_ms,
                 author_peer: v.author_peer,
+                bounced: v.bounced.is_some(),
             })
             .collect()
     }
@@ -2118,14 +2198,6 @@ impl Project {
         let imported = b.import_audio(path, track, start)?;
         let c = imported.clip;
         Ok(bridge_clip(index, &c))
-    }
-
-    fn freeze_track(&mut self, track_id: &str, path: &str) -> BridgeResult<String> {
-        let track = self.find(track_id)?;
-        let Session::Disk(b) = &mut self.session else {
-            return Err("save the project to a folder before freezing".into());
-        };
-        Ok(b.freeze_from(path, track)?)
     }
 
     fn playable_path(&self, asset_id: &str) -> BridgeResult<String> {

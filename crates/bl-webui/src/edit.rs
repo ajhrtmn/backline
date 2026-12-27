@@ -188,6 +188,8 @@ pub struct EditState {
     pub keep_fitting: bool,
     /// Stacks folded away (by id), Logic-style; kept between sessions.
     pub folded: std::collections::HashSet<String>,
+    /// Hidden tracks show too, for now.
+    pub show_hidden: bool,
     /// How far the rows are scrolled down, in points.
     pub scroll_y: f32,
     /// The selected clip's id, and the selected track's id.
@@ -256,6 +258,7 @@ impl Default for EditState {
             reveal_now: None,
             keep_fitting: false,
             folded: Default::default(),
+            show_hidden: false,
             scroll_y: 0.0,
             tempo_row: Default::default(),
             ruler: RULER,
@@ -454,6 +457,14 @@ impl EditState {
         grid(view, self.division).snap(at).max(0)
     }
 
+    /// What the rows leave out.
+    pub(crate) fn seen(&self) -> crate::order::Seen<'_> {
+        crate::order::Seen {
+            folded: &self.folded,
+            hidden_too: self.show_hidden,
+        }
+    }
+
     /// The command that joins what's selected: the clips in the time
     /// selection, or else the selected clip with the next.
     fn to_join(&self, view: &SongView) -> Result<String, &'static str> {
@@ -620,7 +631,7 @@ impl EditState {
             Action::StandardTracks => self.reset_heights(),
             Action::MoveTrackUp | Action::MoveTrackDown => {
                 let down = action == Action::MoveTrackDown;
-                match crate::order::step(view, &self.folded, self.selected_track.as_deref(), down) {
+                match crate::order::step(view, self.seen(), self.selected_track.as_deref(), down) {
                     Ok(line) => {
                         out.push(line);
                         self.show_track = self.selected_track.clone();
@@ -657,6 +668,13 @@ impl EditState {
                     if on { "off" } else { "on" }
                 ));
             }
+            // The time selection first, then the clip, then the track.
+            Action::Bounce => match (&self.range, &sel, &self.selected_track) {
+                (Some(_), ..) => out.push("range.bounce".into()),
+                (None, Some((_, c)), _) => out.push(format!("clip.bounce {}", c.id)),
+                (None, None, Some(id)) => out.push(format!("track.bounce {}", quote(id))),
+                _ => return Some("select a clip, a stretch of a track, or a track first".into()),
+            },
             Action::Join => match self.to_join(view) {
                 Ok(line) => out.push(line),
                 Err(why) => return Some(why.into()),
@@ -1540,6 +1558,15 @@ pub fn lanes(
                 ui.close();
             }
             if ui
+                .button("Bounce in place")
+                .on_hover_text("Make it audio on a track of its own, through this track's plugins")
+                .explains("mixer.bounce")
+                .clicked()
+            {
+                out.push(format!("clip.bounce {id}"));
+                ui.close();
+            }
+            if ui
                 .button("Join with the next clip")
                 .on_hover_text("J; or drag along several clips first")
                 .explains("edit.join")
@@ -1901,7 +1928,7 @@ fn draw_gain_line(
 }
 
 /// The tracks inside stack `i` that hold clips: (row index, node), in order.
-fn stack_tracks(view: &SongView, i: usize) -> Vec<(usize, &NodeView)> {
+fn stack_tracks(view: &SongView, i: usize, hidden_too: bool) -> Vec<(usize, &NodeView)> {
     let depth = view.nodes[i].depth;
     view.nodes[i + 1..]
         .iter()
@@ -1909,6 +1936,7 @@ fn stack_tracks(view: &SongView, i: usize) -> Vec<(usize, &NodeView)> {
         .enumerate()
         .map(|(k, n)| (i + 1 + k, n))
         .filter(|(_, n)| n.kind == "audio_track" || n.kind == "instrument_track")
+        .filter(|(_, n)| hidden_too || !n.away)
         .collect()
 }
 
@@ -1926,7 +1954,7 @@ fn folded_lane(
     x_of: &dyn Fn(i64) -> f32,
     area: Rect,
 ) {
-    let tracks = stack_tracks(view, i);
+    let tracks = stack_tracks(view, i, st.show_hidden);
     if tracks.is_empty() {
         return;
     }

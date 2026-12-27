@@ -442,12 +442,6 @@ impl EngineSong {
             h.hush(true);
         }
     }
-    /// While `on`, what's rendered here is the song, whatever hands do.
-    pub(super) fn hands_away(&self, on: bool) {
-        if let Some(h) = &self.hands.0 {
-            h.set_away(on);
-        }
-    }
     /// The node a row is; "" for the master.
     fn strip_id(&self, row: i32) -> Option<&str> {
         match usize::try_from(row) {
@@ -612,6 +606,9 @@ fn is_folder(kind: &str) -> bool {
 /// output into another audio track. So the engine tree follows the sound,
 /// not the screen: a node routed to a summing stack goes inside that folder;
 /// a node routed to an aux bus goes to the top level and outputs into it.
+/// In a summing stack a plain folder is passed over: it adds nothing to the
+/// sound, and Tracktion would lose the stacks and folders inside it. (One
+/// with sends of its own sums, for Tracktion; its inserts aren't played.)
 fn engine_parents(nodes: &[BridgeNode]) -> Vec<i32> {
     let at = |i: i32| usize::try_from(i).ok().filter(|&k| k < nodes.len());
     let mut parents: Vec<i32> = nodes
@@ -620,7 +617,10 @@ fn engine_parents(nodes: &[BridgeNode]) -> Vec<i32> {
         .map(|(i, n)| match at(n.output).filter(|&o| o != i) {
             Some(o) if nodes[o].kind == "summing_stack" => o as i32,
             Some(_) => -1,
-            None => at(n.parent).filter(|&p| p != i).map_or(-1, |p| p as i32),
+            // A frozen stack is a track, and nothing sits inside one.
+            None => at(n.parent)
+                .filter(|&p| p != i && is_folder(&nodes[p].kind))
+                .map_or(-1, |p| p as i32),
         })
         .collect();
     // The model refuses routes that loop. If one ever arrives, it's cut
@@ -635,7 +635,47 @@ fn engine_parents(nodes: &[BridgeNode]) -> Vec<i32> {
             parents[i] = -1;
         }
     }
-    parents
+    let up = |p: i32| usize::try_from(p).ok();
+    let sums = |n: &BridgeNode| n.kind == "summing_stack" || sends_of(n).iter().any(|s| s.to >= 0);
+    let straight = |&p: &i32| {
+        let mut above = std::iter::successors(up(p), |&k| up(parents[k]));
+        let stack = above.find(|&k| sums(&nodes[k]));
+        stack.map_or(p, |k| k as i32)
+    };
+    parents.iter().map(straight).collect()
+}
+
+/// Stacks that nothing sits in are busses: Tracktion leaves out one without
+/// tracks, and with it what's sent there.
+pub(super) fn empty_stacks_are_busses(nodes: &mut [BridgeNode]) {
+    let parents = engine_parents(nodes);
+    let mut holds = vec![false; nodes.len()];
+    for &i in parents_first(&parents).iter().rev() {
+        // A folder with nothing in it is nothing either.
+        let counts = holds[i] || !is_folder(&nodes[i].kind) || nodes[i].kind == "summing_stack";
+        if let Some(p) = usize::try_from(parents[i]).ok().filter(|_| counts) {
+            holds[p] = true;
+        }
+    }
+    for (n, holds) in nodes.iter_mut().zip(holds) {
+        if !holds && n.kind == "summing_stack" {
+            n.kind = "aux_track".into();
+        }
+    }
+}
+
+/// Silence every track that sits in a plain folder that's muted: the engine
+/// may not have it in there (`engine_parents`).
+pub(super) fn mute_with_folders(nodes: &mut [BridgeNode]) {
+    let plain = |n: &BridgeNode| matches!(n.kind.as_str(), "folder_stack" | "vca_track");
+    // A parent comes before what's in it, so it knows already.
+    let mut muted = vec![false; nodes.len()];
+    for i in 0..nodes.len() {
+        let above = usize::try_from(nodes[i].parent).ok().filter(|&p| p < i);
+        let above = above.filter(|&p| nodes[i].output < 0 && plain(&nodes[p]) && muted[p]);
+        nodes[i].silenced |= above.is_some();
+        muted[i] = nodes[i].mute || above.is_some();
+    }
 }
 
 fn parents_first(parents: &[i32]) -> Vec<usize> {
@@ -1234,7 +1274,8 @@ fn strip_steps(
         fader_db,
         pan,
         mute,
-        solo,
+        solo: _, // `silenced` says what comes of them all
+        silenced,
         armed,
         mono,
         meter_pre,
@@ -1252,7 +1293,7 @@ fn strip_steps(
     if switched || (*active && !same_gains) {
         steps.push(step(StepKind::Fader, row));
     }
-    if switched || a.mute != *mute || a.solo != *solo {
+    if switched || a.mute != *mute || a.silenced != *silenced {
         steps.push(step(StepKind::Switches, row));
     }
 
@@ -1476,7 +1517,7 @@ pub(super) fn during_take(
             let b = &wanted.nodes[w];
             n.name.clone_from(&b.name);
             (n.fader_db, n.pan) = (b.fader_db, b.pan);
-            (n.solo, n.armed) = (b.solo, b.armed);
+            (n.solo, n.silenced, n.armed) = (b.solo, b.silenced, b.armed);
             // Lanes go in where all they move stays; a switch a lane has
             // the place of goes in with the lane.
             let lanes_fit = same_time && lanes_fit(old, o, wanted, w);

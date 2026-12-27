@@ -20,7 +20,7 @@ pub use input::{Input, Mods};
 pub use painter::{Painted, Painter};
 
 use bl_web::Song;
-pub use bl_webui::app::{AudioSetup, SongRequest};
+pub use bl_webui::app::{AudioSetup, PrintAsk, Printing, SongRequest};
 pub use bl_webui::browser::{
     PreviewAsk, PreviewRequest, PreviewStatus, LEVEL_MAX as PREVIEW_LEVEL_MAX,
     LEVEL_MIN as PREVIEW_LEVEL_MIN,
@@ -74,8 +74,8 @@ pub struct Frame {
     pub midi_requests: Vec<(u16, bool)>,
     /// Low latency mode should be on in the engine now.
     pub low_latency: bool,
-    /// Tracks to freeze (node ids), oldest first.
-    pub freeze_requests: Vec<String>,
+    /// Bounces and freezes to make, or to give up, oldest first.
+    pub prints: Vec<PrintAsk>,
     /// Audio device changes (what, value), oldest first (§2s).
     pub audio_requests: Vec<(String, String)>,
     /// What the browser wants heard, oldest first.
@@ -241,7 +241,7 @@ impl Canvas {
             plugin_windows: self.app.take_plugin_windows(),
             plugin_settings: self.app.take_setting_asks(),
             low_latency: self.app.low_latency_now(),
-            freeze_requests: self.app.take_freeze_requests(),
+            prints: self.app.take_print_asks(),
             audio_requests: self.app.take_audio_requests(),
             previews: self.app.browser.take_asks(),
             choose_folder: self.app.browser.take_choose_folder(),

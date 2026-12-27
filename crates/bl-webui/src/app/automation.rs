@@ -17,6 +17,7 @@ impl App {
         let mut view = song.view();
         view.keep(&self.view);
         self.view = Arc::new(view);
+        self.let_go_of_hidden();
     }
 
     /// Where the song is: the playhead, or the cursor with no engine.

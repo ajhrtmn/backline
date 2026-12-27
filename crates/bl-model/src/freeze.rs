@@ -4,7 +4,7 @@
 //! rendered: once the track is edited it plays live again ("out of date")
 //! until it's frozen again, so a freeze is never silently wrong.
 
-use crate::{get_str, LaneTarget, NodeId, NodeSnapshot, Project, ProjectSnapshot, Result};
+use crate::{get_str, Lane, LaneTarget, NodeId, NodeSnapshot, Project, ProjectSnapshot, Result};
 use loro::{LoroMap, LoroValue, ValueOrContainer};
 use serde::{Deserialize, Serialize};
 
@@ -55,6 +55,10 @@ pub fn fingerprint(snap: &ProjectSnapshot, n: &NodeSnapshot) -> String {
     if let Some(lanes) = heard_lanes(n) {
         what.push_str(&format!("|{lanes:x}"));
     }
+    // A stack is all that plays in it; a keyed plugin, also what it hears.
+    if n.kind.is_scope() || n.inserts.iter().any(|i| i.sidechain.is_some()) {
+        what.push_str(&made_of(snap, n));
+    }
     // FNV-1a, 64-bit: enough to notice a change, the same everywhere.
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for b in what.bytes() {
@@ -64,25 +68,65 @@ pub fn fingerprint(snap: &ProjectSnapshot, n: &NodeSnapshot) -> String {
     format!("{h:016x}")
 }
 
+/// Everything a freeze of `n` is rendered from, as text.
+fn made_of(snap: &ProjectSnapshot, n: &NodeSnapshot) -> String {
+    let mut out = String::new();
+    // Once something plays or listens past a stack, it can't stand in for it.
+    if n.kind.is_scope() && crate::bounce::freezes_as(snap, n.id) != [n.id] {
+        out.push_str("|open");
+    }
+    let song = crate::bounce::freeze_song(snap, n.id);
+    for (depth, x) in song.iter().flat_map(ProjectSnapshot::walk) {
+        out.push_str(&format!(
+            "|{depth}{}{}{}{}{}{}{}{}{:?}{:?}{:?}{:?}{:?}{:?}{:x}",
+            x.id,
+            x.kind.as_str(),
+            x.fader_db,
+            x.pan,
+            x.mute,
+            x.solo,
+            x.mono,
+            x.active,
+            x.output,
+            x.sends,
+            x.clips,
+            x.inserts,
+            x.instrument,
+            x.midi_fx,
+            all_lanes(x)
+        ));
+    }
+    out
+}
+
 /// The lanes that move its plugins' settings, as one number: they shape the
 /// sound before the fader. `None` without any, so older freezes still match.
 /// (Points by the thousand would be slow to write out as text.)
 fn heard_lanes(n: &NodeSnapshot) -> Option<u64> {
+    let mut any = false;
+    let here = |l: &&Lane| {
+        let LaneTarget::Plugin { uid, .. } = &l.target else {
+            return false;
+        };
+        let mut here = n.inserts.iter().chain(&n.instrument).chain(&n.midi_fx);
+        here.any(|i| i.uid == *uid)
+    };
+    let heard = n.lanes.iter().filter(|l| l.plays()).filter(here);
+    let h = number(heard.inspect(|_| any = true));
+    any.then_some(h)
+}
+
+fn all_lanes(n: &NodeSnapshot) -> u64 {
+    number(n.lanes.iter().filter(|l| l.plays()))
+}
+
+fn number<'a>(lanes: impl Iterator<Item = &'a Lane>) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325_u64;
     let mut mix = |x: u64| {
         h = (h ^ x).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         h ^= h >> 32;
     };
-    let mut any = false;
-    for l in n.lanes.iter().filter(|l| l.plays()) {
-        let LaneTarget::Plugin { uid, .. } = &l.target else {
-            continue;
-        };
-        let mut here = n.inserts.iter().chain(&n.instrument).chain(&n.midi_fx);
-        if !here.any(|i| i.uid == *uid) {
-            continue;
-        }
-        any = true;
+    for l in lanes {
         l.target.to_string().bytes().for_each(|b| mix(b.into()));
         for p in l.points.iter() {
             mix(p.at as u64);
@@ -92,7 +136,7 @@ fn heard_lanes(n: &NodeSnapshot) -> Option<u64> {
             mix(((p.shape as u64) << 8) | u64::from(p.steps));
         }
     }
-    any.then_some(h)
+    h
 }
 
 /// Whether `n` has a freeze that still matches it.
@@ -110,9 +154,9 @@ impl Project {
         let n = snap
             .find(track)
             .ok_or_else(|| crate::ModelError::Invalid("there's no such track".into()))?;
-        if !n.kind.holds_clips() {
+        if !n.kind.holds_clips() && n.kind != crate::NodeKind::SummingStack {
             return Err(crate::ModelError::Invalid(
-                "only tracks freeze for now: freeze the tracks inside the stack".into(),
+                "only tracks and summing stacks freeze".into(),
             ));
         }
         let m = self.meta(track)?;
@@ -260,7 +304,9 @@ mod tests {
         // Unfreeze; stacks and nonsense refused.
         p.set_frozen(t, None).unwrap();
         assert!(p.snapshot().find(t).unwrap().frozen.is_none());
-        assert!(p.set_frozen(s, Some(("x", 10))).is_err());
+        assert!(p.set_frozen(s, Some(("x", 10))).is_ok());
+        let folder = p.add_node(None, NodeKind::FolderStack, "F").unwrap();
+        assert!(p.set_frozen(folder, Some(("x", 10))).is_err());
         assert!(p.set_frozen(t, Some(("", 10))).is_err());
         assert!(p.set_frozen(t, Some(("x", 0))).is_err());
         assert!(p.set_frozen(t, Some((&"x".repeat(200), 10))).is_err());

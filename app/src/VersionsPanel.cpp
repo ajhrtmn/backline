@@ -30,7 +30,7 @@ void VersionsPanel::setVersions (rust::Vec<BridgeVersion> vs)
 {
     versions.clear();
     for (const auto& v : vs)
-        versions.push_back (Row { toJuce (v.id), toJuce (v.name), juce::Time ((juce::int64) v.created_ms) });
+        versions.push_back (Row { toJuce (v.id), toJuce (v.name), juce::Time ((juce::int64) v.created_ms), v.bounced });
     std::reverse (versions.begin(), versions.end()); // newest first
     list.updateContent();
     list.deselectAllRows();
@@ -77,10 +77,12 @@ void VersionsPanel::paintListBoxItem (int row, juce::Graphics& g, int w, int h, 
 
     g.setColour (Theme::colour (color::text));
     g.setFont (Theme::ui (Theme::size (3), true));
-    g.drawText (v.name.isEmpty() ? juce::String ("(unnamed)") : v.name, 12, 0, w - 200, h, juce::Justification::centredLeft);
+    g.drawText (v.name.isEmpty() ? juce::String ("(unnamed)") : v.name, 12, 0, w - (v.bounced ? 280 : 200), h, juce::Justification::centredLeft);
 
     g.setColour (Theme::colour (color::muted));
     g.setFont (Theme::value (Theme::size (1)));
+    if (v.bounced) // the song as it was before one
+        g.drawText ("BOUNCE", w - 260, 0, 80, h, juce::Justification::centredLeft);
     g.drawText (v.when.formatted ("%b %d  %H:%M"), w - 180, 0, 168, h, juce::Justification::centredRight);
 }
 

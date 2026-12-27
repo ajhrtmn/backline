@@ -132,6 +132,44 @@ fn note_command() -> impl Strategy<Value = String> {
     ]
 }
 
+/// What a window renders: here only planned (`planned`).
+fn print_command() -> impl Strategy<Value = String> {
+    let flag = prop::sample::select(vec!["", " on", " off", " maybe"]);
+    let clips = prop::sample::select(vec![
+        "Keys#1",
+        "Kick#1,Kick#2",
+        "Kick#1,Kick#1",
+        "Kick#1,Vox#1",
+        "nope",
+        "",
+        ",",
+    ]);
+    prop_oneof![
+        3 => name().prop_map(|n| format!("track.bounce {}", quote(&n))),
+        2 => (name(), flag).prop_map(|(n, w)| format!("track.freeze {}{w}", quote(&n))),
+        2 => clips.prop_map(|c| format!("clip.bounce {}", quote(c))),
+        2 => (pos(), pos(), name()).prop_map(|(a, b, n)| format!("range.bounce --from {} --to {} --tracks {}", quote(&a), quote(&b), quote(&n))),
+    ]
+}
+
+/// A bounce or freeze line comes to a job that can be made, or says why not,
+/// and changes nothing by itself.
+fn planned(p: &Project, line: &str) -> Result<(), TestCaseError> {
+    use bl_commands::{to_print, ToPrint};
+    use bl_model::PrintJob;
+    match to_print(p, line) {
+        Err(e) => prop_assert!(!e.to_string().is_empty()),
+        Ok(ToPrint::Said(said)) => prop_assert!(!said.is_empty()),
+        Ok(ToPrint::Line(line)) => prop_assert!(line.starts_with("track.unfreeze ")),
+        Ok(ToPrint::Job(PrintJob::Bounce(of), said)) => {
+            let songs = p.plan_bounce(&of).map(|b| b.songs().len());
+            prop_assert!(songs.is_ok_and(|n| n > 0), "{line}: {said}");
+        }
+        Ok(ToPrint::Job(..)) => {}
+    }
+    Ok(())
+}
+
 /// Whether automation follows the clips.
 fn lanes() -> impl Strategy<Value = &'static str> {
     prop::sample::select(vec!["", " --lanes"])
@@ -526,6 +564,9 @@ fn command() -> impl Strategy<Value = String> {
                 s
             }),
         1 => name().prop_map(|n| format!("track.delete {}", quote(&n))),
+        2 => (name(), prop::sample::select(vec!["", " on", " off", " maybe"])).prop_map(|(n, w)| format!("track.hide {}{w}", quote(&n))),
+        1 => name().prop_map(|n| format!("track.unfreeze {}", quote(&n))),
+        4 => print_command(),
         1 => number().prop_map(|v| format!("song.tempo {}", quote(&v))),
         1 => name().prop_map(|n| format!("song.title {}", quote(&n))),
         1 => name().prop_map(|n| format!("version.save {}", quote(&n))),
@@ -754,6 +795,7 @@ proptest! {
             "clip.new Keys 0 4s",
         ];
         for line in setup.iter().copied().chain(lines.iter().map(String::as_str)) {
+            planned(&p, line)?;
             // Ok or a readable error; never a panic.
             if let Err(e) = log.run(&mut p, line, &CTX) {
                 prop_assert!(!e.to_string().is_empty());

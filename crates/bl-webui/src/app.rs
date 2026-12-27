@@ -28,6 +28,8 @@ pub use menus::MenuItem;
 mod modulators;
 mod moving;
 mod plugins;
+mod printing;
+pub use printing::{PrintAsk, Printing};
 mod saved;
 mod sends;
 mod settings;
@@ -115,8 +117,10 @@ pub struct App {
     pub stretching: usize,
     /// How much of the song's export is done, in percent.
     pub exporting: Option<u8>,
-    /// Tracks the shell should freeze (node ids), oldest first.
-    pub freeze_requests: Vec<String>,
+    /// The bounce or freeze being made, and what the shell is still to be
+    /// asked for, oldest first.
+    pub printing: Option<Printing>,
+    print_asks: Vec<PrintAsk>,
     roll_state: crate::roll::RollState,
     roll_view: Option<RollView>,
     /// Set when the song changed and should be saved.
@@ -366,7 +370,8 @@ impl App {
             low_latency_report: (0.0, 0.0, Vec::new()),
             stretching: 0,
             exporting: None,
-            freeze_requests: Vec::new(),
+            printing: None,
+            print_asks: Vec::new(),
             roll_state: Default::default(),
             roll_view: None,
             mix_sections: MixSections::default(),
@@ -448,13 +453,12 @@ impl App {
                 Ok(bl_commands::WindowChange::StepInput { on, length }) => {
                     self.step_input(on, length)
                 }
-                Ok(bl_commands::WindowChange::Freeze { track, on }) => {
-                    match self.freeze(&track, on) {
-                        Ok(plugins::FreezeStep::Run(line)) => return self.run(song, &line, now_ms),
-                        Ok(plugins::FreezeStep::Said(m)) => (m, false),
-                        Err(e) => (e, true),
-                    }
-                }
+                Ok(bl_commands::WindowChange::Print) => match self.print_request(song, line) {
+                    printing::Answer::Run(line) => return self.run(song, &line, now_ms),
+                    printing::Answer::Say(m, refused) => (m, refused),
+                },
+                Ok(bl_commands::WindowChange::StopPrinting) => self.stop_printing(),
+                Ok(bl_commands::WindowChange::HiddenTracks(on)) => self.show_hidden(on),
                 Ok(bl_commands::WindowChange::Explain(topic)) => {
                     // With no topic, it closes, or lists everything.
                     self.explaining = match (topic, &self.explaining) {
@@ -795,7 +799,17 @@ impl App {
             return Some(full);
         }
         if !place_only && !said("--tracks") {
-            full += &format!(" --tracks {}..{}", r.first, r.last);
+            let nodes = &self.view.nodes;
+            let place = |id: &str| nodes.iter().position(|n| n.id == id);
+            let across = place(&r.first).zip(place(&r.last));
+            let across = across.and_then(|(a, b)| nodes.get(a..=b)).unwrap_or(&[]);
+            // Hidden ones that show are selected as well: by name.
+            full += &if self.edit.show_hidden && across.iter().any(|n| n.away) {
+                let ids: Vec<&str> = across.iter().map(|n| n.id.as_str()).collect();
+                format!(" --tracks {}", ids.join(","))
+            } else {
+                format!(" --tracks {}..{}", r.first, r.last)
+            };
         }
         Some(full)
     }
@@ -824,13 +838,20 @@ impl App {
                 .position(|n| n.id == what || n.path == what || n.name == what)
                 .ok_or_else(|| format!("there's no track \"{what}\""))
         };
+        // From the first to the last that shows: a hidden one is only chosen
+        // by name.
+        let shows = |n: &NodeView| !n.away || self.edit.show_hidden;
+        let ends = (
+            nodes.iter().position(shows).unwrap_or(0),
+            nodes.iter().rposition(shows).unwrap_or(0),
+        );
         let (a, b) = match tracks {
             _ if nodes.is_empty() => return Err("there are no tracks to select across".into()),
-            None => (0, nodes.len() - 1),
+            None => ends,
             Some(t) => match (find(t), t.split_once("..")) {
                 (Ok(i), _) => (i, i),
                 (Err(_), Some((x, y))) => (find(x)?, find(y)?),
-                (Err(_), None) if t.eq_ignore_ascii_case("all") => (0, nodes.len() - 1),
+                (Err(_), None) if t.eq_ignore_ascii_case("all") => ends,
                 (Err(e), None) => return Err(e),
             },
         };
@@ -1606,17 +1627,23 @@ impl App {
             area.min,
             egui::pos2(lanes_left - 4.0, area.top() + self.edit.ruler),
         );
-        let words = g.with_clip_rect(corner.with_max_x(corner.right() - crate::zoom::WIDE - 4.0));
-        words.text(
-            egui::pos2(area.left() + 8.0, corner.center().y),
-            Align2::LEFT_CENTER,
-            format!(
-                "{} tracks",
-                view.nodes.iter().filter(|n| !is_stack(n)).count()
-            ),
-            FontId::proportional(t.size(0)),
-            t.muted,
-        );
+        let mut left = corner.with_max_x(corner.right() - crate::zoom::WIDE - 4.0);
+        if view.nodes.iter().any(|n| n.away) {
+            let at = left.with_min_x(left.right() - 64.0).shrink2(vec2(0.0, 1.0));
+            left.max.x = at.left() - 4.0;
+            if self.hidden_count(ui, &t, at) {
+                out.push("tracks.hidden".into());
+            }
+        }
+        let shown = |n: &&NodeView| !is_stack(n) && (self.edit.show_hidden || !n.away);
+        let count = view.nodes.iter().filter(shown).count();
+        let set = |words: String| g.layout_no_wrap(words, FontId::proportional(t.size(0)), t.muted);
+        left.min.x += 8.0;
+        let words = [format!("{count} tracks"), count.to_string()].map(set);
+        if let Some(w) = words.into_iter().find(|w| w.size().x <= left.width()) {
+            let at = egui::pos2(left.left(), corner.center().y - w.size().y / 2.0);
+            g.galley(at, w, t.muted);
+        }
         crate::zoom::corner(ui, &t, &view, &mut self.edit, corner);
         for &(i, row) in &rows {
             let n = &view.nodes[i];
@@ -1681,20 +1708,7 @@ impl App {
                 {
                     let p = quote(&n.path);
                     r.context_menu(|ui| {
-                        if n.kind == "audio_track" || n.kind == "instrument_track" {
-                            let (label, line) = match n.frozen {
-                                1 => ("Unfreeze", format!("track.freeze {p} off")),
-                                2 => (
-                                    "Freeze again (edited since)",
-                                    format!("track.freeze {p} on"),
-                                ),
-                                _ => ("Freeze", format!("track.freeze {p} on")),
-                            };
-                            if ui.button(label).clicked() {
-                                out.push(line);
-                                ui.close();
-                            }
-                        }
+                        printing::menu(ui, &view, n, out);
                         if ui
                             .button(if n.active { "Turn off" } else { "Turn on" })
                             .clicked()
@@ -1712,16 +1726,18 @@ impl App {
                         }
                     });
                 }
-                // Frozen: a word, not colour alone (BL-ENC-01).
-                if n.frozen != 0 {
+                // Frozen or hidden: a word, not colour alone (BL-ENC-01).
+                let word = match (n.frozen, n.away) {
+                    (1, _) => "FROZEN",
+                    (2.., _) => "FROZEN · EDITED",
+                    (0, true) => "HIDDEN",
+                    (0, false) => "",
+                };
+                if !word.is_empty() {
                     ui.painter().text(
                         egui::pos2(header.right() - 8.0, header.bottom() - 4.0),
                         Align2::RIGHT_BOTTOM,
-                        if n.frozen == 1 {
-                            "FROZEN"
-                        } else {
-                            "FROZEN · EDITED"
-                        },
+                        word,
                         FontId::monospace(t.size(0) - 2.0),
                         if n.frozen == 1 { t.accent } else { t.muted },
                     );
@@ -2278,6 +2294,15 @@ impl App {
                         .color(t.muted),
                 );
             }
+            if nodes.iter().any(|n| n.away) {
+                ui.separator();
+                let at = ui
+                    .allocate_space(vec2(64.0, ui.spacing().interact_size.y))
+                    .1;
+                if self.hidden_count(ui, &t, at) {
+                    out.push("tracks.hidden".into());
+                }
+            }
             ui.separator();
             ui.label(
                 RichText::new(format!("Readout: {}", self.readout.name()))
@@ -2328,8 +2353,7 @@ impl App {
         let top = top + sec.sends_tall;
         let height = (left - sec.sends_tall).clamp(120.0, 900.0);
 
-        let tree: Vec<(&str, usize)> = nodes.iter().map(|n| (n.id.as_str(), n.depth)).collect();
-        let shown = edit::visible_rows(&tree, &self.edit.folded);
+        let shown = self.edit.shown_rows(&self.view);
         // Each node's nearest stack, for the bracket over its strip.
         let mut parents: Vec<Option<usize>> = vec![None; nodes.len()];
         let mut open: Vec<usize> = Vec::new();

@@ -453,6 +453,17 @@ static void theSeam()
             size_t from = 0;
             while (from < s.out.size() && s.out[from] == 0.0f)
                 ++from;
+            // A start that isn't on the cycle's first block fades in from
+            // nothing (Tracktion), and the hit's first sample is gone. The
+            // second time round has all of it, after silence.
+            if (hit)
+            {
+                auto second = from + 12000;
+                while (second < s.out.size() && s.out[second] == 0.0f)
+                    ++second;
+                CHECK (second == from + 24000 || second == from + 23999);
+                from = second - 24000;
+            }
             float worst = 0.0f;
             size_t where = 0;
             // The first sample of a tone is nothing: what's heard is its second.

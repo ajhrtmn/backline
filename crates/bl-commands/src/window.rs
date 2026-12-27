@@ -47,11 +47,13 @@ pub enum WindowChange {
         on: Option<bool>,
         auto: Option<bool>,
     },
-    /// Freeze a track (render it through its plugins), unfreeze it, or flip.
-    Freeze {
-        track: String,
-        on: Option<bool>,
-    },
+    /// Bounce or freeze something, or unfreeze it: [`crate::to_print`] says
+    /// what this very line comes to in the song.
+    Print,
+    /// Give up the bounce or freeze being made, and those waiting.
+    StopPrinting,
+    /// Hidden tracks shown in the window, left out, or flipped.
+    HiddenTracks(Option<bool>),
     /// Hear one take in place of what's on its track (`None`: stop). Names
     /// as typed.
     Listen {
@@ -180,7 +182,8 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
     let (name, rest) = words.split_first()?;
     let spec = crate::find_command(name)?;
     // By name: a `const` slice has no single address to compare.
-    if !SPECS.iter().any(|s| s.name == spec.name) {
+    let mut window = SPECS.iter().chain(crate::printing::SPECS);
+    if !window.any(|s| s.name == spec.name) {
         return None;
     }
     Some(Args::parse(spec, rest).and_then(|a| {
@@ -307,10 +310,13 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                     })?),
                 },
             }),
-            "track.freeze" => Ok(WindowChange::Freeze {
-                track: a.at(0).to_owned(),
-                on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
-            }),
+            "track.freeze" | "track.bounce" | "clip.bounce" | "range.bounce" => {
+                Ok(WindowChange::Print)
+            }
+            "bounce.stop" => Ok(WindowChange::StopPrinting),
+            "tracks.hidden" => Ok(WindowChange::HiddenTracks(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
             "explain" => match a.get(0) {
                 None => Ok(WindowChange::Explain(None)),
                 Some(_) => Ok(WindowChange::Explain(Some(explained(&a)?.topic()))),
@@ -849,19 +855,6 @@ CommandSpec {
     run: |_, _, _| {
         Err(CommandError::Failed(
             "take lanes are a Backline window; takes lists them here".into(),
-        ))
-    },
-},
-CommandSpec {
-    name: "track.freeze",
-    aliases: &["freeze"],
-    usage: "track.freeze <track> [on|off]",
-    summary: "Freeze a track: render it through its plugins (before the fader) so it costs almost no CPU; fader, pan and sends stay live. Editing it plays it live until you freeze again. Off (or track.unfreeze) plays it live.",
-    positional: (1, 2),
-    flags: &[],
-    run: |_, _, _| {
-        Err(CommandError::Failed(
-            "freezing renders in the Backline app; track.unfreeze works anywhere".into(),
         ))
     },
 },

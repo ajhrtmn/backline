@@ -134,6 +134,24 @@ static void whatYouHear()
         CHECK (sounding >= 5);
     });
 
+    run ("a song with plugins that take time is whole from its first sample", []
+    {
+        Stage s;
+        s.song = bl::project_new();
+        lines (s, { "click off", "track.add audio A", "clip.add A tone 0s 1s" });
+        const auto plain = Exports (s).all();
+        // Nothing on it is heard, and all the rest waits for it. A block is
+        // 512: the wait is part of one, then more than one.
+        lines (s, { "track.add audio Late", "clip.add Late tone 0s 1s", "fader.set Late -inf" });
+        for (int i = 0; i < 9; ++i)
+        {
+            s.run ("insert.add Late limiter");
+            const auto off = apart (Exports (s).all(), plain);
+            std::cout << "  " << i + 1 << " limiters: " << off / step << " steps apart\n";
+            CHECK (peakOf (plain) > 0.05f && off <= 1.0f * step);
+        }
+    });
+
     run ("a clip that starts anywhere is in the file where it's heard", []
     {
         Stage s;
@@ -162,7 +180,7 @@ static void whatYouHear()
         const auto file = x.all();
         const auto last = file.getMagnitude (juce::jmax (0, file.getNumSamples() - 8), 8);
         std::cout << "  " << file.getNumSamples() / rate << " s for a second of sound\n";
-        CHECK (file.getNumSamples() > (int) (1.1 * rate) && file.getNumSamples() <= (int) ((1.0 + bl::SongExport::tailSeconds) * rate) + 1024);
+        CHECK (file.getNumSamples() > (int) (1.1 * rate) && file.getNumSamples() <= (int) ((1.0 + bl::SongRender::tailSeconds) * rate) + 1024);
         CHECK (last > 0.0f && last < 0.01f);
         s.run ("insert.remove Tone 1");
         CHECK (std::abs (x.all().getNumSamples() - (int) rate) <= 1);

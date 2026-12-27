@@ -134,12 +134,26 @@ impl Tree<'_> {
     }
 }
 
+/// What the window's rows leave out: what's in folded stacks, and hidden
+/// tracks.
+#[derive(Clone, Copy)]
+pub(crate) struct Seen<'a> {
+    pub folded: &'a HashSet<String>,
+    pub hidden_too: bool,
+}
+
+impl Seen<'_> {
+    fn row(&self, n: &NodeView) -> bool {
+        self.hidden_too || !n.away
+    }
+}
+
 /// Where `moved` lands when it's let go `at` along the window. `out_of` is
 /// how deep it may stay after a stack's last track (the pointer is left of
 /// what's deeper). `None` over itself, or where it can't go.
 pub(crate) fn over(
     nodes: &[NodeView],
-    folded: &HashSet<String>,
+    seen: Seen<'_>,
     rows: &[Row],
     moved: usize,
     at: f32,
@@ -148,10 +162,12 @@ pub(crate) fn over(
     let tree = Tree(nodes);
     let own = moved..tree.end(moved);
     let last = rows.last()?;
+    let shows = |k: usize| seen.row(&nodes[k]);
+    let ends = |k: usize| !(tree.end(k)..nodes.len()).any(shows);
     if at >= last.to {
         // Below everything on screen: the song's end, if that's here.
-        let top = *tree.kids(None).last()?;
-        let ends = tree.end(last.node) == nodes.len();
+        let top = tree.kids(None).into_iter().rfind(|&k| shows(k))?;
+        let ends = ends(last.node);
         return ends.then(|| tree.beside(moved, top, true)).flatten();
     }
     let row = rows.iter().find(|r| at < r.to)?;
@@ -162,12 +178,13 @@ pub(crate) fn over(
     let share = (at - row.from) / (row.to - row.from).max(1.0);
     let n = &nodes[node];
     if is_stack(n) && share >= 0.25 {
-        let shut = folded.contains(&n.id) || tree.end(node) == node + 1;
+        let shut = seen.folded.contains(&n.id) || !(node + 1..tree.end(node)).any(shows);
         if share < 0.75 {
             return tree.within(moved, node);
         }
         if !shut {
-            return tree.beside(moved, node + 1, false);
+            let first = (node + 1..tree.end(node)).find(|&k| shows(k))?;
+            return tree.beside(moved, first, false);
         }
         return tree.beside(moved, node, true);
     }
@@ -175,7 +192,7 @@ pub(crate) fn over(
         return tree.beside(moved, node, false);
     }
     // After it, and out of the stacks it's the last of, if that's meant.
-    let ends = tree.end(node) == nodes.len() && share >= 0.75;
+    let ends = ends(node) && share >= 0.75;
     let depth = if ends {
         out_of.min(n.depth.saturating_sub(1))
     } else {
@@ -184,8 +201,8 @@ pub(crate) fn over(
     let mut after = node;
     while nodes[after].depth > depth {
         let Some(p) = tree.parent(after) else { break };
-        let rest = tree.end(after)..tree.end(p);
-        if !rest.is_empty() && rest != own {
+        let mut rest = (tree.end(after)..tree.end(p)).filter(|k| !own.contains(k));
+        if rest.any(shows) {
             break;
         }
         after = p;
@@ -216,7 +233,7 @@ pub(crate) fn command(nodes: &[NodeView], moved: usize, p: &Place) -> String {
 /// open stack it comes to, and out at the ends of its own.
 pub(crate) fn step(
     view: &SongView,
-    folded: &HashSet<String>,
+    seen: Seen<'_>,
     selected: Option<&str>,
     down: bool,
 ) -> Result<String, &'static str> {
@@ -225,7 +242,8 @@ pub(crate) fn step(
     let moved = nodes.iter().position(|n| Some(n.id.as_str()) == selected);
     let moved = moved.ok_or("select a track first")?;
     let stack = tree.parent(moved);
-    let kids = tree.kids(stack);
+    let mut kids = tree.kids(stack);
+    kids.retain(|&k| k == moved || seen.row(&nodes[k]));
     let at = kids.iter().position(|&k| k == moved).unwrap_or(0);
     let next = if down {
         kids.get(at + 1)
@@ -234,7 +252,7 @@ pub(crate) fn step(
     };
     let place = match (next, stack) {
         (Some(&k), _) => {
-            let open = is_stack(&nodes[k]) && !folded.contains(&nodes[k].id);
+            let open = is_stack(&nodes[k]) && !seen.folded.contains(&nodes[k].id);
             let enters = open && tree.takes(k, moved);
             match (enters, tree.end(k) > k + 1, down) {
                 (true, true, true) => tree.beside(moved, k + 1, false),
@@ -254,6 +272,11 @@ pub(crate) fn step(
 mod tests {
     use super::*;
     use bl_web::Session;
+
+    fn seen(folded: &HashSet<String>) -> Seen<'_> {
+        let hidden_too = false;
+        Seen { folded, hidden_too }
+    }
 
     /// Drums [Kick, Snare, Toms [Hi, Lo]], Bass, Gtrs [L, R]
     fn song() -> Session {
@@ -301,7 +324,7 @@ mod tests {
         let none = HashSet::new();
         let y = (at(&v, on) as f32 + share) * 100.0;
         let moved = at(&v, what);
-        match over(&v.nodes, &none, &rows(&v, &none), moved, y, out_of) {
+        match over(&v.nodes, seen(&none), &rows(&v, &none), moved, y, out_of) {
             None => "nowhere".into(),
             Some(p) if p.same => "same".into(),
             Some(p) => {
@@ -446,7 +469,7 @@ mod tests {
         let folded: HashSet<String> = [v.nodes[0].id.clone()].into();
         let r = rows(&v, &folded);
         let moved = at(&v, "R");
-        let place = |y: f32| over(&v.nodes, &folded, &r, moved, y, usize::MAX).unwrap();
+        let place = |y: f32| over(&v.nodes, seen(&folded), &r, moved, y, usize::MAX).unwrap();
         assert_eq!(place(50.0).mark, Mark::Into(0));
         let after = place(90.0);
         assert_eq!((after.stack, after.at), (None, 1));
@@ -462,7 +485,7 @@ mod tests {
         let bass = s.view().nodes[at(&s.view(), "Bass")].id.clone();
         let mut went = Vec::new();
         for down in [false, true] {
-            while let Ok(line) = step(&s.view(), &none, Some(&bass), down) {
+            while let Ok(line) = step(&s.view(), seen(&none), Some(&bass), down) {
                 s.run(&line, 0).unwrap();
                 went.push(told(&s.view()));
                 assert!(went.len() < 40, "it never gets there");
@@ -484,13 +507,16 @@ mod tests {
         assert!(went.contains(&first), "and back the same way");
         assert!(went.last().unwrap().ends_with("Gtrs -L -R Bass"));
         assert_eq!(
-            step(&s.view(), &none, None, true),
+            step(&s.view(), seen(&none), None, true),
             Err("select a track first")
         );
         // A folded stack is stepped over whole.
         let shut: HashSet<String> = s.view().nodes.iter().map(|n| n.id.clone()).collect();
-        s.run(&step(&s.view(), &shut, Some(&bass), false).unwrap(), 0)
-            .unwrap();
+        s.run(
+            &step(&s.view(), seen(&shut), Some(&bass), false).unwrap(),
+            0,
+        )
+        .unwrap();
         assert!(told(&s.view()).ends_with("--Lo Bass Gtrs -L -R"));
     }
 
@@ -515,7 +541,7 @@ mod tests {
             let moved = at(&v, what);
             for k in 0..r.len() * 8 {
                 let y = k as f32 * 12.5 + 1.0;
-                if let Some(p) = over(&v.nodes, &none, &r, moved, y, usize::MAX) {
+                if let Some(p) = over(&v.nodes, seen(&none), &r, moved, y, usize::MAX) {
                     let mut again = Session::empty().unwrap();
                     std::mem::swap(&mut again, &mut s);
                     again.run(&command(&v.nodes, moved, &p), 0).unwrap();

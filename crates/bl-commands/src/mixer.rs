@@ -158,18 +158,35 @@ pub(crate) const SPECS: &[CommandSpec] = &[
     CommandSpec {
         name: "track.unfreeze",
         aliases: &["unfreeze"],
-        usage: "track.unfreeze <track>",
-        summary: "Play a frozen track live again (its plugins and clips as they are); the frozen file stays in the folder. track.freeze makes one.",
+        usage: "track.unfreeze <track or stack>",
+        summary: "Play a frozen track or stack live again (its plugins and clips as they are), and whatever is frozen inside it; the frozen files stay in the folder. track.freeze makes them.",
         positional: (1, 1),
         flags: &[],
         run: |ws, a, _| {
             let s = ws.project().snapshot();
             let n = node(&s, a.at(0))?;
-            if n.frozen.is_none() {
+            let frozen = crate::printing::frozen_in(n);
+            if frozen.is_empty() {
                 return Err(a.wrong(format!("\"{}\" isn't frozen", path_of(&s, n.id))));
             }
-            ws.project_mut().set_frozen(n.id, None)?;
+            ws.project_mut().together(|p| frozen.iter().try_for_each(|id| p.set_frozen(*id, None)))?;
             Ok(Outcome::changed(format!("\"{}\" plays live again", path_of(&s, n.id))))
+        },
+    },
+    CommandSpec {
+        name: "track.hide",
+        aliases: &["hide"],
+        usage: "track.hide <track or stack> [on|off]",
+        summary: "Leave a track or stack out of the window, or (off) bring it back. It sounds as it did; what's selected across it doesn't touch it. tracks.hidden shows all that are hidden.",
+        positional: (1, 2),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let hide = a.get(1).is_none() || switch(a, 1, false)?;
+            ws.project_mut().set_hidden(n.id, hide)?;
+            let now = if hide { "is hidden: tracks.hidden shows it" } else { "shows again" };
+            Ok(Outcome::changed(format!("\"{}\" {now}", path_of(&s, n.id))))
         },
     },
     CommandSpec {

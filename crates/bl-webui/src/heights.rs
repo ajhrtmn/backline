@@ -265,7 +265,9 @@ impl EditState {
             .iter()
             .map(|n| (n.id.as_str(), n.depth))
             .collect();
-        visible_rows(&tree, &self.folded)
+        let mut rows = visible_rows(&tree, &self.folded);
+        rows.retain(|&i| self.show_hidden || !view.nodes[i].away);
+        rows
     }
 
     /// What's `y` points down the rows, and where that is once heights have

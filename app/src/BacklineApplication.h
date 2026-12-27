@@ -18,9 +18,12 @@
 #include "DevNotes.h"
 #include "SmokeTest.h"
 #include "SongExport.h"
+#include "SongPrint.h"
 #include "Transport.h"
 #include "Usage.h"
 #include "VersionsPanel.h"
+
+#include <deque>
 
 namespace te = tracktion;
 
@@ -212,6 +215,7 @@ public:
         closeCurrentSession();
         mainWindow = nullptr;
         exporter = nullptr;
+        printer = nullptr;
         transport = nullptr;
         recorder = nullptr; // stops listening to the transport before the edit goes
         midiInputs = nullptr; // stops listening to the engine's devices
@@ -225,13 +229,16 @@ public:
 
     void systemRequestedQuit() override
     {
-        if (exporter == nullptr || smokeTest)
+        const bool printing = printer != nullptr || ! printsWaiting.empty();
+        if ((exporter == nullptr && ! printing) || smokeTest)
             return quit();
+        const juce::String what = exporter != nullptr ? "export" : printing && printer != nullptr && printer->isFreeze() ? "freeze" : "bounce";
         juce::AlertWindow::showAsync (juce::MessageBoxOptions()
                                           .withIconType (juce::MessageBoxIconType::QuestionIcon)
-                                          .withTitle ("Quit before the export is done?")
-                                          .withMessage ("The song is still being exported. If you quit now, there won't be a file.")
-                                          .withButton ("Keep exporting")
+                                          .withTitle ("Quit before the " + what + " is done?")
+                                          .withMessage (exporter != nullptr ? "The song is still being exported. If you quit now, there won't be a file."
+                                                                            : "It's still being made. If you quit now, the song stays as it was before it.")
+                                          .withButton ("Keep going")
                                           .withButton ("Quit"),
                                       [this] (int result) { if (result != 1) quit(); });
     }
@@ -416,16 +423,19 @@ private:
         since a rebuild would take the track being recorded away. */
     bool rebindWanted = false;
     /** Stretched copies (followCopies): the version the engine has, when it
-        got them, since when an edit waits for some (0: none does), and the
-        tracks to freeze once theirs are good. */
+        got them, and since when an edit waits for some (0: none does). */
     uint64_t copiesSeen = 0;
     juce::uint32 copiesTaken = 0, waitingSince = 0;
-    juce::StringArray freezesWaiting;
     /** The export under way, or one that waits for the same: its file, and
         whether it may replace one. */
     std::unique_ptr<SongExport> exporter;
     std::optional<std::pair<juce::String, bool>> exportWaiting;
     int exportShown = -1;
+    /** The bounce or freeze being made, and those that come after it, in
+        order; and what the window shows of it (followPrints). */
+    std::unique_ptr<SongPrint> printer;
+    std::deque<BridgePrintJob> printsWaiting;
+    std::tuple<bool, int, uint32_t> printShown { false, -2, 0 };
     static constexpr juce::uint32 mostWaitMs = 1000;
     /** One of these is the app's window: the canvas, or the classic one. */
     std::unique_ptr<CanvasWindow> canvasWindow;
@@ -613,6 +623,7 @@ private:
     /** Save and unlock the current project folder, if there is one. */
     void closeCurrentSession()
     {
+        stopPrints(); // they're of this song, and write in its folder
         if (! project->is_on_disk())
             return;
         // What's being recorded belongs to this song, not the next one.
@@ -799,6 +810,7 @@ private:
         followCopies (now);
         followHands (now);
         followExport();
+        followPrints();
         if (now == transportState)
             return;
         const bool changed = now.playing != transportState.playing || now.recording != transportState.recording;
@@ -871,7 +883,7 @@ private:
             rebind();
     }
 
-    /** Stretched copies come in as they're made (ADR-0012), and a freeze
+    /** Stretched copies come in as they're made (ADR-0012), and an export
         waits for the good ones. When none have, this is one number read. */
     void followCopies (const Transport::State& now)
     {
@@ -896,8 +908,6 @@ private:
             canvasWindow->view->requestFrame(); // the count
         for (const auto& why : project->copies_problems())
             say (toJuce (why), true);
-        for (const auto& id : std::exchange (freezesWaiting, {}))
-            freezeTrack (id, true);
         if (const auto waiting = std::exchange (exportWaiting, std::nullopt))
             exportSong (waiting->first, waiting->second);
     }
@@ -1310,7 +1320,6 @@ private:
     {
         if (anotherSong)
         {
-            freezesWaiting.clear();
             if (exportWaiting.has_value())
                 stopExport();
         }
@@ -1457,65 +1466,66 @@ private:
         say (said, failed);
     }
 
-    /** Freeze one track (the canvas asked): render it, keep the file in
-        the song, play that from now on. */
-    void freezeTrack (const juce::String& nodeId, bool waited = false)
+    /** Give up the bounce or freeze being made, and those waiting: the
+        song is as it was. */
+    void stopPrints()
     {
-        if (recorder != nullptr && recorder->isRecording())
-            return say ("Stop recording first, then freeze the track", true);
-        if (binder == nullptr || ! project->is_on_disk())
-        {
-            log_warn ("save the song to a folder before freezing");
+        printsWaiting.clear();
+        printer = nullptr;
+        showPrint();
+    }
+
+    void showPrint()
+    {
+        const auto left = (uint32_t) printsWaiting.size();
+        const bool any = printer != nullptr || left > 0;
+        const bool waits = printer == nullptr || recording();
+        const bool freeze = printer != nullptr ? printer->isFreeze() : left > 0 && printsWaiting.front().freeze;
+        const auto percent = ! any ? -2 : waits ? -1 : (int) (100.0f * printer->getProgress());
+        // One that hasn't begun is the one that's shown.
+        const auto now = std::make_tuple (freeze, percent, printer == nullptr && left > 0 ? left - 1 : left);
+        if (std::exchange (printShown, now) == now || canvasWindow == nullptr)
             return;
-        }
-        finishWriting();
-        waitingSince = 0;
-        if (project->stop_listening())
-            bindEngine (false); // it freezes what's on the track
-        const auto& nodes = binder->getSong().nodes();
-        size_t index = nodes.size();
-        for (size_t i = 0; i < nodes.size(); ++i)
-            if (toJuce (nodes[i].id) == nodeId)
-                index = i;
-        if (index == nodes.size())
+        auto& gui = canvasWindow->view->gui();
+        any ? gui.set_printing (freeze, percent, std::get<2> (now)) : gui.clear_printing();
+        canvasWindow->view->requestFrame();
+    }
+
+    bool recording() const  { return recorder != nullptr && recorder->isRecording(); }
+
+    /** Bounces and freezes, one after the other, while you go on working.
+        A take comes first: nothing begins, goes on or goes into the song
+        while one is recorded. */
+    void followPrints()
+    {
+        if (printer == nullptr && printsWaiting.empty())
             return;
-        // Never from quick copies: it waits for the good ones.
-        try
+        if (printer != nullptr)
+            printer->setPaused (recording());
+        if (binder == nullptr || recording())
+            return showPrint();
+        if (printer == nullptr)
         {
-            if (binder->getSong().hands_over() >= 0)
+            const auto job = std::move (printsWaiting.front());
+            printsWaiting.pop_front();
+            finishWriting();
+            keepPluginStates(); // it plays them as they are now
+            try
             {
-                transport->stop(); // as rendering would
-                tickTransport();
-                bindEngine (false);
+                printer = std::make_unique<SongPrint> (*engine, project->start_printing (job), SongRender::From { soundFiles(), stateLoaderFor (*project) });
             }
-            if (const auto missing = binder->getSong().hurry (index); missing > 0 || binder->getSong().rough (index))
-            {
-                freezesWaiting.addIfNotAlreadyThere (nodeId);
-                if (! waited)
-                    say ("It freezes once its clips are stretched");
-                return;
-            }
+            catch (const std::exception& e) { say (juce::String::fromUTF8 (e.what()), true); }
         }
-        catch (const std::exception& e)
+        else if (printer->follow (*project))
         {
-            return say (juce::String ("Can't freeze: ") + e.what(), true);
+            const auto [said, failed] = printer->finish (*project, nowMs());
+            printer = nullptr;
+            failed ? log_warn (toRust (said)) : log_info (toRust (said));
+            if (! failed)
+                rebind();
+            say (said, failed);
         }
-        const auto tmp = juce::File::createTempFile (".wav");
-        juce::String error;
-        const bool ok = binder->renderFreeze (index, tmp, (double) project->sample_rate(), error);
-        try
-        {
-            if (ok)
-                project->freeze_track (toRust (nodeId), toRust (tmp.getFullPathName()));
-            else
-                log_warn (toRust ("couldn't freeze: " + error));
-        }
-        catch (const std::exception& e)
-        {
-            log_warn (toRust (juce::String ("couldn't keep the freeze: ") + e.what()));
-        }
-        tmp.deleteFile();
-        rebind();
+        showPrint();
     }
 
     /** The audio device as the Settings window shows it: sent when it
@@ -1659,8 +1669,10 @@ private:
         applyAudio (f.audio_requests);
         if (f.choose_folder)
             chooseLibraryFolder();
-        for (const auto& id : f.freeze_requests)
-            freezeTrack (toJuce (id));
+        if (f.stop_printing)
+            stopPrints();
+        for (const auto& job : f.prints)
+            printsWaiting.push_back (job);
         // Low latency mode switched (or a track armed with auto on).
         if (binder != nullptr && f.low_latency != binder->isLowLatency())
         {

@@ -292,3 +292,30 @@ fn written_moves_are_stored_quickly() {
         ms_since(t)
     });
 }
+
+/// Asked on every edit of a song with a frozen stack.
+#[test]
+#[ignore = "timed: run in release"]
+fn whether_a_big_stacks_freeze_is_fresh_is_quick() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let stack = p.add_node(None, NodeKind::SummingStack, "S").unwrap();
+    for _ in 0..16 {
+        let t = p.add_node(Some(stack), NodeKind::AudioTrack, "t").unwrap();
+        for i in 0..100 {
+            let c = Clip {
+                asset: "a".into(),
+                start: i * 48_000,
+                length: 40_000,
+                ..Clip::default()
+            };
+            p.add_clip(t, &c).unwrap();
+        }
+    }
+    p.set_frozen(stack, Some(("f", 48_000))).unwrap();
+    let s = p.snapshot();
+    middle("a frozen stack of 1,600 clips", "ms", 2.0, |_| {
+        let t = Instant::now();
+        assert!(bl_model::freeze::is_fresh(&s, black_box(&s.roots[0])));
+        ms_since(t)
+    });
+}

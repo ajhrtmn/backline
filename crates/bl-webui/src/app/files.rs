@@ -107,6 +107,9 @@ mod tests {
         fn view(&self) -> SongView {
             Song::view(&self.0)
         }
+        fn to_print(&self, line: &str) -> Result<bl_commands::ToPrint, String> {
+            Song::to_print(&self.0, line)
+        }
     }
 
     fn at_rest() -> (App, Lines, egui::Context) {

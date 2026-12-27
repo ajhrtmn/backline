@@ -55,7 +55,14 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             }
             let lines: Vec<String> = all
                 .iter()
-                .map(|v| format!("{}  (id {})", v.name, v.id))
+                .map(|v| {
+                    let made = if v.bounced.is_some() {
+                        ", kept by a bounce"
+                    } else {
+                        ""
+                    };
+                    format!("{}  (id {}{made})", v.name, v.id)
+                })
                 .collect();
             Ok(Outcome::said(lines.join("\n")))
         },

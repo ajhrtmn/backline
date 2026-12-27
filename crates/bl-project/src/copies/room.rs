@@ -26,7 +26,7 @@ impl Shared {
                 let Some(m) = f.metadata().ok().filter(|m| m.is_file() && wav) else {
                     continue;
                 };
-                if !keep.contains(&path) {
+                if !keep.contains(&path) && !crate::print::is_unfinished(&path) {
                     let at = m.modified().unwrap_or(SystemTime::UNIX_EPOCH);
                     unused.push((at, m.len(), path));
                 }

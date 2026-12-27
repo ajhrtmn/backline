@@ -334,10 +334,9 @@ void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
     project.engine_has (*song);
 }
 
-void EditBinder::buildApart (const Project& project, const AssetResolver& resolve)
+void EditBinder::buildApart (rust::Box<EngineSong> wanted, const AssetResolver& resolve)
 {
-    const auto nothing = engine_song_blank();
-    build (project.engine_song_kept (*nothing), resolve);
+    build (std::move (wanted), resolve);
 }
 
 void EditBinder::build (rust::Box<EngineSong> wanted, const AssetResolver& resolve)
@@ -582,9 +581,11 @@ void EditBinder::setFader (size_t row)
 void EditBinder::setSwitches (size_t row)
 {
     const auto& n = song->nodes()[row];
-    const bool silent = n.mute || ! n.active, solo = n.solo && n.active;
-    if (auto at = dynamic_cast<te::AudioTrack*> (rows[row].track.get()))  { at->setMute (silent); at->setSolo (solo); }
-    if (auto ft = dynamic_cast<te::FolderTrack*> (rows[row].track.get())) { ft->setMute (silent); ft->setSolo (solo); }
+    // A solo is silence on all the others, by the song's own rule: Tracktion
+    // has another, that knows no stacks that play into a bus.
+    const bool silent = n.mute || ! n.active || n.silenced;
+    if (auto at = dynamic_cast<te::AudioTrack*> (rows[row].track.get()))  at->setMute (silent);
+    if (auto ft = dynamic_cast<te::FolderTrack*> (rows[row].track.get())) ft->setMute (silent);
 }
 
 void EditBinder::setOutput (size_t row, int toRow)
@@ -1493,93 +1494,6 @@ bool EditBinder::settlePlugins (bool recording)
     return ! waits;
 }
 
-bool EditBinder::renderFreeze (size_t index, const juce::File& out, double rate, juce::String& error)
-{
-    auto* at = dynamic_cast<te::AudioTrack*> (trackForNode (index));
-    if (at == nullptr)
-    {
-        error = "only tracks with clips freeze";
-        return false;
-    }
-    if (song->rough (index))
-    {
-        error = "its clips are still being stretched";
-        return false;
-    }
-    if (rate < 8000.0 || rate > 768000.0)
-    {
-        error = "that sample rate can't be rendered";
-        return false;
-    }
-    // Stop, and let go of the audio device until the render is done: the
-    // device and the render must never run the same plugins at once.
-    te::TransportControl::stopAllTransports (edit.engine, false, true);
-    const te::Edit::ScopedRenderStatus offTheDevice (edit, true);
-    // Before the fader: unity, centred; out to the main mix, not a bus. All
-    // three go back when this is done.
-    struct PutBack
-    {
-        EditBinder& b;
-        size_t row;
-        ~PutBack() { b.setFader (row); b.setOutput (row, b.song->output_row (row)); b.song->hands_away (false); }
-    } putBack { *this, index };
-    song->hands_away (true);
-    if (auto* g = dynamic_cast<GainPlugin*> (rows[index].fader.get()))
-        g->getGains().unity();
-    if (auto* o = te::getTrackOutput (*at))
-        o->setOutputToDefaultDevice (false);
-    te::Track::Array only;
-    only.add (at);
-    juce::Array<te::Track*> onlyList { at };
-    // As Tracktion's own freeze: this track is heard whatever its mute or
-    // anyone's solo, and nothing else is.
-    const te::FreezePointPlugin::ScopedTrackSoloIsolator isolator (edit, only);
-    te::Renderer::Parameters r (edit);
-    r.destFile = out;
-    r.audioFormat = edit.engine.getAudioFileFormatManager().getWavFormat();
-    r.bitDepth = 32;
-    r.sampleRateForAudio = rate;
-    r.blockSizeForAudio = 512;
-    // The song and a tail for reverbs and delays.
-    r.time = { te::TimePosition(), edit.getLength() + te::TimeDuration::fromSeconds (3.0) };
-    r.tracksToDo = te::toBitSet (onlyList);
-    r.usePlugins = true;
-    r.useMasterPlugins = false;
-    r.canRenderInMono = false;
-    out.deleteFile();
-    // Run here, start to end (no progress window).
-    auto task = te::render_utils::createRenderTask (r, "Freeze", nullptr, nullptr);
-    if (task == nullptr)
-    {
-        error = "there's nothing to render";
-        return false;
-    }
-    // It waits for a file it can't open, and would for ever.
-    auto got = task->getCurrentTaskProgress();
-    for (auto moved = juce::Time::getMillisecondCounter(); task->runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain;)
-    {
-        if (const auto now = task->getCurrentTaskProgress(); now != got)
-        {
-            got = now;
-            moved = juce::Time::getMillisecondCounter();
-        }
-        else if (juce::Time::getMillisecondCounter() - moved > 15000)
-        {
-            task = nullptr;
-            out.deleteFile();
-            error = "something on it can't be read";
-            return false;
-        }
-    }
-    if (task->errorMessage.isNotEmpty() || ! out.existsAsFile() || out.getSize() <= 44)
-    {
-        error = task->errorMessage.isNotEmpty() ? task->errorMessage : juce::String ("the render didn't make a file");
-        out.deleteFile();
-        return false;
-    }
-    return true;
-}
-
 tracktion::Plugin* EditBinder::insertPlugin (size_t index, size_t slot) const
 {
     return index < rows.size() && slot < rows[index].inserts.size() ? rows[index].inserts[slot].plugin.get() : nullptr;
@@ -2067,19 +1981,17 @@ static juce::String describeClip (te::Clip&);
 static void describeTrack (te::Track& t, int depth, juce::String& out, bool all)
 {
     juce::String kind;
-    bool muted = false, solo = false;
+    bool muted = false;
 
     if (auto ft = dynamic_cast<te::FolderTrack*> (&t))
     {
         kind = ft->isSubmixFolder() ? "submix" : "folder";
         muted = ft->isMuted (false);
-        solo = ft->isSolo (false);
     }
     else if (auto at = dynamic_cast<te::AudioTrack*> (&t))
     {
         kind = "audio";
         muted = at->isMuted (false);
-        solo = at->isSolo (false);
     }
     else
     {
@@ -2097,7 +2009,6 @@ static void describeTrack (te::Track& t, int depth, juce::String& out, bool all)
             }
 
     if (muted) out << " M";
-    if (solo)  out << " S";
     if (auto* o = te::getTrackOutput (t))
         if (auto dest = o->getDestinationTrack())
             out << " -> \"" << dest->getName() << "\"";

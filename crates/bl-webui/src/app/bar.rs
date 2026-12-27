@@ -32,6 +32,7 @@ const GROUPS: &[(Group, u8)] = &[
     (Group::StreamSafe, 10),
     (Group::Stretching, 8),
     (Group::Exporting, 9),
+    (Group::Printing, 9),
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -55,6 +56,7 @@ enum Group {
     StreamSafe,
     Stretching,
     Exporting,
+    Printing,
 }
 
 /// Room kept for the More button.
@@ -151,6 +153,9 @@ impl App {
         self.stretching.to_string().len().hash(&mut h);
         (self.stretching > 0).hash(&mut h);
         self.exporting.is_some().hash(&mut h);
+        self.printing
+            .map(|p| (p.freeze, p.percent.is_some(), p.waiting.min(99)))
+            .hash(&mut h);
         self.usage.hidden.hash(&mut h);
         self.low_latency_now().hash(&mut h);
         format!(
@@ -272,6 +277,7 @@ impl App {
                 }
             }
             Group::Exporting => self.export_progress(ui, t, out),
+            Group::Printing => self.print_progress(ui, t, out),
             Group::Stretching => {
                 if self.stretching > 0 {
                     let n = self.stretching;

@@ -1415,6 +1415,11 @@ installed from the browser on iPhone, iPad and Android.
   our own web engine and stretcher, or no App Store. An ADR, with proper legal
   advice, before any native work. Google Play is less of a problem. AUv3
   plugins on iPad need native.
+- **Our own engine first, in Rust** (Dec 26, 2026, AJ: "if its feasible and
+  makes sense and can increase performance"). Accepted in ADR-0018, with today's
+  licence prices: grow M6b's web engine into the desktop's a piece at a time,
+  each only if it sounds the same and is at least as fast. A thin C++ layer for
+  VST3 and Audio Units may stay.
 
 ## 3. Repo layout (git repo `backline`; on AJ's PC at `~/backline` in WSL Ubuntu)
 

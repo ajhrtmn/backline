@@ -1,6 +1,7 @@
 //! Tests of the page as a whole: frames driven with real input events.
 
 use super::*;
+use bl_model::PrintJob;
 use bl_web::Session;
 
 pub(super) fn frame(
@@ -313,6 +314,7 @@ fn freezing_asks_the_shell_and_unfreezing_is_an_edit() {
     let mut song = Session::demo().unwrap();
     let mut app = App::new(&song);
     let ctx = egui::Context::default();
+    app.saved.desktop = true;
     app.run(&mut song, "track.freeze \"Vox Lead\"", 0);
     assert!(!app.answer.as_ref().unwrap().1, "{:?}", app.answer);
     app.run(&mut song, "freeze \"Vox Lead\" on", 0);
@@ -324,22 +326,19 @@ fn freezing_asks_the_shell_and_unfreezing_is_an_edit() {
         .unwrap()
         .id
         .clone();
-    assert_eq!(
-        app.take_freeze_requests(),
-        std::slice::from_ref(&vox),
-        "asked once"
-    );
+    let freeze = PrintAsk::Make(PrintJob::Freeze(vox.parse().unwrap()));
+    assert_eq!(app.take_print_asks(), [freeze], "asked once");
     for bad in [
-        "track.freeze Drums",
         "track.freeze Nobody",
         "track.freeze \"Vox Lead\" off",
         "track.unfreeze \"Vox Lead\"",
         "track.freeze \"Vox Lead\" maybe",
+        "bounce.stop",
     ] {
         app.run(&mut song, bad, 0);
         assert!(app.answer.as_ref().unwrap().1, "{bad} is refused");
     }
-    assert!(app.take_freeze_requests().is_empty());
+    assert!(app.take_print_asks().is_empty());
     // As the shell would record it: frozen, then edited (out of date), then unfrozen.
     let mut p = bl_model::Project::load(&song.save().unwrap(), None).unwrap();
     p.set_frozen(vox.parse().unwrap(), Some(("frozen-a", 48_000)))

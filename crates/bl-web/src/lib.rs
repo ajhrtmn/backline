@@ -33,6 +33,8 @@ pub trait Song {
     fn run(&mut self, line: &str, now_ms: i64) -> Result<String, String>;
     /// Everything the GUI draws.
     fn view(&self) -> SongView;
+    /// What a bounce or freeze line would render, or why it can't be.
+    fn to_print(&self, line: &str) -> Result<bl_commands::ToPrint, String>;
     /// Hear a take (its track's node id) in place of the track's playlist,
     /// or, with `None`, the playlist again. Nothing in the song changes.
     fn listen(&mut self, _track: &str, _take: Option<&bl_model::TakeId>) {}
@@ -89,6 +91,9 @@ impl Song for Session {
     }
     fn view(&self) -> SongView {
         Session::view(self)
+    }
+    fn to_print(&self, line: &str) -> Result<bl_commands::ToPrint, String> {
+        bl_commands::to_print(&self.project, line).map_err(|e| e.to_string())
     }
     fn listen(&mut self, track: &str, take: Option<&bl_model::TakeId>) {
         match take {

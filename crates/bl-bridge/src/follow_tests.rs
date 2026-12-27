@@ -302,3 +302,22 @@ fn while_playing_a_good_copy_fades_in_ahead_of_the_playhead() {
     s.p.copies_playhead(48_000, false);
     assert!(!s.p.engine_song(&song).rough(row));
 }
+
+#[test]
+fn muting_a_piece_of_a_cut_clip_leaves_the_rests_sound_as_it_was() {
+    let mut s = Song::new();
+    s.put("Loop", &clicks(8), 0);
+    s.run("tempo.add 2.1 90 --ramp");
+    let sounds = |s: &Song| -> std::collections::HashSet<String> {
+        let song = s.done();
+        song.clips(0).iter().map(|c| c.asset.clone()).collect()
+    };
+    let whole = sounds(&s);
+    assert!(whole.len() == 1 && whole.iter().all(|a| a.contains('@')));
+    s.run("clip.split Loop#1 2s");
+    s.run("clip.split Loop#2 4s");
+    assert_eq!(sounds(&s), whole);
+    s.run("clip.mute Loop#2");
+    assert_eq!(s.done().clips(0).len(), 2, "it doesn't play");
+    assert_eq!(sounds(&s), whole);
+}

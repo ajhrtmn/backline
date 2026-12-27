@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "Harness.h"
+#include "Rendering.h"
 
 /** Tests in files of their own. */
 void keepsPlayingTests();
@@ -17,6 +18,7 @@ void writingTests();
 void usageTests();
 void blendingTests();
 void cuttingTests();
+void bouncingTests();
 
 int main (int argc, char** argv)
 {
@@ -802,18 +804,7 @@ int main (int argc, char** argv)
             clips = (int) b.getNumBoundClips();
             if (rate <= 0)
                 return render (*e, ms);
-            juce::TemporaryFile out (".wav");
-            juce::String error;
-            juce::AudioBuffer<float> sound;
-            CHECK (b.renderFreeze (0, out.getFile(), rate, error));
-            juce::AudioFormatManager fm;
-            fm.registerBasicFormats();
-            if (std::unique_ptr<juce::AudioFormatReader> in (fm.createReaderFor (out.getFile())); in != nullptr)
-            {
-                sound.setSize ((int) in->numChannels, (int) in->lengthInSamples);
-                in->read (&sound, 0, (int) in->lengthInSamples, 0, true, true);
-            }
-            return sound;
+            return mixOf (engine, *p, resolve);
         };
         auto differs = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, int from, int upTo)
         {
@@ -1407,11 +1398,7 @@ int main (int argc, char** argv)
         b.rebuild (*p, resolve);
         const float live = level();
         // Freeze: the render, kept in the song, played instead of the plugins.
-        juce::TemporaryFile out (".wav");
-        juce::String error;
-        const bool rendered = b.renderFreeze (gi, out.getFile(), 48000.0, error);
-        CHECK (rendered);
-        p->freeze_track (bl::toRust (gtr), bl::toRust (out.getFile().getFullPathName()));
+        CHECK (! print (engine, p, jobFor (*p, "Gtr", true)).failed);
         b.rebuild (*p, resolve);
         const float frozen = level();
         std::cout << "  live " << live << " dB, frozen " << frozen << " dB\n";
@@ -1436,26 +1423,11 @@ int main (int argc, char** argv)
         CHECK (b.insertPlugin (gi, 0) != nullptr);
         // A muted track still freezes with its sound; bad requests are refused.
         p->run_command ("mute Gtr on", 0);
+        CHECK (! print (engine, p, jobFor (*p, "Gtr", true)).failed);
+        p->run_command ("mute Gtr off", 0);
         b.rebuild (*p, resolve);
-        juce::TemporaryFile out2 (".wav");
-        CHECK (b.renderFreeze (gi, out2.getFile(), 48000.0, error));
-        {
-            juce::AudioFormatManager fm;
-            fm.registerBasicFormats();
-            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out2.getFile()));
-            CHECK (r != nullptr);
-            if (r != nullptr)
-            {
-                juce::AudioBuffer<float> buf ((int) r->numChannels, (int) r->lengthInSamples);
-                r->read (&buf, 0, (int) r->lengthInSamples, 0, true, true);
-                CHECK (buf.getMagnitude (0, 0, buf.getNumSamples()) > 0.1f);
-            }
-        }
-        CHECK (! b.renderFreeze (999, out2.getFile(), 48000.0, error));
-        CHECK (! b.renderFreeze (gi, out2.getFile(), 0.0, error));
-        bool threw = false;
-        try { p->freeze_track (bl::toRust (gtr), "/no/such/file.wav"); } catch (const std::exception&) { threw = true; }
-        CHECK (threw);
+        CHECK (b.insertPlugin (gi, 0) == nullptr && std::abs (level() - (live - 6.0f)) < 0.3f);
+        CHECK (print (engine, p, bl::BridgePrintJob {}).failed);
         p->save_to_disk();
         dir.deleteRecursively();
     });
@@ -1517,31 +1489,18 @@ int main (int argc, char** argv)
         std::cout << "  rebuilt: " << apart << " apart at most\n";
         CHECK (apart < 1.0e-4f);
 
-        // A freeze keeps the movement, and lets go of the audio device while
-        // it renders: the playback that was attached is gone afterwards.
-        juce::TemporaryFile out (".wav");
-        juce::String error;
+        // So does a copy of the song rendered beside it, as for a file or a
+        // freeze, and what was on the device stays there.
         e->getTransport().ensureContextAllocated();
         const juce::WeakReference<te::EditPlaybackContext> attached (e->getTransport().getCurrentPlaybackContext());
         CHECK (attached != nullptr);
-        CHECK (b.renderFreeze (ti, out.getFile(), 48000.0, error));
-        CHECK (attached == nullptr);
-        {
-            juce::AudioFormatManager fm;
-            fm.registerBasicFormats();
-            std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out.getFile()));
-            CHECK (r != nullptr);
-            if (r != nullptr)
-            {
-                juce::AudioBuffer<float> buf ((int) r->numChannels, (int) r->lengthInSamples);
-                r->read (&buf, 0, (int) r->lengthInSamples, 0, true, true);
-                lastRenderRate = r->sampleRate;
-                // Before the fader, pan and master, so only the swing compares.
-                const float swing = levelAt (buf, 1.13) - levelAt (buf, 1.38);
-                std::cout << "  frozen: " << levelAt (buf, 1.13) << " dB, then " << levelAt (buf, 1.38) << " dB\n";
-                CHECK (std::abs (swing - (highLive - lowLive)) < 0.3f);
-            }
-        }
+        const auto beside = mixOf (engine, *p, resolve);
+        CHECK (attached != nullptr);
+        const auto was = std::exchange (lastRenderRate, 48000.0);
+        const float swing = levelAt (beside, 1.13) - levelAt (beside, 1.38);
+        std::cout << "  rendered beside it: " << levelAt (beside, 1.13) << " dB, then " << levelAt (beside, 1.38) << " dB\n";
+        CHECK (std::abs (swing - (highLive - lowLive)) < 0.3f);
+        lastRenderRate = was;
 
         // Switched off, the knob stands still.
         p->run_command ("mod.on Tone 1 1 off", 0);
@@ -2160,6 +2119,7 @@ int main (int argc, char** argv)
     followingTests();
     takingTests();
     exportingTests();
+    bouncingTests();
     compingTests();
     automatingTests();
     writingTests();

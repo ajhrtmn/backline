@@ -19,6 +19,8 @@ pub(super) enum Do {
     /// Add a track of this kind.
     Track(&'static str),
     DeleteTrack,
+    /// Run this command on the selected track or stack.
+    OnTrack(&'static str),
     Show(&'static str),
     Close,
 }
@@ -48,6 +50,7 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Delete", Do::Key(Action::Delete))),
         Some(("Mute Clip", Do::Key(Action::MuteClip))),
         Some(("Default Fades", Do::Key(Action::DefaultFades))),
+        Some(("Bounce in Place", Do::Key(Action::Bounce))),
         None,
         Some(("Nudge Left", Do::Key(Action::NudgeLeft))),
         Some(("Nudge Right", Do::Key(Action::NudgeRight))),
@@ -67,6 +70,10 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Mute", Do::Key(Action::Mute))),
         Some(("Move Up", Do::Key(Action::MoveTrackUp))),
         Some(("Move Down", Do::Key(Action::MoveTrackDown))),
+        None,
+        Some(("Bounce Track in Place", Do::OnTrack("track.bounce"))),
+        Some(("Freeze Track", Do::OnTrack("track.freeze"))),
+        Some(("Hide Track", Do::OnTrack("track.hide"))),
         Some(("Delete Track", Do::DeleteTrack)),
     ]),
     ("Transport", &[
@@ -86,6 +93,7 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Tracks", Do::Show("tracks"))),
         Some(("Mixer", Do::Show("mixer"))),
         None,
+        Some(("Hidden Tracks", Do::Line("tracks.hidden"))),
         Some(("Left Pane", Do::Show("left"))),
         Some(("Right Pane", Do::Show("right"))),
         Some(("Command Bar", Do::Show("command"))),
@@ -212,6 +220,9 @@ impl App {
             Do::Line("transport.follow") => self.transport.follow,
             Do::Line("start") => self.saved.open,
             Do::Line("roll") => self.roll_open,
+            Do::Line("tracks.hidden") => self.edit.show_hidden,
+            Do::OnTrack("track.freeze") => self.selected().is_some_and(|n| n.frozen == 1),
+            Do::OnTrack("track.hide") => self.selected().is_some_and(|n| n.hidden),
             Do::Key(Action::LowLatency) => self.low_latency_now(),
             Do::Key(Action::Cycle) => self.view.cycle.is_some_and(|c| c.2),
             Do::Line("punch") => self.view.punch.is_some_and(|p| p.2),
@@ -236,7 +247,7 @@ impl App {
             return Some("Playback and recording run in the desktop app");
         }
         let covered = matches!(what, Do::Key(a) if a != Action::Settings && a != Action::CheatSheet)
-            || matches!(what, Do::Track(_) | Do::DeleteTrack);
+            || matches!(what, Do::Track(_) | Do::DeleteTrack | Do::OnTrack(_));
         if covered && self.saved.open {
             return Some("Close the start page first");
         }
@@ -244,16 +255,23 @@ impl App {
             return Some("Set the punch range first");
         }
         let moves = matches!(what, Do::Key(Action::MoveTrackUp | Action::MoveTrackDown));
-        if (moves || what == Do::DeleteTrack) && self.selected_path().is_none() {
+        let on_track = what == Do::DeleteTrack || matches!(what, Do::OnTrack(_));
+        if (moves || on_track) && self.selected_path().is_none() {
             return Some("Select a track first");
+        }
+        if what == Do::Line("tracks.hidden") && !self.view.nodes.iter().any(|n| n.away) {
+            return Some("No tracks are hidden");
         }
         None
     }
 
-    fn selected_path(&self) -> Option<&str> {
+    fn selected(&self) -> Option<&bl_web::NodeView> {
         let id = self.edit.selected_track.as_deref()?;
-        let n = self.view.nodes.iter().find(|n| n.id == id)?;
-        Some(&n.path)
+        self.view.nodes.iter().find(|n| n.id == id)
+    }
+
+    fn selected_path(&self) -> Option<&str> {
+        self.selected().map(|n| n.path.as_str())
     }
 
     /// Do it, or queue its command for the next frame.
@@ -290,6 +308,17 @@ impl App {
             Do::DeleteTrack => {
                 if let Some(p) = self.selected_path() {
                     let line = format!("track.delete {}", quote(p));
+                    self.menu_lines.push(line);
+                }
+            }
+            Do::OnTrack(command) => {
+                if let Some(n) = self.selected() {
+                    let off = command == "track.hide" && n.hidden;
+                    let line = format!(
+                        "{command} {}{}",
+                        quote(&n.id),
+                        if off { " off" } else { "" }
+                    );
                     self.menu_lines.push(line);
                 }
             }

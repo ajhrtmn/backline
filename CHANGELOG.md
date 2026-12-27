@@ -261,3 +261,13 @@
 - Fixed: every audio file played two samples (0.04 ms) late, and one at another sample rate changed slightly with the buffer size.
 - Fixed: an installed plugin that reported an absurd delay could make Backline set aside room for all of it. Ten seconds is the most that's believed.
 - Edits on many tracks at once land faster: a cut through 1,000 of them takes under 100 ms.
+- **Bounce in place** (Ctrl/Cmd+B, the Edit and Track menus, a track's or clip's menu): clips, a stretch of time, a track or a whole stack become sound on a new track, and the song sounds the same. The new track takes over the fader, pan, sends and their automation. The old one is switched off and hidden, never deleted, and one Undo brings it back. A Version from just before it is kept, marked BOUNCE. `track.bounce`, `clip.bounce`, `range.bounce`.
+- **Bounces and freezes run while you go on working,** one after the other, with how far they are and a Stop button in the bar (`bounce.stop`). They wait for a take to end. Quitting in the middle asks first; stopped, closed or failed, the song stays as it was.
+- **Stacks freeze too,** as one sound where nothing in them plays elsewhere, or else track by track.
+- **Hidden tracks:** hide one from its menu (`track.hide`), show them all with the "hidden" button over the track names (`tracks.hidden`). They still sound, and edits leave them alone unless you name them.
+- Fixed: an exported song used an installed plugin's settings as they were last saved, not as they are in its window.
+- Fixed: with plugins that take time (a limiter), the first 512 samples of an export were out of place.
+- Fixed: a stack or folder inside a folder inside a summing stack was silent.
+- Fixed: what was sent to a stack with nothing in it was silent.
+- Fixed: soloing a stack or bus that others are routed to silenced some of them, and a solo inside a frozen stack silenced the stack.
+- Fixed: a bus could be moved into a stack that sends to it, which fed it back into itself. It's refused, with the reason.

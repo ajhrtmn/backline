@@ -62,7 +62,7 @@ public:
         export's): the project isn't told that the engine has changed over,
         so the quick copies the real one still plays stay. It has what's on
         the tracks, whatever take is being listened to. */
-    void buildApart (const Project&, const AssetResolver& resolve);
+    void buildApart (rust::Box<EngineSong>, const AssetResolver& resolve);
 
     /** The song as the engine has it now. During a take it can be behind the
         project; rows (`index` below) are this one's. */
@@ -113,14 +113,6 @@ public:
         every track waits for the slowest. Empty and zero when it's off. */
     struct LowLatencyReport { double beforeMs = 0, afterMs = 0; juce::StringArray changed; };
     const LowLatencyReport& getLowLatencyReport() const { return lowLatencyReport; }
-
-    /** Freeze (plan §2): render track `index` through its plugins, before
-        its fader and pan, to `out` (WAV) at `rate`. Its mute, solo and
-        output don't matter; other tracks aren't heard. Message thread;
-        takes as long as the song.
-        False with `error` set if it can't, as while its clips still play
-        quick copies of stretched sounds (EngineSong::rough). */
-    bool renderFreeze (size_t index, const juce::File& out, double rate, juce::String& error);
 
     /** A track's insert plugin in `slot` (null if none was made). */
     tracktion::Plugin* insertPlugin (size_t index, size_t slot) const;

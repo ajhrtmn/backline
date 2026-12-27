@@ -69,6 +69,9 @@ pub struct NodeView {
     /// 0 not frozen, 1 frozen (plays its freeze), 2 frozen but edited
     /// since (plays live until frozen again).
     pub frozen: u8,
+    /// Hidden by itself, and whether it's away: it or a stack above it is.
+    pub hidden: bool,
+    pub away: bool,
     /// A bus: a summing stack or an aux track (sends and outputs can go here).
     pub is_bus: bool,
     /// Where it listens, as shown ("In 1-2", "No input").
@@ -118,6 +121,8 @@ impl NodeView {
             meter_pre: false,
             on: true,
             frozen: 0,
+            hidden: false,
+            away: false,
             is_bus: false,
             input: String::new(),
             output: None,
@@ -537,6 +542,8 @@ pub struct VersionView {
     pub id: String,
     pub name: String,
     pub created_ms: i64,
+    /// The song as it was before a bounce.
+    pub bounced: bool,
 }
 
 impl SongView {
@@ -573,11 +580,15 @@ impl SongView {
         // Whether each depth's stack is on, down to this node's parent.
         let mut on_at: Vec<bool> = Vec::new();
         let mut heard_at: Vec<bool> = Vec::new();
+        let mut away_at: Vec<bool> = Vec::new();
         for (depth, n) in snap.walk() {
             stack.truncate(depth);
             stack.push(n.name.clone());
             on_at.truncate(depth);
             heard_at.truncate(depth);
+            away_at.truncate(depth);
+            let away = n.hidden || away_at.last().copied().unwrap_or(false);
+            away_at.push(away);
             let monitored = n.monitor && heard_at.last().copied().unwrap_or(true);
             heard_at.push(monitored);
             let on = n.on(on_at.last().copied().unwrap_or(true));
@@ -606,6 +617,8 @@ impl SongView {
                     Some(_) if bl_model::freeze::is_fresh(&snap, n) => 1,
                     Some(_) => 2,
                 },
+                hidden: n.hidden,
+                away,
                 is_bus: bl_model::is_bus(n.kind),
                 input: if n.kind.holds_clips() {
                     n.input.to_string()
@@ -675,6 +688,7 @@ impl SongView {
                     id: v.id,
                     name: bl_privacy::redact(&v.name),
                     created_ms: v.created_ms,
+                    bounced: v.bounced.is_some(),
                 })
                 .collect(),
             stream_safe: bl_privacy::stream_safe(),

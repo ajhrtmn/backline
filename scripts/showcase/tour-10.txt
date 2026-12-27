@@ -1,0 +1,19 @@
+# Bounce in place: one under way with its Stop button, then the new track,
+# the hidden ones, and the mark on the Version that made it.
+scale 2
+window 1400 800
+open @/Northern Lights.backline
+wait 1000
+prefs right=false
+prefs command=true
+say track.bounce "Hats"
+prefs command=false
+wait 60
+picture 21-bouncing
+wait 12000
+picture 22-bounced
+prefs command=true
+say tracks.hidden on
+prefs command=false
+wait 400
+picture 23-hidden-shown

@@ -2,6 +2,7 @@
 // recordings in a project on disk, stretched by the real stretcher, and what
 // comes out of the device.
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "Rendering.h"
 #include "Stage.h"
 
 #include "SeamPlugin.h"
@@ -283,30 +284,30 @@ static void whilePlaying()
 
 static void rendered()
 {
-    run ("a freeze never uses a quick copy: it's refused until the good one is there", []
+    run ("a freeze never uses a quick copy: it waits until the good one is there", []
     {
         Followed f;
         f.put ("Hum", 30.0, hum);
         f.finish();
         f.s.run ("song.tempo 100");
         f.apply();
-        const auto row = (size_t) nodeIndex (*f.s.song, "Hum");
-        juce::TemporaryFile out { ".wav" };
-        juce::String error;
-        if (f.s.song->copies_left() > 0)
+        const auto was = f.s.song->copies_left();
+        // The song plays quick copies meanwhile, and asks for its own again.
+        bl::SongPrint p (f.s.engine, f.s.song->start_printing (jobFor (*f.s.song, "Hum", true)), { f.files(), bl::stateLoaderFor (*f.s.song) });
+        bool early = false;
+        CHECK (waitFor ([&]
         {
-            CHECK (f.s.binder->getSong().rough (row));
-            CHECK (! f.s.binder->renderFreeze (row, out.getFile(), rate, error));
-            CHECK (error.contains ("stretched") && ! out.getFile().existsAsFile());
-        }
-        CHECK (f.s.binder->getSong().hurry (row) <= 1);
-        f.finish();
-        CHECK (! f.s.binder->getSong().rough (row));
-        CHECK (f.s.binder->renderFreeze (row, out.getFile(), rate, error));
-        juce::AudioFormatManager fm;
-        fm.registerBasicFormats();
-        std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (out.getFile()));
-        CHECK (r != nullptr && r->lengthInSamples > 36 * (int64_t) rate);
+            const bool done = p.follow (*f.s.song);
+            early |= p.getProgress() > 0.0f && f.s.binder->getSong().rough (0) && f.s.song->copies_left() > 0;
+            return done;
+        }));
+        CHECK (was > 0 && ! early);
+        const auto r = p.finish (*f.s.song, 1);
+        std::cout << "  " << r.said << "\n";
+        CHECK (! r.failed);
+        CHECK (f.s.song->clips()[0].length > 35 * (int64_t) rate);
+        const auto frozen = mixOf (f.s.engine, *f.s.song, f.files());
+        CHECK (std::abs (frozen.getMagnitude (0, 5 * (int) rate, 30 * (int) rate) - 0.5f) < 0.05f);
     });
 
     run ("a deleted cache is made again, and the song says nothing wrong", []

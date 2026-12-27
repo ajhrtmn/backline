@@ -481,28 +481,6 @@ impl ProjectBundle {
         Ok((id, clip))
     }
 
-    /// Keep a freeze of `track` rendered to `src` (plan §2: freeze): the
-    /// file joins the song's audio and the track plays it from now on.
-    /// One undo step (undo unfreezes); the file stays in the folder.
-    pub fn freeze_from(&mut self, src: impl AsRef<Path>, track: NodeId) -> Result<String> {
-        let src = src.as_ref();
-        let info = probe(src)?;
-        let rate = self.project().snapshot().sample_rate;
-        let name = self
-            .project()
-            .snapshot()
-            .find(track)
-            .map(|n| format!("{} (frozen)", n.name))
-            .unwrap_or_else(|| "Frozen".into());
-        let asset = self.folder_mut().import(src, AssetKind::Audio, &name)?;
-        self.folder().save()?;
-        let length = info.frames_at(rate) as i64;
-        self.project_mut()
-            .set_frozen(track, Some((asset.id.as_str(), length)))?;
-        tracing::info!("froze a track to {} ({length} samples)", asset.path);
-        Ok(asset.id)
-    }
-
     /// The loudest sample (linear, any channel) in `frames` frames of an
     /// asset from `offset`, counted at the song's rate: what clip normalize
     /// aims at. Of the recording itself: a stretched copy is as loud but for

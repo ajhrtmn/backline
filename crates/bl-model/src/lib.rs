@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 mod automation;
+mod bounce;
 mod cache;
 mod changes;
 mod clips;
@@ -45,6 +46,7 @@ mod recorded;
 mod repeat;
 mod routing;
 mod scale;
+mod solo;
 mod song;
 mod steps;
 mod takes;
@@ -54,6 +56,7 @@ pub use automation::{
     find_lane, spans_from_bytes, spans_to_bytes, Lane, LanePoint, LaneTarget, LineShape, PointId,
     Written, WrittenSpan, MAX_LANES, MAX_LANE_PLACE, MAX_LANE_POINTS, MAX_STAIRS,
 };
+pub use bounce::{freezes_as, Bounce, Bounced, PrintJob, Printed};
 pub use changes::TempoEdit;
 pub use clips::{db_to_gain, ClipId, Edge, Fade, FadeShape, GainPoint, MAX_GAIN_POINTS};
 pub use comp::Swapped;
@@ -70,8 +73,9 @@ pub use parts::{parts, GainTable, Part};
 pub use place::{Heard, NoteClock, Place, Shape};
 pub use recorded::Recorded;
 pub use repeat::{Pass, Repeat, MAX_PASSES};
-pub use routing::{is_bus, Input, Output, Send, MAX_SENDS};
+pub use routing::{can_go, is_bus, Input, Output, Send, MAX_SENDS};
 pub use scale::{Scale, ScaleLock};
+pub use solo::silenced;
 pub use song::{
     ClickMode, Key, Meter, SongRange, SongSettings, LOUDNESS_TARGET_MAX, LOUDNESS_TARGET_MIN,
     ROLL_MAX_BARS,
@@ -366,6 +370,9 @@ pub struct NodeSnapshot {
     /// A way of looking, not a change to the sound: not an undo step.
     #[serde(default)]
     pub meter_pre: bool,
+    /// Not shown in the window, nor is anything in it. It sounds the same.
+    #[serde(default)]
+    pub hidden: bool,
     /// Armed to record (tracks only).
     pub armed: bool,
     /// Heard while it records (the default). A stack's switch is for every
@@ -658,6 +665,14 @@ impl Project {
             )));
         }
         let p = self.parent_ref(parent)?;
+        if let Some(into) = parent.filter(|p| *p != id) {
+            if routing::move_loops(&self.snapshot(), id, into) {
+                return Err(ModelError::Invalid(
+                    "that would feed the bus back into itself: what it would sit in sends to it"
+                        .into(),
+                ));
+            }
+        }
         let tree = self.tree();
         match index {
             Some(i) => tree.mov_to(id.into(), p, i)?,
@@ -952,6 +967,7 @@ fn read_strip(id: TreeID, m: &LoroMap) -> Option<NodeSnapshot> {
         mono: get_bool(m, "mono").unwrap_or(false),
         active: !get_bool(m, "off").unwrap_or(false),
         meter_pre: get_bool(m, "meter_pre").unwrap_or(false),
+        hidden: get_bool(m, "hidden").unwrap_or(false),
         armed: kind.holds_clips() && get_bool(m, "armed").unwrap_or(false),
         monitor: !get_bool(m, "monitor_off").unwrap_or(false),
         input: routing::read_input(m, kind),

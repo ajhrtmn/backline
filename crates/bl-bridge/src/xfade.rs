@@ -14,12 +14,19 @@ use bl_model::{courses, parts, Clip, TempoMap};
 use bl_project::copies::{copy_id, Use, Want};
 
 /// One track's clips as the engine plays them, in the song's time, and the
-/// stretched copies they need.
+/// stretched copies they need. Muted ones stay in the song and don't play,
+/// but count for what the others read: muting a piece of a cut clip leaves
+/// the stretched sound of the rest as it was.
 pub(super) fn engine_clips(
     node: u32,
-    clips: &[Clip],
+    all: &[Clip],
     map: &TempoMap,
 ) -> (Vec<BridgeClip>, Vec<Want>) {
+    let heard = courses(all, map);
+    let plays = |c: &Clip| !c.muted;
+    let heard: Vec<_> = heard.into_iter().zip(all).filter(|x| plays(x.1)).collect();
+    let playing: Vec<Clip> = all.iter().filter(|c| plays(c)).cloned().collect();
+    let clips = &playing[..];
     let mut out: Vec<BridgeClip> = clips
         .iter()
         .filter(|c| !c.notes.is_empty() || c.asset.is_empty())
@@ -32,10 +39,9 @@ pub(super) fn engine_clips(
             b
         })
         .collect();
-    let heard = courses(clips, map);
     let mut wants = Vec::new();
     for p in parts(clips, map.rate()) {
-        let (c, course) = (&clips[p.clip], &heard[p.clip]);
+        let (c, course) = (&clips[p.clip], &heard[p.clip].0);
         let (start, end) = (p.start, p.end);
         let mut b = bridge_clip(node, c);
         b.fade_in = p.fade_in.length;

@@ -241,20 +241,49 @@ fn range(a: &Args, s: &ProjectSnapshot) -> Result<Range> {
     Ok(Range { from, to, tracks })
 }
 
-fn all(s: &ProjectSnapshot) -> HashSet<NodeId> {
-    s.walk().into_iter().map(|(_, n)| n.id).collect()
+/// The one track or stack a stretch of time is on, and where: what a bounce
+/// is made of.
+pub(crate) fn one_scope(a: &Args, s: &ProjectSnapshot) -> Result<(NodeId, i64, i64)> {
+    let r = range(a, s)?;
+    let mut tops = Vec::new();
+    // The depth of the last one on top: what's deeper after it is in it.
+    let mut inside = None;
+    for (depth, n) in s.walk() {
+        inside = inside.filter(|top| depth > *top);
+        if inside.is_none() && r.tracks.contains(&n.id) {
+            tops.push(n.id);
+            inside = Some(depth);
+        }
+    }
+    match tops[..] {
+        [one] => Ok((one, r.from, r.to)),
+        _ => Err(CommandError::Failed(
+            "a bounce is of one track or stack: select along a single one (--tracks names it)"
+                .into(),
+        )),
+    }
 }
 
-/// A node and, for a stack, everything in it.
+/// Everything but what's hidden: a selection leaves alone what isn't seen.
+fn all(s: &ProjectSnapshot) -> HashSet<NodeId> {
+    let mut out = HashSet::new();
+    for n in s.roots.iter().filter(|n| !n.hidden) {
+        scope(n, &mut out);
+    }
+    out
+}
+
+/// A node and, for a stack, everything in it that isn't hidden.
 fn scope(n: &NodeSnapshot, out: &mut HashSet<NodeId>) {
     out.insert(n.id);
     // Depth is capped by the model, so this recursion is bounded.
-    for c in &n.children {
+    for c in n.children.iter().filter(|c| !c.hidden) {
         scope(c, out);
     }
 }
 
 /// `all`, one track, `first..last` in the order they're shown, or a list.
+/// Hidden ones only by name.
 fn named(a: &Args, s: &ProjectSnapshot, text: &str) -> Result<HashSet<NodeId>> {
     let text = text.trim();
     if text.is_empty() {
@@ -274,8 +303,11 @@ fn named(a: &Args, s: &ProjectSnapshot, text: &str) -> Result<HashSet<NodeId>> {
         let order = with_paths(s);
         let place = |id| order.iter().position(|(_, n)| n.id == id).unwrap_or(0);
         let (i, j) = (place(first), place(last));
+        let (seen, ends) = (all(s), [first, last]);
         for (_, n) in &order[i.min(j)..=i.max(j)] {
-            scope(n, &mut out);
+            if seen.contains(&n.id) || ends.contains(&n.id) {
+                scope(n, &mut out);
+            }
         }
         return Ok(out);
     }

@@ -57,7 +57,7 @@ struct Track {
     kind: String,
     name: String,
     fader: StripGains,
-    switches: (bool, bool),
+    switches: bool,
     returns: i32,
     meter_pre: bool,
     mono: bool,
@@ -149,7 +149,7 @@ impl Engine {
         let slot = s.slot.max(0) as usize;
         let at = |e: &Engine, r: i32| usize::try_from(r).ok().map(|r| e.rows[r]);
         let n = || &new.nodes[row];
-        let switches = |n: &BridgeNode| (n.mute || !n.active, n.solo && n.active);
+        let switches = |n: &BridgeNode| n.mute || !n.active || n.silenced;
         let make = |id: Id, k: usize, i: &BridgeInsert| Plug {
             made: id,
             kind: i.kind.clone(),
@@ -728,6 +728,43 @@ fn a_deleted_track_waits_for_the_take_even_when_its_the_one_recorded() {
 }
 
 #[test]
+fn a_folder_in_a_stack_is_passed_over_and_its_mute_isnt() {
+    let mut p = song(&[
+        "track.add stack Band",
+        "track.add folder Amps",
+        "track.add stack Gtrs",
+        "track.add audio Lead",
+        "track.move Lead --in Gtrs",
+        "track.move Gtrs --in Amps",
+        "track.move Amps --in Band",
+    ]);
+    let row = |s: &EngineSong, name: &str| s.nodes.iter().position(|n| n.name == name).unwrap();
+    let s = p.engine_song(&engine_song_blank());
+    let parent = |name| s.parents[row(&s, name)];
+    assert_eq!(parent("Gtrs"), row(&s, "Band") as i32);
+    assert_eq!(parent("Amps"), row(&s, "Band") as i32);
+    assert_eq!(parent("Lead"), row(&s, "Gtrs") as i32);
+    assert!(s.nodes.iter().all(|n| !n.silenced));
+    run(&mut p, &["mute Amps"]);
+    let m = p.engine_song(&s);
+    assert!(m.nodes[row(&m, "Gtrs")].silenced);
+    assert!(!m.nodes[row(&m, "Band")].silenced);
+    let mut e = Engine::default();
+    e.apply(&s);
+    e.apply(&m);
+    assert_eq!(e.describe(), scratch(&m));
+    // Its inserts aren't played. With a send it sums, and holds what's in it.
+    run(&mut p, &["insert.add Amps eq"]);
+    let i = p.engine_song(&m);
+    assert_eq!(i.parents[row(&i, "Gtrs")], row(&i, "Band") as i32);
+    run(&mut p, &["track.add aux Room", "send.set Amps Room -6"]);
+    let i = p.engine_song(&m);
+    assert_eq!(i.parents[row(&i, "Gtrs")], row(&i, "Amps") as i32);
+    e.apply(&i);
+    assert_eq!(e.describe(), scratch(&i));
+}
+
+#[test]
 fn routes_that_loop_or_lead_nowhere_still_build() {
     let base = song(&[
         "track.add audio A",
@@ -940,6 +977,7 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
                     pan: 0.0,
                     mute: b[0] && !lanes.iter().any(|l| l.place == Place::Mute),
                     solo: b[1],
+                    silenced: b[1],
                     armed: b[2],
                     mono: b[3],
                     meter_pre: b[4],

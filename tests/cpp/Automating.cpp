@@ -150,32 +150,6 @@ static void lanesPlay()
         CHECK (off < nothing && peakOf (late) > 0.05f);
     });
 
-    run ("a frozen track has its plugins' lanes in it, and its fader's still play", []
-    {
-        Stage s;
-        lines (s, { "clip.trim Tone#1 end 2s", "insert.add Tone utility", "auto.draw Tone 1.gain 0s=-30,1s=0,1.5s=-12:hold,1.7s=0" });
-        s.bind();
-        const auto live = made (s, 512, 0.0, 2.0);
-        lines (s, { "auto.draw Tone fader 0s=-inf,2s=0", "auto.draw Tone mute 0s=on" });
-        s.apply();
-        juce::TemporaryFile out (".wav");
-        juce::String error;
-        CHECK (s.binder->renderFreeze (0, out.getFile(), rate, error));
-        juce::WavAudioFormat wav;
-        std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (out.getFile().createInputStream().release(), true));
-        juce::AudioBuffer<float> frozen (2, (int) r->lengthInSamples);
-        r->read (&frozen, 0, frozen.getNumSamples(), 0, true, true);
-        const auto off = apart (live, frozen);
-        std::cout << "  " << db (off) << " dB apart\n";
-        CHECK (peakOf (frozen) > 0.2f && off < nothing);
-        // The fader and mute are back in charge.
-        CHECK (peakOf (made (s, 512, 0.0, 2.0)) == 0.0f);
-        s.run ("auto.on Tone mute off");
-        s.apply();
-        const auto b = made (s, 512, 0.0, 2.0);
-        CHECK (b.getMagnitude (0, 0, 2400) < 0.001f && b.getMagnitude (0, 90000, 4800) > 0.1f);
-    });
-
     run ("a lane can go in, change and go while the song plays, and nothing is made again", []
     {
         Stage s;

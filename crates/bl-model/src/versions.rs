@@ -15,6 +15,9 @@ pub struct Version {
     pub name: String,
     pub created_ms: i64,
     pub author_peer: u64,
+    /// The file a bounce made from the song as it was then.
+    #[serde(default)]
+    pub bounced: Option<String>,
 }
 
 impl Project {
@@ -37,7 +40,34 @@ impl Project {
             name: name.to_string(),
             created_ms: now_ms,
             author_peer: peer,
+            bounced: None,
         })
+    }
+
+    /// A Version of the song as it was at `was`, marked with the file a
+    /// bounce made from it. Part of the edit it's called in, so taking the
+    /// bounce back takes it back too.
+    pub(crate) fn mark_version(
+        &mut self,
+        name: &str,
+        now_ms: i64,
+        was: &Frontiers,
+        asset: &str,
+    ) -> Result<()> {
+        let peer = self.peer_id();
+        let versions = self.doc().get_map("versions");
+        // Several can be bounced within one millisecond.
+        let mut id = format!("v{now_ms}-{peer}");
+        while versions.get(&id).is_some() {
+            id.push('b');
+        }
+        let v = versions.insert_container(&id, LoroMap::new())?;
+        v.insert("name", name)?;
+        v.insert("frontiers", was.encode())?;
+        v.insert("created_ms", now_ms)?;
+        v.insert("author_peer", peer as i64)?;
+        v.insert("bounced", asset)?;
+        Ok(())
     }
 
     /// All Versions, oldest first.
@@ -62,6 +92,10 @@ impl Project {
                     author_peer: match m.get("author_peer") {
                         Some(LoroValue::I64(x)) => *x as u64,
                         _ => 0,
+                    },
+                    bounced: match m.get("bounced") {
+                        Some(LoroValue::String(s)) if s.len() <= 128 => Some(s.to_string()),
+                        _ => None,
                     },
                 })
             })

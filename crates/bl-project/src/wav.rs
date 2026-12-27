@@ -121,6 +121,17 @@ impl Floats {
         Ok(())
     }
 
+    /// [`Self::finish`], keeping only this many frames of it.
+    pub fn finish_at(mut self, frames: u64) -> io::Result<u64> {
+        if frames < self.frames {
+            self.out.flush()?;
+            let bytes = HEAD + frames * u64::from(self.channels) * 4;
+            self.out.get_ref().set_len(bytes)?;
+            self.frames = frames;
+        }
+        self.finish()
+    }
+
     /// Write the header, now that the length is known. Gives the frames.
     pub fn finish(mut self) -> io::Result<u64> {
         let align = self.channels * 4;

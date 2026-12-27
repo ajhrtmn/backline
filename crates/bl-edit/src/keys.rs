@@ -78,6 +78,8 @@ pub enum Action {
     UseTake,
     /// Hear the chosen take in place of its track.
     ListenToTake,
+    /// Bounce in place: the time selection, the clip or the track.
+    Bounce,
 }
 
 impl Action {
@@ -134,6 +136,7 @@ impl Action {
             Action::PreviousTake => "Previous take".into(),
             Action::UseTake => "Put the selected stretch of a take on the track".into(),
             Action::ListenToTake => "Listen to a take / back to the track".into(),
+            Action::Bounce => "Bounce in place".into(),
         }
     }
 }
@@ -310,6 +313,7 @@ const COMMON: &[(Chord, Action)] = &[
     (Chord::key("Up"), Action::PreviousTake),
     (Chord::key("U"), Action::UseTake),
     (Chord::key("L"), Action::ListenToTake),
+    (Chord::cmd("B"), Action::Bounce),
 ];
 
 /// The DAW spec's table.

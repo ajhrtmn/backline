@@ -20,7 +20,7 @@ fn reading(r: &MeterReading) -> bl_canvas::MeterReading {
 }
 use crate::ffi::{CanvasEvent, CanvasFrame};
 use crate::Project;
-use bl_canvas::{Input, Mods};
+use bl_canvas::{Input, Mods, PrintAsk, Printing};
 use bl_edit::writing::WriteMode;
 use bl_model::LaneTarget;
 use std::ffi::{c_char, c_void};
@@ -52,6 +52,10 @@ impl bl_web::Song for Project {
 
     fn view(&self) -> bl_web::SongView {
         bl_web::SongView::of(self.model()).listening_to(&self.listening)
+    }
+
+    fn to_print(&self, line: &str) -> Result<bl_commands::ToPrint, String> {
+        bl_commands::to_print(self.model(), line).map_err(|e| bl_privacy::redact(&e.to_string()))
     }
 
     fn listen(&mut self, track: &str, take: Option<&bl_model::TakeId>) {
@@ -373,6 +377,20 @@ impl Canvas {
         self.0.app_mut().exporting = u8::try_from(percent.min(100)).ok();
     }
 
+    /// The bounce or freeze being made: how much of it is done, in percent
+    /// (-1 while it waits), and how many more come after it.
+    pub fn set_printing(&mut self, freeze: bool, percent: i32, waiting: u32) {
+        self.0.app_mut().printing = Some(Printing {
+            freeze,
+            percent: u8::try_from(percent.min(100)).ok(),
+            waiting,
+        });
+    }
+
+    pub fn clear_printing(&mut self) {
+        self.0.app_mut().printing = None;
+    }
+
     /// How many sounds are still being stretched, when that has changed.
     fn show_copies(&mut self, project: &Project) {
         let version = project.copies_version();
@@ -477,7 +495,15 @@ impl Canvas {
                     .map(|(node_id, slot)| crate::ffi::BridgePluginWindow { node_id, slot })
                     .collect(),
                 low_latency: f.low_latency,
-                freeze_requests: f.freeze_requests,
+                stop_printing: f.prints.contains(&PrintAsk::Stop),
+                prints: f
+                    .prints
+                    .iter()
+                    .filter_map(|p| match p {
+                        PrintAsk::Make(job) => Some(crate::printing::job_out(job)),
+                        PrintAsk::Stop => None,
+                    })
+                    .collect(),
                 transport: f
                     .transport
                     .into_iter()
@@ -524,7 +550,8 @@ impl Canvas {
                     plugin_settings: Vec::new(),
                     transport: Vec::new(),
                     low_latency: false,
-                    freeze_requests: Vec::new(),
+                    stop_printing: false,
+                    prints: Vec::new(),
                     audio_requests: Vec::new(),
                     choose_folder: false,
                     song_requests: Vec::new(),

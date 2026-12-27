@@ -249,9 +249,21 @@ Try: Make a stack of the backing voices and balance them once.
 
 ## freeze: Freeze
 
-Turns the track into finished audio, so its plugins stop using the computer. The fader, pan and sends still work, and unfreezing brings everything back.
+Turns a track or a whole stack into finished audio, so its plugins stop using the computer. The fader, pan and sends still work, and unfreezing brings everything back.
 
 Try: Freeze heavy instruments when the computer starts to struggle.
+
+## bounce: Bounce in place
+
+Makes clips, a stretch of time, a track or a stack into plain audio on a new track that sounds the same. The old one is only switched off and hidden, and the song as it was is kept as a Version.
+
+Try: Bounce a synth line, then cut it up like any recording.
+
+## hide: Hidden tracks
+
+A hidden track isn't in the window, but it sounds as it did. What you select across it leaves it alone.
+
+Try: Hide what's finished, and tap the count above the track names to see it all again.
 
 ## modulators: Modulators
 

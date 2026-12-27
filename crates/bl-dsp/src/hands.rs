@@ -109,8 +109,6 @@ pub struct Hands {
     /// All hands are in the first this many.
     used: AtomicUsize,
     rides: AtomicU64,
-    /// Nobody's hand counts for now: something is being made of the song.
-    away: AtomicBool,
     /// Nothing is stamped for now: the song's time is changing.
     hushed: AtomicBool,
     /// The bits of the song frame the cycle ends at.
@@ -123,7 +121,6 @@ impl Default for Hands {
             slots: (0..MAX_HANDS).map(|_| Slot::default()).collect(),
             used: AtomicUsize::new(0),
             rides: AtomicU64::new(0),
-            away: AtomicBool::new(false),
             hushed: AtomicBool::new(false),
             cycle_end: AtomicU64::new(f64::INFINITY.to_bits()),
         }
@@ -222,11 +219,6 @@ impl Hands {
         None
     }
 
-    /// While `on`, no hand counts: what's made now is made of the song.
-    pub fn set_away(&self, on: bool) {
-        self.away.store(on, Ordering::Release);
-    }
-
     /// While `on`, nothing is stamped. What comes after is a new run.
     pub fn hush(&self, on: bool) {
         self.hushed.store(on, Ordering::Release);
@@ -260,9 +252,6 @@ impl Hands {
     // ---- the audio threads -----------------------------------------------------
 
     fn rt_used(&self) -> &[Slot] {
-        if self.away.load(Ordering::Acquire) {
-            return &[];
-        }
         &self.slots[..self.used.load(Ordering::Acquire).min(self.slots.len())]
     }
 
@@ -624,9 +613,6 @@ mod tests {
         assert!(!h.rt_seen(1).unwrap().writes);
         h.move_to(a, (0.6, -6.0));
         assert_eq!(h.rt_on(fader, 0.0), Some(Hand::At(-6.0)));
-        h.set_away(true);
-        assert_eq!(h.rt_on(fader, 0.0), None, "not while a file is made");
-        h.set_away(false);
         h.let_go(a);
         assert_eq!((h.rt_on(fader, 0.0), h.count()), (None, 1));
         h.let_go(b);

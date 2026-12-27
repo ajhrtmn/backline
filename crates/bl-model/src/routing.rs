@@ -11,10 +11,12 @@
 //! with the mixer (M3).
 
 use crate::{
-    get_bool, get_f64, get_str, ModelError, NodeId, NodeKind, Project, ProjectSnapshot, Result,
+    get_bool, get_f64, get_str, ModelError, NodeId, NodeKind, NodeSnapshot, Project,
+    ProjectSnapshot, Result,
 };
 use loro::{LoroList, LoroMap, ValueOrContainer};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 /// The highest input channel number (interfaces with more are rare).
@@ -165,47 +167,90 @@ pub(crate) fn read_sends(m: &LoroMap) -> Vec<Send> {
     out
 }
 
-/// Every place `from`'s sound goes: its output (or the summing stack it sits
-/// in), and its sends.
-fn feeds(snap: &ProjectSnapshot, from: NodeId) -> Vec<NodeId> {
-    let mut parent_bus = None;
-    let mut found = None;
-    let mut stack: Vec<(NodeId, NodeKind)> = Vec::new();
-    for (depth, n) in snap.walk() {
-        stack.truncate(depth);
-        if n.id == from {
-            parent_bus = stack
-                .iter()
-                .rev()
-                .find(|(_, k)| *k == NodeKind::SummingStack)
-                .map(|(id, _)| *id);
-            found = Some(n.clone());
+/// Every place each node's sound goes: its output (or what it sits in that
+/// sums), and its sends. `moved`: with this one inside that other.
+fn feeds(snap: &ProjectSnapshot, moved: Option<(NodeId, NodeId)>) -> HashMap<NodeId, Vec<NodeId>> {
+    let walk = snap.walk();
+    let nodes: HashMap<NodeId, &NodeSnapshot> = walk.iter().map(|(_, n)| (n.id, *n)).collect();
+    let mut parents: HashMap<NodeId, NodeId> = HashMap::new();
+    for (_, n) in &walk {
+        parents.extend(n.children.iter().map(|c| (c.id, n.id)));
+    }
+    parents.extend(moved);
+    // A folder with sends of its own sums what's in it to have something to
+    // send.
+    let sums = |id: &NodeId| {
+        let n = nodes.get(id);
+        n.is_some_and(|n| n.kind == NodeKind::SummingStack || !n.sends.is_empty())
+    };
+    let out = |n: &NodeSnapshot| {
+        let mut out: Vec<NodeId> = n.sends.iter().map(|s| s.to).collect();
+        match n.output {
+            Output::Bus(b) => out.push(b),
+            Output::Main => {
+                let above = std::iter::successors(parents.get(&n.id), |p| parents.get(p));
+                out.extend(above.take(nodes.len()).find(|p| sums(p)));
+            }
         }
-        stack.push((n.id, n.kind));
+        out
+    };
+    walk.iter().map(|(_, n)| (n.id, out(n))).collect()
+}
+
+fn arrives(
+    feeds: &HashMap<NodeId, Vec<NodeId>>,
+    from: NodeId,
+    at: impl Fn(NodeId) -> bool,
+) -> bool {
+    let mut seen = HashSet::new();
+    let mut todo = vec![from];
+    while let Some(n) = todo.pop() {
+        if at(n) {
+            return true;
+        }
+        if seen.insert(n) {
+            todo.extend(feeds.get(&n).into_iter().flatten());
+        }
     }
-    let Some(n) = found else { return Vec::new() };
-    let mut out: Vec<NodeId> = n.sends.iter().map(|s| s.to).collect();
-    match n.output {
-        Output::Bus(b) => out.push(b),
-        Output::Main => out.extend(parent_bus),
-    }
-    out
+    false
 }
 
 /// True if sound leaving `from` could arrive back at `to`'s input path, i.e.
 /// routing `to` into `from` would make a loop.
 pub(crate) fn reaches(snap: &ProjectSnapshot, from: NodeId, to: NodeId) -> bool {
-    let mut seen = std::collections::HashSet::new();
-    let mut todo = vec![from];
-    while let Some(n) = todo.pop() {
-        if n == to {
+    arrives(&feeds(snap, None), from, |n| n == to)
+}
+
+/// Whether moving `id` into `parent` would feed something back into itself:
+/// a bus into the stack that sends to it.
+pub(crate) fn move_loops(snap: &ProjectSnapshot, id: NodeId, parent: NodeId) -> bool {
+    let Some(n) = snap.find(id) else {
+        return false;
+    };
+    let feeds = feeds(snap, Some((id, parent)));
+    let mut inside = vec![n];
+    while let Some(n) = inside.pop() {
+        inside.extend(&n.children);
+        let next = feeds.get(&n.id).into_iter().flatten();
+        if next.copied().any(|b| arrives(&feeds, b, |x| x == n.id)) {
             return true;
-        }
-        if seen.insert(n) && seen.len() < 100_000 {
-            todo.extend(feeds(snap, n));
         }
     }
     false
+}
+
+/// Whether a node's output can go to such a bus. A plain folder only sits
+/// somewhere: the engine has nothing of it to send to an aux.
+pub fn can_go(from: NodeKind, bus: NodeKind) -> bool {
+    from != NodeKind::FolderStack || bus == NodeKind::SummingStack
+}
+
+/// Whether `id` sits in a folder and its sound goes where the folder's does.
+fn plays_into(folder: &NodeSnapshot, id: NodeId) -> bool {
+    folder.children.iter().any(|c| {
+        let through = c.output == Output::Main;
+        through && (c.id == id || c.kind == NodeKind::FolderStack && plays_into(c, id))
+    })
 }
 
 impl Project {
@@ -221,8 +266,16 @@ impl Project {
             )));
         }
         let snap = self.snapshot();
-        // The bus's own sound must never come back to `from`.
-        if reaches(&snap, bus, from) {
+        // The bus's own sound must never come back to `from`, nor to what's
+        // in it: a folder sums once it has a send.
+        let feeds = feeds(&snap, None);
+        let folder = snap
+            .find(from)
+            .filter(|n| n.kind == NodeKind::FolderStack && n.sends.is_empty());
+        let comes_back = arrives(&feeds, bus, |n| {
+            n == from || folder.is_some_and(|f| plays_into(f, n))
+        });
+        if comes_back {
             return Err(ModelError::Invalid(
                 "that would feed the bus back into itself".into(),
             ));
@@ -249,13 +302,19 @@ impl Project {
         Ok(())
     }
 
-    /// Send a node's output to the main bus or to a bus.
+    /// Send a node's output to the main bus or to a bus. A folder can go in
+    /// a summing stack, but not to a bus.
     pub fn set_output(&mut self, id: NodeId, out: Output) -> Result<()> {
         let m = self.meta(id)?;
         match out {
             Output::Main => m.insert("output", "main")?,
             Output::Bus(b) => {
                 self.check_route(id, b)?;
+                if !can_go(self.kind(id)?, self.kind(b)?) {
+                    return Err(ModelError::Invalid(
+                        "a folder has no sound of its own: send the tracks in it there, or make it a summing stack".into(),
+                    ));
+                }
                 m.insert("output", b.to_string())?
             }
         }
@@ -355,6 +414,43 @@ mod tests {
             assert_eq!(Input::parse(&i.as_stored()), Some(i));
         }
         assert_eq!(Input::Stereo(3).to_string(), "In 3-4");
+    }
+
+    #[test]
+    fn a_bus_isnt_moved_into_what_sends_to_it() {
+        let mut p = Project::new(Some(1)).unwrap();
+        let drums = p.add_node(None, NodeKind::SummingStack, "Drums").unwrap();
+        let fx = p.add_node(None, NodeKind::FolderStack, "FX").unwrap();
+        let room = p.add_node(Some(fx), NodeKind::AuxTrack, "Room").unwrap();
+        let hall = p.add_node(None, NodeKind::AuxTrack, "Hall").unwrap();
+        p.set_send(drums, room, -6.0, false).unwrap();
+        for id in [room, fx] {
+            let why = p.move_node(id, Some(drums), None).unwrap_err().to_string();
+            assert!(why.contains("back into itself"), "{why}");
+        }
+        p.move_node(hall, Some(drums), None).unwrap();
+        // Sent somewhere else, it isn't heard in there.
+        p.move_node(hall, None, None).unwrap();
+        p.set_output(room, Output::Bus(hall)).unwrap();
+        p.move_node(room, Some(drums), None).unwrap();
+    }
+
+    #[test]
+    fn a_folder_with_a_send_sums_whats_in_it() {
+        let mut p = Project::new(Some(1)).unwrap();
+        let folder = p.add_node(None, NodeKind::FolderStack, "F").unwrap();
+        let within = p
+            .add_node(Some(folder), NodeKind::FolderStack, "G")
+            .unwrap();
+        let room = p
+            .add_node(Some(within), NodeKind::AuxTrack, "Room")
+            .unwrap();
+        let hall = p.add_node(None, NodeKind::AuxTrack, "Hall").unwrap();
+        assert!(p.set_send(folder, room, 0.0, true).is_err());
+        p.set_send(folder, hall, 0.0, true).unwrap();
+        assert!(p.set_send(hall, room, 0.0, true).is_err());
+        assert!(p.set_send(folder, room, 0.0, true).is_err());
+        assert!(p.move_node(hall, Some(within), None).is_err());
     }
 
     #[test]

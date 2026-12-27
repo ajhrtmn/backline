@@ -100,7 +100,7 @@ impl App {
                 Along::Down { .. } => (p.y, usize::MAX),
                 Along::Across => (p.x, usize::MAX),
             };
-            order::over(&view.nodes, &self.edit.folded, rows, moved, at, out_of)
+            order::over(&view.nodes, self.edit.seen(), rows, moved, at, out_of)
         });
         let place = held.place;
         if !ui.input(|i| i.pointer.primary_down()) {

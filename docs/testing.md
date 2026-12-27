@@ -17,6 +17,7 @@ before it's done. This page says how to run each layer and what it covers.
 | Some C++ tests, by name | `build/tests/cpp/BacklineTests --only modulators` | — |
 | Engine budgets (a fader and a clip move on 64 tracks) | `BL_BUDGET=1 build/tests/cpp/BacklineTests --only budget` (optimised build; `BL_PERF_SLACK=10` in Debug) | every push, four platforms |
 | Deep engine fuzz | `BL_FUZZ_CASES=400 build/tests/cpp/BacklineTests --only "any run of edits"`; `BL_FUZZ_SEED` picks the first run | nightly, Linux |
+| Bounce and freeze fuzz | `BL_SONGS=40 BL_SEED=1000 build-release/tests/cpp/BacklineTests --only "after any bounce"` (six at once, each with its own `HOME`); a wrong one is printed in as few lines as show it, and `BL_SONG="…; …"` plays that again | 12 songs every push |
 | What an edit costs and what's heard of it | `BL_MEASURE=1 build/tests/cpp/BacklineTests --only measure` (optimised build, two minutes; `--only "measure tempo"` for just the tempo map) | — |
 | App smoke test + screenshots | `Backline --smoke-test` with `BL_SCREENSHOT_DIR` set | every push, four platforms |
 | The classic window (until M6 closes) | `Backline --smoke-test --classic` | every push, Linux |

@@ -309,6 +309,11 @@ fn a_full_disk_is_given_room_from_copies_the_song_no_longer_plays() {
     b.want_copies(vec![want(&ids[0], even(1.5), 0, SEC)]);
     b.copies().wait(LONG).unwrap();
     let old = files(&b.cache_dir().join(STRETCHED_DIR));
+    // A bounce being written isn't an old file.
+    let [unused, printing] = ["old.wav", "print-1-2.wav"].map(|f| b.cache_dir().join(f));
+    for f in [&unused, &printing] {
+        std::fs::write(f, [0; 99]).unwrap();
+    }
     b.stretch_with(Settings {
         room: Some(1_000),
         ..Settings::default()
@@ -317,6 +322,7 @@ fn a_full_disk_is_given_room_from_copies_the_song_no_longer_plays() {
     assert!(b.copies().wait(LONG).is_err());
     let now = files(&b.cache_dir().join(STRETCHED_DIR));
     assert!(!old.is_empty() && now.is_empty(), "{now:?}");
+    assert!(!unused.exists() && printing.exists());
 }
 
 #[test]

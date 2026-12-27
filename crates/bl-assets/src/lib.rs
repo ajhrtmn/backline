@@ -349,6 +349,11 @@ pub enum AssetProblem {
 
 /// BLAKE3 of a file, streamed.
 pub fn hash_file(p: impl AsRef<Path>) -> Result<String> {
+    hash_file_while(p, &|| true)
+}
+
+/// [`hash_file`], given up with an error once `go_on` says no.
+pub fn hash_file_while(p: impl AsRef<Path>, go_on: &dyn Fn() -> bool) -> Result<String> {
     let mut f = fs::File::open(p)?;
     let mut h = blake3::Hasher::new();
     let mut buf = vec![0u8; 1 << 16];
@@ -356,6 +361,9 @@ pub fn hash_file(p: impl AsRef<Path>) -> Result<String> {
         let n = f.read(&mut buf)?;
         if n == 0 {
             break;
+        }
+        if !go_on() {
+            return Err(std::io::Error::from(std::io::ErrorKind::Interrupted).into());
         }
         h.update(&buf[..n]);
     }

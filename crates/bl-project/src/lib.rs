@@ -24,6 +24,7 @@ use std::path::{Path, PathBuf};
 pub mod copies;
 mod join;
 pub mod media;
+pub mod print;
 pub mod recording;
 mod rf64;
 mod wav;
@@ -225,6 +226,7 @@ impl ProjectBundle {
             project,
             lock,
         };
+        print::clear_unfinished(&b.cache_dir());
         Ok((b, report))
     }
 

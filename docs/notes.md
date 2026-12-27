@@ -135,9 +135,15 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   start** (its 4OSC treats them as samples; don't copy that). Offline
   renders in the C++ tests run at 44.1 kHz: use `lastRenderRate`.
 - Tracktion's punch uses the loop range, so cycle and punch can't both be on
-  there (ADR-0013). `EditBinder::renderFreeze` ignores mutes and solos on
-  purpose; don't copy it for bounce.
+  there (ADR-0013).
+- **What Tracktion loses,** found by the random songs of piece 9 and worked
+  round in `bl-bridge/src/steps.rs`: stacks and folders in a plain folder in a
+  submix, and what's sent to a submix with no tracks. Its solo doesn't know
+  submixes routed to a track (`bl_model::silenced` does it), and a muted
+  track's sends are silent too. A folder with any plugin is a submix to it:
+  ours has one only for its sends.
 - **"*** Cache miss" in a test's output** is Tracktion reading a file too late (3 ms at most on the audio thread). That block is silent and the next is faded in over 40 samples, also where Play starts. A recording of it is right to have the fade. To see it at home: six copies of the test under `taskset -c 0,1`.
+- **Play fades in over 40 samples from zero,** except when it starts on a cycle's very first block, which a device block at the wrong moment can prevent. Never line a test up by the first sample that isn't zero.
 - **A clip starting within a block** is a little late until the block ends, by the block's length. To compare two renders sample for sample, start clips at multiples of 512 (`even` in `tests/cpp/Exporting.cpp`).
 - **The block before a stop's fade can be smoothed over 40 samples:** Tracktion tells the play head twice (`setUserDragging (false)`, then `stop`). It's inaudible, but a test that compares what's heard leaves out the last two blocks, and waits for the device to be at rest first (`Loop::rest`).
 - **A song compared at two buffer sizes** shouldn't have anything at its very start: with a latency plugin on a track, Tracktion's first 512 samples or so differ.
@@ -160,8 +166,10 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 
 ## Export, freeze and bounce
 
-- **For M6 export/bounce:** Tracktion's convenience `Renderer::renderToFile (edit, file, useThread)` unmutes and solo-isolates every track it renders (it's made for freezing). Export and bounce must build `Renderer::Parameters` themselves so mutes and solos count. The C++ tests' `render()` helper uses the convenience call, so tests can't rely on mute there.
-- **Left from M3 freeze:** freezing a whole stack (its children would have to be built differently in the engine). Freeze renders on the message thread and takes as long as the song; a progress line and a background render come later.
+- **Tracktion's convenience `Renderer::renderToFile (edit, file, useThread)`** unmutes and solo-isolates every track it renders. `SongRender` builds `Renderer::Parameters` itself. The C++ tests' `render()` uses the convenience call; `mixOf` in `tests/cpp/Rendering.h` is the whole mix as you'd hear it.
+- **A render's first block is out of place in Tracktion** when plugins report a delay (`NodeRenderContext::writeAudioBlock` forgets the view's offset). `SongRender::addBlock` puts it right; a test in `Exporting.cpp` fails once they've mended it, and then ours has to go.
+- **A bounce is refused as "changed meanwhile"** if anything it's made of changes while it's rendered, also a knob in an installed plugin's window. Tracks beside it may change.
+- **Beginning a print holds the window for 25 to 50 ms** (building the second song), once for each song it's made from.
 - `render()` in `tests/cpp/Harness.h` ignores mutes. To check what is heard,
   compare with the hosted device, as `Exporting.cpp` does. The `played` helper
   plays again when a file was read too late.
