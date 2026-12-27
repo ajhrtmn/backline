@@ -99,6 +99,27 @@ impl Passage {
     }
 }
 
+/// The clips of this song, while parts are brought into it: read once for all
+/// the tracks.
+#[derive(Debug, Clone, Default)]
+pub struct Clips {
+    used: HashSet<ClipId>,
+    /// Those an earlier choice brought, and nobody has changed since: they
+    /// can go, their song still has them.
+    known: HashSet<ClipId>,
+    /// Those of the parts beside this one that only reach into it to meet
+    /// it in a crossfade: they stay.
+    tails: HashSet<ClipId>,
+}
+
+impl Clips {
+    /// Look again which there are: an arrangement has cut some in two. A part
+    /// of one that's known has a new id, and is known by its sound only.
+    pub fn used_now(&mut self, p: &Project) {
+        self.used = p.clip_ids().used;
+    }
+}
+
 /// What was here and isn't what came over.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Aside(Vec<Clip>);
@@ -238,6 +259,32 @@ fn stay(new: &[Coming], have: &[(usize, Clip)], map: &Arc<TempoMap>) -> HashMap<
     out
 }
 
+/// Whether a clip is beside a stretch, and in it only for as long as a join
+/// takes, on its way out or in.
+fn is_tail(c: &Clip, (from, to): (i64, i64), map: &TempoMap) -> bool {
+    let most = join(map) + sliver(map);
+    let fades = |f: Fade| f.length > 0 && f.length <= most;
+    let before = c.start < from && c.end() - from <= most && fades(c.fade_out);
+    let after = c.end() > to && to - c.start <= most && fades(c.fade_in);
+    before || after
+}
+
+/// Whether `c` plays what `s` plays in a stretch, wherever it's cut.
+fn sounds_like(c: &Clip, s: &Clip, (from, to): (i64, i64), map: &TempoMap) -> bool {
+    let least = sliver(map) + join(map);
+    let covers = s.start <= c.start.max(from) + least && s.end() >= c.end().min(to) - least;
+    let same = match c.is_midi() && s.is_midi() {
+        true => {
+            (c.start - c.offset).abs_diff(s.start - s.offset) <= 1
+                && c.notes == s.notes
+                && c.repeat == s.repeat
+                && (&c.stretch, c.own_time) == (&s.stretch, s.own_time)
+        }
+        false => crate::comp::same_sound(c, s, map),
+    };
+    covers && same && c.muted == s.muted && c.colour == s.colour
+}
+
 /// The clips of a list that can be read, with where each is.
 fn read(list: &LoroList, time: &SongTime) -> Vec<(usize, Clip)> {
     let one = |i: usize| match list.get(i) {
@@ -276,15 +323,15 @@ impl Project {
         Ok(())
     }
 
-    /// Run `f`, which brings something from `theirs`, as one undo step. If it
-    /// fails the song is as it was.
+    /// Run `f`, which brings something from these songs, as one undo step. If
+    /// it fails the song is as it was.
     pub fn bringing<T>(
         &mut self,
-        theirs: &ProjectSnapshot,
+        theirs: &[&ProjectSnapshot],
         f: impl FnOnce(&mut Self) -> Result<T>,
     ) -> Result<T> {
         let time = self.song_time();
-        if theirs.tempo.rate() != time.map.rate() {
+        if let Some(theirs) = theirs.iter().find(|t| t.tempo.rate() != time.map.rate()) {
             return Err(ModelError::Invalid(format!(
                 "that song is at {} Hz and this one at {} Hz: nothing can be brought from one to the other",
                 theirs.tempo.rate(),
@@ -292,9 +339,10 @@ impl Project {
             )));
         }
         let placed = |n: &NodeSnapshot| n.every_clip().any(|c| c.place.is_some());
-        let plain = time.before.is_none()
-            && theirs.tempo.tempos() == time.map.tempos()
-            && !theirs.walk().iter().any(|(_, n)| placed(n));
+        let alike = |t: &&ProjectSnapshot| {
+            t.tempo.tempos() == time.map.tempos() && !t.walk().iter().any(|(_, n)| placed(n))
+        };
+        let plain = time.before.is_none() && theirs.iter().all(alike);
         if plain || time.recorded {
             return self.together(f);
         }
@@ -391,20 +439,150 @@ impl Project {
         snapshot.walk().iter().any(any)
     }
 
-    /// Every clip's id on every track.
-    pub fn clip_ids(&self) -> HashSet<ClipId> {
+    /// Every clip on every track, none of them known.
+    pub fn clip_ids(&self) -> Clips {
         let song = self.snapshot();
         let nodes = song.walk().into_iter();
-        nodes
-            .flat_map(|(_, n)| n.clips.iter().map(|c| c.id.clone()))
-            .collect()
+        let used = nodes.flat_map(|(_, n)| n.clips.iter().map(|c| c.id.clone()));
+        Clips {
+            used: used.collect(),
+            ..Clips::default()
+        }
+    }
+
+    /// Find what an earlier choice brought to a stretch of this track:
+    /// `clips` of `theirs`, the song it was chosen from. Gives whether that's
+    /// all there is in it.
+    pub fn know_clips(
+        &self,
+        track: NodeId,
+        theirs: &ProjectSnapshot,
+        clips: &[Clip],
+        part: Passage,
+        ids: &mut Clips,
+    ) -> Result<bool> {
+        let time = self.song_time();
+        let map = &time.map;
+        let way = Way {
+            theirs: &theirs.tempo,
+            ours: map,
+            musical: time.before.is_some(),
+            from: part.from,
+            at: part.at,
+        };
+        let new: Vec<Coming> = clips
+            .iter()
+            .filter_map(|c| coming(c, &way, Some(part)))
+            .collect();
+        let edges = (map.grain_sample(part.at), map.grain_sample(part.until));
+        let mut all = true;
+        for (_, c) in read(&self.clip_list(track, false)?, &time) {
+            if !is_in(&c, edges, sliver(map)) {
+                continue;
+            }
+            if is_tail(&c, edges, map) {
+                ids.tails.insert(c.id);
+            } else if new.iter().any(|n| sounds_like(&c, &n.whole, edges, map)) {
+                ids.known.insert(c.id);
+            } else {
+                all &= c.muted;
+            }
+        }
+        Ok(all)
+    }
+
+    /// Before bars go in or out at a place: what begins there and reaches back
+    /// over it for its join begins right at it, so all of it moves.
+    pub fn draw_in(&mut self, track: NodeId, at: i64) -> Result<()> {
+        let time = self.song_time();
+        let map = &time.map;
+        let edge = map.grain_sample(at);
+        let list = self.clip_list(track, true)?;
+        for (i, c) in read(&list, &time) {
+            let back = edge - c.start;
+            if !(1..=join(map) + sliver(map)).contains(&back) || c.end() - edge <= sliver(map) {
+                continue;
+            }
+            let mut on = cut(&c, at, edge, map).1;
+            if !c.is_midi() {
+                on.fade_in = joined(map);
+                on.keep_shape(map);
+            }
+            if let Some(ValueOrContainer::Container(loro::Container::Map(m))) = list.get(i) {
+                write_clip(&m, &on)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Where two parts meet, what was cut there and goes on on the other side
+    /// is one clip again: a crossfade of a sound with itself would be a bump.
+    /// `at` is in grains.
+    pub fn mend(&mut self, track: NodeId, at: i64) -> Result<()> {
+        if self.kind(track)?.holds_clips() && at > 0 {
+            let time = self.song_time();
+            let map = &time.map;
+            let edge = map.grain_sample(at);
+            let reach = join(map) + sliver(map);
+            let list = self.clip_list(track, true)?;
+            let near = |x: i64| (x - edge).abs() <= reach;
+            let all: Vec<(usize, Clip)> = read(&list, &time)
+                .into_iter()
+                .filter(|(_, c)| !c.muted && (near(c.end()) || near(c.start)))
+                .collect();
+            let write = |i: usize, c: &Clip| -> Result<()> {
+                if let Some(ValueOrContainer::Container(loro::Container::Map(m))) = list.get(i) {
+                    write_clip(&m, c)?;
+                }
+                Ok(())
+            };
+            let mut gone: Vec<usize> = Vec::new();
+            for (i, l) in all.iter().filter(|(_, c)| near(c.end()) && c.start < edge) {
+                let goes_on = |r: &&(usize, Clip)| {
+                    let r = &r.1;
+                    let meets = near(r.start) && r.end() > edge && r.start <= l.end() + 1;
+                    let plain = l.gain_points.is_empty() && r.gain_points.is_empty();
+                    let whole = (i64::MIN / 4, i64::MAX / 4);
+                    let one = Clip {
+                        start: l.start,
+                        length: r.end() - l.start,
+                        ..l.clone()
+                    };
+                    meets
+                        && plain
+                        && !l.is_looped()
+                        && !r.is_looped()
+                        && sounds_like(r, &one, whole, map)
+                };
+                let Some((j, r)) = all
+                    .iter()
+                    .filter(|r| !gone.contains(&r.0) && r.0 != *i)
+                    .find(goes_on)
+                else {
+                    continue;
+                };
+                let mut one = l.clone();
+                if one.trim_at(crate::Edge::End, r.end(), map).is_err() {
+                    continue;
+                }
+                one.fade_out = r.fade_out;
+                one.keep_shape(map);
+                one.layer = l.layer.max(r.layer);
+                write(*i, &one)?;
+                gone.push(*j);
+            }
+            gone.sort_unstable();
+            for i in gone.into_iter().rev() {
+                list.delete(i, 1)?;
+            }
+        }
+        Ok(())
     }
 
     /// Make this track play what `clips` of the other song play in a stretch
     /// of it, or from start to end. Gives how many clips were put in, and
-    /// what was here instead ([`Self::keep_aside`] keeps that). `used` is
-    /// every clip's id in the song ([`Self::clip_ids`]), read once for all the
-    /// tracks. Nothing is committed: that's for whoever has brought them all.
+    /// what was here instead ([`Self::keep_aside`] keeps that). `ids` are
+    /// the song's clips ([`Self::clip_ids`]). Nothing is committed: that's for whoever has brought them all.
     pub fn bring_clips(
         &mut self,
         track: NodeId,
@@ -412,7 +590,7 @@ impl Project {
         clips: &[Clip],
         part: Option<Passage>,
         takes: &TakeIds,
-        used: &mut HashSet<ClipId>,
+        ids: &mut Clips,
     ) -> Result<(usize, Aside)> {
         let kind = self.kind(track)?;
         let time = self.song_time();
@@ -436,7 +614,7 @@ impl Project {
         let inside = |c: &Clip| edges.is_none_or(|e| is_in(c, e, sliver(map)));
         let have: Vec<(usize, Clip)> = read(&list, &time)
             .into_iter()
-            .filter(|(_, c)| inside(c))
+            .filter(|(_, c)| inside(c) && !ids.tails.contains(&c.id))
             .collect();
         let same = stay(&new, &have, map);
         let stays: HashSet<usize> = same.values().copied().collect();
@@ -456,10 +634,20 @@ impl Project {
             if stays.contains(&k) || c.muted {
                 continue;
             }
+            let known = ids.known.contains(&c.id);
+            // What an earlier choice brought goes with the joins it had.
+            let own = edges.is_some_and(|(a, b)| {
+                let over = join(map) + 1;
+                known && c.start >= a - over && c.end() <= b + over
+            });
             let (left, inner, right) = match (part, edges) {
+                _ if own => (None, c.clone(), None),
                 (Some(p), Some(e)) => apart(c, (p.at, p.until), e, map),
                 _ => (None, c.clone(), None),
             };
+            // Nor does it leave the join it had behind.
+            let more = |c: &Clip| !known || c.length > join(map) + sliver(map);
+            let (left, right) = (left.filter(more), right.filter(more));
             let quiet = |mut c: Clip, end: bool, edge: i64| {
                 let own = if end { c.fade_out } else { c.fade_in };
                 if !c.is_midi() && own.length == 0 && c.length > join(map) && !covers(edge) {
@@ -487,10 +675,10 @@ impl Project {
                 }
                 None => {
                     list.delete(*index, 1)?;
-                    used.remove(&c.id);
+                    ids.used.remove(&c.id);
                 }
             }
-            if !new.iter().any(|n| alike(&n.part, &inner, map)) {
+            if !known && !new.iter().any(|n| alike(&n.part, &inner, map)) {
                 aside.push(inner);
             }
         }
@@ -510,7 +698,7 @@ impl Project {
                 Some(here) => Some(here.clone()),
                 None => known_takes.contains(&t).then_some(t),
             });
-            let free = !c.id.0.is_empty() && used.insert(c.id.clone());
+            let free = !c.id.0.is_empty() && ids.used.insert(c.id.clone());
             new_map(&list, list.len(), &c, free.then_some(&c.id))?;
             put += 1;
         }
@@ -573,6 +761,7 @@ impl Project {
         let new = Section {
             from,
             to,
+            source: None, // whoever chose it says where it's from
             ..s.clone()
         };
         if all.contains(&new) {

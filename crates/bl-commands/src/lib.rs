@@ -45,6 +45,7 @@ mod routing;
 mod scale;
 mod sections;
 mod song;
+mod songcomp;
 pub mod start;
 mod strips;
 mod syntax;

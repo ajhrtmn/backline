@@ -41,6 +41,10 @@ impl Life {
         self.at(&self.past.place(version)?)
     }
 
+    pub fn read_moment(&self, moment: &[u8]) -> Result<ProjectSnapshot> {
+        self.at(&self.past.moment(moment)?)
+    }
+
     /// The same with the one made before it, if there is one.
     pub fn read_with_before(
         &self,
@@ -190,6 +194,15 @@ impl ProjectBundle {
             return Ok(s);
         }
         self.past(alternate)?.read(version)
+    }
+
+    /// The song as it was at any moment of one of its Alternates
+    /// ([`bl_model::Mark::to_bytes`]).
+    pub fn song_at_moment(&self, alternate: &str, moment: &[u8]) -> Result<ProjectSnapshot> {
+        if let Some(s) = kept(&file_for(&self.cache_dir().join(KEPT_DIR), moment)) {
+            return Ok(s);
+        }
+        self.past(alternate)?.read_moment(moment)
     }
 
     /// One of its Alternates, to read what it was on another thread.

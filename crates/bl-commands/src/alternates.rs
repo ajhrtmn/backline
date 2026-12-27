@@ -60,7 +60,14 @@ pub fn leaves_song(line: &str) -> bool {
         .is_some_and(|c| {
             matches!(
                 c.name,
-                "bring" | "alt.new" | "alt.switch" | "alt.remove" | "sketch" | "sketch.drop"
+                "bring"
+                    | "section.choose"
+                    | "song.comp"
+                    | "alt.new"
+                    | "alt.switch"
+                    | "alt.remove"
+                    | "sketch"
+                    | "sketch.drop"
             )
         })
 }

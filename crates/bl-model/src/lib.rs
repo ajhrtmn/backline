@@ -63,7 +63,7 @@ pub use automation::{
     Written, WrittenSpan, MAX_LANES, MAX_LANE_PLACE, MAX_LANE_POINTS, MAX_STAIRS,
 };
 pub use bounce::{freezes_as, Bounce, Bounced, PrintJob, Printed};
-pub use bring::{Aside, Kept, Kin, Passage, TakeIds};
+pub use bring::{Aside, Clips, Kept, Kin, Passage, TakeIds};
 pub use changes::TempoEdit;
 pub use clips::{db_to_gain, ClipId, Edge, Fade, FadeShape, GainPoint, MAX_GAIN_POINTS};
 pub use comp::Swapped;
@@ -83,7 +83,7 @@ pub use recorded::Recorded;
 pub use repeat::{Pass, Repeat, MAX_PASSES};
 pub use routing::{can_go, is_bus, Input, Output, Send, MAX_SENDS};
 pub use scale::{Scale, ScaleLock};
-pub use sections::{Section, SectionEdit, SectionId, MAX_SECTIONS};
+pub use sections::{Section, SectionEdit, SectionId, SectionSource, MAX_SECTIONS};
 pub use solo::silenced;
 pub use song::{
     ClickMode, Key, Meter, SongRange, SongSettings, LOUDNESS_TARGET_MAX, LOUDNESS_TARGET_MIN,

@@ -500,7 +500,12 @@ fn song(a: &ProjectSnapshot, b: &ProjectSnapshot, out: &mut Comparison) {
     }
     if !Arc::ptr_eq(sections, &b.sections) {
         for s in matched(sections, &b.sections, |s| s.id.clone()).different() {
-            out.add(on, What::Section(s));
+            // Where it was chosen from is nothing to see or hear.
+            let bare = |s: &Option<Section>| s.clone().map(|s| Section { source: None, ..s });
+            match bare(&s.a) == bare(&s.b) {
+                true => out.hush(on, What::Section(s)),
+                false => out.add(on, What::Section(s)),
+            }
         }
     }
     let on = Owner::Master;

@@ -38,6 +38,37 @@ pub struct Section {
     pub name: String,
     /// As a clip's: 1 to 6, or 0 for none.
     pub colour: u8,
+    /// Which song what's in it was chosen from, in one that's put together
+    /// from several (M6 piece 15).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SectionSource>,
+}
+
+/// An Alternate as it was at one moment: that never changes, whatever is
+/// done in it later.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct SectionSource {
+    /// Its id.
+    pub alternate: String,
+    /// [`crate::Mark::to_bytes`].
+    pub moment: Vec<u8>,
+}
+
+/// A moment is a few numbers for each person who worked on the song.
+const MOST_MOMENT: usize = 4_096;
+
+fn read_source(m: &LoroMap) -> Option<SectionSource> {
+    let LoroValue::List(l) = crate::value(m, "source")? else {
+        return None;
+    };
+    let [LoroValue::String(alternate), LoroValue::Binary(moment)] = l.as_slice() else {
+        return None;
+    };
+    let fits = (1..=64).contains(&alternate.len()) && moment.len() <= MOST_MOMENT;
+    fits.then(|| SectionSource {
+        alternate: alternate.to_string(),
+        moment: moment.to_vec(),
+    })
 }
 
 impl Section {
@@ -86,6 +117,7 @@ fn read_one(id: &str, m: &LoroMap) -> Option<Section> {
         to,
         name: limits::name(&get_str(m, "name").unwrap_or_default()),
         colour: colour(get_f64(m, "colour").unwrap_or(0.0) as u8),
+        source: read_source(m),
     })
 }
 
@@ -114,6 +146,21 @@ pub(crate) fn read_sections(song: &LoroMap) -> Vec<Section> {
         }
     });
     settle(all)
+}
+
+fn write_source(m: &LoroMap, source: Option<&SectionSource>) -> Result<()> {
+    match source {
+        Some(s) => {
+            let v = vec![
+                LoroValue::String(s.alternate.as_str().into()),
+                LoroValue::Binary(s.moment.clone().into()),
+            ];
+            m.insert("source", v)?;
+        }
+        None if m.get("source").is_some() => m.delete("source")?,
+        None => {}
+    }
+    Ok(())
 }
 
 fn no(why: impl Into<String>) -> ModelError {
@@ -163,6 +210,7 @@ impl Project {
             to,
             name: name.into(),
             colour: c,
+            source: None,
         };
         self.write_section(&new)?;
         self.doc().commit();
@@ -215,6 +263,27 @@ impl Project {
         m.insert("at", vec![LoroValue::I64(s.from), LoroValue::I64(s.to)])?;
         m.insert("name", limits::name(&s.name).as_str())?;
         m.insert("colour", i64::from(colour(s.colour)))?;
+        write_source(&m, s.source.as_ref())
+    }
+
+    /// Say where what's in sections is from, or that it's from nowhere else.
+    /// Changes nothing that's heard.
+    /// `quietly`: it's no step for Undo.
+    pub fn set_section_sources(
+        &mut self,
+        all: &[(SectionId, Option<SectionSource>)],
+        quietly: bool,
+    ) -> Result<()> {
+        for (id, source) in all {
+            let m = self.section_map(id)?;
+            if read_source(&m) != *source {
+                write_source(&m, source.as_ref())?;
+            }
+        }
+        if quietly {
+            self.next_edit_is_setup();
+        }
+        self.doc().commit();
         Ok(())
     }
 

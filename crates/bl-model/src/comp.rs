@@ -90,7 +90,7 @@ impl Lanes {
 
 /// Whether `c` plays what `s` does wherever both are: the same file in the
 /// same place at the same level. Fades aren't counted.
-fn same_sound(c: &Clip, s: &Clip, map: &TempoMap) -> bool {
+pub(crate) fn same_sound(c: &Clip, s: &Clip, map: &TempoMap) -> bool {
     let same = c.asset == s.asset
         && c.gain_db == s.gain_db
         && c.stretch == s.stretch

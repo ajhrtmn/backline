@@ -252,6 +252,7 @@ fn a_thousand_sections_draw_in_bounds_at_any_zoom() {
             to: i * 1_000 + 999,
             name: "\u{202e}\u{1f3b8}".repeat(40),
             colour: (i % 9) as u8,
+            source: None,
         })
         .collect();
     std::sync::Arc::make_mut(&mut h.app.view).sections = all.into();

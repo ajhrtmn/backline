@@ -23,9 +23,9 @@ use crate::sections::{arrange, thawed};
 use crate::writer::own_value;
 use crate::writing::cuts::{patched, Laid, Patch};
 use bl_model::{
-    find_lane, Aside, Block, ClipId, Insert, Kin, Lane, LanePoint, LaneTarget, ModelError, NodeId,
+    find_lane, Aside, Block, Clips, Insert, Kin, Lane, LanePoint, LaneTarget, ModelError, NodeId,
     NodeKind, NodeSnapshot, Output, Passage, Project, ProjectSnapshot, Result, Section, SectionId,
-    Send, Strip, TakeIds, Written, GRAINS_PER_TICK, MAX_LANE_PLACE,
+    SectionSource, Send, Strip, TakeIds, Written, GRAINS_PER_TICK, MAX_LANE_PLACE,
 };
 use std::collections::{HashMap, HashSet};
 
@@ -92,7 +92,7 @@ pub fn bring(
         now_ms,
     )?;
     let mut same = None;
-    let done = p.bringing(theirs, |p| {
+    let done = p.bringing(&[theirs], |p| {
         // Clips may have learnt their bars since `before`.
         let start = p.snapshot();
         let mut b = Bringing {
@@ -100,7 +100,7 @@ pub fn bring(
             theirs,
             old: format!("Before \u{201c}{from}\u{201d}"),
             out: Brought::default(),
-            used: p.clip_ids(),
+            ids: p.clip_ids(),
         };
         match part {
             Part::Section { id, at } => b.section(p, id, *at)?,
@@ -127,14 +127,159 @@ pub fn bring(
     Ok(out)
 }
 
+/// What one section of a song that's put together is to be from.
+#[derive(Debug, Clone)]
+pub struct Choice<'a> {
+    /// Of this song.
+    pub section: SectionId,
+    pub from: &'a ProjectSnapshot,
+    pub source: SectionSource,
+    /// The song it's from now, if it was chosen before.
+    pub was: Option<&'a ProjectSnapshot>,
+}
+
+/// Choose where sections of this song are from (M6 piece 15), all of them as
+/// one undo step. What an earlier choice brought makes way without a trace;
+/// what you've done to it since is kept as [`bring`] keeps it. `name` is for
+/// that, and the Version from before.
+pub fn choose(p: &mut Project, choices: &[Choice], name: &str, now_ms: i64) -> Result<Brought> {
+    let mut yours = false;
+    let mut todo = Vec::new();
+    for c in choices {
+        let here = section(p, &c.section)?;
+        if same_section(&c.from.sections, &here).is_none() {
+            return Err(no(format!("\"{}\" isn't in all of those songs", here.name)));
+        }
+        let still = untouched(p, c, &here, &mut p.clip_ids())?;
+        if !(still && here.source.as_ref() == Some(&c.source)) {
+            yours |= !still;
+            todo.push(c);
+        }
+    }
+    if todo.is_empty() {
+        return Ok(Brought {
+            same: true,
+            ..Default::default()
+        });
+    }
+    let before = p.snapshot();
+    let kept = match yours {
+        true => Some(p.keep_before(&format!("Before choosing \u{201c}{name}\u{201d}"), now_ms)?),
+        false => None,
+    };
+    let songs: Vec<&ProjectSnapshot> = todo.iter().map(|c| c.from).collect();
+    let done = p.bringing(&songs, |p| {
+        let mut all = Brought::default();
+        for c in &todo {
+            let here = section(p, &c.section)?;
+            let mut b = Bringing {
+                kin: Kin::of(&p.snapshot(), c.from),
+                theirs: c.from,
+                old: format!("Before \u{201c}{name}\u{201d}"),
+                out: Brought::default(),
+                ids: p.clip_ids(),
+            };
+            untouched(p, c, &here, &mut b.ids)?;
+            let s = same_section(&c.from.sections, &here).ok_or_else(|| no("it's gone"))?;
+            // Named and coloured as it is here: only what's in it is theirs.
+            let s = Section {
+                name: here.name.clone(),
+                colour: here.colour,
+                ..s.clone()
+            };
+            b.replace(p, &s, &here)?;
+            let (from, to) = (here.from, here.from + s.to - s.from);
+            for (_, n) in p.snapshot().walk() {
+                if n.kind.holds_clips() && !n.clips.is_empty() {
+                    p.mend(n.id, from * GRAINS_PER_TICK)?;
+                    p.mend(n.id, to * GRAINS_PER_TICK)?;
+                }
+            }
+            p.set_section_sources(&[(here.id.clone(), Some(c.source.clone()))], false)?;
+            all.clips += b.out.clips;
+            all.muted += b.out.muted;
+            all.made.extend(b.out.made);
+            all.takes.extend(b.out.takes);
+            all.left_out.extend(b.out.left_out);
+            all.section = Some(here.id);
+        }
+        Ok(all)
+    });
+    let mut out = match done {
+        Ok(out) => out,
+        Err(e) => {
+            if let Some(v) = kept {
+                p.drop_kept(&v.id)?;
+            }
+            return Err(e);
+        }
+    };
+    out.takes.sort();
+    out.takes.dedup();
+    out.thawed = thawed(&before, p);
+    out.version = kept.map(|v| v.id).unwrap_or_default();
+    Ok(out)
+}
+
+fn section(p: &Project, id: &SectionId) -> Result<Section> {
+    let all = p.sections();
+    let one = all.into_iter().find(|s| s.id == *id);
+    one.ok_or_else(|| no("there's no such section"))
+}
+
+/// Whether a section holds what was chosen for it and nothing else, by the
+/// song it's from. What of it is known is noted in `ids`.
+fn untouched(p: &Project, c: &Choice, here: &Section, ids: &mut Clips) -> Result<bool> {
+    let Some(was) = c.was.filter(|_| here.source.is_some()) else {
+        return Ok(false);
+    };
+    let there = same_section(&was.sections, here);
+    let Some(s) = there.filter(|s| s.to - s.from == here.to - here.from) else {
+        return Ok(false);
+    };
+    let part = Passage {
+        from: s.from * GRAINS_PER_TICK,
+        to: s.to * GRAINS_PER_TICK,
+        at: here.from * GRAINS_PER_TICK,
+        until: here.to * GRAINS_PER_TICK,
+    };
+    let song = p.snapshot();
+    let b = Bringing {
+        kin: Kin::of(&song, was),
+        theirs: was,
+        old: String::new(),
+        out: Brought::default(),
+        ids: Clips::default(),
+    };
+    let mut still = true;
+    let mut seen = HashSet::new();
+    for (_, n) in was.walk() {
+        let Some(id) = b.kin.here(n.id) else { continue };
+        seen.insert(id);
+        if n.kind.holds_clips() {
+            still &= p.know_clips(id, was, &n.clips, part, ids)?;
+        }
+        let had = song.find(id).is_some_and(|o| !o.lanes.is_empty());
+        if had || !n.lanes.is_empty() {
+            still &= b.lane_writes(p, n, id, part).is_empty();
+        }
+    }
+    for (_, n) in song.walk() {
+        if n.kind.holds_clips() && !n.clips.is_empty() && !seen.contains(&n.id) {
+            still &= p.know_clips(n.id, was, &[], part, ids)?;
+        }
+    }
+    Ok(still)
+}
+
 struct Bringing<'a> {
     kin: Kin,
     theirs: &'a ProjectSnapshot,
     /// What a take of what was here is called.
     old: String,
     out: Brought,
-    /// Every clip's id in this song.
-    used: HashSet<ClipId>,
+    /// The clips of this song.
+    ids: Clips,
 }
 
 /// A place in the tree: in what, and after which neighbour.
@@ -480,7 +625,7 @@ impl Bringing<'_> {
         takes: &TakeIds,
     ) -> Result<()> {
         let (put, aside) =
-            p.bring_clips(here, self.theirs, &n.clips, part, takes, &mut self.used)?;
+            p.bring_clips(here, self.theirs, &n.clips, part, takes, &mut self.ids)?;
         self.out.clips += put;
         self.keep(p, here, &aside)
     }
@@ -574,9 +719,21 @@ impl Bringing<'_> {
         here: NodeId,
         part: Passage,
     ) -> Result<()> {
+        let writes = self.lane_writes(p, n, here, part);
+        p.write_lanes(&writes)
+    }
+
+    /// What there is to write for that: nothing if it's so already.
+    fn lane_writes(
+        &self,
+        p: &Project,
+        n: &NodeSnapshot,
+        here: NodeId,
+        part: Passage,
+    ) -> Vec<Written> {
         let song = p.snapshot();
         let Some(now) = song.find(here) else {
-            return Ok(());
+            return Vec::new();
         };
         let strip = Strip::Node(here);
         let mut writes = Vec::new();
@@ -599,7 +756,7 @@ impl Bringing<'_> {
                 writes.extend(self.laid(p, (strip, &l.target), &l.points, now, (&[], value), part));
             }
         }
-        p.write_lanes(&writes)
+        writes
     }
 
     fn laid(
@@ -729,7 +886,7 @@ impl Bringing<'_> {
                     &[],
                     Some(part),
                     &TakeIds::new(),
-                    &mut self.used,
+                    &mut self.ids,
                 )?;
                 self.keep(p, n.id, &aside)?;
             }
@@ -756,38 +913,8 @@ impl Bringing<'_> {
         };
         let clear = |a: &Section| a.from < s.to && s.from < a.to;
         let mut mark = s.clone();
-        let mut asides: Vec<(NodeId, Aside)> = Vec::new();
         let place = if let Some(o) = there {
-            mark.id = o.id.clone();
-            let was = o.to - o.from;
-            if long > was {
-                let more = Block::Empty { length: long - was };
-                arrange(p, &[old(0, o.to), more, old(o.to, Block::END)])?;
-            } else if long < was {
-                // What's here is taken out whole before its bars go.
-                let all = Passage {
-                    from: 0,
-                    to: 0,
-                    at: o.from * GRAINS_PER_TICK,
-                    until: o.to * GRAINS_PER_TICK,
-                };
-                for (_, n) in p.snapshot().walk() {
-                    if n.kind.holds_clips() {
-                        let none = TakeIds::new();
-                        let (_, aside) = p.bring_clips(
-                            n.id,
-                            self.theirs,
-                            &[],
-                            Some(all),
-                            &none,
-                            &mut self.used,
-                        )?;
-                        asides.push((n.id, aside));
-                    }
-                }
-                arrange(p, &[old(0, o.from + long), old(o.to, Block::END)])?;
-            }
-            o.from
+            return self.replace(p, &s, &o.clone());
         } else if at.is_none() && !ours.iter().any(clear) {
             // Nobody has said what's there: it's those bars.
             s.from
@@ -806,8 +933,62 @@ impl Bringing<'_> {
             arrange(p, &[old(0, place), more, old(place, Block::END)])?;
             place
         };
+        self.lay(p, &s, mark, place, Vec::new())
+    }
+
+    /// What a section of this song holds from here on is what `s` holds
+    /// there. What comes after moves if that's longer or shorter.
+    fn replace(&mut self, p: &mut Project, s: &Section, o: &Section) -> Result<()> {
+        let old = |from, to| Block::Old { from, to };
+        let (long, was) = (s.to - s.from, o.to - o.from);
+        let mut asides: Vec<(NodeId, Aside)> = Vec::new();
+        if long != was {
+            // What's here is taken out whole, and what's beside it ends or
+            // begins softly, before there are more bars or fewer.
+            let all = Passage {
+                from: 0,
+                to: 0,
+                at: o.from * GRAINS_PER_TICK,
+                until: o.to * GRAINS_PER_TICK,
+            };
+            for (_, n) in p.snapshot().walk() {
+                if n.kind.holds_clips() && !n.clips.is_empty() {
+                    let none = TakeIds::new();
+                    let (_, aside) =
+                        p.bring_clips(n.id, self.theirs, &[], Some(all), &none, &mut self.ids)?;
+                    asides.push((n.id, aside));
+                    p.draw_in(n.id, all.until)?;
+                }
+            }
+            match long > was {
+                true => {
+                    let more = Block::Empty { length: long - was };
+                    arrange(p, &[old(0, o.to), more, old(o.to, Block::END)])?;
+                }
+                false => {
+                    arrange(p, &[old(0, o.from + long), old(o.to, Block::END)])?;
+                }
+            }
+        }
+        let mark = Section {
+            id: o.id.clone(),
+            ..s.clone()
+        };
+        self.lay(p, s, mark, o.from, asides)
+    }
+
+    /// Put a section's stretch where there's room for it, and mark it.
+    fn lay(
+        &mut self,
+        p: &mut Project,
+        s: &Section,
+        mark: Section,
+        place: i64,
+        asides: Vec<(NodeId, Aside)>,
+    ) -> Result<()> {
+        let long = s.to - s.from;
         // Clips that were cut for it are more now.
-        self.used = p.clip_ids();
+        self.ids.used_now(p);
         let part = Passage {
             from: s.from * GRAINS_PER_TICK,
             to: s.to * GRAINS_PER_TICK,
@@ -847,7 +1028,7 @@ impl Bringing<'_> {
 
 /// The section here that's that one: by its id, or the only one with its
 /// name.
-fn same_section<'a>(ours: &'a [Section], s: &Section) -> Option<&'a Section> {
+pub fn same_section<'a>(ours: &'a [Section], s: &Section) -> Option<&'a Section> {
     if let Some(o) = ours.iter().find(|o| o.id == s.id) {
         return Some(o);
     }

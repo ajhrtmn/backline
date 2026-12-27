@@ -56,6 +56,23 @@ impl Past {
     pub fn read(&self, version: &str) -> Result<ProjectSnapshot> {
         self.place(version)?.song()
     }
+
+    /// Any moment of its history, by [`Mark::to_bytes`]. An error if it
+    /// isn't in it.
+    pub fn moment(&self, key: &[u8]) -> Result<Moment> {
+        let whole = Project::load(&self.0, None)?;
+        let at = frontiers_decode(key)?;
+        if whole.doc().frontiers_to_vv(&at).is_none() {
+            return Err(ModelError::Invalid(
+                "that moment isn't in this song's history".into(),
+            ));
+        }
+        Ok(Moment {
+            whole,
+            at,
+            before: None,
+        })
+    }
 }
 
 /// One Version, in a copy of the song that's only for going there.
@@ -90,6 +107,13 @@ impl Moment {
     pub fn read_alone(bytes: &[u8]) -> Result<ProjectSnapshot> {
         let doc = LoroDoc::from_snapshot(bytes)?;
         Ok(snapshot_of(&doc))
+    }
+}
+
+impl Mark {
+    /// To be kept, and gone back to with [`Past::moment`].
+    pub fn to_bytes(&self) -> Vec<u8> {
+        self.0.encode()
     }
 }
 
