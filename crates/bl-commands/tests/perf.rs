@@ -6,7 +6,7 @@ use bl_commands::{run, write_line, Context};
 use bl_edit::lanes::FADER;
 use bl_edit::writing::Ride;
 use bl_model::{
-    LanePoint, LaneTarget, NodeId, NodeKind, Project, Strip, Written, GRAINS_PER_QUARTER,
+    Clip, LanePoint, LaneTarget, NodeId, NodeKind, Project, Strip, Written, GRAINS_PER_QUARTER,
     MAX_LANE_POINTS,
 };
 use std::time::Instant;
@@ -144,4 +144,37 @@ fn automation_follows_the_clips_of_64_tracks_in_50_ms() {
         alone.0, with.0
     );
     assert!(with.0 <= 50.0 * slack(), "{with:?}");
+}
+
+/// One cut through a thousand tracks, and one at both ends of a stretch.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn a_cut_through_1000_tracks_lands_in_100_ms_as_one_undo_step() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let nodes = tracks(&mut p, 1_000, 0);
+    for n in &nodes {
+        let c = Clip {
+            asset: "tone".into(),
+            length: 480_000,
+            ..Clip::default()
+        };
+        p.add_clip(*n, &c).unwrap();
+    }
+    p.snapshot();
+    let count = |p: &Project| {
+        let s = p.snapshot();
+        s.walk().iter().map(|(_, n)| n.clips.len()).sum::<usize>()
+    };
+    say(&mut p, "clip.cut 3s");
+    assert_eq!(count(&p), 2_000);
+    p.undo().unwrap();
+    assert_eq!(count(&p), 1_000);
+    let one = timed(&mut p, "clip.cut 3s");
+    let both = timed(&mut p, "range.split --from 2s --to 5s");
+    println!(
+        "a cut through 1,000 tracks {:.1} ms, {:.1} at worst; at both ends of a stretch {:.1} ms",
+        one.0, one.1, both.0
+    );
+    assert!(one.0 <= 100.0 * slack(), "{one:?}");
+    assert!(both.0 <= 200.0 * slack(), "2,000 cuts: {both:?}");
 }

@@ -806,7 +806,7 @@ fn the_toolbar_never_pushes_the_tracks_out_of_the_window() {
     let mut lanes = Hand::new(&["auto.draw \"Kick In\" pan 1.1=L60,1.3=R20"]);
     let vox = lanes.id("Kick In");
     lanes.app.edit.auto.open.insert(vox);
-    for tool in [bl_edit::Tool::Smart, bl_edit::Tool::Pencil] {
+    for tool in bl_edit::Tool::ALL {
         lanes.app.edit.tool = tool;
         for width in (700..1700).step_by(50) {
             let right = |h: &mut Hand| {

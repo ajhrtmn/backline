@@ -65,7 +65,7 @@ impl LaneView {
             }
             LaneTarget::Plugin { uid, param } => {
                 let i = plugin(uid);
-                let own = i.and_then(|i| i.params.iter().find(|p| p.id == param));
+                let own = i.and_then(|i| i.setting(param));
                 (
                     i.and_then(|i| lanes::plugin_travel(&i.kind, param)),
                     own.map_or(0.5, |p| p.value),
@@ -161,7 +161,9 @@ impl NodeView {
         let known = |p: &&crate::view::ParamView| {
             p.id.eq_ignore_ascii_case(param) || p.name.eq_ignore_ascii_case(param)
         };
-        let id = match i.params.iter().find(known) {
+        let insert = !matches!(whose, "instrument") && !whose.starts_with("midi");
+        let blend = insert.then_some(&i.blend);
+        let id = match i.params.iter().find(known).or(blend.filter(known)) {
             Some(p) => p.id,
             None if i.params.is_empty() => param,
             None => return None,
@@ -240,6 +242,7 @@ mod tests {
                 "track.add aux Hall",
                 "send.set Keys Hall -9",
                 "insert.add Keys compressor",
+                "insert.mix Keys 1 60",
                 "fader.set Keys -3",
                 "auto.draw Keys 1.ratio 1.1=2,3.1=8",
                 "auto.draw master fader 1.1=-6",
@@ -253,6 +256,7 @@ mod tests {
             ("mute", "Mute", 0.0),
             ("send:Hall", "Send to Hall", -9.0),
             ("1.ratio", "Compressor Ratio", 4.0),
+            ("1.blend", "Compressor Blend", 60.0),
         ] {
             let t = keys.setting(word).unwrap();
             let l = keys.blank(&t);
@@ -262,7 +266,17 @@ mod tests {
         for word in ["instrument.cutoff", "midi1.rate"] {
             assert!(keys.blank(&keys.setting(word).unwrap()).travel.is_some());
         }
-        for odd in ["", "9.ratio", "1.nope", "send:Nobody", "midi9.x", "1", "."] {
+        for odd in [
+            "",
+            "instrument.blend",
+            "midi1.blend",
+            "9.ratio",
+            "1.nope",
+            "send:Nobody",
+            "midi9.x",
+            "1",
+            ".",
+        ] {
             assert_eq!(keys.setting(odd), None, "{odd}");
         }
         let l = &keys.lanes[0];

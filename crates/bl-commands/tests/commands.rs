@@ -457,6 +457,12 @@ fn routing_by_typing() {
         .to_string()
         .contains("back into itself"));
     ok(&mut p, "track.output Verb main");
+    assert!(ok(&mut p, "send.on Vox Verb").contains("is off"));
+    ok(&mut p, "send Vox Verb -3 --pre");
+    assert!(ok(&mut p, "send.on Vox Verb").contains("is on"));
+    assert!(err(&mut p, "send.on Vox Kick")
+        .to_string()
+        .contains("no send"));
     ok(&mut p, "send.remove Vox Verb");
     assert!(err(&mut p, "send.remove Vox Verb")
         .to_string()
@@ -764,6 +770,59 @@ fn installed_plugins_go_in_by_a_readable_id() {
     ] {
         err(&mut p, bad);
     }
+}
+
+#[test]
+fn every_insert_blends_by_hand_by_lane_and_by_modulator() {
+    let mut p = Project::new(Some(1)).unwrap();
+    for l in [
+        "track.add instrument Vox",
+        "instrument.set Vox synth",
+        "insert.add Vox delay",
+        "insert.add Vox compressor",
+        "insert.add Vox \"ext:VST3:Glue\"",
+        "insert.add master limiter",
+    ] {
+        ok(&mut p, l);
+    }
+    assert!(ok(&mut p, "insert.mix Vox 2 40%").contains("blend 40%"));
+    assert!(ok(&mut p, "insert.mix Vox 3 33.333").contains("blend 33.33%"));
+    assert!(ok(&mut p, "insert.mix master 1 140").contains("100% (as far as it goes)"));
+    let mix = |p: &Project| -> Vec<f64> {
+        let s = p.snapshot();
+        s.roots[0].inserts.iter().map(|i| i.mix).collect()
+    };
+    assert_eq!(mix(&p), [100.0, 40.0, 33.333]);
+    for bad in [
+        "Vox 2 nan",
+        "Vox 2 x",
+        "Vox 4 50",
+        "Vox 0 50",
+        "Nobody 1 50",
+        "Vox 2 inf",
+    ] {
+        err(&mut p, &format!("insert.mix {bad}"));
+    }
+    // A delay's own mix is another setting; a plugin's lane keeps to 0..100.
+    ok(&mut p, "auto.draw Vox 1.mix 1.1=0.5");
+    ok(&mut p, "auto.draw Vox 1.blend 1.1=50");
+    ok(&mut p, "auto.draw Vox 2.Blend 1.1=20,2.1=80");
+    ok(&mut p, "auto.draw Vox 3.blend 1.1=250");
+    err(&mut p, "auto.draw Vox instrument.blend 1.1=50");
+    let said = ok(&mut p, "auto.list Vox");
+    for name in ["Delay Mix", "Delay Blend", "Compressor Blend", "Glue Blend"] {
+        assert!(said.contains(name), "{name}: {said}");
+    }
+    assert!(ok(&mut p, "auto.points Vox 3.blend").contains("100"));
+    assert_eq!(
+        bl_commands::moved_to("insert.mix Vox 2 30"),
+        Some(("Vox".into(), "2.insert:mix".into(), Some("30".into())))
+    );
+    ok(&mut p, "mod.add Vox 2 lfo");
+    ok(&mut p, "mod.target Vox 2 1 blend 25");
+    assert!(ok(&mut p, "mod.list Vox 2").contains("blend 25%"));
+    ok(&mut p, "mod.add Vox instrument lfo");
+    err(&mut p, "mod.target Vox instrument 1 blend 25");
 }
 
 #[test]

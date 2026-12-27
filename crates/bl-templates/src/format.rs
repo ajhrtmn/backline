@@ -123,6 +123,9 @@ pub struct SendT {
     pub level_db: f64,
     #[serde(default, skip_serializing_if = "no")]
     pub pre: bool,
+    /// Switched off.
+    #[serde(default, skip_serializing_if = "no")]
+    pub off: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -134,6 +137,9 @@ pub struct Plugin {
     pub bypass: bool,
     #[serde(default, skip_serializing_if = "no")]
     pub gain_match: bool,
+    /// How much of it is heard, in percent; not said when that's all.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mix: Option<f64>,
     /// An installed plugin's own settings, by the hash of the file beside
     /// the templates that holds them.
     #[serde(default, skip_serializing_if = "Option::is_none")]

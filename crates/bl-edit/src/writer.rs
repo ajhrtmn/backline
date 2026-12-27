@@ -116,10 +116,23 @@ impl<'a> Desk<'a> {
                 let spec = bl_dsp::spec(&i.kind)
                     .or_else(|| bl_dsp::instrument_spec(&i.kind))
                     .or_else(|| bl_dsp::midi_fx_spec(&i.kind));
+                let ours = spec.is_some_and(|s| matches!(s.host, bl_dsp::Host::Backline));
+                if *param == bl_dsp::BLEND.id {
+                    // Backline blends every insert itself; its number comes
+                    // after the settings of a plugin it runs.
+                    let nth = spec.filter(|_| ours).map_or(0, |s| s.params.len());
+                    return Some(Found {
+                        lane: lane.cloned(),
+                        travel: lanes::plugin_travel(&i.kind, param)?,
+                        own: Some(i.mix),
+                        key: plugin_key(&i.uid).setting(nth),
+                        says: true,
+                        heard: on && n.is_none_or(|n| n.frozen.is_none()),
+                    });
+                }
                 let known = spec.and_then(|s| s.param(param));
                 let set = i.params.iter().find(|p| p.0 == *param).map(|p| p.1);
                 let own = set.or(known.map(|k| f64::from(k.1.default)));
-                let ours = spec.is_some_and(|s| matches!(s.host, bl_dsp::Host::Backline));
                 let key = match known.filter(|_| ours) {
                     Some((nth, _)) => plugin_key(&i.uid).setting(nth),
                     None => own_key(),

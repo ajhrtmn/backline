@@ -175,6 +175,13 @@ fn clip_command() -> impl Strategy<Value = String> {
                 }
                 s
             }),
+        2 => (pos(), prop::sample::select(vec!["", "", " --tracks Kick..Bass", " --tracks Drums", " --tracks nope"]), mode())
+            .prop_map(|(at, t, m)| format!("clip.cut {}{t}{m}", quote(&at))),
+        3 => (clip_ref(), prop::option::of(clip_ref())).prop_map(|(a, b)| match b {
+            Some(b) => format!("clip.join {}", quote(&format!("{a},{b}"))),
+            None => format!("clip.join {}", quote(&a)),
+        }),
+        2 => (1usize..4).prop_map(|n| format!("clip.join Keys#{n}")),
         1 => Just("clip.list".to_string()),
     ]
 }
@@ -237,6 +244,8 @@ fn lane_command() -> impl Strategy<Value = String> {
             "1.ratio",
             "1.threshold",
             "2.level",
+            "1.blend",
+            "2.blend",
             "1.shape",
             "instrument.cutoff",
             "midi1.rate",
@@ -482,6 +491,7 @@ fn command() -> impl Strategy<Value = String> {
         1 => (name(), name()).prop_map(|(n, b)| format!("track.output {} {}", quote(&n), quote(&b))),
         1 => name().prop_map(|n| format!("track.output {} main", quote(&n))),
         2 => (name(), name(), prop::sample::select(vec!["", " -12", " 99", " -inf", " nan", " 0 --pre"])).prop_map(|(n, b, l)| format!("send.set {} {}{l}", quote(&n), quote(&b))),
+        1 => (name(), name(), prop::sample::select(vec!["", " on", " off", " maybe"])).prop_map(|(n, b, w)| format!("send.on {} {}{w}", quote(&n), quote(&b))),
         1 => (name(), name()).prop_map(|(n, b)| format!("send.remove {} {}", quote(&n), quote(&b))),
         3 => (name(), prop::sample::select(vec!["compressor", "Limiter", "tone", "noise", "utility", "gate", "fuzzbox", ""]), prop::sample::select(vec!["", " 1", " 3", " 13", " 0", " x"])).prop_map(|(n, k, at)| format!("insert.add {} {}{at}", quote(&n), quote(k))),
         1 => (name(), prop::sample::select(vec!["1", "2", "12", "0", "x"])).prop_map(|(n, i)| format!("insert.remove {} {i}", quote(&n))),
@@ -491,9 +501,10 @@ fn command() -> impl Strategy<Value = String> {
         4 => (prop::sample::select(vec!["Kick 1", "Vox 1", "Bass 2", "master 1", "Keys instrument", "Keys inst", "Vox instrument", "Kick 13", "Kick x", ""]), prop::sample::select(vec![
             "add", "add", "add", "remove", "on", "set", "set", "target", "target", "list",
         ]), prop::sample::select(vec![
-            "lfo gain", "lfo cutoff -80", "envelope level 1e30", "follower threshold nan", "lfo swap", "lfo", "wobble", "1", "2", "5", "0",
+            "lfo gain", "lfo blend 40", "1 blend -100", "lfo cutoff -80", "envelope level 1e30", "follower threshold nan", "lfo swap", "lfo", "wobble", "1", "2", "5", "0",
             "1 on", "1 off", "1 rate 1e30", "1 shape random", "1 length bar", "1 trigger notes", "1 attack nan", "1 gain 50", "1 gain -999", "1 cutoff off", "1 level 20%", "2 ratio x",
         ])).prop_map(|(at, verb, rest)| format!("mod.{verb} {at} {rest}")),
+        2 => (name(), prop::sample::select(vec!["1 50", "1 0", "2 100", "1 33.3%", "1 -5", "1 1e30", "1 nan", "13 50", "1 half"])).prop_map(|(n, x)| format!("insert.mix {} {x}", quote(&n))),
         1 => (name(), prop::sample::select(vec!["1", "1 on", "2 off", "13 on", "1 sideways"])).prop_map(|(n, x)| format!("insert.match {} {x}", quote(&n))),
         1 => (name(), prop::sample::select(vec!["1", "1 on", "3 off", "0"])).prop_map(|(n, x)| format!("insert.delta {} {x}", quote(&n))),
         1 => (name(), prop::sample::select(vec!["on", "off", "maybe"])).prop_map(|(n, x)| format!("strip.match {} {x}", quote(&n))),
@@ -607,7 +618,9 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
                 prop_assert!(m.targets.len() <= bl_model::MAX_MOD_TARGETS);
                 for (id, d) in &m.targets {
                     let p = spec.and_then(|s| s.param(id));
-                    prop_assert!(p.is_some_and(|(_, p)| p.can_modulate()), "{id}");
+                    let blend = id == bl_dsp::BLEND.id;
+                    let moves = blend || p.is_some_and(|(_, p)| p.can_modulate());
+                    prop_assert!(moves, "{id}");
                     prop_assert!((-1.0..=1.0).contains(d));
                 }
                 let own = bl_dsp::modulator_spec(&m.kind);
@@ -619,6 +632,7 @@ fn assert_sane(s: &ProjectSnapshot) -> Result<(), TestCaseError> {
             }
         }
         for ins in &n.inserts {
+            prop_assert!((0.0..=100.0).contains(&ins.mix), "blend {}", ins.mix);
             // Every built-in setting stays in its range.
             if let Some(spec) = bl_dsp::spec(&ins.kind) {
                 for (k, v) in &ins.params {

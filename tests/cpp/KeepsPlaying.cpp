@@ -90,9 +90,11 @@ struct AnyEdit
     /** What a lane can be for: some of it is never there. */
     juce::String setting()
     {
-        return any ({ "fader", "fader", "pan", "mute", "send:Verb", "send:Echo", "1.threshold", "1.gain", "1.midGain1", "2.length", "1.wet", "2.mix",
+        return any ({ "fader", "fader", "pan", "mute", "send:Verb", "send:Echo", "1.threshold", "1.gain", "1.midGain1", "2.length", "1.wet", "2.mix", "1.blend", "1.blend", "2.blend",
                       "instrument.cutoff", "instrument.level", "midi1.rate", "midi1.semitones" });
     }
+    /** A slot that has something in it, most of the time. */
+    juce::String filled()  { return any ({ "Kick 1", "Vox 1", "Vox 2", "Verb 1", track() + " " + slot() }); }
     /** With or without the lanes under it. */
     juce::String follow()  { return any ({ "", " --lanes" }); }
     juce::String stretch()
@@ -120,12 +122,13 @@ struct AnyEdit
                  "clip.add Kick tone 0s 4s", "clip.add Kick quiet 5s 2s", "clip.add Vox quiet 0s 6s", "comp.keep Vox Low", "comp.new Vox",
                  "clip.add Vox tone 1s 3s", "comp.keep Vox High",
                  "clip.new Keys 0s 4s", "note.add Keys#1 C4 0 1", "note.add Keys#1 E4 1 1", "midifx.add Keys arp",
-                 "auto.draw Kick fader 0s=-12,3s=0:s-curve,6s=-6", "auto.draw Vox 2.length 0s=100,4s=600", "auto.draw Vox send:Verb 1s=-20,2s=0" };
+                 "auto.draw Kick fader 0s=-12,3s=0:s-curve,6s=-6", "auto.draw Vox 2.length 0s=100,4s=600", "auto.draw Vox send:Verb 1s=-20,2s=0",
+                 "mod.add Kick 1 lfo threshold" };
     }
 
     juce::String next()
     {
-        switch (upTo (87))
+        switch (upTo (97))
         {
             case 0:  return "track.add " + any ({ "audio", "instrument", "aux", "stack", "folder", "vca" }) + " " + track();
             case 1:  return "track.add " + any ({ "audio", "instrument", "stack" }) + " " + track() + " --in " + any ({ "Drums", "Gtrs" });
@@ -206,6 +209,12 @@ struct AnyEdit
                                    "auto.fill " + track() + " " + setting() + " -9" + stretch(),
                                    any ({ "auto.copy ", "auto.move " }) + track() + " " + setting() + stretch() + " --at " + place() + any ({ "", " --on Bass", " --for pan" }) });
             case 84: return "auto.on " + any ({ track(), "master" }) + " " + setting() + " " + onOff();
+            case 87: case 88: case 89: return "insert.mix " + filled() + " " + any ({ "0", "30", "50", "99.9", "100", "100" });
+            case 90: return "send.on " + any ({ "Vox Verb", "Vox Verb", track() + " Echo" }) + " " + onOff();
+            case 91: return "mod.target " + any ({ "Kick 1", "Kick 1", filled() }) + " 1 blend " + any ({ "40", "-60", "off" });
+            case 92: return "clip.cut " + place() + any ({ "", "", " --tracks Kick..Vox" });
+            case 93: return any ({ "range.split" + stretch(), "clip.split Keys#1 " + place() });
+            case 94: case 95: return "clip.join " + any ({ "Keys#1", "Keys#1", "Keys#1,Keys#2,Keys#3", clip() }); // sound needs a folder: Cutting.cpp
             default: return any ({ "undo", "redo", "redo" });
         }
     }

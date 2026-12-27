@@ -19,6 +19,7 @@ pub(crate) fn read_midi_fx(m: &LoroMap) -> Vec<Insert> {
     for i in &mut l {
         i.gain_match = false;
         i.delta = false;
+        i.mix = crate::ALL_WET;
     }
     l
 }
@@ -98,20 +99,7 @@ impl Project {
                 params.iter().map(|(k, v)| (short(k), *v)).collect();
             params.sort_by(|a, b| a.0.cmp(&b.0));
             params.dedup_by(|a, b| a.0 == b.0);
-            list.insert(
-                at,
-                Insert {
-                    state: None,
-                    uid: String::new(),
-                    sidechain: None,
-                    modulators: Vec::new(),
-                    kind: kind.to_owned(),
-                    bypass: false,
-                    gain_match: false,
-                    delta: false,
-                    params,
-                },
-            );
+            list.insert(at, Insert::new(kind, params));
             Ok(at)
         })
     }

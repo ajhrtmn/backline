@@ -4,6 +4,7 @@
 //! into points ([`thinned`]).
 
 use bl_dsp::automation::{Curve, Knot, Part, Shape, Travel};
+use bl_dsp::BLEND;
 use bl_model::{
     grain_quarters, limits, Insert, Lane, LanePoint, LaneTarget, LineShape, NodeSnapshot, TempoMap,
 };
@@ -18,6 +19,11 @@ pub const SEND: Travel = Travel::Level { top: 6.0 };
 /// The law of one of a plugin's settings. An installed plugin's settings
 /// all count from 0 to 1. `None` for a plugin or setting nobody knows.
 pub fn plugin_travel(kind: &str, param: &str) -> Option<Travel> {
+    if param == BLEND.id {
+        // Of an insert; an instrument has nothing going in.
+        let there = bl_dsp::hosted_id(kind).is_some() || bl_dsp::spec(kind).is_some();
+        return there.then_some(Travel::Setting(&BLEND));
+    }
     if bl_dsp::hosted_id(kind).is_some() {
         return Some(Travel::Share);
     }

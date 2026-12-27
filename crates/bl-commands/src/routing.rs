@@ -88,6 +88,28 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "send.on",
+        aliases: &["send.switch"],
+        usage: "send.on <track> <bus> [on|off]",
+        summary: "Switch a send off, or on again; its level and its automation wait. With no on/off it flips.",
+        positional: (2, 3),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let b = node(&s, a.at(1))?;
+            let now = n.sends.iter().any(|s| s.to == b.id && s.on);
+            let on = crate::mixer::switch(a, 2, now)?;
+            ws.project_mut().set_send_on(n.id, b.id, on)?;
+            Ok(Outcome::changed(format!(
+                "\"{}\"'s send to \"{}\" is {}",
+                path_of(&s, n.id),
+                path_of(&s, b.id),
+                if on { "on" } else { "off" }
+            )))
+        },
+    },
+    CommandSpec {
         name: "send.remove",
         aliases: &["unsend"],
         usage: "send.remove <track> <bus>",

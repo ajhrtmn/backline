@@ -16,6 +16,7 @@ use crate::{Args, CommandError, Outcome, Result, Workspace};
 use base64::engine::general_purpose::STANDARD_NO_PAD as BASE64;
 use base64::Engine as _;
 use bl_dsp::automation::Travel;
+use bl_dsp::BLEND;
 use bl_edit::writing::cuts::{patched, split, Laid, Patch};
 use bl_edit::writing::{fill, Reshape, Transition};
 use bl_edit::{lanes, Division, Grid};
@@ -124,7 +125,10 @@ impl Place {
                 "that plugin was put in by an early Backline: take it out and put it in again to automate it".into(),
             ));
         }
-        let named = param_named(&ins.kind, param.trim()).ok_or_else(|| {
+        // An insert has a blend beside its plugin's settings.
+        let on_insert = !whose.starts_with("inst") && !whose.starts_with("midi");
+        let blend = || (on_insert && is_blend(param.trim())).then(|| BLEND.id.into());
+        let named = param_named(&ins.kind, param.trim(), blend).ok_or_else(|| {
             a.wrong(format!(
                 "{} has no setting \"{}\"",
                 plugin_name(&ins.kind),
@@ -190,6 +194,7 @@ pub fn moved_to(line: &str) -> Option<(String, String, Option<String>)> {
         "pan.set" => ("pan".into(), 2),
         "mute" => ("mute".into(), 2),
         "send.set" => (format!("send:{}", at(2)?), 3),
+        "insert.mix" => (format!("{}.{}", at(2)?, BLEND.id), 3),
         "insert.set" => (format!("{}.{}", at(2)?, at(3)?), 4),
         "instrument.param" => (format!("instrument.{}", at(2)?), 3),
         "midifx.param" => (format!("midi{}.{}", at(2)?, at(3)?), 4),
@@ -200,19 +205,30 @@ pub fn moved_to(line: &str) -> Option<(String, String, Option<String>)> {
 
 /// "Compressor Ratio"; a setting of an installed plugin by its id.
 pub fn plugin_setting_name(kind: &str, param: &str) -> String {
+    if param == BLEND.id {
+        return format!("{} {}", plugin_name(kind), BLEND.name);
+    }
     let own = spec_of(kind).and_then(|s| s.param(param));
     format!("{} {}", plugin_name(kind), own.map_or(param, |p| p.1.name))
 }
 
+/// Whether a word means an insert's blend.
+fn is_blend(word: &str) -> bool {
+    word.eq_ignore_ascii_case(BLEND.id) || word.eq_ignore_ascii_case(BLEND.name)
+}
+
 /// The id of a setting by its id or name. An installed plugin's settings
 /// are its own business: any id is taken as it is.
-fn param_named(kind: &str, want: &str) -> Option<String> {
+fn param_named(kind: &str, want: &str, blend: impl Fn() -> Option<String>) -> Option<String> {
     let known = spec_of(kind).map_or(&[][..], |s| s.params);
     let named = |p: &&bl_dsp::ParamSpec| {
         p.id.eq_ignore_ascii_case(want) || p.name.eq_ignore_ascii_case(want)
     };
     if let Some(p) = known.iter().find(named) {
         return Some(p.id.into());
+    }
+    if let Some(blend) = blend() {
+        return Some(blend);
     }
     let open = lanes::plugin_travel(kind, want) == Some(Travel::Share);
     (open && !want.is_empty()).then(|| want.to_owned())

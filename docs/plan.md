@@ -1116,10 +1116,8 @@ All of it is in M6 (decided by AJ, Dec 24, 2026): pieces 8, 8a and 8b.
   - `insert.mix <track> <slot> <percent>`.
 - **Send levels where you mix** (M6 piece 8b). The inspector has a level knob
   per send (`send.set`) and lanes can ride it (M6 piece 7); the mixer's strips
-  only list the first three sends as text. They get the same knob, with pre/post,
-  on/off and "add a send", and show every send. Pan on a send is in §2y.
-- **Cut a clip anywhere** (M6 piece 8b). Today `clip.split` cuts the selected
-  clip at the playhead. Also: a scissors tool that cuts where you click, a cut
+  show every send with the same knob, pre/post, on/off and "add a send". Pan on a send is in §2y.
+- **Cut a clip anywhere** (M6 piece 8b): a scissors tool that cuts where you click, a cut
   at both ends of a time selection, and a cut through every selected track at
   once. Snapping follows the edit mode; a modifier turns it off, down to the
   sample. No click at the cut: the two halves play as the whole did.
@@ -1137,6 +1135,19 @@ All of it is in M6 (decided by AJ, Dec 24, 2026): pieces 8, 8a and 8b.
   cutting a clip takes the lanes under it along.
 - **Any track or stack, anywhere, any time** is already M6 piece 8a: dragged in
   the track view and the mixer, in and out of stacks, while playing.
+
+### A finger on the desktop window (Dec 26, 2026, AJ)
+
+"UX should consider touch input highly as well", with mouse and keyboard as the
+main way in. New controls follow BL-TCH-01 to 03 in
+`docs/design/backline-rules.md` since M6 piece 8b. What was there before is a
+piece of its own, best before M7's mixer desk adds more controls:
+
+- A long press opens the menu a right-click does, everywhere at once (in the
+  shell, not per control). Two fingers scroll, a pinch zooms.
+- Go through every control for targets under 24 points, and for anything only a
+  hover, a held key or a double-click reaches.
+- **Exit test:** record, comp, cut, mix and export a song with touch events only.
 
 ## 2w. Quick controls and plugin views (Dec 24, 2026, AJ)
 
@@ -1300,7 +1311,6 @@ pulled forward on its own.
 
 | Group | Feature | Today |
 |---|---|---|
-| **Audio editing** | Join clips into one (`clip.join`; **M6 piece 8b**) | The key answers "later in M2" |
 | | Reverse a clip | Nothing |
 | | Strip silence: threshold, shortest gap, room before and after | Nothing |
 | | Ripple edit: delete or insert time and close the gap, on some tracks or all | Shuffle mode, one track at a time |

@@ -293,6 +293,9 @@ impl crate::Project {
                 Place::Hosted(slot, param) => (Some(slot), param),
                 Place::HostedInstrument(param) => (None, param),
                 Place::Send(n) => {
+                    // Off, it's silent whoever holds it.
+                    let sends = &song.nodes().get(usize::try_from(row).ok()?)?.sends;
+                    sends.get(n).filter(|s| s.on)?;
                     return Some(BridgeHeld {
                         row,
                         slot: i32::try_from(n).ok()?,
@@ -300,7 +303,7 @@ impl crate::Project {
                         param: String::new(),
                         index: -1,
                         value: value as f32,
-                    })
+                    });
                 }
                 _ => return None,
             };

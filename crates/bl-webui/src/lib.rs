@@ -24,6 +24,7 @@ mod order;
 pub mod pads;
 mod ranges;
 pub mod roll;
+mod scissors;
 pub mod take_lanes;
 pub use bl_dsp::taper;
 mod tempo_row;

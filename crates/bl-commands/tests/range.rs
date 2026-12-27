@@ -85,6 +85,38 @@ fn a_range_splits_at_both_its_ends() {
 }
 
 #[test]
+fn a_cut_goes_through_every_clip_at_a_place_as_one_step() {
+    let mut p = band();
+    let before = p.snapshot();
+    let said = ok(&mut p, "clip.cut 2s");
+    assert!(said.contains("2 clips"), "{said}");
+    assert_eq!(spans(&p, "Kick"), [(0, 20), (20, 40)]);
+    assert_eq!(spans(&p, "Snare"), [(10, 20)], "it ends just there");
+    assert_eq!(spans(&p, "Bass"), [(20, 60)], "it starts just there");
+    assert_eq!(spans(&p, "Keys"), [(0, 20), (20, 40)]);
+    ok(&mut p, "undo");
+    assert_eq!(p.snapshot(), before);
+    ok(&mut p, "cut 1.5s --tracks Kick..Snare");
+    assert_eq!(spans(&p, "Kick"), [(0, 15), (15, 40)]);
+    assert_eq!(spans(&p, "Snare"), [(10, 15), (15, 20)]);
+    assert_eq!(spans(&p, "Keys"), [(0, 40)], "not one of the tracks");
+    // On the grid unless told otherwise: a quarter is half a second.
+    ok(&mut p, "undo");
+    ok(&mut p, "clip.cut 1.7s --mode grid --grid 1/4 --tracks Kick");
+    assert_eq!(spans(&p, "Kick"), [(0, 15), (15, 40)]);
+    for no in [
+        "clip.cut 10s",
+        "clip.cut 0s",
+        "clip.cut never",
+        "clip.cut 1s --tracks Nobody",
+    ] {
+        let was = p.snapshot();
+        refused(&mut p, no);
+        assert_eq!(p.snapshot(), was, "{no}");
+    }
+}
+
+#[test]
 fn a_copied_range_lands_right_after_itself() {
     let mut p = band();
     ok(
@@ -221,4 +253,54 @@ fn a_time_selection_is_asked_of_the_window() {
     );
     assert!(window_command("select.range 1s").unwrap().is_err());
     assert!(window_command("select.range x y").unwrap().is_err());
+}
+
+#[test]
+fn joining_takes_clips_on_one_track_and_says_why_it_cant() {
+    let mut p = band();
+    ok(&mut p, "note.add Keys#1 C4 0 1");
+    ok(&mut p, "note.add Keys#1 E4 4 1");
+    ok(&mut p, "clip.split Keys#1 1.7s");
+    assert_eq!(spans(&p, "Keys"), [(0, 17), (17, 40)]);
+    let said = ok(&mut p, "clip.join Keys#1");
+    assert!(said.contains("joined 2 clips on \"Keys\""), "{said}");
+    assert_eq!(spans(&p, "Keys"), [(0, 40)]);
+    ok(&mut p, "undo");
+    assert_eq!(spans(&p, "Keys").len(), 2);
+    ok(&mut p, "clip.join Keys#1,Keys#2");
+    // Alone, on two tracks, of two kinds, twice the same, not there.
+    for no in [
+        "clip.join Keys#1",
+        "clip.join Kick#1,Bass#1",
+        "clip.join Kick#1,Keys#1",
+        "clip.join Keys#1,Keys#1",
+        "clip.join Keys#1,Keys#9",
+        "clip.join ,",
+        "clip.join \"\"",
+    ] {
+        let said = refused(&mut p, no);
+        assert!(!said.is_empty(), "{no}");
+    }
+    // Recordings become a new file, so there has to be somewhere to put it.
+    ok(&mut p, "clip.split Kick#1 2s");
+    let said = refused(&mut p, "clip.join Kick#1");
+    assert!(said.contains("project folder"), "{said}");
+}
+
+#[test]
+fn a_cut_and_a_join_hold_at_a_clips_first_and_last_sample() {
+    let mut p = band();
+    let end = 4 * 48_000;
+    for at in ["0", &end.to_string()] {
+        refused(&mut p, &format!("clip.split Kick#1 {at}"));
+    }
+    ok(&mut p, "clip.split Kick#1 1");
+    ok(&mut p, &format!("clip.split Kick#2 {}", end - 1));
+    let s = p.snapshot();
+    let (_, n) = s.walk().into_iter().find(|x| x.1.name == "Kick").unwrap();
+    let mut long: Vec<_> = n.clips.iter().map(|c| (c.start, c.length)).collect();
+    long.sort_unstable();
+    assert_eq!(long, [(0, 1), (1, end - 2), (end - 1, 1)]);
+    // One sample can't be cut again.
+    refused(&mut p, "clip.cut 0 --tracks Kick");
 }

@@ -128,8 +128,7 @@ to CI.
   `bl-webui/src/waves.rs` (height and place, gain, fades, loops, stretches,
   each sample close in, nothing done twice, 400 random clips and views).
 - **Comping:** `tests/cpp/Comping.cpp` compares 50 joins with a perfect
-  crossfade worked out from the takes, allowing for the two samples Tracktion
-  plays every file late. Its takes come in as the app brings them, so one at
+  crossfade worked out from the takes. Its takes come in as the app brings them, so one at
   another rate plays from its copy at the song's: Tracktion's own resampler
   is up to 0.025 off. Below it: `bl-model/src/comp/tests.rs` (random comping,
   tempo changes, undo, two people at once: no take is lost or changed),
@@ -170,6 +169,20 @@ to CI.
   known share of each block, one block that's too long, a gigabyte taken and
   let go, and tracks reordered while they play. Budgets: `bl-canvas`
   `tests/perf.rs`.
+- **Blend, cuts and joins (M6 piece 8b):** `tests/cpp/Blending.cpp` plays four
+  kinds of plugin, two of them late, at 100 % against no knob (the same bits)
+  and at 0 % against the bypassed slot; a delay that changes while it plays,
+  is wrong or absurd; NaN at 50 %. `tests/cpp/Cutting.cpp` cuts clips at 1,000
+  random places, in files at another rate, stretched, looped, faded and
+  crossfaded, and nulls joins against their pieces. Below it: `blend.rs`,
+  `matcher.rs`, `parts.rs` (a random cut in a pile of clips leaves the same
+  list of what's heard), `join.rs` in `bl-model` and `bl-project` (gaps, muted
+  clips, two rates, a full disk, and random piles of cut clips compared
+  sample by sample). `AnyEdit` and `sequences.rs` blend, cut and
+  join between their other edits. The window: `app/cut_tests.rs` and
+  `app/slot_tests.rs`, also with a finger, which is nowhere before it lands.
+  Budgets: `bl-dsp` and `bl-commands` `tests/perf.rs`, and "budget: a cut
+  through" with `BL_BUDGET=1`.
 - **Blocks faster than real ones:** a test that asks for sound as fast as it
   can may outrun the disk, and what Tracktion hasn't read yet is silent.
   `played` in `Stage.h` asks the file cache whether that happened and plays

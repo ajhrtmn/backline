@@ -6,7 +6,7 @@ use crate::ffi::{BridgeInsert, BridgeLine};
 use crate::publish::Published;
 use crate::EngineSong;
 use bl_dsp::automation::{Curve, LaneReader, LaneSet, Travel};
-use bl_dsp::{GainStage, StripGains};
+use bl_dsp::{GainStage, StripGains, BLEND};
 use bl_edit::lanes;
 use bl_model::{Insert, Lane, LanePoint, LaneTarget, TempoMap};
 use std::cell::UnsafeCell;
@@ -24,8 +24,11 @@ pub(crate) enum Place {
     Mute,
     /// The nth of the row's sends.
     Send(usize),
-    /// Of the insert in a slot: a setting of one of Backline's, by number.
+    /// Of the insert in a slot: a setting of one of Backline's, by number
+    /// (its blend comes after its own).
     Insert(usize, usize),
+    /// How much is heard of one it doesn't run.
+    Blend(usize),
     /// A parameter of one it doesn't run itself: its name there, or
     /// (Airwindows) its number.
     Hosted(usize, String),
@@ -83,6 +86,8 @@ pub(crate) fn place_of<'a>(
     if let Some((slot, i)) = inserts.iter().enumerate().find(|(_, i)| i.uid == *uid) {
         let travel = lanes::plugin_travel(&i.kind, param)?;
         let place = match crate::host_of(&i.kind) {
+            0 if param == BLEND.id => Place::Insert(slot, crate::catalogue_settings(&i.kind)),
+            1 | 2 if param == BLEND.id => Place::Blend(slot),
             0 => Place::Insert(slot, own(i)?),
             1 if bl_dsp::is_airwindows(&i.kind) => Place::Hosted(slot, format!("#{}", own(i)?)),
             1 => Place::Hosted(slot, bl_dsp::engine_setting(&i.kind, param)?.into()),
@@ -90,6 +95,9 @@ pub(crate) fn place_of<'a>(
             _ => return None,
         };
         return Some((place, travel));
+    }
+    if param == BLEND.id {
+        return None; // nothing goes in
     }
     if let Some(i) = instrument.filter(|i| i.uid == *uid) {
         let travel = lanes::plugin_travel(&i.kind, param)?;
@@ -170,6 +178,12 @@ impl RowLanes {
         })
     }
 
+    /// Of the blend Backline does around a plugin it doesn't run, as the
+    /// first and only setting of what does it.
+    pub(crate) fn blend(&self, slot: usize) -> Vec<(usize, Arc<Curve>)> {
+        self.some(|p| (*p == Place::Blend(slot)).then_some(0))
+    }
+
     pub(crate) fn hosted(&self, slot: Option<usize>) -> Vec<(String, Arc<Curve>)> {
         self.some(|p| match (p, slot) {
             (Place::Hosted(s, name), Some(slot)) if *s == slot => Some(name.clone()),
@@ -197,6 +211,7 @@ impl RowLanes {
     pub(crate) fn same_insert(&self, slot: usize, o: &RowLanes, at: usize) -> bool {
         same(&self.insert(slot), &o.insert(at))
             && same(&self.hosted(Some(slot)), &o.hosted(Some(at)))
+            && same(&self.blend(slot), &o.blend(at))
     }
 
     pub(crate) fn same_instrument(&self, o: &RowLanes) -> bool {
@@ -273,6 +288,13 @@ impl SettingLanes {
             &self.own,
             song.lane_set(lanes, song.insert(row, slot as usize)),
         );
+    }
+
+    /// The lane of the blend around a plugin Backline doesn't run.
+    pub fn follow_blend(&self, song: &EngineSong, row: i32, slot: u32) {
+        let slot = slot as usize;
+        let lanes = song.lanes_of(row).blend(slot);
+        put(&self.own, song.blend_set(lanes, row, slot));
     }
 
     /// The same for the instrument of `row` and its MIDI FX.

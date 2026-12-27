@@ -42,8 +42,8 @@ void SeamPlugin::applyToBuffer (const tracktion::PluginRenderContext& fc)
     midway = midway && watch > 0;
 }
 
-/** Jumps are in a block's first samples, and there can be two: Tracktion's
-    reader plays two samples of nothing, or of the old place, before the new.
+/** Jumps are in a block's first samples, and there can be two: where the
+    playhead went, and where a file comes in just after.
     A sound that starts out of silence isn't one, unless a clip came in
     midway: that's a drum. */
 void SeamPlugin::smooth (Channel& h, float* x, int n, bool mayJump) const noexcept

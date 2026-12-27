@@ -79,6 +79,7 @@ fn plugin(p: &Plugin, find: &mut Finder) -> Insert {
     let mut i = Insert::new(&p.plugin, pairs(&p.settings, MAX_PARAMS));
     i.bypass = p.bypass;
     i.gain_match = p.gain_match;
+    i.mix = p.mix.map_or(bl_model::ALL_WET, bl_model::mix_percent);
     i.state = p.state.clone().filter(|h| bl_model::is_state_hash(h));
     i.sidechain = p.sidechain.as_ref().and_then(|r| find.find(r));
     i.modulators = p
@@ -206,6 +207,9 @@ fn sound(p: &mut Project, t: &Track, id: NodeId, find: &mut Finder) -> Result<()
     for s in &t.sends {
         if let Some(to) = find.find(&s.to) {
             p.set_send(id, to, s.level_db, s.pre)?;
+            if s.off {
+                p.set_send_on(id, to, false)?;
+            }
         }
     }
     Ok(())

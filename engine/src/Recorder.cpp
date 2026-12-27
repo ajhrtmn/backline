@@ -190,10 +190,7 @@ int64_t Recorder::lateness() const
     // The device's own delays, the user's correction (the same for every
     // input), and the plugins'.
     const auto device = te::TimeDuration::fromSeconds (edit.engine.getDeviceManager().getRecordAdjustmentMs() / 1000.0);
-    // Every file is heard two samples late, too: Tracktion's reader. What was
-    // played along to it goes where the file has it.
-    return te::toSamples (device + waves.front()->getRecordAdjustment(), ctx->getSampleRate()) + ctx->getLatencySamples()
-           + juce::roundToInt (juce::LagrangeInterpolator::getBaseLatency());
+    return te::toSamples (device + waves.front()->getRecordAdjustment(), ctx->getSampleRate()) + ctx->getLatencySamples();
 }
 
 te::TimeDuration Recorder::getLateness() const

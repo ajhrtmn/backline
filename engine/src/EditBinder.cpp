@@ -263,6 +263,7 @@ static tracktion::Plugin::Ptr makeInsert (tracktion::Edit& edit, const BridgeIns
                 {
                     d->setup (juce::String (std::string (ins.kind)),
                               std::vector<float> (ins.values.begin(), ins.values.end()));
+                    d->setMix (ins.mix);
                     d->setMatching (ins.gain_match, ins.delta);
                     d->setModulators (modulatorsOf (ins));
                     d->setClock (clock);
@@ -691,25 +692,26 @@ void EditBinder::makeInserts (Row& r, const rust::Vec<BridgeInsert>& want, const
     {
         auto& slot = r.inserts[s];
         const auto& ins = want[s];
-        if (slot.plugin == nullptr)
+        const bool playing = slot.plugin != nullptr;
+        if (! playing)
         {
             slot.plugin = makeInsert (edit, ins, *preview->clock);
             if (isKept (ins))
                 unstash (slot, ins, nodeId + "/" + slotKey (want, s));
             followLanes (slot.plugin.get(), row, (int) s);
         }
-        // Backline's own plugins gain-match inside; any other gets a tap
-        // before it and a trim after it.
-        if (slot.plugin == nullptr || ins.host == 0 || ! (ins.gain_match || ins.delta))
+        // Backline's own plugins blend and gain-match inside; any other gets
+        // a tap before it and a trim after it.
+        if (slot.plugin == nullptr || ! song->wraps (row, s))
         {
             slot.tap = slot.trim = nullptr;
             slot.shared = nullptr;
         }
         else if (slot.shared == nullptr)
         {
-            slot.shared = std::make_shared<MatchShared>();
-            slot.shared->gainMatch = ins.gain_match;
-            slot.shared->delta = ins.delta;
+            slot.shared = std::make_shared<MatchShared> (*slot.plugin, playing);
+            slot.shared->set (ins);
+            slot.shared->getLanes().follow_blend (*song, row, (uint32_t) s);
             auto make = [&] (MatchPlugin::Role role)
             {
                 auto m = newPlugin<MatchPlugin> (edit);
@@ -911,11 +913,14 @@ void EditBinder::setInsert (Slot& slot, const BridgeInsert& ins, int row, int at
         return;
     if (lanes)
         followLanes (slot.plugin.get(), row, at);
+    if (lanes && slot.shared != nullptr)
+        slot.shared->getLanes().follow_blend (*song, row, (uint32_t) at);
     if (auto* d = dynamic_cast<DspPlugin*> (slot.plugin.get()))
     {
         for (size_t k = 0; k < ins.values.size(); ++k)
             if (d->getValue (k) != ins.values[k])
                 d->setValue (k, ins.values[k]);
+        d->setMix (ins.mix);
         d->setMatching (ins.gain_match, ins.delta);
         return;
     }
@@ -927,7 +932,7 @@ void EditBinder::setInsert (Slot& slot, const BridgeInsert& ins, int row, int at
             edit.restartPlayback(); // everything else lines up with it again
     }
     if (slot.shared != nullptr)
-        slot.shared->setMatching (ins.gain_match, ins.delta);
+        slot.shared->set (ins);
     if (isKept (ins))
         loadState (slot, toJuce (ins.state));
 }
@@ -969,7 +974,9 @@ void EditBinder::setSend (size_t row, size_t slot)
     auto* ride = dynamic_cast<GainPlugin*> (rows[row].rides[slot].on.get());
     if (ride != nullptr)
         ride->getGains().follow_send (*song, (uint32_t) row, (uint32_t) slot);
-    send->setGainDb (ride != nullptr ? 0.0f : (float) n.sends[slot].level_db);
+    // Off, it passes nothing, whoever has the say in its level.
+    const auto level = n.sends[slot].on ? (float) n.sends[slot].level_db : -100.0f;
+    send->setGainDb (ride != nullptr ? 0.0f : level);
 }
 
 /** Installed plugins a scan has found since their track was built, and those
@@ -1118,12 +1125,41 @@ void EditBinder::placeClip (size_t row, size_t k, const AssetResolver& resolve)
     if (! file.existsAsFile())
         return;
     openIfSoon (c, file);
-    // By its recording's name, whichever copy of it plays now.
-    if (auto clip = at->insertWaveClip (toJuce (c.asset).upToFirstOccurrenceOf ("@", false, false), file, positionOf (c, rate), false))
+    if (auto clip = insertWave (*at, c, file))
     {
         p.clip = clip;
         setWaveClip (*clip, p, c, true, true);
     }
+}
+
+/** Tracktion fills in a new clip one property at a time, and everything
+    listening hears of each: half the time of a cut through 1,000 tracks. So
+    only the first clip of a file is made that way; the others begin as a copy
+    of what that one was then. */
+te::WaveAudioClip::Ptr EditBinder::insertWave (te::AudioTrack& track, const BridgeClip& c, const juce::File& file)
+{
+    const auto position = positionOf (c, juce::jmax (1.0, (double) song->sample_rate()));
+    // By its recording's name, whichever copy of it plays now.
+    const auto name = toJuce (c.asset).upToFirstOccurrenceOf ("@", false, false);
+    auto& first = newClips[file.getFullPathName()];
+    if (! first.isValid())
+    {
+        auto clip = track.insertWaveClip (name, file, position, false);
+        if (clip != nullptr)
+        {
+            first = clip->state.createCopy();
+            // Any but Tracktion's own, which it would mix a new one for.
+            first.setProperty (te::IDs::colour, juce::Colours::grey.toString(), nullptr);
+        }
+        return clip;
+    }
+    auto state = first.createCopy();
+    state.setProperty (te::IDs::name, name, nullptr);
+    state.setProperty (te::IDs::start, position.getStart().inSeconds(), nullptr);
+    state.setProperty (te::IDs::length, position.getLength().inSeconds(), nullptr);
+    state.setProperty (te::IDs::offset, position.getOffset().inSeconds(), nullptr);
+    edit.createNewItemID().writeID (state, nullptr);
+    return dynamic_cast<te::WaveAudioClip*> (te::insertClipWithState (track, state));
 }
 
 juce::File EditBinder::fileOf (const BridgeClip& c, const AssetResolver& resolve)
@@ -1177,6 +1213,9 @@ void EditBinder::setWaveClip (te::WaveAudioClip& clip, PlacedClip& p, const Brid
 {
     const double rate = juce::jmax (1.0, (double) song->sample_rate());
     auto seconds = [rate] (int64_t samples) { return te::TimeDuration::fromSeconds ((double) std::max<int64_t> (0, samples) / rate); };
+    // A part of a fade is played beside the gain line, a whole one by Tracktion.
+    const auto isPart = [] (int64_t length, const std::array<double, 2>& p) { return length > 0 && (p[0] > 0.0 || p[1] < 1.0); };
+    const bool partIn = isPart (c.fade_in, c.fade_in_part), partOut = isPart (c.fade_out, c.fade_out_part);
     if (placed)
     {
         // Fades go first: Tracktion shortens each to fit beside the other.
@@ -1191,8 +1230,8 @@ void EditBinder::setWaveClip (te::WaveAudioClip& clip, PlacedClip& p, const Brid
         // Fades: the same four curves the model draws and tests (bl-model clips.rs).
         clip.setFadeInType (fadeCurve (c.fade_in_shape));
         clip.setFadeOutType (fadeCurve (c.fade_out_shape));
-        clip.setFadeIn (seconds (c.fade_in));
-        clip.setFadeOut (seconds (c.fade_out));
+        clip.setFadeIn (seconds (partIn ? 0 : c.fade_in));
+        clip.setFadeOut (seconds (partOut ? 0 : c.fade_out));
     }
     clip.setGainDB ((float) c.gain_db);
     if (! line)
@@ -1201,7 +1240,7 @@ void EditBinder::setWaveClip (te::WaveAudioClip& clip, PlacedClip& p, const Brid
     // a new line, since the old one is being read while it plays.
     if (p.line != nullptr)
         std::exchange (p.line, nullptr)->deleteFromParent();
-    if (c.gain_line.empty())
+    if (c.gain_line.empty() && ! partIn && ! partOut)
         return;
     p.line = newPlugin<ClipGainPlugin> (edit);
     if (auto* g = dynamic_cast<ClipGainPlugin*> (p.line.get()))
@@ -1209,6 +1248,11 @@ void EditBinder::setWaveClip (te::WaveAudioClip& clip, PlacedClip& p, const Brid
         {
             g->setLine (std::vector<float> (c.gain_line.begin(), c.gain_line.end()),
                         c.gain_line_step, c.gain_line_origin, rate);
+            const auto from = (double) c.start, to = (double) (c.start + c.length);
+            if (partIn)
+                g->setFade ({ from, from + (double) c.fade_in, c.fade_in_part[0], c.fade_in_part[1], fadeCurve (c.fade_in_shape), false });
+            if (partOut)
+                g->setFade ({ to - (double) c.fade_out, to, c.fade_out_part[0], c.fade_out_part[1], fadeCurve (c.fade_out_shape), true });
             list->insertPlugin (p.line, -1, nullptr);
         }
 }
@@ -1411,8 +1455,10 @@ bool EditBinder::settlePlugins (bool recording)
             delay.first += list[s].bypass && own != nullptr && &r == &master ? 0.0 : late;
             delay.second += inGraph ? late : 0.0;
             // Bypassed, the trim goes too: bypass compares with the dry sound.
-            turn (slot.tap, ! list[s].bypass);
-            turn (slot.trim, ! list[s].bypass);
+            // The tap listens on, so a blend is right once it's on again.
+            turn (slot.trim, slot.plugin->isEnabled());
+            if (slot.shared != nullptr)
+                slot.shared->setBypassed (! slot.plugin->isEnabled());
         }
         return delay;
     };
@@ -2097,7 +2143,9 @@ static void describeTrack (te::Track& t, int depth, juce::String& out, bool all)
     if (all)
         if (auto* list = pluginListFor (t))
             for (auto p : *list)
-                out << indent << describePlugin (*p) << "\n";
+                // A pair that does nothing is as good as none.
+                if (auto* m = dynamic_cast<MatchPlugin*> (p); m == nullptr || ! m->isIdle())
+                    out << indent << describePlugin (*p) << "\n";
     if (auto at = dynamic_cast<te::AudioTrack*> (&t))
     {
         // By start; clips that start together, by the rest of their line, so
@@ -2223,7 +2271,8 @@ static juce::String describeEdit (te::Edit& edit, bool all)
     if (all)
     {
         for (auto p : edit.getMasterPluginList().getPlugins())
-            out << "master " << describePlugin (*p) << "\n";
+            if (auto* m = dynamic_cast<MatchPlugin*> (p); m == nullptr || ! m->isIdle())
+                out << "master " << describePlugin (*p) << "\n";
         out << "click volume " << fixed (edit.getClickTrackVolume(), 4) << " sounds \""
             << EditBinder::clickSound (edit.engine, true) << "\"\n";
     }

@@ -9,46 +9,6 @@ namespace
 /** -120 dB. */
 constexpr float nothing = 1.0e-6f;
 
-/** The song from `from` to `to` seconds, made offline in blocks this long. */
-juce::AudioBuffer<float> made (Stage& s, int blockSize, double from, double to)
-{
-    s.settle();
-    te::TransportControl::stopAllTransports (s.engine, false, true);
-    const te::Edit::ScopedRenderStatus offTheDevice (*s.edit, true);
-    juce::TemporaryFile out (".wav");
-    juce::Array<te::Track*> all;
-    s.edit->visitAllTracksRecursive ([&] (te::Track& t) { all.add (&t); return true; });
-    te::Renderer::Parameters r (*s.edit);
-    r.destFile = out.getFile();
-    r.audioFormat = s.engine.getAudioFileFormatManager().getWavFormat();
-    r.bitDepth = 32;
-    r.sampleRateForAudio = rate;
-    r.blockSizeForAudio = blockSize;
-    r.time = { te::TimePosition::fromSeconds (from), te::TimePosition::fromSeconds (to) };
-    r.tracksToDo = te::toBitSet (all);
-    r.usePlugins = r.useMasterPlugins = true;
-    r.canRenderInMono = false;
-    auto task = te::render_utils::createRenderTask (r, "Test", nullptr, nullptr);
-    CHECK (task != nullptr);
-    while (task != nullptr && task->runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain)
-        ;
-    juce::WavAudioFormat wav;
-    std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (out.getFile().createInputStream().release(), true));
-    CHECK (reader != nullptr && reader->numChannels == 2);
-    juce::AudioBuffer<float> b (2, reader != nullptr ? (int) reader->lengthInSamples : 0);
-    if (reader != nullptr)
-        reader->read (&b, 0, b.getNumSamples(), 0, true, true);
-    return b;
-}
-
-juce::AudioBuffer<float> stretchOf (const juce::AudioBuffer<float>& b, int from, int count)
-{
-    juce::AudioBuffer<float> out (2, juce::jmax (0, juce::jmin (count, b.getNumSamples() - from)));
-    for (int c = 0; c < 2; ++c)
-        out.copyFrom (c, 0, b, c, from, out.getNumSamples());
-    return out;
-}
-
 float db (float x) { return juce::Decibels::gainToDecibels (x, -200.0f); }
 
 } // namespace
@@ -130,10 +90,15 @@ static void ourFader()
             const int half = (int) rate / 2;
             const auto steady = steepest (b, half + 4800, 2 * half - 480);
             const auto jumps = juce::jmax (steepest (b, half - 480, half + 4800), steepest (b, 2 * half - 480, 2 * half + 4800));
-            // The same jump made in one sample, to see that this would tell.
+            // The same jump made in one sample, at the tone's top, to see
+            // that this would tell.
             auto hard = b;
-            for (int i = 0; i < half; ++i)
-                hard.setSample (0, 2 * half - 110 + i, 0.0f);
+            int top = 2 * half - 400;
+            for (int i = top; i < 2 * half - 100; ++i)
+                if (std::abs (b.getSample (0, i)) > std::abs (b.getSample (0, top)))
+                    top = i;
+            for (int i = top + 1; i < 2 * half + half; ++i)
+                hard.setSample (0, i, 0.0f);
             const auto clicks = steepest (hard, 2 * half - 480, 2 * half);
             std::cout << "  " << juce::String (lane).fromFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf (" 0s", false, false)
                       << ": " << jumps / steady << " of the tone's own steepest; cut off, " << clicks / steady << "\n";

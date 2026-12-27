@@ -15,7 +15,8 @@ type Instrument = (Id, String, Vec<f32>, Vec<Vec<f32>>, String);
 /// The lanes of a plugin, in full.
 fn insert_lanes(song: &EngineSong, row: i32, slot: usize) -> String {
     let l = song.lanes_of(row);
-    format!("{:?} {:?}", l.insert(slot), l.hosted(Some(slot)))
+    let (own, blend) = (l.insert(slot), l.blend(slot));
+    format!("{own:?} {:?} {blend:?}", l.hosted(Some(slot)))
 }
 fn instrument_lanes(song: &EngineSong, row: i32) -> String {
     let l = song.lanes_of(row);
@@ -29,12 +30,12 @@ fn instrument_lanes(song: &EngineSong, row: i32) -> String {
 
 /// A send: its bus, level, tap, and what rides it.
 #[derive(Clone, Debug, PartialEq)]
-struct Sent(i32, f64, bool, Option<StripGains>);
+struct Sent(i32, f64, bool, Option<StripGains>, bool);
 
 fn sent(song: &EngineSong, row: usize, k: usize) -> Sent {
     let x = &song.nodes[row].sends[k];
     let rides = song.rides(row, k).then(|| song.send_gains(row, k));
-    Sent(song.busses[row][k], x.level_db, x.pre, rides)
+    Sent(song.busses[row][k], x.level_db, x.pre, rides, x.on)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -42,7 +43,9 @@ struct Plug {
     made: Id,
     kind: String,
     values: Vec<f32>,
-    matching: (bool, bool),
+    matching: (bool, bool, f32),
+    /// Whether there's a tap before it and a trim after it.
+    pair: bool,
     key: Option<Id>,
     lanes: String,
 }
@@ -151,7 +154,8 @@ impl Engine {
             made: id,
             kind: i.kind.clone(),
             values: i.values.clone(),
-            matching: (i.gain_match, i.delta),
+            matching: (i.gain_match, i.delta, i.mix),
+            pair: new.wraps(s.row, k),
             key: None,
             lanes: insert_lanes(new, s.row, k),
         };
@@ -168,7 +172,11 @@ impl Engine {
                 StepKind::Insert => {
                     let i = &set.master_inserts[slot];
                     let was = self.master[slot].clone();
-                    let now = make(was.made, slot, i);
+                    let now = Plug {
+                        pair: was.pair,
+                        ..make(was.made, slot, i)
+                    };
+                    assert!(now.pair || !new.wraps(MASTER, slot));
                     assert_eq!(s.lanes, was.lanes != now.lanes, "says when lanes changed");
                     self.master[slot] = now;
                 }
@@ -177,7 +185,10 @@ impl Engine {
                     let was = std::mem::take(&mut self.master);
                     for (at, (k, i)) in s.keep.iter().zip(&set.master_inserts).enumerate() {
                         let p = match usize::try_from(*k) {
-                            Ok(k) => was[k].clone(),
+                            Ok(k) => Plug {
+                                pair: new.wraps(MASTER, at),
+                                ..was[k].clone()
+                            },
                             Err(_) => make(self.id(), at, i),
                         };
                         self.master.push(p);
@@ -227,9 +238,13 @@ impl Engine {
                     StepKind::Output => t.output = other,
                     StepKind::Key => t.plugs[slot].key = other,
                     StepKind::Insert => {
-                        let (made, key) = (t.plugs[slot].made, t.plugs[slot].key);
+                        let Plug {
+                            made, key, pair, ..
+                        } = t.plugs[slot];
+                        assert!(pair || !new.wraps(s.row, slot), "there's a pair");
                         let now = Plug {
                             key,
+                            pair,
                             ..make(made, slot, &inserts_of(n())[slot])
                         };
                         let moved = t.plugs[slot].lanes != now.lanes;
@@ -255,7 +270,10 @@ impl Engine {
                         let was = std::mem::take(&mut t.plugs);
                         for (at, (k, i)) in s.keep.iter().zip(inserts_of(n())).enumerate() {
                             let p = match usize::try_from(*k) {
-                                Ok(k) => was[k].clone(),
+                                Ok(k) => Plug {
+                                    pair: new.wraps(s.row, at),
+                                    ..was[k].clone()
+                                },
                                 Err(_) => make(self.id(), at, i),
                             };
                             t.plugs.push(p);
@@ -267,7 +285,7 @@ impl Engine {
                             t.sends.push(match usize::try_from(*kept) {
                                 // What rides it is put in or taken out here.
                                 Ok(o) if was[o].3.is_some() == now.3.is_some() => was[o].clone(),
-                                Ok(o) => Sent(was[o].0, was[o].1, was[o].2, now.3),
+                                Ok(o) => Sent(was[o].0, was[o].1, was[o].2, now.3, was[o].4),
                                 Err(_) => now,
                             });
                         }
@@ -455,6 +473,66 @@ fn a_new_plugin_keeps_the_others_on_the_strip() {
         p.steps.iter().filter(|s| s.row == 1).count(),
         0,
         "B is left alone"
+    );
+}
+
+#[test]
+fn a_send_switched_off_is_a_value_and_says_nothing_whoever_rides_it() {
+    let on: Vec<&str> = [BAND, &["track.add aux Verb", "send.set A Verb -6"]].concat();
+    assert_eq!(
+        whats(&steps_of(&on, &["send.on A Verb off"])),
+        [StepKind::Send]
+    );
+    let ridden: Vec<&str> = [&on[..], &["auto.draw A send:Verb 0s=-inf,1s=0"]].concat();
+    assert_eq!(
+        whats(&steps_of(&ridden, &["send.on A Verb off"])),
+        [StepKind::Send]
+    );
+    // During a take too.
+    let mut p = song(&ridden);
+    let a = p.engine_song(&engine_song_blank());
+    assert!(a.send_gains(0, 0).level.is_some());
+    run(&mut p, &["send.on A Verb off"]);
+    let held = during_take(&a, &p.engine_song(&a), &[a.nodes[1].id.clone()]);
+    assert_eq!(
+        held.send_gains(0, 0),
+        StripGains::fixed(f64::NEG_INFINITY, 0.0)
+    );
+}
+
+#[test]
+fn a_blend_only_changes_the_chain_where_it_first_needs_to() {
+    // One of Backline's blends by itself.
+    let p = steps_of(BAND, &["insert.mix A 1 40"]);
+    assert_eq!(whats(&p), [StepKind::Insert]);
+    // One it doesn't run needs a tap before it and a trim after it, once.
+    let on: Vec<&str> = [BAND, &["insert.add A chorus"]].concat();
+    let p = steps_of(&on, &["insert.mix A 3 40"]);
+    assert!(whats(&p).contains(&StepKind::Chain));
+    let on: Vec<&str> = [&on[..], &["insert.mix A 3 40"]].concat();
+    for then in ["insert.mix A 3 41", "insert.mix A 3 100"] {
+        assert_eq!(whats(&steps_of(&on, &[then])), [StepKind::Insert], "{then}");
+    }
+}
+
+#[test]
+fn a_blend_that_needs_a_new_chain_waits_for_the_take_to_end() {
+    let before: Vec<&str> = [BAND, &["insert.add A chorus"]].concat();
+    let mut p = song(&before);
+    let a = p.engine_song(&engine_song_blank());
+    let take = |b: &EngineSong| plan(&a, &during_take(&a, b, &[a.nodes[1].id.clone()]));
+    run(&mut p, &["insert.mix A 3 40"]);
+    assert_eq!(take(&p.engine_song(&a)).steps, []);
+    run(
+        &mut p,
+        &["insert.mix A 3 100", "auto.draw A 3.blend 0s=0,1s=100"],
+    );
+    assert_eq!(take(&p.engine_song(&a)).steps, []);
+    run(&mut p, &["insert.mix A 1 40"]);
+    let held = during_take(&a, &p.engine_song(&a), &[a.nodes[1].id.clone()]);
+    assert_eq!(
+        held.nodes[0].inserts[0].mix, 40.0,
+        "ours only takes a value"
     );
 }
 
@@ -665,6 +743,7 @@ fn routes_that_loop_or_lead_nowhere_still_build() {
             to: if i == 0 { 99 } else { i32::MIN },
             level_db: 0.0,
             pre: false,
+            on: true,
         }];
     }
     nodes[1].parent = 77;
@@ -700,6 +779,7 @@ fn more_busses_than_the_engine_has_leaves_the_last_ones_out() {
             to,
             level_db: 0.0,
             pre: false,
+            on: true,
         })
         .collect();
     let clips = vec![s.clips[0].clone(); 41];
@@ -723,33 +803,44 @@ fn more_busses_than_the_engine_has_leaves_the_last_ones_out() {
 /// Any song at all, valid or not: rows are drawn from a small pool of ids so
 /// runs of them share tracks, plugins and clips.
 fn any_song() -> impl Strategy<Value = EngineSong> {
-    let insert = (0..5u8, 0..3u8, 0..2u8, any::<[bool; 3]>(), 0..8u8, 0..2u8).prop_map(
-        |(uid, kind, value, [bypass, gain_match, delta], key, mods)| BridgeInsert {
-            kind: format!("k{kind}"),
-            bypass,
-            values: vec![value as f32],
-            host: kind,
-            host_name: String::new(),
-            ids: vec!["v".into()],
-            gain_match,
-            delta,
-            state: String::new(),
-            sidechain: format!("n{key}"),
-            uid: if uid == 0 {
-                String::new()
-            } else {
-                format!("u{uid}")
+    let mix = prop::sample::select(vec![100.0, 100.0, 50.0, 0.0]);
+    let insert = (
+        0..5u8,
+        0..3u8,
+        0..2u8,
+        any::<[bool; 3]>(),
+        0..8u8,
+        0..2u8,
+        mix,
+    )
+        .prop_map(
+            |(uid, kind, value, [bypass, gain_match, delta], key, mods, mix)| BridgeInsert {
+                kind: format!("k{kind}"),
+                bypass,
+                values: vec![value as f32],
+                host: kind,
+                host_name: String::new(),
+                ids: vec!["v".into()],
+                gain_match,
+                delta,
+                mix,
+                state: String::new(),
+                sidechain: format!("n{key}"),
+                uid: if uid == 0 {
+                    String::new()
+                } else {
+                    format!("u{uid}")
+                },
+                modulators: (0..mods)
+                    .map(|_| BridgeModulator {
+                        kind: "lfo".into(),
+                        values: vec![value as f32],
+                        targets: vec![0],
+                        depths: vec![0.5],
+                    })
+                    .collect(),
             },
-            modulators: (0..mods)
-                .map(|_| BridgeModulator {
-                    kind: "lfo".into(),
-                    values: vec![value as f32],
-                    targets: vec![0],
-                    depths: vec![0.5],
-                })
-                .collect(),
-        },
-    );
+        );
     let note = (0..3u8, 0..4u8).prop_map(|(p, s)| BridgeNote {
         pitch: 60 + p,
         velocity: 100,
@@ -781,9 +872,11 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
             gain_line: Vec::new(),
             gain_line_step: 64,
             gain_line_origin: 0,
+            fade_in_part: crate::dress::WHOLE,
+            fade_out_part: crate::dress::WHOLE,
         });
     // Lanes on anything, there or not.
-    let lane = (0..9u8, 0..3usize, 0..3u8).prop_map(|(what, n, points)| {
+    let lane = (0..10u8, 0..3usize, 0..3u8).prop_map(|(what, n, points)| {
         let place = match what {
             0 => Place::Fader,
             1 => Place::Pan,
@@ -793,6 +886,7 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
             5 => Place::Hosted(n, "v".into()),
             6 => Place::Instrument(0),
             7 => Place::HostedInstrument("v".into()),
+            8 => Place::Blend(n),
             _ => Place::MidiFx(n, 0),
         };
         Played::of(place, points)
@@ -811,7 +905,7 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
     let row = (
         (0..8u8, 0..5usize, any::<[bool; 6]>(), 0..3u8),
         (-1..8i32, -1..8i32),
-        prop::collection::vec((-1..9i32, 0..2u8, any::<bool>()), 0..3),
+        prop::collection::vec((-1..9i32, 0..4u8, any::<bool>()), 0..3),
         prop::collection::vec(insert.clone(), 0..4),
         prop::collection::vec(insert.clone(), 0..2),
         prop::collection::vec(insert.clone(), 0..3),
@@ -855,8 +949,9 @@ fn any_song() -> impl Strategy<Value = EngineSong> {
                         .into_iter()
                         .map(|(to, l, pre)| BridgeSend {
                             to,
-                            level_db: l as f64,
+                            level_db: (l % 2) as f64,
                             pre,
+                            on: l < 2,
                         })
                         .collect(),
                     inserts,

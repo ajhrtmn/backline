@@ -54,15 +54,9 @@ impl Preset {
                         .collect()
                 });
                 Insert {
-                    state: None,
-                    uid: String::new(),
-                    sidechain: None,
-                    modulators: Vec::new(),
-                    kind: s.kind.to_owned(),
                     bypass: s.bypass,
                     gain_match: s.gain_match,
-                    delta: false,
-                    params,
+                    ..Insert::new(s.kind, params)
                 }
             })
             .collect()

@@ -379,6 +379,11 @@ impl Copies {
         let _ = std::fs::remove_dir_all(self.0.cache.join(QUICK_DIR));
     }
 
+    /// Bytes each file may have before the disk counts as full (tests).
+    pub(crate) fn room(&self) -> Option<u64> {
+        self.0.settings.room
+    }
+
     /// Moves on whenever there's more, or less, to play than before.
     pub fn version(&self) -> u64 {
         self.0.version.load(Ordering::Acquire)
@@ -425,6 +430,16 @@ impl Copies {
             Good::Failed(why) => Err(why.clone()),
             _ => Err(format!("{id} is still being stretched")),
         }
+    }
+
+    /// The good copy of a sound the song needn't be playing, made here and
+    /// now if it isn't there: for writing files, never for playing.
+    pub(crate) fn made(&self, want: &Want, rate: u32, source: &Source) -> Result<PathBuf, String> {
+        let file = self.0.good_file(&source.hash, want, rate);
+        if crate::media::probe(&file).is_err() {
+            self.0.make(source, want, rate, &file)?;
+        }
+        Ok(file)
     }
 
     /// Good copies still to make, and how many there were to make when this

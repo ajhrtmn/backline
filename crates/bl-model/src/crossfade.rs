@@ -3,8 +3,10 @@
 //! longer pulls both clips open around the middle of the join, and nothing
 //! is split or made.
 
-use crate::clips::{read_clips, Crossfade, Layout};
-use crate::{layout, Clip, ClipId, Edge, Fade, FadeShape, ModelError, Project, Result};
+use crate::clips::read_clips;
+use crate::{
+    layout, Clip, ClipId, Crossfade, Edge, Fade, FadeShape, Layout, ModelError, Project, Result,
+};
 
 const NOTHING: &str = "no clip meets that end, so there's nothing to crossfade with";
 const NO_MORE: &str =
@@ -70,10 +72,7 @@ impl Project {
             return Err(refused(NO_MORE));
         }
         let (from, to) = (middle - left, middle + right);
-        let fade = Fade {
-            length: to - from,
-            shape,
-        };
+        let fade = Fade::new(to - from, shape);
         // The one on top ends the crossfade, so it goes exactly there; the
         // other only has to reach that far under it.
         let straight = fade.length == 0;

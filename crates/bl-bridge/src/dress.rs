@@ -4,7 +4,7 @@
 //! none yet nothing plays. Once the good copy comes it's one clip again.
 
 use super::ffi::BridgeClip;
-use bl_model::FadeShape;
+use bl_model::{Fade, FadeShape};
 use bl_project::copies::{piece_id, quick_margin, Have};
 
 /// The gain line's step where a clip has none of its own, in samples.
@@ -30,8 +30,13 @@ fn fades_in_line(b: &BridgeClip) -> BridgeClip {
         let n = b.length / b.gain_line_step + 2;
         b.gain_line = vec![1.0; n as usize];
     }
-    let shape = |s: &str| FadeShape::parse(s).unwrap_or_default();
-    let (up, down) = (shape(&b.fade_in_shape), shape(&b.fade_out_shape));
+    let fade = |shape: &str, part| Fade {
+        length: 0,
+        shape: FadeShape::parse(shape).unwrap_or_default(),
+        part: Some(part),
+    };
+    let up = fade(&b.fade_in_shape, b.fade_in_part);
+    let down = fade(&b.fade_out_shape, b.fade_out_part);
     for (k, g) in b.gain_line.iter_mut().enumerate() {
         let at = b.gain_line_origin + k as i64 * b.gain_line_step - b.start;
         if b.fade_in > 0 && at < b.fade_in {
@@ -42,8 +47,21 @@ fn fades_in_line(b: &BridgeClip) -> BridgeClip {
             *g *= down.gain(left as f64 / b.fade_out as f64) as f32;
         }
     }
-    (b.fade_in, b.fade_out) = (0, 0);
+    no_fade_in(&mut b);
+    no_fade_out(&mut b);
     b
+}
+
+/// All of a fade's shape.
+pub(super) const WHOLE: [f64; 2] = [0.0, 1.0];
+
+/// Without a fade-in, and ready for a whole one.
+fn no_fade_in(b: &mut BridgeClip) {
+    (b.fade_in, b.fade_in_part) = (0, WHOLE);
+}
+
+fn no_fade_out(b: &mut BridgeClip) {
+    (b.fade_out, b.fade_out_part) = (0, WHOLE);
 }
 
 /// The clips that play `b` with what there is of its sound.
@@ -102,6 +120,7 @@ pub(super) fn dress(b: &BridgeClip, have: &Have, rate: u32, out: &mut Vec<Bridge
         // nothing beside it, a short fade of its own.
         let (mut a, mut z) = (a, z);
         if a > from {
+            no_fade_in(&mut c);
             c.fade_in_shape = FadeShape::Linear.as_str().into();
             c.fade_in = own;
             if k > 0 && joined(k - 1) {
@@ -110,6 +129,7 @@ pub(super) fn dress(b: &BridgeClip, have: &Have, rate: u32, out: &mut Vec<Bridge
             }
         }
         if z < to {
+            no_fade_out(&mut c);
             c.fade_out_shape = FadeShape::Linear.as_str().into();
             c.fade_out = own;
             if joined(k) {
@@ -205,10 +225,10 @@ fn cut(b: &BridgeClip, from: i64, to: i64) -> BridgeClip {
         b.clone()
     };
     if from > b.start {
-        c.fade_in = 0;
+        no_fade_in(&mut c);
     }
     if to < end {
-        c.fade_out = 0;
+        no_fade_out(&mut c);
     }
     c.offset += from - b.start;
     (c.start, c.length) = (from, to - from);

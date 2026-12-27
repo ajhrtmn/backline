@@ -15,7 +15,7 @@
 use crate::clips::GainPoint;
 use crate::recorded::Recorded;
 use crate::tempo::{grain_quarters, to_grain};
-use crate::{limits, Clip, Edge, Note, Repeat, TempoMap, GRAINS_PER_TICK, TICKS_PER_QUARTER};
+use crate::{limits, Clip, Edge, Fade, Note, Repeat, TempoMap, GRAINS_PER_TICK, TICKS_PER_QUARTER};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -45,6 +45,11 @@ impl Place {
     }
 }
 
+/// A fade with everything but its length.
+fn unsized_fade(f: &Fade) -> Fade {
+    Fade { length: 0, ..*f }
+}
+
 const NOTHING_LEFT: &str = "that trim would leave nothing of the clip";
 
 impl Clip {
@@ -56,7 +61,7 @@ impl Clip {
     /// The clip counted in grains, if it follows the song.
     pub(crate) fn lane(&self) -> Option<Clip> {
         let mut l = self.place?.lane();
-        (l.fade_in.shape, l.fade_out.shape) = (self.fade_in.shape, self.fade_out.shape);
+        (l.fade_in, l.fade_out) = (unsized_fade(&self.fade_in), unsized_fade(&self.fade_out));
         if let Some(s) = &self.shape {
             (l.fade_in.length, l.fade_out.length) = (s.fade_in, s.fade_out);
             l.gain_points.clone_from(&s.points);
@@ -68,7 +73,7 @@ impl Clip {
     pub(crate) fn set_lane(&mut self, l: &Clip, map: &TempoMap) {
         self.place = Some(Place::of_lane(l));
         self.shape = Shape::of_lane(l);
-        (self.fade_in.shape, self.fade_out.shape) = (l.fade_in.shape, l.fade_out.shape);
+        (self.fade_in, self.fade_out) = (l.fade_in, l.fade_out);
         self.sit(map);
     }
 
@@ -91,11 +96,11 @@ impl Clip {
             l.repeat.from = (grain(self.repeat.from) - from).max(0);
             l.repeat.length = (grain(self.repeat.end()) - from - l.repeat.from).max(1);
         }
-        let after = |s: i64| (map.grain_at(self.start.saturating_add(s)) - at).max(0);
-        l.fade_in.length = after(self.fade_in.length);
+        let fade_ends = self.start.saturating_add(self.fade_in.length);
+        l.fade_in.length = (map.grain_at(fade_ends) - at).max(0);
         l.fade_out.length = self.fade_out_grains(end, map);
         let point = |p: &GainPoint| GainPoint {
-            at: after(p.at),
+            at: map.grain_at(self.start.saturating_add(p.at)) - at,
             db: p.db,
         };
         l.gain_points = self.gain_points.iter().map(point).collect();
@@ -133,7 +138,7 @@ impl Clip {
         let (start, end) = (self.start, self.end());
         let after = |g: i64| (map.grain_sample(p.at.saturating_add(g)) - start).max(0);
         let point = |q: &GainPoint| GainPoint {
-            at: after(q.at),
+            at: map.grain_sample(p.at.saturating_add(q.at)) - start,
             db: q.db,
         };
         self.fade_in.length = after(s.fade_in);
@@ -164,7 +169,10 @@ impl Clip {
         let point = |q: &GainPoint| {
             let old = was.gain_points.binary_search_by_key(&q.at, |o| o.at);
             GainPoint {
-                at: old.map_or_else(|_| after(q.at), |i| l.gain_points[i].at),
+                at: old.map_or_else(
+                    |_| map.grain_at(self.start.saturating_add(q.at)) - p.at,
+                    |i| l.gain_points[i].at,
+                ),
                 db: q.db,
             }
         };
@@ -294,6 +302,18 @@ impl Clip {
         lane.loop_to(map.grain_at(end))?;
         self.set_lane(&lane, map);
         Ok(())
+    }
+
+    /// Play once from where it starts, up to `end`: what's after its content
+    /// is empty.
+    pub(crate) fn once_to(&mut self, end: i64, map: &TempoMap) {
+        self.repeat = Repeat::default();
+        self.length = (end - self.start).max(1);
+        if let Some(mut lane) = self.lane() {
+            lane.repeat = Repeat::default();
+            lane.length = (map.grain_at(end) - lane.start).max(1);
+            self.set_lane(&lane, map);
+        }
     }
 
     /// Pull one edge to `at` (a song position) and stretch its sound to fit:
@@ -436,12 +456,16 @@ impl Clip {
         let last = (lane.end() - 1).max(lane.start + 1);
         let cut = map.grain_at(at).clamp(lane.start + 1, last);
         let (l, r) = lane.cut_in_two(cut);
-        let on = |lane: &Clip| {
+        // How much of a fade is on either side is counted as it's heard now.
+        let (left, right) = self.cut_in_two(at);
+        let on = |lane: &Clip, heard: &Clip| {
             let mut c = self.clone();
             c.set_lane(lane, map);
+            c.fade_in.part = heard.fade_in.part;
+            c.fade_out.part = heard.fade_out.part;
             c
         };
-        (on(&l), on(&r))
+        (on(&l, &left), on(&r, &right))
     }
 
     /// The tempo its own time goes at: its recording's, or for notes the

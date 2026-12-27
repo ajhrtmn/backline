@@ -339,6 +339,28 @@ impl ModRack {
         values: &[f32],
         targets: &[(usize, f32)],
     ) -> bool {
+        self.add_to(|i| params.get(i), kind, values, targets)
+    }
+
+    /// The same for an insert, which has a blend after its own settings.
+    pub fn add_to_insert(
+        &mut self,
+        params: &'static [ParamSpec],
+        kind: &str,
+        values: &[f32],
+        targets: &[(usize, f32)],
+    ) -> bool {
+        let setting = |i| crate::insert_setting(params, i);
+        self.add_to(setting, kind, values, targets)
+    }
+
+    fn add_to(
+        &mut self,
+        setting: impl Fn(usize) -> Option<&'static ParamSpec>,
+        kind: &str,
+        values: &[f32],
+        targets: &[(usize, f32)],
+    ) -> bool {
         let Some(spec) = modulator_spec(kind) else {
             return false;
         };
@@ -381,7 +403,7 @@ impl ModRack {
             m.depths.push(0.0);
         }
         for &(index, depth) in targets {
-            let Some(spec) = params.get(index).filter(|p| p.can_modulate()) else {
+            let Some(spec) = setting(index).filter(|p| p.can_modulate()) else {
                 continue;
             };
             if !depth.is_finite() {

@@ -274,6 +274,8 @@ private:
     int typesSeen = 0;
     /** Files found while one change is carried out. */
     std::map<juce::String, juce::File> files;
+    /** What a new clip of each file is, before anything is set on it. */
+    std::map<juce::String, juce::ValueTree> newClips;
 
     void carryOut (rust::Box<EngineSong> next, const BridgePlan&, const AssetResolver&, bool recording);
     void build (rust::Box<EngineSong> wanted, const AssetResolver& resolve);
@@ -313,6 +315,7 @@ private:
         late, and is silent until then. */
     void openIfSoon (const BridgeClip&, const juce::File&) const;
     void placeClip (size_t row, size_t index, const AssetResolver&);
+    tracktion::WaveAudioClip::Ptr insertWave (tracktion::AudioTrack&, const BridgeClip&, const juce::File&);
     static tracktion::ClipPosition positionOf (const BridgeClip&, double rate);
     void setWaveClip (tracktion::WaveAudioClip&, PlacedClip&, const BridgeClip&, bool placed, bool line);
     void setMidiClip (tracktion::MidiClip&, PlacedClip&, const BridgeClip&, const BridgeClipChange&);

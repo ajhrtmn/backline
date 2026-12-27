@@ -26,6 +26,11 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   fields and not only its value: a pasted point's curve part that wasn't a
   number closed the app (`LanePoint::is_finite`).
 
+- What's heard of a track's clips is `bl-model/src/parts.rs`: ask it, don't
+  work it out again from the clips. Pieces of one clip count as one there.
+- A cut may leave a gain point outside its clip, and half a fade
+  (`Fade.part`). Both are right: that's how the halves play as the whole.
+
 ## Automation and lanes
 
 - Automation, learnt in piece 8: the fader comes 5 ms after a hand, so compare
@@ -67,6 +72,13 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   with egui events in Rust, as roll.rs does.
 - **What moves in an installed plugin's window** comes through `EditBinder::onTouched`. It only counts while that window is open, since loading a song moves everything.
 
+- A finger is nowhere before it lands and after it lifts: no hover to aim
+  with. A test for it sends press, move, release and `PointerGone`
+  (`app/cut_tests.rs`). The desktop window gets touch as mouse events, and has
+  no long press yet, so a menu needs a plain click somewhere.
+- One response can have a menu on click or on right-click, not both: egui
+  gives them the same id. Open one yourself for either (`app/sends.rs`).
+
 ## Bridge
 
 - A new field in `BridgeNode`, `BridgeInsert`, `BridgeClip` or
@@ -95,11 +107,12 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   block's edge can get the wrong click or be a sample early (`LATE_BY` in
   `steps.rs`). A beat is the meter's unit, an eighth in 6/8. `setState` with
   a new list isn't noticed by playback: `restartPlayback`.
-- Tracktion's resampler plays every file two samples late, and closes that
-  gap over the block a clip starts in, even at the file's own rate. Notes and
-  click have no such delay. Measured in `tests/cpp/TempoMap.cpp`. The
-  recorder allows for it (`Recorder::lateness`), so a take lies where the
-  song's own recordings do.
+- Tracktion's `WaveNode` played every file two samples late and caught up in
+  the block a clip starts in. `cmake/TracktionFixes.cmake` mends it: each
+  block says exactly where in the file it is, and at the file's own rate it's
+  a plain copy. Nothing allows for those two samples any more.
+- Offline renders leave bypassed plugins out, with the delay they report. To
+  compare with a bypassed slot, play it through a device (`played`).
 - `SyncPoint` in a test is where a block *ends*; the block's own place is
   `getNodePlayHead()->getPosition()`.
 - Tracktion doesn't smooth anything when a playing clip gets another file or

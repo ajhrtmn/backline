@@ -735,6 +735,7 @@ fn the_mixer_survives_many_strips_and_any_window() {
         sends: false,
         slots: 5,
         instrument: false,
+        sends_tall: 0.0,
     };
     frame(&mut app, &mut song, &ctx, vec![]);
 }

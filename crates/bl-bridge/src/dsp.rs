@@ -6,12 +6,14 @@ use crate::clock::SongClock;
 use crate::ffi::BridgeModulator;
 use crate::lanes::{Follower, SettingLanes};
 use crate::modulation::Modulation;
+use bl_dsp::{wetness, DryLine, Fade, BLEND};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 
 pub struct Dsp {
     /// Touched only by the audio thread (rt_process), after creation.
     proc: UnsafeCell<Box<dyn bl_dsp::Processor>>,
+    /// Its settings, and its blend last.
     values: Box<[AtomicU32]>,
     dirty: AtomicBool,
     reset: AtomicBool,
@@ -22,8 +24,9 @@ pub struct Dsp {
     gain_match: AtomicBool,
     delta: AtomicBool,
     trim: AtomicU32,
-    /// Bypassed, a plugin that delays passes the dry sound just as late, so
-    /// its track stays in time with the rest. Audio thread only, like `proc`.
+    /// The dry sound beside it, for its blend. Bypassed, a plugin that delays
+    /// passes it just as late, so its track stays in time with the rest.
+    /// Audio thread only, like `proc`.
     dry: UnsafeCell<Dry>,
     bypass: AtomicBool,
     /// The processor listens to a sidechain key.
@@ -44,72 +47,27 @@ pub struct Dsp {
 unsafe impl Sync for Dsp {}
 unsafe impl Send for Dsp {}
 
-/// The dry sound, as late as the processor makes the wet one.
+/// The dry sound, as late as the processor makes the wet one, and how much
+/// of it is heard: for the insert's blend, and for a bypass.
 struct Dry {
-    ring: Box<[[f32; 2]]>,
-    at: usize,
-    now: Box<[[f32; 2]]>,
-    /// 0 = all wet, 1 = all dry; it moves over a few ms, so switching is
-    /// never a click. `None` until the first block.
-    mix: Option<f32>,
-    step: f32,
+    line: DryLine,
+    blend: Fade,
+    bypass: Fade,
+    /// How much is to be wet, in percent.
+    to: f32,
 }
+
+/// Longest block taken at once while some of the dry sound is heard.
+const DRY_BLOCK: usize = 256;
 
 impl Dry {
     fn new(latency: usize, rate: f64) -> Self {
-        let block = if latency == 0 { 0 } else { BLOCK };
         Self {
-            ring: vec![[0.0; 2]; latency].into_boxed_slice(),
-            at: 0,
-            now: vec![[0.0; 2]; block].into_boxed_slice(),
-            mix: None,
-            step: (1.0 / (0.005 * rate.max(1.0))) as f32,
+            line: DryLine::new(latency, DRY_BLOCK, rate),
+            blend: Fade::new(rate),
+            bypass: Fade::new(rate),
+            to: BLEND.default,
         }
-    }
-
-    fn before(&mut self, ch: &[&mut [f32]]) {
-        if self.ring.is_empty() {
-            return;
-        }
-        let len = ch.iter().map(|c| c.len()).min().unwrap_or(0);
-        for (i, out) in self.now.iter_mut().enumerate().take(len) {
-            let mut x = [0.0; 2];
-            for (x, c) in x.iter_mut().zip(ch) {
-                *x = c[i];
-            }
-            *out = std::mem::replace(&mut self.ring[self.at], x);
-            self.at = (self.at + 1) % self.ring.len();
-        }
-    }
-
-    fn after(&mut self, ch: &mut [&mut [f32]], bypass: bool) {
-        let to = if bypass { 1.0 } else { 0.0 };
-        let mut mix = self.mix.unwrap_or(to);
-        if self.ring.is_empty() || (mix == 0.0 && !bypass) {
-            self.mix = Some(to);
-            return;
-        }
-        let len = ch.iter().map(|c| c.len()).min().unwrap_or(0);
-        for (i, dry) in self.now.iter().enumerate().take(len) {
-            mix = if bypass {
-                (mix + self.step).min(1.0)
-            } else {
-                (mix - self.step).max(0.0)
-            };
-            for (c, d) in ch.iter_mut().zip(dry) {
-                // Exactly the dry sound once it's all dry.
-                c[i] = if mix >= 1.0 {
-                    *d
-                } else {
-                    c[i] + (d - c[i]) * mix
-                };
-            }
-        }
-        self.mix = Some(mix);
-    }
-
-    fn reset(&mut self) {
-        self.ring.fill([0.0; 2]);
     }
 }
 
@@ -133,6 +91,7 @@ pub fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>, String> {
         values: spec
             .params
             .iter()
+            .chain([&BLEND])
             .map(|p| AtomicU32::new(p.default.to_bits()))
             .collect(),
         dirty: AtomicBool::new(true),
@@ -148,7 +107,12 @@ pub fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>, String> {
 
 impl Dsp {
     pub fn param_count(&self) -> u32 {
-        self.values.len() as u32
+        self.values.len() as u32 - 1
+    }
+
+    /// Any thread: how much of it is heard, in percent.
+    pub fn set_mix(&self, percent: f32) {
+        self.set_param(self.param_count(), BLEND.clamp(percent));
     }
 
     /// Any thread: the audio thread picks it up at its next block.
@@ -251,33 +215,44 @@ impl Dsp {
         let p = unsafe { &mut *self.proc.get() };
         // SAFETY: as `proc`.
         let follower = unsafe { &mut *self.follower.get() };
+        // SAFETY: as `proc`.
+        let dry = unsafe { &mut *self.dry.get() };
+        let blend = self.values.len() - 1;
         let lanes = follower.lanes.clone();
         lanes.rt_read(|set, version| {
             let knob = |i: usize| f32::from_bits(self.values[i].load(Ordering::Relaxed));
+            let put = |p: &mut Box<dyn bl_dsp::Processor>, dry: &mut Dry, i: usize, v: f32| {
+                if i == blend {
+                    dry.to = v;
+                } else {
+                    p.set(i, v);
+                }
+            };
             let other_lanes = follower.changed(version);
             if self.dirty.swap(false, Ordering::Acquire) || other_lanes {
                 for i in 0..self.values.len() {
                     if follower.reader.value(set, i).is_none() {
-                        p.set(i, knob(i));
+                        put(p, dry, i, knob(i));
                     }
                 }
             }
             let rolls = self.rolls.load(Ordering::Relaxed);
             let mut at = self.at.load(Ordering::Relaxed);
-            follower.reader.hold(set, at, |i| p.set(i, knob(i)));
+            follower.reader.hold(set, at, |i| put(p, dry, i, knob(i)));
             let held = follower.reader.follows(set);
             // SAFETY: as `proc`.
             let gm = unsafe { &mut *self.matcher.get() };
             // SAFETY: as `proc`.
             let rack = unsafe { self.modulation.rt_rack() };
-            // SAFETY: as `proc`.
-            let dry = unsafe { &mut *self.dry.get() };
+            // One that adds no delay is bypassed by the engine.
+            let late = dry.line.late() > 0;
             let bypass = self.bypass.load(Ordering::Relaxed);
+            let out = if bypass && late { 0.0 } else { 1.0 };
             if self.reset.swap(false, Ordering::Relaxed) {
                 p.reset();
                 gm.reset();
                 rack.reset();
-                dry.reset();
+                dry.line.reset();
             }
             let matching = self.gain_match.load(Ordering::Relaxed);
             let delta = self.delta.load(Ordering::Relaxed);
@@ -295,12 +270,15 @@ impl Dsp {
                 if held {
                     follower.reader.step(set, at, |i, v| {
                         if !rack.moves(i) {
-                            p.set(i, v);
+                            put(p, dry, i, v);
                         }
                     });
                     if rolls {
                         len = follower.reader.run(set, at, len);
                     }
+                }
+                if !(dry.bypass.rests_at(out) && dry.blend.rests_at(wetness(dry.to))) {
+                    len = len.min(DRY_BLOCK);
                 }
                 // SAFETY: the caller promises `frames` samples behind each pointer.
                 unsafe {
@@ -323,7 +301,7 @@ impl Dsp {
                     };
                     // The modulators hear this step's sound, then move the
                     // settings it plays with.
-                    let mut modulate = |ch: &[&mut [f32]]| {
+                    let mut modulate = |p: &mut _, dry: &mut Dry, ch: &[&mut [f32]]| {
                         if !rack.is_empty() {
                             rack.hear(bl_dsp::peak_of(ch), len);
                             let base = |i: usize| {
@@ -334,35 +312,34 @@ impl Dsp {
                                 len,
                                 |s| self.modulation.clock.rt_beats(s),
                                 base,
-                                |i, v| p.set(i, v),
+                                |i, v| put(p, dry, i, v),
                             );
                         }
                     };
+                    let mut run = |ch: &mut [&mut [f32]]| {
+                        modulate(p, dry, ch);
+                        let wet = wetness(dry.to);
+                        let blends = !dry.blend.rests_at(wet);
+                        if late || blends {
+                            dry.line.hear(ch);
+                        }
+                        if measure {
+                            gm.before(ch);
+                        }
+                        p.process_keyed(ch, key);
+                        // What the slot does is judged with its blend.
+                        if blends {
+                            dry.line.cross(ch, 0, &mut dry.blend, wet);
+                        }
+                        if measure {
+                            gm.after(ch, matching, delta);
+                        }
+                        dry.line.cross(ch, 0, &mut dry.bypass, out);
+                    };
                     if right.is_null() || right == left {
-                        let mut ch = [l];
-                        modulate(&ch);
-                        dry.before(&ch);
-                        if measure {
-                            gm.before(&ch);
-                        }
-                        p.process_keyed(&mut ch, key);
-                        if measure {
-                            gm.after(&mut ch, matching, delta);
-                        }
-                        dry.after(&mut ch, bypass);
+                        run(&mut [l]);
                     } else {
-                        let r = std::slice::from_raw_parts_mut(right.add(done), len);
-                        let mut ch = [l, r];
-                        modulate(&ch);
-                        dry.before(&ch);
-                        if measure {
-                            gm.before(&ch);
-                        }
-                        p.process_keyed(&mut ch, key);
-                        if measure {
-                            gm.after(&mut ch, matching, delta);
-                        }
-                        dry.after(&mut ch, bypass);
+                        run(&mut [l, std::slice::from_raw_parts_mut(right.add(done), len)]);
                     }
                 }
                 done += len;
@@ -411,6 +388,64 @@ mod tests {
         assert!(z
             .windows(2)
             .all(|w| w[0].is_finite() && (w[1] - w[0]).abs() < 0.2));
+    }
+
+    fn noise(n: usize) -> Vec<f32> {
+        let mut x = 0x2545_f491u32;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x as f32 / u32::MAX as f32 - 0.5
+        };
+        (0..n).map(|_| next()).collect()
+    }
+
+    fn played(d: &Dsp, x: &[f32], block: usize) -> Vec<f32> {
+        let mut y = x.to_vec();
+        for b in y.chunks_mut(block) {
+            // SAFETY: a whole block behind the pointer.
+            unsafe { d.rt_process(b.as_mut_ptr(), std::ptr::null_mut(), b.len() as u32) };
+        }
+        y
+    }
+
+    #[test]
+    fn a_blend_of_every_plugin_is_exact_at_both_ends_and_between_in_the_middle() {
+        let x = noise(30_000);
+        for spec in bl_dsp::every_effect().filter(|s| crate::host_of(s.kind) == 0) {
+            let with = |mix: Option<f32>| {
+                let d = dsp_new(spec.kind, 48_000.0).unwrap();
+                if let Some(m) = mix {
+                    d.set_mix(m);
+                }
+                (played(&d, &x, 480), d.latency_samples() as usize)
+            };
+            let (wet, late) = with(None);
+            // All wet: the processor by itself, to the bit, whatever the blend
+            // needs to be ready.
+            let mut p = bl_dsp::make(spec.kind, 48_000.0).unwrap();
+            for (i, s) in spec.params.iter().enumerate() {
+                p.set(i, s.default);
+            }
+            let mut alone = x.clone();
+            for b in alone.chunks_mut(480) {
+                p.process_keyed(&mut [b], &[]);
+            }
+            assert!(wet == alone, "{}: 100 % isn't the plugin alone", spec.kind);
+            let (dry, _) = with(Some(0.0));
+            assert!(dry[..late].iter().all(|v| *v == 0.0), "{}", spec.kind);
+            assert_eq!(&dry[late..], &x[..x.len() - late], "{}", spec.kind);
+            let d = dsp_new(spec.kind, 48_000.0).unwrap();
+            d.set_mix(50.0);
+            let half = played(&d, &x, 256);
+            let d = dsp_new(spec.kind, 48_000.0).unwrap();
+            let wet = played(&d, &x, 256);
+            for i in 0..x.len() {
+                let middle = 0.5 * (wet[i] + dry[i]);
+                assert!((half[i] - middle).abs() < 1e-5, "{} at {i}", spec.kind);
+            }
+        }
     }
 
     #[test]

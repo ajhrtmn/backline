@@ -32,6 +32,12 @@ Backline's accent is orchid, in four shades from `design/tokens.json`:
 - **BL-MON-02** · MUST · Colours keep one meaning each: accent is focus, selection and the thing being adjusted; `clip` (red) is record and overload; `solo` and mute keep their own colours; `signal` is level. Track colour appears as a chip or edge, and as a soft tint of a clip's body (about a quarter strength over a body a little lighter than the lane, so clips stand off the grid); a clip may take one of the six band colours instead (`clip.colour`), and a muted clip is drawn hollow in its colour. *Amended Dec 21, 2026 (AJ): was "never as a filled clip body".*
 - **BL-MON-03** · SHOULD · Show a colour by adding it to a grey element (an outline, an edge, a letter), not by replacing the grey.
 
+## Hands: mouse and keyboard first, a finger too
+
+- **BL-TCH-01** · MUST · Mouse and keyboard are the main way in, and keep their shortcuts, hover and right-click. Whatever a held key, a right-click, a double-click or hovering does is also reachable with a plain tap or drag: a button, a mode or a menu on screen. *Added Dec 26, 2026 (AJ).*
+- **BL-TCH-02** · SHOULD · A target a finger needs is 24 points or more each way, or has a bigger one that does the same (a send's small dot, and the menu its name opens).
+- **BL-TCH-03** · SHOULD · What a drag will do shows beyond the finger (the scissors' line runs down the whole clip), and it happens on letting go, so it can be lined up first.
+
 ## Knobs
 
 - **BL-KNB-01** · MUST · Every rotary setting uses the one knob (`bl-webui/src/knob.rs`): vertical drag, Shift for fine, wheel and arrow keys to step, double-click to reset, a readout underneath, one command per gesture.

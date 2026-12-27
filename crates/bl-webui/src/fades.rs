@@ -10,7 +10,7 @@ use crate::edit::{ClipHit, EditState};
 use crate::explain::Explains;
 use crate::theme::Theme;
 use bl_edit::Timeline;
-use bl_model::FadeShape;
+use bl_model::{Fade, FadeShape};
 use bl_web::{CrossfadeView, NodeView};
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{pos2, vec2, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Shape, Stroke};
@@ -56,7 +56,7 @@ pub(crate) fn join<'a>(n: &'a NodeView, clip: &str, out: bool) -> Option<&'a Cro
 }
 
 /// The points of a fade's curve across `r`, only where it shows.
-fn curve(shape: FadeShape, out: bool, r: Rect, seen: Rect) -> Vec<Pos2> {
+fn curve(fade: Fade, out: bool, r: Rect, seen: Rect) -> Vec<Pos2> {
     let from = r.left().max(seen.left() - STEP);
     let to = r.right().min(seen.right() + STEP);
     if to <= from || !(to - from).is_finite() {
@@ -66,7 +66,7 @@ fn curve(shape: FadeShape, out: bool, r: Rect, seen: Rect) -> Vec<Pos2> {
     let point = |k: usize| {
         let x = from + (to - from) * k as f32 / steps as f32;
         let f = f64::from((x - r.left()) / r.width());
-        let g = shape.gain(if out { 1.0 - f } else { f }) as f32;
+        let g = fade.gain(if out { 1.0 - f } else { f }) as f32;
         pos2(x, r.bottom() - 1.0 - g * (r.height() - 3.0))
     };
     (0..=steps).map(point).collect()
@@ -93,18 +93,11 @@ fn above(points: &[Pos2], top: f32, ink: Color32) -> Shape {
 }
 
 /// One fade over the clip's sound.
-pub(crate) fn draw(
-    p: &egui::Painter,
-    t: &Theme,
-    shape: FadeShape,
-    out: bool,
-    r: Rect,
-    ink: Color32,
-) {
+pub(crate) fn draw(p: &egui::Painter, t: &Theme, fade: Fade, out: bool, r: Rect, ink: Color32) {
     if r.width() < THINNEST || !r.intersects(p.clip_rect()) {
         return;
     }
-    let line = curve(shape, out, r, p.clip_rect());
+    let line = curve(fade, out, r, p.clip_rect());
     p.add(above(&line, r.top(), t.bg.gamma_multiply(0.6)));
     p.add(Shape::line(line, Stroke::new(1.5, ink)));
 }
@@ -116,7 +109,7 @@ pub(crate) fn draw_cross(p: &egui::Painter, t: &Theme, shape: FadeShape, r: Rect
     }
     p.rect_filled(r, CornerRadius::ZERO, t.bg.gamma_multiply(0.35));
     for out in [true, false] {
-        let line = curve(shape, out, r, p.clip_rect());
+        let line = curve(Fade::new(0, shape), out, r, p.clip_rect());
         p.add(Shape::line(line, Stroke::new(1.5, ink)));
     }
     for x in [r.left(), r.right()] {
@@ -257,7 +250,7 @@ pub(crate) fn shapes(
             &[out]
         };
         for &out in ways {
-            let line = curve(s, out, sign, Rect::EVERYTHING);
+            let line = curve(Fade::new(0, s), out, sign, Rect::EVERYTHING);
             ui.painter().add(Shape::line(line, Stroke::new(1.5, ink)));
         }
         if r.clicked() {

@@ -5,6 +5,9 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 parts=${1:-4}
+# The parts share the machine, so a speed limit only means something ten times
+# over here, as on CI. Real numbers: one budget by itself, optimised.
+export BL_PERF_SLACK=${BL_PERF_SLACK:-10}
 out=$(mktemp -d)
 pids=()
 for i in $(seq "$parts"); do

@@ -28,6 +28,7 @@ fn band() -> Project {
     let mut comp = Insert::new("compressor", vec![("ratio".into(), 4.0)]);
     comp.sidechain = Some(kick);
     comp.gain_match = true;
+    comp.mix = 37.5;
     comp.state = Some("a".repeat(64));
     let mut lfo = Modulator::new("lfo", vec![("rate".into(), 2.0)]);
     lfo.targets = vec![("threshold".into(), -0.5)];

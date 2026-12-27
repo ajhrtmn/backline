@@ -551,7 +551,7 @@ impl ProjectBundle {
         at_rate(&s.file, &s.hash, &self.cache_dir(), rate)
     }
 
-    fn source(&self, asset_id: &str) -> std::result::Result<Source, String> {
+    pub(crate) fn source(&self, asset_id: &str) -> std::result::Result<Source, String> {
         let asset = self.folder().get(asset_id);
         let asset = asset.ok_or_else(|| format!("no asset {asset_id}"))?;
         let file = self.folder().resolve(asset).map_err(|e| e.to_string())?;

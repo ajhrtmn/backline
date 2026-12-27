@@ -204,6 +204,15 @@ impl App {
                         (false, true) => 16.0,
                         (false, false) => 4.0,
                     };
+                    // Blended: a small dial, as full as the plugin is loud.
+                    let wet = (x.blend.value / x.blend.max).clamp(0.0, 1.0) as f32;
+                    let end = if wet < 1.0 {
+                        let at = r.right_center() - vec2(end + 6.0, 0.0);
+                        dial(g, at, wet, if x.bypass { t.muted } else { t.accent });
+                        end + 14.0
+                    } else {
+                        end
+                    };
                     let name = fitted(g, &x.name, size, colour, r.right() - end - name_at.x);
                     g.galley(name_at - vec2(0.0, name.size().y / 2.0), name, colour);
                     if x.modulators.iter().any(|m| m.on && !m.targets.is_empty()) {
@@ -360,10 +369,8 @@ impl App {
             .inner_margin(vec2(6.0, 4.0))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
+                self.slot_controls(ui, t, n, i, ins, out);
                 if bl_dsp::hosted_id(&ins.kind).is_some() {
-                    if ui.button(format!("Open {}", ins.name)).on_hover_text("Its own window: its settings are kept with the song").clicked() {
-                        out.push(format!("insert.open {} {}", quote(&n.path), i + 1));
-                    }
                     return;
                 }
                 if !ins.known {
@@ -378,27 +385,7 @@ impl App {
                     ui.label(RichText::new("No settings.").size(t.size(0)).color(t.muted));
                     return;
                 }
-                // Wraps: a row wider than the inspector would push the
-                // buttons at the right of what follows out of sight.
                 let p = quote(&n.path);
-                ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .selectable_label(ins.gain_match, RichText::new("Gain match").size(t.size(0)))
-                        .on_hover_text("Trim the output to the input's loudness, so bypass compares fairly")
-                        .explains("mixer.gainmatch")
-                        .clicked()
-                    {
-                        out.push(format!("insert.match {p} {} {}", i + 1, if ins.gain_match { "off" } else { "on" }));
-                    }
-                    if ui
-                        .selectable_label(ins.delta, RichText::new("Delta").size(t.size(0)))
-                        .on_hover_text("Hear only what this plugin changes")
-                        .explains("mixer.delta")
-                        .clicked()
-                    {
-                        out.push(format!("insert.delta {p} {} {}", i + 1, if ins.delta { "off" } else { "on" }));
-                    }
-                });
                 // Sidechain: listen to another track instead. On a row of its
                 // own: a track can have any name.
                     if ins.keyed && n.id != MASTER {
@@ -431,6 +418,67 @@ impl App {
                 let place = ModPlace::insert(n, i);
                 self.plugin_settings(ui, t, ins, &place, &set, out);
             });
+    }
+
+    /// What any plugin's slot has, whoever makes it: how much of it is
+    /// heard, gain-match and delta, and the way to its own window.
+    fn slot_controls(
+        &self,
+        ui: &mut egui::Ui,
+        t: &Theme,
+        n: &NodeView,
+        i: usize,
+        ins: &InsertView,
+        out: &mut Vec<String>,
+    ) {
+        let p = quote(&n.path);
+        let place = ModPlace::insert(n, i);
+        let set = |_: &str, v: String| format!("insert.mix {p} {} {v}", i + 1);
+        let at = |q: &ParamView| ring(ins, q, self.modulated(&place, ins.params.len()));
+        let drop = |d: &ModDrag, q: &ParamView| dropped(d, &place, ins, q);
+        let panel = SettingsPanel {
+            of: (&ins.kind, &ins.name),
+            set: &set,
+            ring: &at,
+            drop: &drop,
+            lanes: Some(Automated::of(self, n, ins)),
+        };
+        ui.horizontal(|ui| {
+            knob_cell(ui, t, &ins.blend, &panel, out);
+            ui.vertical(|ui| {
+                if bl_dsp::hosted_id(&ins.kind).is_some()
+                    && ui
+                        .button(format!("Open {}", ins.name))
+                        .on_hover_text("Its own window: its settings are kept with the song")
+                        .clicked()
+                {
+                    out.push(format!("insert.open {p} {}", i + 1));
+                }
+                let word = |w: &str| RichText::new(w).size(t.size(0));
+                // Wraps: a row wider than the inspector would push the
+                // buttons at the right of what follows out of sight.
+                ui.horizontal_wrapped(|ui| {
+                    let r = ui
+                        .selectable_label(ins.gain_match, word("Gain match"))
+                        .on_hover_text(
+                            "Trim the output to the input's loudness, so bypass compares fairly",
+                        )
+                        .explains("mixer.gainmatch");
+                    if r.clicked() {
+                        let to = if ins.gain_match { "off" } else { "on" };
+                        out.push(format!("insert.match {p} {} {to}", i + 1));
+                    }
+                    let r = ui
+                        .selectable_label(ins.delta, word("Delta"))
+                        .on_hover_text("Hear only what this plugin changes")
+                        .explains("mixer.delta");
+                    if r.clicked() {
+                        let to = if ins.delta { "off" } else { "on" };
+                        out.push(format!("insert.delta {p} {} {to}", i + 1));
+                    }
+                });
+            });
+        });
     }
 
     /// A plugin Backline runs: its knobs, with what its modulators do to
@@ -520,26 +568,38 @@ pub(super) fn knobs(
     for row in knobs.chunks(cols) {
         ui.horizontal(|ui| {
             for p in row {
-                let cell = ui.vertical(|ui| {
-                    ui.set_width(KNOB_CELL);
-                    one_knob(ui, t, p, panel, out);
-                });
-                let r = cell.response;
-                if r.dnd_hover_payload::<ModDrag>()
-                    .is_some_and(|d| (panel.drop)(&d, p).is_some())
-                {
-                    ui.painter().rect_stroke(
-                        r.rect,
-                        CornerRadius::same(3),
-                        Stroke::new(1.5, t.modulation),
-                        egui::StrokeKind::Outside,
-                    );
-                }
-                if let Some(d) = r.dnd_release_payload::<ModDrag>() {
-                    out.extend((panel.drop)(&d, p));
-                }
+                knob_cell(ui, t, p, panel, out);
             }
         });
+    }
+}
+
+/// A knob with its name and value, as wide as the others, that takes a
+/// modulator dropped on it.
+fn knob_cell(
+    ui: &mut egui::Ui,
+    t: &Theme,
+    p: &ParamView,
+    panel: &SettingsPanel,
+    out: &mut Vec<String>,
+) {
+    let cell = ui.vertical(|ui| {
+        ui.set_width(KNOB_CELL);
+        one_knob(ui, t, p, panel, out);
+    });
+    let r = cell.response;
+    if r.dnd_hover_payload::<ModDrag>()
+        .is_some_and(|d| (panel.drop)(&d, p).is_some())
+    {
+        ui.painter().rect_stroke(
+            r.rect,
+            CornerRadius::same(3),
+            Stroke::new(1.5, t.modulation),
+            egui::StrokeKind::Outside,
+        );
+    }
+    if let Some(d) = r.dnd_release_payload::<ModDrag>() {
+        out.extend((panel.drop)(&d, p));
     }
 }
 
@@ -585,6 +645,22 @@ fn one_knob(
         }
         l.menu(&k.response, p, out);
     }
+}
+
+/// A small round of a knob's travel, filled up to `share` of it.
+fn dial(g: &egui::Painter, at: egui::Pos2, share: f32, colour: egui::Color32) {
+    use std::f32::consts::PI;
+    let point = |q: f32| {
+        let a = PI * (0.75 + 1.5 * q);
+        at + 4.5 * vec2(a.cos(), a.sin())
+    };
+    let arc = |to: f32| (0..=12).map(|k| point(to * k as f32 / 12.0)).collect();
+    let faint = colour.gamma_multiply(0.35);
+    g.add(egui::Shape::line(arc(1.0), Stroke::new(1.5, faint)));
+    if share > 0.0 {
+        g.add(egui::Shape::line(arc(share), Stroke::new(1.5, colour)));
+    }
+    g.line_segment([at, point(share)], Stroke::new(1.0, colour));
 }
 
 /// The bypass dot's hit area inside a slot.

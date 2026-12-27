@@ -129,17 +129,7 @@ mod tests {
     #[test]
     fn the_instrument_and_the_master_keep_states_too() {
         let (mut p, t) = with_plugin();
-        let synth = crate::Insert {
-            kind: "ext:VST3:Pad".into(),
-            bypass: false,
-            gain_match: false,
-            delta: false,
-            params: Vec::new(),
-            state: None,
-            uid: String::new(),
-            sidechain: None,
-            modulators: Vec::new(),
-        };
+        let synth = crate::Insert::new("ext:VST3:Pad", Vec::new());
         p.set_instrument(t, Some(&synth)).unwrap();
         p.set_plugin_state(t, Slot::Instrument, Some(H2)).unwrap();
         assert_eq!(

@@ -6,8 +6,6 @@
 namespace
 {
 constexpr int takes = 8, joinLength = 480;
-/** Tracktion plays every file this many samples late. */
-constexpr int fileDelay = 2;
 
 /** What take `k` holds at a time in seconds: six partials of its own, about
     as loud all the way, like nothing in the other takes. */
@@ -144,7 +142,7 @@ std::vector<double> ideal (const std::vector<Piece>& pieces, int length, Sound s
                 g *= std::sin (juce::MathConstants<double>::halfPi * ((double) (i - from) + 0.5) / joinLength);
             if (p + 1 < pieces.size() && i >= to - joinLength)
                 g *= std::sin (juce::MathConstants<double>::halfPi * ((double) (to - i) - 0.5) / joinLength);
-            out[(size_t) i] += g * sound (pieces[p].take, (double) (i - fileDelay) / rate);
+            out[(size_t) i] += g * sound (pieces[p].take, (double) i / rate);
         }
     }
     return out;
@@ -238,7 +236,7 @@ static void listening()
         const auto alone = played (s, 3.0);
         float off = 0;
         for (int i = 4096; i < alone.getNumSamples(); ++i)
-            off = juce::jmax (off, std::abs (alone.getSample (0, i) - (float) takeAt (4, (i - fileDelay) / rate)));
+            off = juce::jmax (off, std::abs (alone.getSample (0, i) - (float) takeAt (4, (double) i / rate)));
         std::cout << "  the take alone is " << off << " from its file\n";
         CHECK (off < 1.0e-4f);
         // What a file gets is the track's own.

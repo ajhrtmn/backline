@@ -30,8 +30,11 @@ mod crossfade;
 pub mod freeze;
 mod inserts;
 mod instrument;
+mod join;
+mod layout;
 mod midifx;
 mod modulators;
+mod parts;
 mod plugin_state;
 pub use freeze::Frozen;
 pub use plugin_state::{Slot, STATE_ORIGIN};
@@ -52,18 +55,18 @@ pub use automation::{
     Written, WrittenSpan, MAX_LANES, MAX_LANE_PLACE, MAX_LANE_POINTS, MAX_STAIRS,
 };
 pub use changes::TempoEdit;
-pub use clips::{
-    crossfades, db_to_gain, layout, ClipId, Crossfade, Edge, Fade, FadeShape, GainPoint, Layout,
-    Piece, JOIN_CROSSFADE_MS, MAX_GAIN_POINTS,
-};
+pub use clips::{db_to_gain, ClipId, Edge, Fade, FadeShape, GainPoint, MAX_GAIN_POINTS};
 pub use comp::Swapped;
 pub use course::{courses, Along, Course, Sound};
-pub use inserts::{is_state_hash, Insert, Strip, MAX_INSERTS, MAX_PARAMS};
+pub use inserts::{is_state_hash, mix_percent, Insert, Strip, ALL_WET, MAX_INSERTS, MAX_PARAMS};
+pub use join::Join;
+pub use layout::{crossfades, layout, Crossfade, Layout, Piece, JOIN_CROSSFADE_MS};
 pub use midifx::MAX_MIDI_FX;
 pub use modulators::{Modulator, MAX_MODULATORS, MAX_MOD_TARGETS};
 pub use notes::{
     parse_pitch, pitch_name, Note, NoteId, Notes, MAX_NOTES_PER_CLIP, MAX_TICK, TICKS_PER_QUARTER,
 };
+pub use parts::{parts, GainTable, Part};
 pub use place::{Heard, NoteClock, Place, Shape};
 pub use recorded::Recorded;
 pub use repeat::{Pass, Repeat, MAX_PASSES};
@@ -814,9 +817,13 @@ impl Project {
     pub fn snapshot(&self) -> ProjectSnapshot {
         // Commit first: Loro reports changes on commit, and the cache relies on that.
         self.doc.commit();
+        if let Some(same) = self.cache.unchanged() {
+            return same;
+        }
         self.cache.refresh();
         let snapshot = snapshot_with(&self.doc, &self.cache);
         self.cache.forget_unused();
+        self.cache.keep(&snapshot);
         snapshot
     }
 
@@ -1012,20 +1019,7 @@ pub fn demo_project(peer: Option<u64>) -> Result<Project> {
     p.add_node(Some(gtr), NodeKind::AudioTrack, "Gtr R")?;
     let bass = p.add_node(None, NodeKind::InstrumentTrack, "Bass Synth")?;
     // As a new instrument track would: the stock synth at its defaults.
-    p.set_instrument(
-        bass,
-        Some(&Insert {
-            state: None,
-            uid: String::new(),
-            sidechain: None,
-            modulators: Vec::new(),
-            kind: "synth".into(),
-            bypass: false,
-            gain_match: false,
-            delta: false,
-            params: Vec::new(),
-        }),
-    )?;
+    p.set_instrument(bass, Some(&Insert::new("synth", Vec::new())))?;
     let vox = p.add_node(None, NodeKind::AudioTrack, "Vox Lead")?;
     p.add_clip(
         kick,

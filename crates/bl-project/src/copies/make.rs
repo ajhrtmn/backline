@@ -161,6 +161,25 @@ impl Shared {
         }
     }
 
+    /// Make one good copy on this thread.
+    pub(super) fn make(
+        &self,
+        source: &Source,
+        want: &Want,
+        rate: u32,
+        file: &Path,
+    ) -> Result<(), String> {
+        let go = AtomicBool::new(true);
+        let made = catch_unwind(AssertUnwindSafe(|| {
+            self.well(&self.ready(source, want, rate)?, want, file, &go)
+        }));
+        let made = made.unwrap_or_else(|_| Err(because("the stretcher stopped unexpectedly")));
+        made.map_err(|e| match e {
+            Failed::Because(why) => format!("couldn't stretch {}: {why}", want.asset),
+            Failed::Stopped => "it was stopped".into(),
+        })
+    }
+
     /// The recording at the song's rate, converted first if it has to be.
     fn ready(&self, source: &Source, want: &Want, rate: u32) -> Result<Ready, Failed> {
         let file = at_rate(&source.file, &source.hash, &self.cache, rate).map_err(because)?;

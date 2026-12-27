@@ -7,7 +7,7 @@
 //! Every comparison takes its struct apart field by field: a new field in the
 //! bridge doesn't compile until someone has decided what it changes.
 
-use super::dress::{dress, hand_over, offset_in_sound};
+use super::dress::{self, dress, hand_over, offset_in_sound};
 use super::ffi::{
     BridgeClip, BridgeClipChange, BridgeInsert, BridgeMeter, BridgeModulator, BridgeNode,
     BridgeNote, BridgePlan, BridgeSend, BridgeSettings, BridgeStep, BridgeTempo, StepKind,
@@ -477,7 +477,10 @@ impl EngineSong {
         plugins: impl Iterator<Item = &'a BridgeInsert>,
     ) -> LaneSet {
         let keys = |(n, i): (usize, &BridgeInsert)| {
-            let many = super::spec_of(&i.kind).map_or(0, |s| s.params.len());
+            // An insert's blend comes after its plugin's own; an instrument
+            // or a MIDI FX has a number too few to be asked for it.
+            let blend = usize::from(bl_dsp::spec(&i.kind).is_some());
+            let many = super::spec_of(&i.kind).map_or(0, |s| s.params.len()) + blend;
             let key = bl_edit::writer::plugin_key(&i.uid);
             (key, super::lanes::fx_setting(n, 0), many)
         };
@@ -487,6 +490,29 @@ impl EngineSong {
             hands: self.hands.clone(),
             plugins: plugins.enumerate().map(keys).collect(),
         }
+    }
+    /// What the blend around the plugin in a slot follows, as setting 0.
+    pub(crate) fn blend_set(
+        &self,
+        lanes: Vec<(usize, Arc<Curve>)>,
+        row: i32,
+        slot: usize,
+    ) -> LaneSet {
+        let key = |i: &BridgeInsert| (bl_edit::writer::plugin_key(&i.uid), 0, 1);
+        LaneSet {
+            rate: f64::from(self.rate),
+            lanes,
+            hands: self.hands.clone(),
+            plugins: self.insert(row, slot).map(key).collect(),
+        }
+    }
+    /// Whether the insert in a slot is one Backline doesn't run, with
+    /// something to do around it: gain-match, delta listen, a blend.
+    pub(super) fn wraps(&self, row: i32, slot: usize) -> bool {
+        self.insert(row, slot).any(|i| {
+            let blends = i.mix < 100.0 || self.lanes_of(row).at(&Place::Blend(slot)).is_some();
+            i.host != 0 && (i.gain_match || i.delta || blends)
+        })
     }
     /// Whether lanes have a say in a send: its own, or before the fader the
     /// track's mute.
@@ -501,6 +527,10 @@ impl EngineSong {
         let Some(s) = self.nodes.get(row).and_then(|n| n.sends.get(send)) else {
             return StripGains::default();
         };
+        if !s.on {
+            // Not its lane's to say, nor a hand's.
+            return StripGains::fixed(f64::NEG_INFINITY, 0.0);
+        }
         let lanes = self.lanes_of(row as i32);
         StripGains {
             level: lanes.at(&Place::Send(send)).cloned(),
@@ -666,6 +696,7 @@ fn same_plugin(a: &BridgeInsert, b: &BridgeInsert) -> bool {
         ids,
         gain_match: _,
         delta: _,
+        mix: _,
         state: _,
         sidechain: _,
         uid: _, // matched before this is asked
@@ -695,12 +726,20 @@ fn same_modulators(a: &[BridgeModulator], b: &[BridgeModulator]) -> bool {
 /// Whether anything set on the plugin differs (its sidechain is a step of
 /// its own; `bypass` too, since low latency mode has a say in it).
 fn same_values(a: &BridgeInsert, b: &BridgeInsert) -> bool {
-    a.values == b.values && a.gain_match == b.gain_match && a.delta == b.delta && a.state == b.state
+    a.values == b.values
+        && a.gain_match == b.gain_match
+        && a.delta == b.delta
+        && a.mix == b.mix
+        && a.state == b.state
 }
 
-/// A plugin Backline doesn't run itself is matched by a pair around it.
-fn has_match_pair(i: &BridgeInsert) -> bool {
-    i.host != 0 && (i.gain_match || i.delta)
+/// Whether a kept insert needs a pair around it that it didn't need before.
+/// One that's no longer needed stays, doing nothing, until the chain changes
+/// for another reason: taking it out would interrupt the sound.
+fn makes_a_pair(old: &EngineSong, o: i32, new: &EngineSong, n: i32, keep: &[i32]) -> bool {
+    let kept = keep.iter().enumerate();
+    let mut kept = kept.filter_map(|(s, &k)| Some((s, usize::try_from(k).ok()?)));
+    kept.any(|(s, k)| new.wraps(n, s) && !old.wraps(o, k))
 }
 
 /// Which old insert each new one goes on as (-1: a new plugin). An insert
@@ -809,6 +848,8 @@ fn clip_changes(a: &BridgeClip, b: &BridgeClip) -> (bool, bool, bool) {
         fade_in_shape,
         fade_out,
         fade_out_shape,
+        fade_in_part,
+        fade_out_part,
         notes,
         gain_line,
         gain_line_step,
@@ -822,11 +863,15 @@ fn clip_changes(a: &BridgeClip, b: &BridgeClip) -> (bool, bool, bool) {
         || a.fade_in != *fade_in
         || a.fade_in_shape != *fade_in_shape
         || a.fade_out != *fade_out
-        || a.fade_out_shape != *fade_out_shape;
+        || a.fade_out_shape != *fade_out_shape
+        || a.fade_in_part != *fade_in_part
+        || a.fade_out_part != *fade_out_part;
     let line = a.gain_line != *gain_line
         // Where a line starts matters only when there is one.
         || (!gain_line.is_empty()
-            && (a.gain_line_step != *gain_line_step || a.gain_line_origin != *gain_line_origin));
+            && (a.gain_line_step != *gain_line_step || a.gain_line_origin != *gain_line_origin))
+        // What plays the line plays a part of a fade too.
+        || (placed && (has_part(a) || has_part(b)));
     let any = placed
         || line
         || a.asset != *asset
@@ -834,6 +879,12 @@ fn clip_changes(a: &BridgeClip, b: &BridgeClip) -> (bool, bool, bool) {
         || a.notes.len() != notes.len()
         || !a.notes.iter().zip(notes).all(|(a, b)| same_note(a, b));
     (placed, line, any)
+}
+
+/// It fades with a part of a shape.
+fn has_part(c: &BridgeClip) -> bool {
+    (c.fade_in > 0 && c.fade_in_part != dress::WHOLE)
+        || (c.fade_out > 0 && c.fade_out_part != dress::WHOLE)
 }
 
 fn same_clip(a: &BridgeClip, b: &BridgeClip) -> bool {
@@ -1222,10 +1273,7 @@ fn strip_steps(
         || (0..sends.len()).any(|s| old.rides(o, s) != new.rides(i, s))
         || !keep_instrument
         || !keep_midi_fx
-        || was_ins
-            .iter()
-            .zip(ins)
-            .any(|(a, b)| has_match_pair(a) != has_match_pair(b));
+        || makes_a_pair(old, o as i32, new, i as i32, &keep);
     let id_at = |s: &EngineSong, r: i32| {
         let r = usize::try_from(r).ok()?;
         s.nodes.get(r).map(|n| n.id.clone())
@@ -1271,6 +1319,7 @@ fn strip_steps(
                 .zip(&y)
                 .all(|(a, b)| same_curve(a.as_ref(), b.as_ref()));
             if was_sends[k].level_db != sends[s].level_db
+                || was_sends[k].on != sends[s].on
                 || (new.rides(i, s) && !same)
                 || old.send_busses(o)[k] != new.send_busses(i)[s]
             {
@@ -1323,6 +1372,7 @@ fn keep_sends(old: (&[BridgeSend], &[i32]), new: (&[BridgeSend], &[i32])) -> Vec
                 to: _,
                 level_db: _,
                 pre,
+                on: _,
             } = n;
             match old.0.get(next) {
                 Some(o) if o.pre == *pre && (old.1[next] < 0) == (*bus < 0) => {
@@ -1366,10 +1416,7 @@ fn master_steps(old: &EngineSong, new: &EngineSong, steps: &mut Vec<BridgeStep>)
         || a.master_mono != *master_mono
         || keep.len() != a.master_inserts.len()
         || keep.iter().enumerate().any(|(k, &o)| o != k as i32)
-        || a.master_inserts
-            .iter()
-            .zip(master_inserts)
-            .any(|(a, b)| has_match_pair(a) != has_match_pair(b));
+        || makes_a_pair(old, MASTER, new, MASTER, &keep);
     if chain {
         steps.push(BridgeStep {
             keep: keep.clone(),
@@ -1442,9 +1489,11 @@ pub(super) fn during_take(
             if a.active != b.active {
                 return n;
             }
-            values_from(&mut n.inserts, &b.inserts);
+            values_from(&mut n.inserts, &b.inserts, |s| {
+                paired(old, o as i32, wanted, w as i32, s)
+            });
             if keep_instrument(a, b) == (true, true) {
-                values_from(&mut n.instrument, &b.instrument);
+                values_from(&mut n.instrument, &b.instrument, |_| true);
                 let fx = b.midi_fx.iter().filter(|f| !f.bypass);
                 for (x, y) in n.midi_fx.iter_mut().filter(|f| !f.bypass).zip(fx) {
                     x.values.clone_from(&y.values);
@@ -1452,7 +1501,7 @@ pub(super) fn during_take(
             }
             if same_sends(old, a, wanted, b) {
                 for (x, y) in n.sends.iter_mut().zip(&b.sends) {
-                    x.level_db = y.level_db;
+                    (x.level_db, x.on) = (y.level_db, y.on);
                 }
             }
             let frozen = |c: &RowClips| c.source.as_ref().is_some_and(|s| s.frozen.is_some());
@@ -1473,8 +1522,11 @@ pub(super) fn during_take(
     values_from(
         &mut settings.master_inserts,
         &wanted.settings.master_inserts,
+        |s| paired(old, MASTER, wanted, MASTER, s),
     );
+    let master_slots = 0..wanted.settings.master_inserts.len();
     let master = if same_time
+        && { master_slots }.all(|s| paired(old, MASTER, wanted, MASTER, s))
         && same_places(
             &old.settings.master_inserts,
             &wanted.settings.master_inserts,
@@ -1503,6 +1555,7 @@ fn lanes_fit(old: &EngineSong, o: usize, new: &EngineSong, w: usize) -> bool {
     let (a, b) = (&old.nodes[o], &new.nodes[w]);
     a.active == b.active
         && same_places(&a.inserts, &b.inserts)
+        && (0..b.inserts.len()).all(|s| paired(old, o as i32, new, w as i32, s))
         && keep_instrument(a, b) == (true, true)
         && same_sends(old, a, new, b)
         && (0..a.sends.len()).all(|s| old.rides(o, s) == new.rides(w, s))
@@ -1523,24 +1576,25 @@ fn same_sends(old: &EngineSong, a: &BridgeNode, new: &EngineSong, b: &BridgeNode
             .all(|(x, y)| x.pre == y.pre && to(old, x) == to(new, y))
 }
 
+/// Whether what's in a slot of row `w` needs no pair around it, or has one in
+/// the same slot of the old song's row `o`.
+fn paired(old: &EngineSong, o: i32, new: &EngineSong, w: i32, slot: usize) -> bool {
+    !new.wraps(w, slot) || old.wraps(o, slot)
+}
+
 /// Take the values of the same plugins in the same order; anything else
 /// waits. A kept state waits too: it would be loaded into a playing plugin.
-fn values_from(list: &mut [BridgeInsert], new: &[BridgeInsert]) {
-    let same = keep_inserts(list, new)
-        .iter()
-        .enumerate()
-        .all(|(k, &o)| o == k as i32)
-        && list.len() == new.len()
-        && list
-            .iter()
-            .zip(new)
-            .all(|(a, b)| has_match_pair(a) == has_match_pair(b));
-    if !same {
+/// So does what a pair would do in a slot that isn't `paired`.
+fn values_from(list: &mut [BridgeInsert], new: &[BridgeInsert], paired: impl Fn(usize) -> bool) {
+    if !same_places(list, new) {
         return;
     }
-    for (a, b) in list.iter_mut().zip(new) {
+    for (s, (a, b)) in list.iter_mut().zip(new).enumerate() {
         a.values.clone_from(&b.values);
-        (a.bypass, a.gain_match, a.delta) = (b.bypass, b.gain_match, b.delta);
+        a.bypass = b.bypass;
+        if paired(s) {
+            (a.gain_match, a.delta, a.mix) = (b.gain_match, b.delta, b.mix);
+        }
     }
 }
 

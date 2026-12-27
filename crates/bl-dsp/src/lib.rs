@@ -25,6 +25,8 @@ pub use instrument::{
 pub use synth::Synth;
 pub use utility::Utility;
 
+mod blend;
+pub use blend::{insert_setting, wetness, DryLine, Fade, BLEND};
 mod gainmatch;
 pub mod hits;
 mod multiband;

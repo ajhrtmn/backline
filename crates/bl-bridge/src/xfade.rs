@@ -1,6 +1,6 @@
 //! Overlapping clips reach the engine (plan §2p). bl-model's layout says
 //! which clip plays where (the one placed or moved last, on top) and where
-//! the short crossfades at the joins sit. Here each piece of a clip that
+//! the short crossfades at the joins sit (parts.rs). Here each part that
 //! plays becomes an engine clip, reaching into the hidden clip's audio for
 //! its crossfade, so a join never clicks and the clip underneath never
 //! plays at full level under the top one. MIDI clips play as they are.
@@ -10,7 +10,7 @@
 use super::bridge_clip;
 use super::ffi::BridgeClip;
 use super::loops::{go_round, heard_notes};
-use bl_model::{courses, layout, Clip, TempoMap};
+use bl_model::{courses, parts, Clip, TempoMap};
 use bl_project::copies::{copy_id, Use, Want};
 
 /// One track's clips as the engine plays them, in the song's time, and the
@@ -32,53 +32,18 @@ pub(super) fn engine_clips(
             b
         })
         .collect();
-    let l = layout(clips, map.rate());
     let heard = courses(clips, map);
-    let by_id: std::collections::HashMap<&bl_model::ClipId, _> =
-        clips.iter().zip(&heard).map(|c| (&c.0.id, c)).collect();
     let mut wants = Vec::new();
-    for (k, piece) in l.pieces.iter().enumerate() {
-        let Some(&(c, course)) = by_id.get(&piece.clip) else {
-            continue;
-        };
-        let (mut start, mut end) = (piece.start, piece.end);
+    for p in parts(clips, map.rate()) {
+        let (c, course) = (&clips[p.clip], &heard[p.clip]);
+        let (start, end) = (p.start, p.end);
         let mut b = bridge_clip(node, c);
-        b.fade_in = 0;
-        b.fade_out = 0;
-        // Its start: a crossfade, or the clip's own fade-in.
-        match k.checked_sub(1).and_then(|j| l.crossfades[j].as_ref()) {
-            Some(x) => {
-                // Before the join, this clip reaches back under the other.
-                start = start.min(x.start);
-                b.fade_in = x.length;
-                b.fade_in_shape = x.shape.as_str().into();
-            }
-            None if start == c.start => {
-                b.fade_in = c.fade_in.length;
-                b.fade_in_shape = c.fade_in.shape.as_str().into();
-            }
-            None => {}
-        }
-        // Its end: a crossfade, or the clip's own fade-out.
-        match l.crossfades.get(k).and_then(|x| x.as_ref()) {
-            Some(x) => {
-                // After the join, this clip plays on under the other.
-                end = end.max(x.start.saturating_add(x.length));
-                b.fade_out = x.length;
-                b.fade_out_shape = x.shape.as_str().into();
-            }
-            None if end == c.end() => {
-                b.fade_out = c.fade_out.length;
-                b.fade_out_shape = c.fade_out.shape.as_str().into();
-            }
-            None => {}
-        }
-        // Never outside the clip's own audio (the layout keeps it inside).
-        start = start.max(c.start);
-        end = end.min(c.end());
-        if end <= start {
-            continue;
-        }
+        b.fade_in = p.fade_in.length;
+        b.fade_in_shape = p.fade_in.shape.as_str().into();
+        b.fade_in_part = p.fade_in.span();
+        b.fade_out = p.fade_out.length;
+        b.fade_out_shape = p.fade_out.shape.as_str().into();
+        b.fade_out_part = p.fade_out.span();
         b.start = start;
         b.length = end - start;
         let into = start - c.start;
@@ -98,8 +63,6 @@ pub(super) fn engine_clips(
                 }],
             });
         }
-        b.fade_out = b.fade_out.clamp(0, b.length);
-        b.fade_in = b.fade_in.clamp(0, b.length - b.fade_out);
         if course.repeat.length > 0 {
             go_round(course, into, &mut b);
         }
@@ -181,8 +144,8 @@ mod tests {
             },
         ];
         let b = &engine_clips(0, std::slice::from_ref(&c), &at(RATE)).0[0];
-        assert_eq!((b.gain_line_step, b.gain_line_origin), (64, 1000));
-        assert_eq!(b.gain_line.len() as i64, 10_000 / 64 + 2);
+        assert_eq!((b.gain_line_step, b.gain_line_origin), (64, 960));
+        assert_eq!(b.gain_line.len() as i64, (1000 - 960 + 10_000) / 64 + 2);
         assert!((b.gain_line[0] - 1.0).abs() < 1e-6);
         assert!((b.gain_line.last().unwrap() - 0.251).abs() < 0.01);
         assert!(b
@@ -194,7 +157,7 @@ mod tests {
         over.id = bl_model::ClipId("over".into());
         over.layer = c.layer + 1;
         let out = engine_clips(0, &[c.clone(), over], &at(RATE)).0;
-        let long: Vec<_> = out.iter().filter(|p| p.gain_line_origin == 1000).collect();
+        let long: Vec<_> = out.iter().filter(|p| p.gain_line_origin == 960).collect();
         assert_eq!(long.len(), 2);
         assert!(long.iter().all(|p| p.gain_line == b.gain_line));
         // Very long: the step grows so the table stays bounded.

@@ -12,7 +12,8 @@
 //! and are untouched copies of a take leave the playlist; the take has them.
 
 use crate::changes::SongTime;
-use crate::clips::{check, container_clip_id, layout, read_clip, write_clip, JOIN_CROSSFADE_MS};
+use crate::clips::{check, container_clip_id, read_clip, write_clip};
+use crate::layout::{layout, JOIN_CROSSFADE_MS};
 use crate::takes::{read_take, take_maps, Take, TakeId, MAX_TAKES, TAKE};
 use crate::{
     get_f64, get_str, limits, Clip, ClipId, Edge, Fade, FadeShape, Layout, ModelError, NodeId,
@@ -106,10 +107,7 @@ fn same_sound(c: &Clip, s: &Clip, map: &TempoMap) -> bool {
 
 /// The fade a cut edge gets: as long as a join's crossfade, and its shape.
 fn joined(length: i64) -> Fade {
-    Fade {
-        length,
-        shape: FadeShape::Convex,
-    }
+    Fade::new(length, FadeShape::Convex)
 }
 
 /// `c` from `from` to `to`, its level what it was there. It can be opened
@@ -166,10 +164,7 @@ impl<'a> Playing<'a> {
         match join.and_then(|x| x.as_ref()) {
             Some(x) => End {
                 at: x.start,
-                fade: Fade {
-                    length: x.length,
-                    shape: x.shape,
-                },
+                fade: Fade::new(x.length, x.shape),
             },
             None => End {
                 at: self.layout.pieces[k].start,
@@ -182,10 +177,7 @@ impl<'a> Playing<'a> {
         match self.layout.crossfades.get(k).and_then(|x| x.as_ref()) {
             Some(x) => End {
                 at: x.start + x.length,
-                fade: Fade {
-                    length: x.length,
-                    shape: x.shape,
-                },
+                fade: Fade::new(x.length, x.shape),
             },
             None => End {
                 at: self.layout.pieces[k].end,

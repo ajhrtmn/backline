@@ -268,6 +268,43 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "insert.mix",
+        aliases: &["insert.blend", "blend"],
+        usage: "insert.mix <track|master> <slot> <percent>",
+        summary: "How much of a plugin is heard beside the sound that goes into it: 100 is the plugin alone, 0 as if it weren't there.",
+        positional: (3, 3),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = target(ws.project(), &s, a.at(0))?;
+            let i = slot(a, 1)?;
+            if i >= n.inserts.len() {
+                return Err(a.wrong(format!("there's no insert in slot {}", i + 1)));
+            }
+            let word = a.at(2).trim();
+            let v = word
+                .trim_end_matches('%')
+                .trim_end()
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite())
+                .ok_or_else(|| {
+                    a.wrong(format!("a blend is 0 to 100 percent, not \"{word}\""))
+                })?;
+            let got = bl_model::mix_percent(v);
+            ws.project_mut().set_insert_mix(n.strip, i, got)?;
+            let note = if got != v { " (as far as it goes)" } else { "" };
+            // As many decimals as it needs, and no more.
+            let shown = format!("{got:.2}");
+            let shown = shown.trim_end_matches('0').trim_end_matches('.');
+            Ok(Outcome::changed(format!(
+                "\"{}\" insert {} blend {shown}%{note}",
+                n.path,
+                i + 1
+            )))
+        },
+    },
+    CommandSpec {
         name: "insert.match",
         aliases: &["gainmatch"],
         usage: "insert.match <track|master> <slot> [on|off]",

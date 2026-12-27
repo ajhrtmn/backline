@@ -225,6 +225,8 @@ pub struct InsertView {
     pub bypass: bool,
     pub gain_match: bool,
     pub delta: bool,
+    /// How much of it is heard beside what goes in, if it's an insert.
+    pub blend: ParamView,
     pub params: Vec<ParamView>,
     /// Listens to a sidechain key (a compressor or gate).
     pub keyed: bool,
@@ -270,10 +272,12 @@ impl ModulatorView {
                 .iter()
                 .map(|(id, depth)| ModTargetView {
                     id: id.clone(),
-                    name: plugin
-                        .param(id)
-                        .map_or(id.as_str(), |(_, p)| p.name)
-                        .to_owned(),
+                    name: match plugin.param(id) {
+                        Some((_, p)) => p.name,
+                        None if *id == bl_dsp::BLEND.id => bl_dsp::BLEND.name,
+                        None => id.as_str(),
+                    }
+                    .to_owned(),
                     depth: *depth,
                 })
                 .collect(),
@@ -302,6 +306,26 @@ pub struct ParamView {
 }
 
 impl ParamView {
+    fn of(p: &'static bl_dsp::ParamSpec, stored: Option<f64>) -> ParamView {
+        let (law, choices) = match p.law {
+            bl_dsp::Law::Linear => ("linear", &[][..]),
+            bl_dsp::Law::Log => ("log", &[][..]),
+            bl_dsp::Law::Switch => ("switch", &[][..]),
+            bl_dsp::Law::Choice(c) => ("choice", c),
+        };
+        ParamView {
+            id: p.id,
+            name: p.name,
+            value: stored.map_or(p.default, |v| p.clamp(v as f32)).into(),
+            min: p.min.into(),
+            max: p.max.into(),
+            default: p.default.into(),
+            unit: p.unit,
+            law,
+            choices,
+        }
+    }
+
     /// Turned like a knob (not a switch or a choice).
     pub fn is_knob(&self) -> bool {
         matches!(self.law, "linear" | "log")
@@ -315,30 +339,17 @@ fn param_views(
 ) -> Vec<ParamView> {
     spec.params
         .iter()
-        .map(|p| {
-            let (law, choices) = match p.law {
-                bl_dsp::Law::Linear => ("linear", &[][..]),
-                bl_dsp::Law::Log => ("log", &[][..]),
-                bl_dsp::Law::Switch => ("switch", &[][..]),
-                bl_dsp::Law::Choice(c) => ("choice", c),
-            };
-            let value = stored(p.id).map_or(p.default, |v| p.clamp(v as f32));
-            ParamView {
-                id: p.id,
-                name: p.name,
-                value: value as f64,
-                min: p.min as f64,
-                max: p.max as f64,
-                default: p.default as f64,
-                unit: p.unit,
-                law,
-                choices,
-            }
-        })
+        .map(|p| ParamView::of(p, stored(p.id)))
         .collect()
 }
 
 impl InsertView {
+    /// One of its settings, or its blend, by id.
+    pub fn setting(&self, id: &str) -> Option<&ParamView> {
+        let all = self.params.iter().chain([&self.blend]);
+        all.into_iter().find(|p| p.id == id)
+    }
+
     pub fn of(ins: &bl_model::Insert) -> Self {
         let spec = bl_dsp::spec(&ins.kind)
             .or_else(|| bl_dsp::instrument_spec(&ins.kind))
@@ -354,6 +365,7 @@ impl InsertView {
                 bypass: ins.bypass,
                 gain_match: ins.gain_match,
                 delta: ins.delta,
+                blend: ParamView::of(&bl_dsp::BLEND, Some(ins.mix)),
                 params: Vec::new(),
                 keyed: false,
                 sidechain: None,
@@ -371,6 +383,7 @@ impl InsertView {
                 bypass: ins.bypass,
                 gain_match: ins.gain_match,
                 delta: ins.delta,
+                blend: ParamView::of(&bl_dsp::BLEND, Some(ins.mix)),
                 params: param_views(spec, |id| ins.param(id)),
                 keyed: bl_dsp::make(&ins.kind, 48_000.0).is_some_and(|p| p.keyed()),
                 sidechain: ins.sidechain.map(|k| k.to_string()),
@@ -391,6 +404,7 @@ impl InsertView {
                 bypass: ins.bypass,
                 gain_match: ins.gain_match,
                 delta: ins.delta,
+                blend: ParamView::of(&bl_dsp::BLEND, Some(ins.mix)),
                 params: Vec::new(),
                 keyed: false,
                 sidechain: None,
@@ -408,6 +422,7 @@ pub struct SendView {
     pub name: String,
     pub level_db: f64,
     pub pre: bool,
+    pub on: bool,
 }
 
 /// One clip, positions in project samples.
@@ -425,6 +440,8 @@ pub struct ClipView {
     pub fade_in_shape: &'static str,
     pub fade_out: i64,
     pub fade_out_shape: &'static str,
+    /// What a cut left of each fade's shape, in and out, if not all of it.
+    pub fade_parts: [Option<[f64; 2]>; 2],
     /// (samples from the clip's start, dB)
     pub gain_points: Vec<(i64, f64)>,
     /// A MIDI clip's notes, by start (empty for audio clips).
@@ -492,6 +509,7 @@ impl ClipView {
             fade_in_shape: c.fade_in.shape.as_str(),
             fade_out: fo,
             fade_out_shape: c.fade_out.shape.as_str(),
+            fade_parts: [c.fade_in.part, c.fade_out.part],
             muted: c.muted,
             colour: c.colour,
             layer: c.layer,
@@ -610,6 +628,7 @@ impl SongView {
                         name: name_of(&s.to),
                         level_db: s.level_db,
                         pre: s.pre,
+                        on: s.on,
                     })
                     .collect(),
                 inserts: n.inserts.iter().map(InsertView::of).collect(),

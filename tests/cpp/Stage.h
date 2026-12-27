@@ -236,6 +236,46 @@ inline juce::AudioBuffer<float> played (Stage& s, double seconds, int tries = 5)
     return b;
 }
 
+/** The song from `from` to `to` seconds, made offline in blocks this long. */
+inline juce::AudioBuffer<float> made (Stage& s, int blockSize, double from, double to)
+{
+    s.settle();
+    te::TransportControl::stopAllTransports (s.engine, false, true);
+    const te::Edit::ScopedRenderStatus offTheDevice (*s.edit, true);
+    juce::TemporaryFile out (".wav");
+    juce::Array<te::Track*> all;
+    s.edit->visitAllTracksRecursive ([&] (te::Track& t) { all.add (&t); return true; });
+    te::Renderer::Parameters r (*s.edit);
+    r.destFile = out.getFile();
+    r.audioFormat = s.engine.getAudioFileFormatManager().getWavFormat();
+    r.bitDepth = 32;
+    r.sampleRateForAudio = rate;
+    r.blockSizeForAudio = blockSize;
+    r.time = { te::TimePosition::fromSeconds (from), te::TimePosition::fromSeconds (to) };
+    r.tracksToDo = te::toBitSet (all);
+    r.usePlugins = r.useMasterPlugins = true;
+    r.canRenderInMono = false;
+    auto task = te::render_utils::createRenderTask (r, "Test", nullptr, nullptr);
+    CHECK (task != nullptr);
+    while (task != nullptr && task->runJob() == juce::ThreadPoolJob::jobNeedsRunningAgain)
+        ;
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatReader> reader (wav.createReaderFor (out.getFile().createInputStream().release(), true));
+    CHECK (reader != nullptr && reader->numChannels == 2);
+    juce::AudioBuffer<float> b (2, reader != nullptr ? (int) reader->lengthInSamples : 0);
+    if (reader != nullptr)
+        reader->read (&b, 0, b.getNumSamples(), 0, true, true);
+    return b;
+}
+
+inline juce::AudioBuffer<float> stretchOf (const juce::AudioBuffer<float>& b, int from, int count)
+{
+    juce::AudioBuffer<float> out (2, juce::jmax (0, juce::jmin (count, b.getNumSamples() - from)));
+    for (int c = 0; c < 2; ++c)
+        out.copyFrom (c, 0, b, c, from, out.getNumSamples());
+    return out;
+}
+
 /** A place both the device's blocks and the export's begin at. Tracktion
     comes into a clip that starts within a block a part of a sample late, by
     how long its blocks are, and has caught up by the next one. */

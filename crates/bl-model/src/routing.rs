@@ -102,6 +102,8 @@ pub struct Send {
     pub level_db: f64,
     /// Taken before the fader (for headphone mixes) instead of after it.
     pub pre: bool,
+    /// Off, nothing goes there; its level and its lane wait.
+    pub on: bool,
 }
 
 /// What a node may be routed into.
@@ -157,6 +159,7 @@ pub(crate) fn read_sends(m: &LoroMap) -> Vec<Send> {
             to,
             level_db: send_db(get_f64(&s, "level_db").unwrap_or(0.0)),
             pre: get_bool(&s, "pre").unwrap_or(false),
+            on: get_bool(&s, "on").unwrap_or(true),
         });
     }
     out
@@ -260,7 +263,7 @@ impl Project {
         Ok(())
     }
 
-    /// Add a send to a bus, or change the one that's there.
+    /// Add a send to a bus, or change the one that's there (off, it stays off).
     pub fn set_send(&mut self, id: NodeId, to: NodeId, level_db: f64, pre: bool) -> Result<()> {
         if !level_db.is_finite() {
             return Err(ModelError::Invalid("a send level needs a number".into()));
@@ -285,8 +288,22 @@ impl Project {
                 to,
                 level_db: send_db(level_db),
                 pre,
+                on: true,
             }),
         }
+        write_sends(&m, &sends)?;
+        self.doc.commit();
+        Ok(())
+    }
+
+    /// Switch a send off, or on again.
+    pub fn set_send_on(&mut self, id: NodeId, to: NodeId, on: bool) -> Result<()> {
+        let m = self.meta(id)?;
+        let mut sends = read_sends(&m);
+        let Some(s) = sends.iter_mut().find(|s| s.to == to) else {
+            return Err(ModelError::Invalid("there's no send to that bus".into()));
+        };
+        s.on = on;
         write_sends(&m, &sends)?;
         self.doc.commit();
         Ok(())
@@ -314,6 +331,9 @@ fn write_sends(m: &LoroMap, sends: &[Send]) -> Result<()> {
         e.insert("to", s.to.to_string())?;
         e.insert("level_db", s.level_db)?;
         e.insert("pre", s.pre)?;
+        if !s.on {
+            e.insert("on", false)?;
+        }
     }
     Ok(())
 }
@@ -367,7 +387,8 @@ mod tests {
             vec![Send {
                 to: verb,
                 level_db: -6.0,
-                pre: true
+                pre: true,
+                on: true
             }],
             "a second send to the same bus changes it"
         );
@@ -403,6 +424,37 @@ mod tests {
         let q = Project::load(&p.save().unwrap(), Some(2)).unwrap();
         assert_eq!(q.snapshot().find(vox).unwrap().sends.len(), 1);
         assert_eq!(q.snapshot().find(vox).unwrap().input, Input::Stereo(3));
+    }
+
+    #[test]
+    fn a_send_switched_off_keeps_its_level_and_stays_off_when_that_changes() {
+        let mut p = Project::new(Some(1)).unwrap();
+        let t = p.add_node(None, NodeKind::AudioTrack, "T").unwrap();
+        let b = p.add_node(None, NodeKind::AuxTrack, "B").unwrap();
+        assert!(p.set_send_on(t, b, false).is_err(), "there's none");
+        p.set_send(t, b, -9.0, true).unwrap();
+        p.set_send_on(t, b, false).unwrap();
+        let is = |p: &Project| p.snapshot().find(t).unwrap().sends[0];
+        assert_eq!(
+            (is(&p).on, is(&p).level_db, is(&p).pre),
+            (false, -9.0, true)
+        );
+        p.set_send(t, b, -3.0, true).unwrap();
+        assert!(!is(&p).on);
+        let mut q = Project::load(&p.save().unwrap(), Some(2)).unwrap();
+        assert!(!is(&q).on);
+        q.set_send_on(t, b, true).unwrap();
+        assert_eq!((is(&q).on, is(&q).level_db), (true, -3.0));
+        // Nonsense in its place is a send that's on.
+        let m = q.meta(t).unwrap();
+        let Some(ValueOrContainer::Container(loro::Container::List(l))) = m.get("sends") else {
+            panic!("no sends");
+        };
+        let Some(ValueOrContainer::Container(loro::Container::Map(s))) = l.get(0) else {
+            panic!("no send");
+        };
+        s.insert("on", "maybe").unwrap();
+        assert!(is(&q).on);
     }
 
     #[test]

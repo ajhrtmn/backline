@@ -12,7 +12,8 @@ inline void lines (Stage& s, std::initializer_list<const char*> all)
 }
 
 /** A plugin as an installed one is: found by a scan, run by the engine. Its
-    first parameter is its gain, the same for a whole block. */
+    first parameter is its gain, the same for a whole block. It's `late` frames
+    late, and says it's `says`. */
 struct Hosted : juce::AudioPluginInstance
 {
     Hosted() : juce::AudioPluginInstance (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo()))
@@ -32,9 +33,34 @@ struct Hosted : juce::AudioPluginInstance
     }
     void fillInPluginDescription (juce::PluginDescription& d) const override { d = about(); }
     const juce::String getName() const override { return "Test Gain"; }
-    void prepareToPlay (double, int) override {}
+    static inline std::atomic<int> late { 0 }, says { 0 };
+    /** From here on, in every one there is, as it plays. */
+    static void setLate (int frames, int said) { late = frames; says = said; }
+
+    void prepareToPlay (double, int) override
+    {
+        line.setSize (2, 1 << 17);
+        line.clear();
+        setLatencySamples (says);
+    }
     void releaseResources() override {}
-    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override { b.applyGain (gain->get()); }
+    void processBlock (juce::AudioBuffer<float>& b, juce::MidiBuffer&) override
+    {
+        const auto mask = line.getNumSamples() - 1;
+        for (int c = 0; late > 0 && c < b.getNumChannels(); ++c)
+            for (int i = 0; i < b.getNumSamples(); ++i)
+            {
+                auto* l = line.getWritePointer (juce::jmin (c, 1));
+                l[(at + i) & mask] = b.getSample (c, i);
+                b.setSample (c, i, l[(at + i - late) & mask]);
+            }
+        at = (at + b.getNumSamples()) & mask;
+        b.applyGain (gain->get());
+        if (broken)
+            b.applyGain (std::numeric_limits<float>::quiet_NaN());
+    }
+    /** Tracktion delays what's bypassed itself. */
+    void processBlockBypassed (juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
     double getTailLengthSeconds() const override { return 0; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
@@ -49,6 +75,9 @@ struct Hosted : juce::AudioPluginInstance
     void setStateInformation (const void*, int) override {}
 
     juce::AudioParameterFloat* gain;
+    static inline std::atomic<bool> broken { false };
+    juce::AudioBuffer<float> line;
+    int at = 0;
     int stated = 1;
 };
 

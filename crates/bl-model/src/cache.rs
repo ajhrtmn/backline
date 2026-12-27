@@ -12,7 +12,7 @@
 //! cached snapshot with a fresh load, so a stale entry would fail it.
 
 use crate::changes::{read_time, SongTime};
-use crate::{Clip, Lane, NodeSnapshot, NodeSource, Take};
+use crate::{Clip, Lane, NodeSnapshot, NodeSource, ProjectSnapshot, Take};
 use loro::event::Diff;
 use loro::{
     ContainerID, ContainerTrait, EventTriggerKind, Index, LoroDoc, LoroList, LoroMap, Subscription,
@@ -23,6 +23,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Default)]
 struct Stale {
+    /// Anything at all since the last snapshot.
+    any: bool,
     everything: bool,
     /// The song's settings, its tempo map among them, may have changed.
     time: bool,
@@ -131,6 +133,9 @@ impl SongTime {
 
 pub(crate) struct SnapshotCache {
     stale: Arc<Mutex<Stale>>,
+    /// The last snapshot, which is also the next while nothing changes: a
+    /// command looks at the song the screen has just drawn.
+    last: Mutex<Option<ProjectSnapshot>>,
     kept: Mutex<Shelves>,
     _subscription: Subscription,
 }
@@ -148,6 +153,7 @@ impl SnapshotCache {
         let song = doc.get_map("song").id();
         let sub = doc.subscribe_root(Arc::new(move |e| {
             let mut s = lock(&marks);
+            s.any = true;
             if e.triggered_by != EventTriggerKind::Local {
                 s.everything = true;
                 s.time = true;
@@ -164,6 +170,7 @@ impl SnapshotCache {
         }));
         SnapshotCache {
             stale,
+            last: Mutex::new(None),
             kept: Mutex::new(Shelves {
                 now: 0,
                 strips: Shelf(HashMap::new()),
@@ -176,6 +183,18 @@ impl SnapshotCache {
             }),
             _subscription: sub,
         }
+    }
+
+    /// The last snapshot, if nothing changed since. Call after committing.
+    pub(crate) fn unchanged(&self) -> Option<ProjectSnapshot> {
+        if lock(&self.stale).any {
+            return None;
+        }
+        lock(&self.last).clone()
+    }
+
+    pub(crate) fn keep(&self, snapshot: &ProjectSnapshot) {
+        *lock(&self.last) = Some(snapshot.clone());
     }
 
     /// Drop what changed since the last snapshot. Call once per snapshot,

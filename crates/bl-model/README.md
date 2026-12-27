@@ -7,6 +7,9 @@ free.
 - **Scopes**: tracks and stacks form a movable tree. Summing and folder
   stacks hold tracks and more stacks, up to `limits::MAX_DEPTH`.
 - **Clips** point at assets by id; audio never goes in the document.
+- **What's heard of overlapping clips:** `layout.rs` (which clip wins, and the
+  crossfades), `parts.rs` (each part with its fades and gain). `join.rs` makes
+  one clip of several from it.
 - **Undo** is per user: you undo your own edits, not a collaborator's.
 - **Versions** (`versions.rs`) are named points in history you can restore;
   restoring is one undo step and never loses a Version.

@@ -5,7 +5,7 @@
 
 use crate::clock::{song_clock_new, SongClock};
 use crate::ffi::BridgeModulator;
-use bl_dsp::{ModRack, ParamSpec};
+use bl_dsp::{ModRack, ParamSpec, BLEND};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -33,8 +33,8 @@ impl Modulation {
             params,
             rack: UnsafeCell::new(ModRack::new(rate)),
             clock: *song_clock_new(),
-            shown: params
-                .iter()
+            // One more, for an insert's blend.
+            shown: (0..=params.len())
                 .map(|_| AtomicU32::new(NOT_MOVED.to_bits()))
                 .collect(),
         }
@@ -52,7 +52,7 @@ impl Modulation {
         if self
             .rack
             .get_mut()
-            .add(self.params, &m.kind, &m.values, &targets)
+            .add_to_insert(self.params, &m.kind, &m.values, &targets)
         {
             Ok(())
         } else {
@@ -110,7 +110,10 @@ pub(crate) fn bridge_modulators(
                 .targets
                 .iter()
                 .filter_map(|(id, depth)| {
-                    let (i, p) = spec.param(id)?;
+                    // An insert's blend comes after its plugin's own.
+                    let blend = id == BLEND.id && bl_dsp::spec(&plugin.kind).is_some();
+                    let blend = blend.then_some((spec.params.len(), &BLEND));
+                    let (i, p) = spec.param(id).or(blend)?;
                     p.can_modulate().then_some((i as u32, *depth as f32))
                 })
                 .unzip();

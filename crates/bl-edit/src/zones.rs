@@ -33,6 +33,8 @@ pub enum Zone {
     Gain,
     Select,
     Move,
+    /// Cut where you click.
+    Cut,
 }
 
 impl Zone {
@@ -45,6 +47,7 @@ impl Zone {
             Zone::Gain => "gain",
             Zone::Select => "text",
             Zone::Move => "grab",
+            Zone::Cut => "cut",
         }
     }
 }
@@ -58,15 +61,17 @@ pub enum Tool {
     Select,
     Gain,
     Pencil,
+    Scissors,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 5] = [
+    pub const ALL: [Tool; 6] = [
         Tool::Smart,
         Tool::Trim,
         Tool::Select,
         Tool::Gain,
         Tool::Pencil,
+        Tool::Scissors,
     ];
 
     /// The next tool (the T key).
@@ -82,6 +87,7 @@ impl Tool {
             Tool::Select => "select",
             Tool::Gain => "gain",
             Tool::Pencil => "pencil",
+            Tool::Scissors => "scissors",
         }
     }
 
@@ -174,6 +180,7 @@ pub fn hit(tool: Tool, b: ClipBox, shown: Shown, x: f32, y: f32) -> Option<Zone>
     Some(match tool {
         Tool::Select => Zone::Select,
         Tool::Gain | Tool::Pencil => Zone::Gain,
+        Tool::Scissors => Zone::Cut,
         Tool::Trim => {
             if left <= right {
                 Zone::TrimStart
@@ -265,8 +272,11 @@ mod tests {
         );
         assert_eq!(hit(Tool::Trim, B, plain, 350.0, 50.0), Some(Zone::TrimEnd));
         assert_eq!(hit(Tool::Pencil, B, plain, 350.0, 90.0), Some(Zone::Gain));
+        for (x, y) in [(100.0, 20.0), (300.0, 60.0), (499.0, 99.0)] {
+            assert_eq!(hit(Tool::Scissors, B, plain, x, y), Some(Zone::Cut));
+        }
         let mut t = Tool::Smart;
-        for _ in 0..5 {
+        for _ in Tool::ALL {
             t = t.next();
         }
         assert_eq!(t, Tool::Smart);

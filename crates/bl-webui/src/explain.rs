@@ -76,6 +76,9 @@ pub(crate) fn plugin_topic(kind: &str, name: &str) -> String {
 
 /// One setting's explainer, or its plugin's.
 pub(crate) fn setting_topic(kind: &str, name: &str, id: &str) -> String {
+    if id == bl_dsp::BLEND.id {
+        return "mixer.blend".into();
+    }
     let own = format!("{kind}.{id}");
     match bl_explain::card(&own) {
         Some(_) => own,

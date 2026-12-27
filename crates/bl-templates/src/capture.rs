@@ -125,6 +125,7 @@ fn track(n: &NodeSnapshot, names: &Names) -> Track {
                     to: names.of(s.to)?,
                     level_db: s.level_db,
                     pre: s.pre,
+                    off: !s.on,
                 })
             })
             .collect(),
@@ -141,6 +142,7 @@ fn plugin(i: &Insert, names: &Names) -> Plugin {
         settings: i.params.iter().cloned().collect(),
         bypass: i.bypass,
         gain_match: i.gain_match,
+        mix: (i.mix != bl_model::ALL_WET).then_some(i.mix),
         // Delta listen is a way of listening, not part of the sound.
         state: i.state.clone(),
         sidechain: i.sidechain.and_then(|s| names.of(s)),

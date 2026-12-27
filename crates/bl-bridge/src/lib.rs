@@ -76,6 +76,8 @@ mod ffi {
         ids: Vec<String>,
         gain_match: bool,
         delta: bool,
+        /// How much of it is heard beside what goes in, in percent.
+        mix: f32,
         /// An installed plugin's kept state: its hash, or empty (ADR-0006).
         state: String,
         /// The node id a compressor or gate is keyed from, or empty.
@@ -102,6 +104,8 @@ mod ffi {
         to: i32,
         level_db: f64,
         pre: bool,
+        /// Off, it stays where it is and passes nothing.
+        on: bool,
     }
 
     /// A lane Tracktion plays (ADR-0014): the parameter, by its name or
@@ -237,12 +241,16 @@ mod ffi {
         fade_in_shape: String,
         fade_out: i64,
         fade_out_shape: String,
+        /// From where to where of its shape each fade goes, 0 its silent end
+        /// and 1 its full one: a clip cut where it fades has a part.
+        fade_in_part: [f64; 2],
+        fade_out_part: [f64; 2],
         /// A MIDI clip's notes (empty for audio clips).
         notes: Vec<BridgeNote>,
         /// The clip's gain line as linear gains, one every
-        /// `gain_line_step` samples from song sample `gain_line_origin` (the
-        /// clip's own start, so every piece of it shares one table). Empty
-        /// when the line is flat.
+        /// `gain_line_step` samples from song sample `gain_line_origin`, a
+        /// multiple of the step: the parts of a cut clip read the same
+        /// places. Empty when the line is flat.
         gain_line: Vec<f32>,
         gain_line_step: i64,
         gain_line_origin: i64,
@@ -593,6 +601,9 @@ mod ffi {
         /// Whether automation rides this send, so its level is ours to put
         /// on (`Gains`) and not the engine's.
         fn rides(self: &EngineSong, row: usize, send: usize) -> bool;
+        /// Whether what's in a slot of `row` (-1 the master) needs a tap before
+        /// it and a trim after it (matcher.rs).
+        fn wraps(self: &EngineSong, row: i32, slot: usize) -> bool;
         /// What Tracktion is to automate on the plugin in `slot` (-1 the
         /// instrument) of `row` (-1 the master).
         fn lines(self: &EngineSong, row: i32, slot: i32) -> Vec<BridgeLine>;
@@ -1070,8 +1081,18 @@ mod ffi {
         // Gain-match around a plugin Backline doesn't run (third-party or an
         // engine effect): a tap before it and a trim after it share one.
         type Matcher;
-        fn matcher_new(rate: f64) -> Box<Matcher>;
+        fn matcher_new(rate: f64, late: u32, block: u32) -> Box<Matcher>;
         fn set_matching(self: &Matcher, gain_match: bool, delta: bool);
+        fn set_mix(self: &Matcher, percent: f32);
+        fn set_bypass(self: &Matcher, bypass: bool);
+        /// Not the audio thread: how late the plugin is, in frames.
+        fn set_late(self: &Matcher, frames: u32);
+        /// It joins a plugin that's playing: the blend starts at the plugin
+        /// alone, and moves once the dry side is there.
+        fn joins(self: &Matcher);
+        /// Before it plays: the lane its blend follows.
+        fn set_lanes(self: &mut Matcher, lanes: &SettingLanes);
+        fn rt_place(self: &Matcher, sample: i64, playing: bool);
         fn reset_soon(self: &Matcher);
         fn match_trim_db(self: &Matcher) -> f32;
         /// Audio thread, in series: before the plugin, then after it.
@@ -1086,6 +1107,7 @@ mod ffi {
         fn setting_lanes_new() -> Box<SettingLanes>;
         fn share(self: &SettingLanes) -> Box<SettingLanes>;
         fn follow_insert(self: &SettingLanes, song: &EngineSong, row: i32, slot: u32);
+        fn follow_blend(self: &SettingLanes, song: &EngineSong, row: i32, slot: u32);
         fn follow_instrument(self: &SettingLanes, song: &EngineSong, row: i32);
         fn describe(self: &SettingLanes) -> String;
 
@@ -1131,6 +1153,8 @@ mod ffi {
         fn reduction_db(self: &Dsp) -> f32;
         fn reset_soon(self: &Dsp);
         fn set_matching(self: &Dsp, gain_match: bool, delta: bool);
+        /// How much of it is heard beside what goes in, in percent.
+        fn set_mix(self: &Dsp, percent: f32);
         /// Pass the dry sound, exactly as late as the processed one.
         fn set_bypass(self: &Dsp, bypass: bool);
         fn match_trim_db(self: &Dsp) -> f32;
@@ -1274,33 +1298,12 @@ enum Session {
 }
 
 /// A model clip as the engine takes it.
-/// Gain-line table entries at most (a longer clip gets a coarser step).
-const GAIN_LINE_MAX: i64 = 1 << 20;
-/// The gain line's finest step, in samples.
-const GAIN_LINE_STEP: i64 = 64;
-
-/// A clip's gain line as a table the engine reads without allocating.
-fn gain_line(c: &bl_model::Clip) -> (Vec<f32>, i64) {
-    if c.gain_points.is_empty() || c.length <= 0 {
-        return (Vec::new(), GAIN_LINE_STEP);
-    }
-    let step = GAIN_LINE_STEP.max((c.length + GAIN_LINE_MAX - 1) / GAIN_LINE_MAX);
-    let n = c.length / step + 2;
-    let table = (0..n)
-        .map(|k| {
-            let at = (k * step).min(c.length - 1);
-            bl_model::db_to_gain(c.line_db_at(at).clamp(-96.0, 24.0)) as f32
-        })
-        .collect();
-    (table, step)
-}
-
 fn bridge_clip(node: u32, c: &bl_model::Clip) -> ffi::BridgeClip {
-    let (table, step) = gain_line(c);
+    let line = c.gain_table();
     ffi::BridgeClip {
-        gain_line: table,
-        gain_line_step: step,
-        gain_line_origin: c.start,
+        gain_line: line.gains,
+        gain_line_step: line.step,
+        gain_line_origin: line.origin,
         node,
         asset: c.asset.clone(),
         start: c.start,
@@ -1313,6 +1316,8 @@ fn bridge_clip(node: u32, c: &bl_model::Clip) -> ffi::BridgeClip {
         fade_in_shape: c.fade_in.shape.as_str().into(),
         fade_out: c.fade_out.length,
         fade_out_shape: c.fade_out.shape.as_str().into(),
+        fade_in_part: c.fade_in.span(),
+        fade_out_part: c.fade_out.span(),
         notes: c
             .notes
             .iter()
@@ -1365,6 +1370,7 @@ fn bridge_insert(i: &bl_model::Insert) -> BridgeInsert {
             ids: Vec::new(),
             gain_match: i.gain_match,
             delta: i.delta,
+            mix: i.mix as f32,
             state: i.state.clone().unwrap_or_default(),
             uid: i.uid.clone(),
             sidechain: i.sidechain.map(|k| k.to_string()).unwrap_or_default(),
@@ -1394,6 +1400,7 @@ fn bridge_insert(i: &bl_model::Insert) -> BridgeInsert {
         }),
         gain_match: i.gain_match,
         delta: i.delta,
+        mix: i.mix as f32,
     }
 }
 
@@ -1720,6 +1727,7 @@ impl Project {
                         to: *index.get(&x.to.to_string())?,
                         level_db: x.level_db,
                         pre: x.pre,
+                        on: x.on,
                     })
                 })
                 .collect();

@@ -46,11 +46,11 @@ impl Place {
     /// One of the plugin's settings that can move, by id or name.
     fn moves(&self, a: &Args, i: usize) -> Result<&'static ParamSpec> {
         let want = a.at(i).trim();
-        let found = self
-            .spec
-            .params
-            .iter()
-            .find(|p| p.id.eq_ignore_ascii_case(want) || p.name.eq_ignore_ascii_case(want));
+        // An insert's blend comes after its plugin's own.
+        let blend = matches!(self.slot, Slot::Insert(_)).then_some(&bl_dsp::BLEND);
+        let all = || self.spec.params.iter().chain(blend);
+        let found =
+            all().find(|p| p.id.eq_ignore_ascii_case(want) || p.name.eq_ignore_ascii_case(want));
         match found {
             Some(p) if p.can_modulate() => Ok(p),
             Some(p) => Err(a.wrong(format!(
@@ -58,12 +58,15 @@ impl Place {
                 p.name
             ))),
             None => {
-                let ids: Vec<&str> = self
-                    .spec
-                    .params
-                    .iter()
+                let ids: Vec<&str> = all()
                     .filter(|p| p.can_modulate())
-                    .map(|p| p.id)
+                    .map(|p| {
+                        if p.id == bl_dsp::BLEND.id {
+                            "blend"
+                        } else {
+                            p.id
+                        }
+                    })
                     .collect();
                 Err(a.wrong(format!(
                     "{} has no setting \"{want}\"; modulators can move {}",
@@ -350,7 +353,11 @@ pub(crate) const SPECS: &[CommandSpec] = &[
                         .targets
                         .iter()
                         .map(|(id, d)| {
-                            let name = at.spec.param(id).map_or(id.as_str(), |(_, p)| p.name);
+                            let name = match at.spec.param(id) {
+                                Some((_, p)) => p.name,
+                                None if *id == bl_dsp::BLEND.id => bl_dsp::BLEND.name,
+                                None => id.as_str(),
+                            };
                             format!("{} {:.0}%", name.to_lowercase(), d * 100.0)
                         })
                         .collect();

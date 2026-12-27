@@ -159,10 +159,7 @@ static void referenceSong()
         listen (s, rows); // opens the file
         s.edit->getTransport().stop (false, false);
         listen (s, rows);
-        // Tracktion's resampler plays every file two samples late, whatever
-        // the tempo, and gets there over the block a clip starts in. So:
-        // silent up to the clip's place, then exactly two behind it.
-        constexpr double resampler = 2.0;
+        // Silent up to the clip's place, then the file from its first sample.
         int clips = 0, wrong = 0;
         for (const auto& r : rows)
         {
@@ -172,7 +169,7 @@ static void referenceSong()
             const auto begins = soundAfter (s.heard, r.sample - 100) - r.sample;
             constexpr int into = 600;
             const auto late = into - (s.heard[(size_t) (r.sample + into)] - slope (0)) / (slope (1) - slope (0));
-            if ((begins < 0 || begins > 2 || std::abs (late - resampler) > 0.05) && ++wrong <= 3)
+            if ((begins != 0 || std::abs (late) > 0.01) && ++wrong <= 3)
                 std::cerr << "  the clip at " << r.sample << " begins " << begins << " and plays " << late << " samples late\n";
         }
         CHECK (clips == 19 && wrong == 0);

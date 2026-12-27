@@ -108,6 +108,22 @@ Draws: gain points in audio clips, notes in MIDI clips, and lines, curves or sta
 
 Try: Draw a dip in the gain line over one loud breath.
 
+## scissors: Scissors tool
+
+Cuts a clip in two where you click. Nothing sounds different until you move or delete a part.
+
+A line shows where the cut will land. In Grid mode that's the nearest grid line; hold Shift, or use Slip mode, to cut exactly where you point. Click inside a time selection to cut every selected track at once. "All tracks" in the toolbar cuts them all, and so does holding Alt/Option. On a touch screen, slide the line into place before you let go.
+
+Try: Cut before and after one wrong word, then delete it.
+
+## join: Join clips
+
+Makes one clip of several on a track, exactly as they sound now: fades, gain, stretching and crossfades included. Gaps become silence.
+
+Recordings are joined into a new file; the old ones stay in the song's folder, and Undo brings the clips back.
+
+Try: Drag along the pieces of a finished take and press J, so it moves as one.
+
 ## slip: Slip mode
 
 Clips land exactly where you drop them, with no snapping.

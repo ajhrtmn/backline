@@ -233,3 +233,36 @@ fn sixty_four_tracks_of_automation_take_under_a_twentieth_of_a_block() {
     println!("{ms:.3} ms a block, {:.1}% of it", 100.0 * ms / block);
     assert!(ms < 0.05 * block * slack(), "{ms:.3} ms");
 }
+
+/// M6 piece 8b: a blend costs under 2 µs a block of 128 frames, whatever
+/// the plugin's delay, and nothing to speak of at 100 %.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn a_blend_takes_under_two_microseconds_a_block() {
+    const BLOCKS: usize = 20_000;
+    let at = |late: usize, wet: f32| {
+        let mut line = bl_dsp::DryLine::new(late, 128, 48_000.0);
+        let mut fade = bl_dsp::Fade::new(48_000.0);
+        let (mut l, mut r) = ([0.3f32; 128], [-0.2f32; 128]);
+        let ms = best_of_three(|| {
+            let start = Instant::now();
+            for _ in 0..BLOCKS {
+                if !fade.rests_at(wet) {
+                    line.hear(&[&mut l, &mut r]);
+                    line.cross(&mut [&mut l, &mut r], 0, &mut fade, wet);
+                }
+                std::hint::black_box((&mut l, &mut r));
+            }
+            start.elapsed().as_secs_f64() * 1e3
+        });
+        ms * 1e3 / BLOCKS as f64
+    };
+    for late in [0, 64, 4_096, 480_000] {
+        let us = at(late, 0.5);
+        println!("a blend, plugin {late} frames late: {us:.3} us a block of 128");
+        assert!(us < 2.0 * slack(), "{late}: {us:.3} us");
+    }
+    let us = at(4_096, 1.0);
+    println!("at 100 %: {us:.4} us");
+    assert!(us < 0.02 * slack(), "{us:.4} us");
+}

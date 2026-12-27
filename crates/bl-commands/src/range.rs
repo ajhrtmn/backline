@@ -2,12 +2,13 @@
 //! deleted or copied. In a window the selection fills in `--from`, `--to`
 //! and `--tracks`; anywhere else they're typed.
 
-use crate::edit::{with_lanes, LANES};
+use crate::edit::{mode_and_grid, position, with_lanes, LANES};
 use crate::lookup::{node, with_paths};
 use crate::registry::CommandSpec;
 use crate::time::{format_position, song_place, MAX_SECONDS};
 use crate::{Args, CommandError, Outcome, Result};
 use bl_edit::following::Carried;
+use bl_edit::modes::EditMode;
 use bl_edit::{Division, Grid};
 use bl_model::{
     Clip, Edge, Fade, ModelError, NodeId, NodeSnapshot, Project, ProjectSnapshot, TempoMap,
@@ -36,14 +37,39 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             if cuts.is_empty() {
                 return Err(r.nothing("to split", &s));
             }
-            // The later cut first: the left part keeps the clip's id.
-            ws.project_mut().together(|p| {
-                for (c, at) in &cuts {
-                    p.split_clip(&c.id, *at)?;
-                }
-                Ok(())
-            })?;
+            let places: Vec<_> = cuts.iter().map(|(c, at)| (c.id.clone(), *at)).collect();
+            ws.project_mut().split_clips(&places)?;
             Ok(Outcome::changed(format!("split {} in {}", clips(cuts.len(), "place"), r.said(&s))))
+        },
+    },
+    CommandSpec {
+        name: "clip.cut",
+        aliases: &["cut"],
+        usage: "clip.cut <position> [--tracks <track>..<track>|<track>,<track>|all] [--mode grid] [--grid 1/4]",
+        summary: "Cut every clip that plays at a place in the song, on all tracks or the ones given (on the nearest grid line in grid mode). Nothing sounds different until you move a part.",
+        positional: (1, 1),
+        flags: &[("tracks", true), ("mode", true), ("grid", true)],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let at = position(a, 0, s.sample_rate, "the position")?;
+            let (mode, grid) = mode_and_grid(a, &s)?;
+            let at = if mode == EditMode::Grid { grid.snap(at) } else { at };
+            let tracks = match a.flag("tracks") {
+                None => all(&s),
+                Some(t) => named(a, &s, t)?,
+            };
+            let there = Range { from: at, to: at.saturating_add(1), tracks };
+            let cuts: Vec<_> = there
+                .clips(&s)
+                .filter(|(_, c)| c.start < at)
+                .map(|(_, c)| (c.id.clone(), at))
+                .collect();
+            let said = format_position(at, s.sample_rate);
+            if cuts.is_empty() {
+                return Err(CommandError::Failed(format!("no clip plays on through {said}")));
+            }
+            ws.project_mut().split_clips(&cuts)?;
+            Ok(Outcome::changed(format!("cut {} at {said}", clips(cuts.len(), "clip"))))
         },
     },
     CommandSpec {

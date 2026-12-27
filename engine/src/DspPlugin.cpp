@@ -50,6 +50,8 @@ juce::String DspPlugin::describe() const
     juce::String out (kind);
     for (auto v : values)
         out << " " << juce::String (v, 4);
+    if (mix < 100.0f)
+        out << " blend " << juce::String (mix, 2);
     out << (gainMatch ? " matched" : "") << (deltaListen ? " delta" : "") << (leftOut ? " left out" : "") << describeModulators (modulators) << toJuce (lanes->describe());
     return out;
 }
@@ -57,6 +59,13 @@ juce::String DspPlugin::describe() const
 void DspPlugin::setModulators (std::vector<BridgeModulator> m)
 {
     modulators = std::move (m);
+}
+
+void DspPlugin::setMix (float percent)
+{
+    mix = percent;
+    if (dsp)
+        (*dsp)->set_mix (mix);
 }
 
 void DspPlugin::setMatching (bool m, bool d)
@@ -91,6 +100,7 @@ void DspPlugin::initialise (const tracktion::PluginInitialisationInfo& info)
         dsp.emplace (dsp_new (kind.toStdString(), rate));
         for (size_t i = 0; i < values.size(); ++i)
             (*dsp)->set_param ((uint32_t) i, values[i]);
+        (*dsp)->set_mix (mix);
         (*dsp)->set_matching (gainMatch, deltaListen);
         (*dsp)->set_bypass (bypassed);
         if (clock)

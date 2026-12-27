@@ -18,7 +18,7 @@ use bl_model::{
 };
 
 /// The edit mode and grid from `--mode` and `--grid` (slip and 1/4 when absent).
-fn mode_and_grid(a: &Args, s: &ProjectSnapshot) -> Result<(EditMode, Grid)> {
+pub(crate) fn mode_and_grid(a: &Args, s: &ProjectSnapshot) -> Result<(EditMode, Grid)> {
     let mode = match a.flag("mode") {
         None => EditMode::Slip,
         Some(v) => EditMode::parse(v).ok_or_else(|| {
@@ -467,6 +467,38 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             let go = |p: &mut Project| plan.apply(p).map_err(failed);
             let ((), lanes) = with_lanes(ws.project_mut(), a.has("lanes"), go, following::moved)?;
             Ok(Outcome::changed(format!("removed {} from \"{}\"{}{lanes}", c.id, path_of(&s, track), rippled(&plan))))
+        },
+    },
+    CommandSpec {
+        name: "clip.join",
+        aliases: &["join"],
+        usage: "clip.join <clip>[,<clip>...]",
+        summary: "Join clips of one track into one, or a single clip with the next. Audio becomes a new file of what you hear of the clips, before the track's plugins; the old files are kept.",
+        positional: (1, 1),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let mut ids = Vec::new();
+            for part in a.at(0).split(',').filter(|p| !p.trim().is_empty()) {
+                ids.push(clip(&s, part)?.1.id.clone());
+            }
+            if let [only] = &ids[..] {
+                ids.push(ws.project().next_clip(only)?);
+            }
+            let plan = ws.project().plan_join(&ids)?;
+            let id = if plan.is_midi() {
+                ws.project_mut().join(&plan, None)?
+            } else {
+                let b = ws.bundle_mut().ok_or_else(|| {
+                    CommandError::Failed("save the song to a project folder before joining audio".into())
+                })?;
+                b.join_clips(&ids)?
+            };
+            Ok(Outcome::changed(format!(
+                "joined {} clips on \"{}\" into {id}",
+                plan.count(),
+                path_of(&s, plan.track)
+            )))
         },
     },
     CommandSpec {

@@ -29,6 +29,7 @@ mod modulators;
 mod moving;
 mod plugins;
 mod saved;
+mod sends;
 mod settings;
 use egui::{vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke};
 pub use saved::{Saved, SongRequest};
@@ -2099,113 +2100,6 @@ impl App {
         .explains("mixer.output");
     }
 
-    /// Sends: each with a level knob, pre/post, and a way to remove it; then
-    /// one click to add a send to any bus, or to a new one.
-    fn sends(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
-        let t = self.theme.clone();
-        for s in &n.sends {
-            ui.horizontal(|ui| {
-                let travel = Travel {
-                    to_pos: &|db| db_to_pos(db.min(6.0)),
-                    from_pos: &|p| round_db(pos_to_db(p).min(6.0)),
-                    text: &db_text,
-                };
-                let target = s.to.parse().ok().map(bl_model::LaneTarget::Send);
-                let moved = target.as_ref().and_then(|x| self.moved_to(n, x));
-                let got = law_knob(
-                    ui,
-                    &t,
-                    ui.scope_id().with(("send", &n.id, &s.to)),
-                    moved.unwrap_or(s.level_db),
-                    0.0,
-                    &format!("send to {}", s.name),
-                    Look::Plain,
-                    &travel,
-                    30.0,
-                );
-                let r = got.response.explains("mixer.sends");
-                if let Some(target) = &target {
-                    if let Some(v) = got.held {
-                        hands::on(ui, n, target, v, moved.unwrap_or(s.level_db));
-                    }
-                    r.context_menu(|ui| Self::automate_menu(ui, n, target, out));
-                }
-                let pre = if s.pre { " --pre" } else { "" };
-                if let Some(v) = got.value {
-                    out.push(format!("send.set {} {} {v:.1}{pre}", quote(&n.path), s.to));
-                }
-                ui.vertical(|ui| {
-                    ui.label(RichText::new(&s.name).color(t.text));
-                    ui.horizontal(|ui| {
-                        // Pre or post the fader, by word (BL-ENC-01).
-                        let label = if s.pre { "PRE" } else { "POST" };
-                        if ui
-                            .selectable_label(s.pre, label)
-                            .on_hover_text("Take the send before or after the fader")
-                            .explains("mixer.prepost")
-                            .clicked()
-                        {
-                            let flip = if s.pre { "" } else { " --pre" };
-                            out.push(format!(
-                                "send.set {} {} {:.1}{flip}",
-                                quote(&n.path),
-                                s.to,
-                                s.level_db
-                            ));
-                        }
-                        if ui
-                            .small_button("×")
-                            .on_hover_text("Remove this send")
-                            .clicked()
-                        {
-                            out.push(format!("send.remove {} {}", quote(&n.path), s.to));
-                        }
-                    });
-                });
-            });
-        }
-        if n.sends.len() >= bl_model::MAX_SENDS {
-            return;
-        }
-        let busses = self.busses_for(n);
-        let new_bus = self.new_bus_name();
-        ui.menu_button(RichText::new("+ Send").color(t.muted), |ui| {
-            for (id, name, path) in &busses {
-                let taken = n.sends.iter().any(|s| &s.to == id);
-                if ui.add_enabled(!taken, egui::Button::new(name)).clicked() {
-                    out.push(format!("send.set {} {} -12", quote(&n.path), quote(path)));
-                    ui.close();
-                }
-            }
-            if !busses.is_empty() {
-                ui.separator();
-            }
-            if ui.button(format!("+ New bus ({new_bus})")).clicked() {
-                out.push(format!("track.add aux {}", quote(&new_bus)));
-                out.push(format!(
-                    "send.set {} {} -12",
-                    quote(&n.path),
-                    quote(&new_bus)
-                ));
-                ui.close();
-            }
-            // Ready-made returns: a wet reverb or a tempo-timed delay on a
-            // new aux track, this track sending to it.
-            ui.separator();
-            for (preset, label) in [
-                ("plate", "+ Plate reverb return"),
-                ("room", "+ Room reverb return"),
-                ("delay", "+ Quarter-note delay return"),
-                ("space", "+ Plate and delay returns"),
-            ] {
-                if ui.button(label).clicked() {
-                    out.push(format!("sends.add {preset} --from {}", quote(&n.path)));
-                    ui.close();
-                }
-            }
-        });
-    }
-
     /// Mono or stereo: a symbol and a word, not colour alone (BL-ENC-01).
     fn mono_switch(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
         let label = if n.mono { "● Mono" } else { "●● Stereo" };
@@ -2398,7 +2292,7 @@ impl App {
                 self.reset_meters = true;
             }
         });
-        let sec = MixSections {
+        let mut sec = MixSections {
             instrument: self.mix_sections.inserts
                 && !short
                 && nodes.iter().any(|n| n.kind == "instrument_track"),
@@ -2410,6 +2304,7 @@ impl App {
                 .map(inserts::slots_for)
                 .max()
                 .unwrap_or(inserts::FIRST_SLOTS),
+            sends_tall: 0.0,
         };
 
         // Fixed section heights, so every strip's fader lines up.
@@ -2421,16 +2316,17 @@ impl App {
                 0.0
             }
             + if sec.instrument { row + 2.0 } else { 0.0 }
-            + if sec.sends {
-                3.0 * (row - 2.0) + 18.0
-            } else {
-                0.0
-            };
+            + if sec.sends { 18.0 } else { 0.0 };
         // Output (with I/O), pan with its readout, mono, two rows of switches.
         let controls = if sec.io { 2.0 * row } else { 0.0 } + 40.0 + 16.0 + 3.0 * row + 12.0;
         // Level, readout, chip, name, BUS, frame margins.
         let below = 5.0 * row + 3.0 + 30.0;
-        let height = (ui.available_height() - top - controls - below - 12.0).clamp(120.0, 900.0);
+        let left = ui.available_height() - top - controls - below - 12.0;
+        if sec.sends {
+            sec.sends_tall = sends::tall(&nodes, left);
+        }
+        let top = top + sec.sends_tall;
+        let height = (left - sec.sends_tall).clamp(120.0, 900.0);
 
         let tree: Vec<(&str, usize)> = nodes.iter().map(|n| (n.id.as_str(), n.depth)).collect();
         let shown = edit::visible_rows(&tree, &self.edit.folded);
@@ -2665,23 +2561,7 @@ impl App {
                 }
                 if sec.sends {
                     ui.label(small("SENDS"));
-                    for s in n.sends.iter().take(3) {
-                        let pre = if s.pre { "pre" } else { "" };
-                        ui.label(
-                            RichText::new(format!("{} {:+.0}{pre}", s.name, s.level_db))
-                                .size(t.size(0))
-                                .color(t.text),
-                        )
-                        .on_hover_text(format!(
-                            "send to {}: {:+.1} dB {}",
-                            s.name,
-                            s.level_db,
-                            if s.pre { "pre-fader" } else { "post-fader" }
-                        ));
-                    }
-                    if n.sends.len() > 3 {
-                        ui.label(small(&format!("+{} more", n.sends.len() - 3)));
-                    }
+                    self.strip_sends(ui, n, sec.sends_tall, out);
                 }
             },
         );
@@ -3049,7 +2929,7 @@ const RECENT_TRACKS: usize = 256;
 const FIRST_MASTER_SLOTS: usize = 4;
 
 /// Which mixer sections are open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MixSections {
     pub io: bool,
     pub inserts: bool,
@@ -3059,6 +2939,9 @@ pub struct MixSections {
     /// A row for the instrument above the inserts (when any strip is an
     /// instrument track; the others leave it blank so faders line up).
     pub instrument: bool,
+    /// How tall the sends are on every strip, in points; more of them
+    /// scroll.
+    pub sends_tall: f32,
 }
 
 impl Default for MixSections {
@@ -3069,6 +2952,7 @@ impl Default for MixSections {
             sends: true,
             slots: inserts::FIRST_SLOTS,
             instrument: false,
+            sends_tall: 0.0,
         }
     }
 }
@@ -3174,6 +3058,8 @@ mod around_tests;
 #[cfg(test)]
 mod auto_tests;
 #[cfg(test)]
+mod cut_tests;
+#[cfg(test)]
 mod fade_tests;
 #[cfg(test)]
 mod inspector_tests;
@@ -3181,6 +3067,8 @@ mod inspector_tests;
 mod play_tests;
 #[cfg(test)]
 mod range_tests;
+#[cfg(test)]
+mod slot_tests;
 #[cfg(test)]
 mod take_tests;
 #[cfg(test)]

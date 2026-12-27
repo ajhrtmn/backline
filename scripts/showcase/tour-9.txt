@@ -1,0 +1,34 @@
+# Blend, sends and quick cuts: the scissors in a narrow window with lanes on,
+# a slot's blend, and every send in the mixer.
+scale 2
+window 1000 640
+open @/Northern Lights.backline
+wait 1000
+prefs right=false
+say auto.draw "Hats" pan 5.1=C,9.1=L40:s-curve,13.1=R40:s-curve,17.1=C
+say auto.lanes "Hats" on
+prefs command=false
+key shift + X
+wait 300
+point 620 300
+wait 300
+picture 19-scissors
+key T
+prefs command=true
+wait 300
+say insert.add "Hats" compressor
+say insert.mix "Hats" 1 40
+say send.set "Hats" "Plate" -9
+say track.add aux Wide
+say track.add aux Crush
+say send.set "Hats" Echo -14 --pre
+say send.set "Hats" Wide -20
+say send.on "Hats" Wide off
+say send.set "Hats" Crush -6
+prefs command=false
+window 1600 1000
+prefs tab=mixer
+click 620 176
+point 1300 660
+wait 700
+picture 20-sends

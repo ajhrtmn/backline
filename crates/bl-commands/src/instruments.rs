@@ -25,21 +25,13 @@ pub(crate) fn give_default(p: &mut Project, track: NodeId) -> bl_model::Result<(
 
 /// An instrument of `spec`'s kind with every setting at its default.
 fn fresh(spec: &PluginSpec) -> Insert {
-    Insert {
-        state: None,
-        uid: String::new(),
-        sidechain: None,
-        modulators: Vec::new(),
-        kind: spec.kind.to_owned(),
-        bypass: false,
-        gain_match: false,
-        delta: false,
-        params: spec
-            .params
+    Insert::new(
+        spec.kind,
+        spec.params
             .iter()
             .map(|p| (p.id.to_owned(), f64::from(p.default)))
             .collect(),
-    }
+    )
 }
 
 /// An instrument track by name, path or id.
@@ -76,17 +68,7 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         run: |ws, a, _| {
             let (t, path) = track(&*ws, a)?;
             if let Some(h) = bl_dsp::hosted_id(a.at(1).trim()) {
-                let ins = Insert {
-                    state: None,
-                    uid: String::new(),
-                    sidechain: None,
-                    modulators: Vec::new(),
-                    kind: a.at(1).trim().to_owned(),
-                    bypass: false,
-                    gain_match: false,
-                    delta: false,
-                    params: Vec::new(),
-                };
+                let ins = Insert::new(a.at(1).trim(), Vec::new());
                 ws.project_mut().set_instrument(t, Some(&ins))?;
                 return Ok(Outcome::changed(format!(
                     "\"{path}\" plays {} ({})",

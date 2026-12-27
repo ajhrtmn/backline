@@ -270,7 +270,7 @@ fn turned(c: &Clip, to: impl Fn(i64) -> f64, whole: impl Fn(f64) -> i64) -> Clip
     out.fade_in.length = whole(after(c.fade_in.length)).max(0);
     out.fade_out.length = whole(end - after(c.length - c.fade_out.length)).max(0);
     let point = |p: &GainPoint| GainPoint {
-        at: whole(after(p.at)).max(0),
+        at: whole(after(p.at)),
         db: p.db,
     };
     out.gain_points = c.gain_points.iter().map(point).collect();

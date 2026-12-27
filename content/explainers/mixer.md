@@ -104,6 +104,26 @@ Lets the sound pass the plugin untouched, so you can compare. The settings are k
 
 Try: Close your eyes, click it a few times until you lose count, and pick the one you like.
 
+## blend: Blend
+
+How much of the plugin you hear beside the sound that goes into it. 100% is the plugin alone, 0% is as if it weren't there.
+
+```figure
+caption Two paths into one: the sound as it was, and the plugin's
+line 4,25 26,25
+line faint 26,25 26,42 74,42 74,25
+line 26,25 26,10 38,10
+line 38,4 38,16 62,16 62,4 38,4
+line 62,10 74,10 74,25
+line 74,25 96,25
+label 50,24 plugin
+label 50,48 as it was
+```
+
+Blending squashed drums with the drums as they were is called parallel compression. On an EQ or a filter the knob changes the shape of the curve and not only how strong it is, because the two paths are shifted against each other. If a blend sounds hollow, the plugin has told Backline the wrong delay; use it at 100%.
+
+Try: Squash a drum bus hard with a compressor, then bring the blend up from 0% until it's fat but still snaps.
+
 ## gainmatch: Gain match
 
 Trims the plugin's output to be as loud as its input. Louder nearly always seems better; this takes that trick away.
@@ -142,9 +162,15 @@ Try: Compressor on the bass, keyed from the kick, 3 or 4 dB of reduction, quick 
 
 ## sends: Sends
 
-Copies some of this track to a bus, such as a shared reverb. The knob sets how much.
+Copies some of this track to a bus, such as a shared reverb. The knob sets how much; its name opens everything else it can do.
 
 Try: Send several tracks to one reverb in different amounts. They'll sound like one room, some nearer than others.
+
+## sendon: Send on or off
+
+Stops a send without losing its level. The dot is lit while it sends.
+
+Try: Turn a reverb send off for the verse and on again for the chorus.
 
 ## prepost: Pre or post
 

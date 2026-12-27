@@ -30,6 +30,10 @@ pub struct Insert {
     /// Delta listen: hear only what the plugin changes.
     #[serde(default)]
     pub delta: bool,
+    /// How much of the plugin is heard beside the sound that went in, in
+    /// percent: 100 is the plugin alone, 0 as if it weren't there (§2v).
+    #[serde(default = "all_wet")]
+    pub mix: f64,
     /// Parameter values by id, sorted by id.
     pub params: Vec<(String, f64)>,
     /// An installed plugin's own state: the BLAKE3 hash (hex) of its file
@@ -48,8 +52,24 @@ pub struct Insert {
     pub modulators: Vec<Modulator>,
 }
 
-/// As derived, with the modulators only when there are any: a freeze's
-/// fingerprint is made from this text, so a track frozen before modulators
+/// An insert's `mix` unless it's set: the plugin alone.
+pub const ALL_WET: f64 = 100.0;
+
+fn all_wet() -> f64 {
+    ALL_WET
+}
+
+/// The nearest blend there is; what isn't a number is the plugin alone.
+pub fn mix_percent(v: f64) -> f64 {
+    if v.is_nan() {
+        ALL_WET
+    } else {
+        v.clamp(0.0, ALL_WET)
+    }
+}
+
+/// As derived, with the modulators and the blend only when there are any: a
+/// freeze's fingerprint is made from this text, so a track frozen before they
 /// existed must still read the same.
 impl std::fmt::Debug for Insert {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -64,6 +84,9 @@ impl std::fmt::Debug for Insert {
             .field("sidechain", &self.sidechain);
         if !self.modulators.is_empty() {
             s.field("modulators", &self.modulators);
+        }
+        if self.mix != ALL_WET {
+            s.field("mix", &self.mix);
         }
         s.finish()
     }
@@ -84,6 +107,7 @@ impl Insert {
             bypass: false,
             gain_match: false,
             delta: false,
+            mix: ALL_WET,
             params,
             state: None,
             uid: String::new(),
@@ -149,6 +173,7 @@ pub(crate) fn read_entry(e: &LoroMap) -> Option<Insert> {
         bypass: get_bool(e, "bypass").unwrap_or(false),
         gain_match: get_bool(e, "match").unwrap_or(false),
         delta: get_bool(e, "delta").unwrap_or(false),
+        mix: number_at(e, "mix").map_or(ALL_WET, mix_percent),
         params,
         state: get_str(e, "state").filter(|h| is_state_hash(h)),
         uid: get_str(e, "uid")
@@ -157,6 +182,14 @@ pub(crate) fn read_entry(e: &LoroMap) -> Option<Insert> {
         sidechain: get_str(e, "sidechain").and_then(|k| k.parse().ok()),
         modulators: read_modulators(e),
     })
+}
+
+fn number_at(e: &LoroMap, key: &str) -> Option<f64> {
+    match e.get(key)? {
+        ValueOrContainer::Value(LoroValue::Double(d)) => Some(d),
+        ValueOrContainer::Value(LoroValue::I64(n)) => Some(n as f64),
+        _ => None,
+    }
 }
 
 /// The finite numbers in a map kept under `key`, by id: sorted, ids cut to
@@ -206,6 +239,9 @@ pub(crate) fn write_entry(e: &LoroMap, ins: &Insert) -> Result<()> {
     }
     if ins.delta {
         e.insert("delta", true)?;
+    }
+    if mix_percent(ins.mix) != ALL_WET {
+        e.insert("mix", mix_percent(ins.mix))?;
     }
     if let Some(h) = ins.state.as_deref().filter(|h| is_state_hash(h)) {
         e.insert("state", h)?;
@@ -307,20 +343,7 @@ impl Project {
                 params.iter().map(|(k, v)| (short(k), *v)).collect();
             params.sort_by(|a, b| a.0.cmp(&b.0));
             params.dedup_by(|a, b| a.0 == b.0);
-            list.insert(
-                at,
-                Insert {
-                    state: None,
-                    uid: String::new(),
-                    sidechain: None,
-                    modulators: Vec::new(),
-                    kind: kind.to_owned(),
-                    bypass: false,
-                    gain_match: false,
-                    delta: false,
-                    params,
-                },
-            );
+            list.insert(at, Insert::new(kind, params));
             Ok(at)
         })
     }
@@ -414,6 +437,25 @@ impl Project {
             if let Some(d) = delta {
                 ins.delta = d;
             }
+            Ok(())
+        })
+    }
+
+    /// How much of one insert is heard, in percent (see [`Insert::mix`]).
+    pub fn set_insert_mix(
+        &mut self,
+        strip: impl Into<Strip>,
+        index: usize,
+        percent: f64,
+    ) -> Result<()> {
+        if !percent.is_finite() {
+            return Err(bad("a blend is a number from 0 to 100"));
+        }
+        self.edit_inserts(strip, |list| {
+            let ins = list
+                .get_mut(index)
+                .ok_or_else(|| bad(format!("there's no insert in slot {}", index + 1)))?;
+            ins.mix = mix_percent(percent);
             Ok(())
         })
     }
@@ -522,27 +564,11 @@ mod tests {
         );
         let preset = vec![
             Insert {
-                state: None,
-                uid: String::new(),
-                sidechain: None,
-                modulators: Vec::new(),
-                kind: "gate".into(),
-                bypass: false,
                 gain_match: true,
-                delta: false,
-                params: vec![],
+                mix: 40.0,
+                ..Insert::new("gate", vec![])
             },
-            Insert {
-                state: None,
-                uid: String::new(),
-                sidechain: None,
-                modulators: Vec::new(),
-                kind: "compressor".into(),
-                bypass: false,
-                gain_match: false,
-                delta: false,
-                params: vec![p("ratio", 3.0)],
-            },
+            Insert::new("compressor", vec![p("ratio", 3.0)]),
         ];
         pr.set_inserts(t, &preset).unwrap();
         let got = pr.snapshot().roots[0].inserts.clone();
@@ -621,6 +647,37 @@ mod tests {
         assert!(pr.snapshot().roots[0].inserts.iter().all(|i| i.gain_match));
         pr.set_insert_matching(t, 0, None, Some(false)).unwrap();
         assert!(!pr.snapshot().roots[0].inserts[0].delta);
+    }
+
+    #[test]
+    fn a_blend_is_kept_and_what_is_damaged_reads_as_the_plugin_alone() {
+        let mut pr = Project::new(Some(1)).unwrap();
+        let t = pr.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
+        pr.add_insert(t, None, "compressor", &[]).unwrap();
+        let mix = |pr: &Project| pr.snapshot().roots[0].inserts[0].mix;
+        assert_eq!(mix(&pr), 100.0);
+        // As before there was one: a freeze made then still matches.
+        let text = |pr: &Project| format!("{:?}", pr.snapshot().roots[0].inserts[0]);
+        assert!(!text(&pr).contains("mix"));
+        for (asked, got) in [(40.0, 40.0), (-3.0, 0.0), (1e30, 100.0), (12.5, 12.5)] {
+            pr.set_insert_mix(t, 0, asked).unwrap();
+            assert_eq!(mix(&pr), got);
+        }
+        assert!(text(&pr).contains("mix: 12.5"));
+        let back = Project::load(&pr.save().unwrap(), Some(2)).unwrap();
+        assert_eq!(mix(&back), 12.5);
+        assert!(pr.set_insert_mix(t, 0, f64::NAN).is_err());
+        assert!(pr.set_insert_mix(t, 1, 50.0).is_err());
+        assert!(pr.undo().unwrap());
+        assert_eq!(mix(&pr), 100.0, "one step back");
+        assert_eq!(super::mix_percent(f64::NAN), 100.0);
+        // Put in with a list, one that isn't a number is all wet.
+        let odd = super::Insert {
+            mix: f64::NAN,
+            ..super::Insert::new("gate", vec![])
+        };
+        pr.set_inserts(t, &[odd]).unwrap();
+        assert_eq!(mix(&pr), 100.0);
     }
 
     #[test]

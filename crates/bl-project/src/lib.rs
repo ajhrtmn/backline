@@ -22,6 +22,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub mod copies;
+mod join;
 pub mod media;
 pub mod recording;
 mod rf64;

@@ -241,3 +241,110 @@ bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
     auto all = clearStatsFlag.exchange (false) ? PerformanceMeasurement::Statistics() : performanceStats.load();
     all.addResult (own.totalSeconds, own.totalCycles);
     performanceStats.store (all);")
+
+# An installed plugin may say it's hours late, or early. Tracktion made room
+# for all of it, or stopped there. Ten seconds is the most that's believed, as
+# in the blend beside it (bl_dsp::LATEST_S).
+set(bl_most "juce::jlimit (0, (int) (10.0 * juce::jmax (1.0, ")
+bl_fix_tracktion(tracktion_engine tracktion_engine_plugins.cpp
+    "plugins/external/tracktion_ExternalPlugin.cpp"
+    "            if (plugin.latencySamples != pi->getLatencySamples())
+"
+    "            const int says = ${bl_most}plugin.sampleRate)), pi->getLatencySamples()); // Backline
+            if (plugin.latencySamples != says)
+")
+bl_fix_tracktion(tracktion_engine tracktion_engine_plugins.cpp
+    "plugins/external/tracktion_ExternalPlugin.cpp"
+    "                    plugin.latencySamples = pi->getLatencySamples();"
+    "                    plugin.latencySamples = says;")
+bl_fix_tracktion(tracktion_engine tracktion_engine_plugins.cpp
+    "plugins/external/tracktion_ExternalPlugin.cpp"
+    "        latencySamples = pi->getLatencySamples();
+        latencySeconds = latencySamples / info.sampleRate;"
+    "        latencySamples = ${bl_most}info.sampleRate)), pi->getLatencySamples()); // Backline
+        latencySeconds = latencySamples / info.sampleRate;")
+
+# Every file was played two samples late (its resampler's delay), and a clip
+# caught up with that in the block it began in: one that began on a block's
+# edge had two samples of nothing first. At another rate than the song's each
+# block also began at a whole sample of the file. Now each block says exactly
+# where in the file it is and reads a little to both sides, so a clip in
+# pieces plays as it does whole, and at the file's own rate it's a plain copy.
+bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
+    "playback/graph/tracktion_WaveNode.cpp"
+    "    reader->setReadPosition (fileStart);
+
+    auto destBuffer = pc.buffers.audio;
+    auto numFrames = destBuffer.getNumFrames();"
+    "    auto destBuffer = pc.buffers.audio;
+    auto numFrames = destBuffer.getNumFrames();
+
+    // Backline: where the block is in the file, in samples and parts of one.
+    const auto placeInFile = [this] (TimePosition t)
+    {
+        const auto p = (t - toDuration (editPosition.getStart() - offset)).inSeconds() * originalSpeedRatio * audioFileSampleRate;
+        const auto whole = std::round (p);
+        return std::abs (p - whole) < 1.0e-5 ? whole : p;
+    };
+    const auto place = placeInFile (sectionEditTime.getStart());
+    const auto step = (placeInFile (sectionEditTime.getEnd()) - place) / std::max (1.0, (double) numFrames);
+    const auto wholePlace = std::floor (place);
+    const auto part = place - wholePlace;
+    const bool straight = part == 0.0 && std::abs (step - 1.0) < 1.0e-7;
+    // The resampler hears two samples before a place and two after it.
+    constexpr int before = 2, toFill = 4;
+    const int numToRead = straight ? (int) numFrames
+                                   : toFill + 2 + (int) (part + std::max (0.0, step) * ((double) numFrames - 1.0));
+    reader->setReadPosition ((SampleCount) wholePlace - (straight ? 0 : before));")
+bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
+    "playback/graph/tracktion_WaveNode.cpp"
+    "    AudioScratchBuffer fileData ((int) numChannels, numFileSamples + 2);
+
+    uint32_t"
+    "    AudioScratchBuffer fileData ((int) numChannels, numToRead);
+
+    uint32_t")
+bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
+    "playback/graph/tracktion_WaveNode.cpp"
+    "        if (reader->readSamples (numFileSamples + 2, fileData.buffer, destBufferChannels, 0,
+                                 channelsToUse,
+                                 isOfflineRender ? 5000 : 3))
+        {
+            if (!"
+    "        if (reader->readSamples (numToRead, fileData.buffer, destBufferChannels, 0,
+                                 channelsToUse,
+                                 isOfflineRender ? 5000 : 3))
+        {
+            if (!")
+bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
+    "playback/graph/tracktion_WaveNode.cpp"
+    "    auto ratio = numFileSamples / (double) numFrames;
+
+    if (ratio <= 0.0)
+        return;
+
+    float gains[2];"
+    "    if (step <= 0.0)
+        return;
+
+    float gains[2];")
+bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
+    "playback/graph/tracktion_WaveNode.cpp"
+    "            state.resampler.processAdding (ratio, src, dest, (int) numFrames, gains[channel & 1]);
+
+            if (lastSampleFadeLength > 0)"
+    "            if (straight)
+            {
+                juce::FloatVectorOperations::addWithMultiply (dest, src, gains[channel & 1], (int) numFrames);
+            }
+            else
+            {
+                // Fill it, and leave it that part of a sample along.
+                float unheard[toFill];
+                state.resampler.reset();
+                state.resampler.process (1.0, src, unheard, toFill - 1);
+                state.resampler.process (1.0 + part, src + toFill - 1, unheard, 1);
+                state.resampler.processAdding (step, src + toFill, dest, (int) numFrames, gains[channel & 1]);
+            }
+
+            if (lastSampleFadeLength > 0)")

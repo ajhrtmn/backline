@@ -15,6 +15,8 @@ void compingTests();
 void automatingTests();
 void writingTests();
 void usageTests();
+void blendingTests();
+void cuttingTests();
 
 int main (int argc, char** argv)
 {
@@ -813,10 +815,10 @@ int main (int argc, char** argv)
             }
             return sound;
         };
-        auto differs = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, int upTo)
+        auto differs = [] (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, int from, int upTo)
         {
             float m = 0;
-            for (int i = 0; i < upTo; ++i)
+            for (int i = from; i < upTo; ++i)
                 m = juce::jmax (m, std::abs (a.getSample (0, i) - b.getSample (0, i)));
             return m;
         };
@@ -836,13 +838,15 @@ int main (int argc, char** argv)
                 auto joined = song (lines, clips, rate);
                 CHECK (clips == 1 || clips == 4);
                 CHECK (joined.getNumSamples() >= upTo);
-                const auto off = differs (joined, whole, std::min ({ joined.getNumSamples(), whole.getNumSamples(), upTo }));
+                const int most = std::min ({ joined.getNumSamples(), whole.getNumSamples(), upTo });
+                const auto off = differs (joined, whole, 4, most);
                 std::cout << "  " << clips << " clips against one long one: " << off << " apart at most ("
                           << (rate > 0 ? "same rate" : "converted") << ")\n";
-                // Exact, but for splits converted to another rate: Tracktion
-                // rounds each clip's place in its file, so up to one sample
-                // of the tone's slope (never a gap).
-                CHECK (off < (clips > 1 && rate <= 0 ? 0.0135f : 1.0e-5f));
+                // Exact, but for the first samples of a loop converted to
+                // another rate: what comes before them is the loop's end,
+                // where the long file has nothing.
+                CHECK (off < 1.0e-5f);
+                CHECK (differs (joined, whole, 0, 4) < (clips == 1 && rate <= 0 ? 0.005f : 1.0e-5f));
             }
         }
 
@@ -2160,6 +2164,8 @@ int main (int argc, char** argv)
     automatingTests();
     writingTests();
     usageTests();
+    blendingTests();
+    cuttingTests();
 
     std::cout << "\n" << checks << " checks, " << failures << " failed\n";
     return failures == 0 ? 0 : 1;

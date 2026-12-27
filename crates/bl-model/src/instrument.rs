@@ -108,17 +108,7 @@ mod tests {
     use crate::{Insert, NodeKind, Project};
 
     fn synth() -> Insert {
-        Insert {
-            state: None,
-            uid: String::new(),
-            sidechain: None,
-            modulators: Vec::new(),
-            kind: "synth".into(),
-            bypass: false,
-            gain_match: false,
-            delta: false,
-            params: vec![("cutoff".into(), 800.0)],
-        }
+        Insert::new("synth", vec![("cutoff".into(), 800.0)])
     }
 
     #[test]

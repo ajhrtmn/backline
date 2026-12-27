@@ -38,6 +38,9 @@ public:
     /** Where setting `index` stands on its travel (0..1), or -1 if nothing
         moves it. Any thread. */
     float getModulated (size_t index) const { return dsp ? (*dsp)->modulated ((uint32_t) index) : -1.0f; }
+    /** How much of it is heard beside the sound going in, in percent
+        (plan §2v). Any time. */
+    void setMix (float percent);
     /** Auto gain-match and delta listen (plan §2l). Any time. */
     void setMatching (bool gainMatch, bool delta);
     /** Pass the dry sound, as late as the processed one, so the track stays
@@ -79,6 +82,7 @@ private:
     std::vector<BridgeModulator> modulators;
     std::optional<rust::Box<SongClock>> clock;
     rust::Box<SettingLanes> lanes { setting_lanes_new() };
+    float mix = 100.0f;
     bool gainMatch = false, deltaListen = false, bypassed = false, leftOut = false;
     std::optional<rust::Box<Dsp>> dsp;
     double rate = 0, expectedLatency = 0;

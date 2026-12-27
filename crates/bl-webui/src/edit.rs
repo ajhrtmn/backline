@@ -8,6 +8,7 @@
 
 use crate::explain::Explains;
 use crate::fades;
+use crate::scissors::Cut;
 use crate::theme::Theme;
 use bl_edit::keys::{Action, Chord, Keymap};
 use bl_edit::zones::{self, ClipBox, Tool, Zone};
@@ -197,6 +198,10 @@ pub struct EditState {
     pub range: Option<TimeRange>,
     /// Where a drag selecting time was pressed: a place, and a track's id.
     selecting: Option<(i64, String)>,
+    /// The scissors went down on a clip and are still held.
+    cutting: bool,
+    /// The scissors cut every track (Alt/Option without a key).
+    pub cut_all: bool,
     /// The engine's playhead, if there is an engine.
     playhead: Option<crate::transport::State>,
     /// The edit cursor (song samples): where split and trim-to-cursor act.
@@ -259,6 +264,8 @@ impl Default for EditState {
             selected_track: None,
             range: None,
             selecting: None,
+            cutting: false,
+            cut_all: false,
             playhead: None,
             cursor: 0,
             cheat_sheet: false,
@@ -290,10 +297,12 @@ pub fn model(c: &ClipView) -> Clip {
         fade_in: Fade {
             length: c.fade_in,
             shape: FadeShape::parse(c.fade_in_shape).unwrap_or_default(),
+            part: c.fade_parts[0],
         },
         fade_out: Fade {
             length: c.fade_out,
             shape: FadeShape::parse(c.fade_out_shape).unwrap_or_default(),
+            part: c.fade_parts[1],
         },
         gain_points: c
             .gain_points
@@ -443,6 +452,26 @@ impl EditState {
             return at;
         }
         grid(view, self.division).snap(at).max(0)
+    }
+
+    /// The command that joins what's selected: the clips in the time
+    /// selection, or else the selected clip with the next.
+    fn to_join(&self, view: &SongView) -> Result<String, &'static str> {
+        let Some(r) = &self.range else {
+            let (_, c) = self.selected(view).ok_or("select a clip first")?;
+            return Ok(format!("clip.join {}", c.id));
+        };
+        if r.first != r.last {
+            return Err("clips join one track at a time: select along a single track");
+        }
+        let track = view.nodes.iter().find(|n| n.id == r.first);
+        let inside = |c: &&ClipView| c.start < r.to && r.from < c.end();
+        let clips = track.iter().flat_map(|n| &n.clips).filter(inside);
+        let ids: Vec<&str> = clips.map(|c| c.id.as_str()).collect();
+        match ids.len() {
+            0 | 1 => Err("select along two clips or more"),
+            _ => Ok(format!("clip.join {}", ids.join(","))),
+        }
     }
 
     fn mode_flags(&self) -> String {
@@ -628,9 +657,10 @@ impl EditState {
                     if on { "off" } else { "on" }
                 ));
             }
-            Action::Join => {
-                return Some("joining clips comes with consolidate, later in M2".into())
-            }
+            Action::Join => match self.to_join(view) {
+                Ok(line) => out.push(line),
+                Err(why) => return Some(why.into()),
+            },
             _ => {
                 let Some((_, c)) = sel else {
                     return Some(need.into());
@@ -727,12 +757,17 @@ impl EditState {
             let word = ui.painter().layout_no_wrap(word, font.clone(), t.text);
             word.size().x + pad
         };
-        let tools = Tool::ALL.iter().map(|x| button(capital(x.as_str()))).sum();
+        let tools = Tool::ALL.iter().map(|x| match x {
+            Tool::Scissors => crate::scissors::ICON + pad,
+            _ => button(capital(x.as_str())),
+        });
+        let tools = tools.sum();
         let modes = EditMode::ALL.iter().map(|x| button(capital(x.as_str())));
         let modes = modes.sum();
         let has_lanes = view.nodes.iter().any(|n| !n.lanes.is_empty());
         let draws = self.tool == Tool::Pencil && !self.auto.open.is_empty();
-        let grid = button("GRID".into()) + GRID + apart;
+        let word = button("GRID".into());
+        let grid = word + GRID + apart;
         let mut rest = ui.available_width() - grid - t.gap(1) - button(KEYS.into());
         if has_lanes {
             rest -= button(FOLLOW.into()) + t.gap(1);
@@ -740,10 +775,16 @@ impl EditState {
         if draws {
             rest -= button(crate::auto_lanes::draws(&self.auto));
         }
+        let scissors = self.tool == Tool::Scissors;
+        if scissors {
+            rest -= button(crate::scissors::ALL.into());
+        }
         const MENU: f32 = 84.0;
+        // The grid's word is the first to go.
+        let all = tools + modes + 2.0 * t.gap(2);
+        let says_grid = all <= rest;
+        let rest = if says_grid { rest } else { rest + word };
         let wide = crate::fold::fitting(&[tools, modes], &[2, 1], t.gap(2), MENU, rest);
-        // With both folded and still no room, the grid goes without its word.
-        let says_grid = wide[0] || wide[1] || rest >= 2.0 * (MENU + t.gap(2));
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = apart;
             if wide[0] {
@@ -754,6 +795,11 @@ impl EditState {
             }
             if draws {
                 crate::auto_lanes::pencil_menu(ui, t, &mut self.auto);
+            }
+            if scissors {
+                ui.toggle_value(&mut self.cut_all, crate::scissors::ALL)
+                    .on_hover_text("Cut every track at once (or hold Alt/Option)")
+                    .explains("edit.scissors");
             }
             ui.add_space(t.gap(2));
             if wide[1] {
@@ -792,16 +838,22 @@ impl EditState {
 
     fn tools(&mut self, ui: &mut egui::Ui) {
         for tool in Tool::ALL {
-            let r = ui
-                .selectable_label(self.tool == tool, capital(tool.as_str()))
-                .on_hover_text("T cycles tools")
-                .explains(match tool {
-                    Tool::Smart => "edit.smart",
-                    Tool::Trim => "edit.trim",
-                    Tool::Select => "edit.select",
-                    Tool::Gain => "edit.gain",
-                    Tool::Pencil => "edit.pencil",
-                });
+            let on = self.tool == tool;
+            let r = match tool {
+                Tool::Scissors => crate::scissors::button(ui, on)
+                    .on_hover_text("Scissors: cut where you click (T cycles tools)"),
+                _ => ui
+                    .selectable_label(on, capital(tool.as_str()))
+                    .on_hover_text("T cycles tools"),
+            };
+            let r = r.explains(match tool {
+                Tool::Smart => "edit.smart",
+                Tool::Trim => "edit.trim",
+                Tool::Select => "edit.select",
+                Tool::Gain => "edit.gain",
+                Tool::Pencil => "edit.pencil",
+                Tool::Scissors => "edit.scissors",
+            });
             if r.clicked() {
                 self.tool = tool;
             }
@@ -1048,7 +1100,7 @@ pub fn lanes(
                 } else {
                     &mut m.fade_in
                 };
-                fade.length = *len;
+                *fade = Fade::new(*len, fade.shape);
             }
             let selected = st.selected_clip.as_deref() == Some(c.id.as_str());
             draw_clip_body(&painter, t, &m, r, colour, selected);
@@ -1232,6 +1284,7 @@ pub fn lanes(
             Zone::Select => "edit.select",
             Zone::Loop => "edit.loop",
             Zone::Move => "edit.smart",
+            Zone::Cut => "edit.scissors",
         };
         crate::explain::here(ui.ctx(), topic);
         ui.ctx().set_cursor_icon(match z {
@@ -1242,6 +1295,7 @@ pub fn lanes(
             Zone::Loop => CursorIcon::Copy,
             Zone::Gain => CursorIcon::ResizeVertical,
             Zone::Select => CursorIcon::Text,
+            Zone::Cut => CursorIcon::Crosshair,
             Zone::Move => {
                 if st.drag.is_some() {
                     CursorIcon::Grabbing
@@ -1254,7 +1308,20 @@ pub fn lanes(
 
     // Gestures.
     let fine = ui.input(|i| i.modifiers.shift);
-    if resp.drag_started() {
+    let mut resp = resp;
+    let mut cuts = false;
+    if st.tool == Tool::Scissors {
+        // An open piano roll would take the click, for a note.
+        for h in st.hits.iter().filter(|h| h.rolled) {
+            let id = id.with(("cut", &h.clip.id));
+            let r = h.rect.intersect(below_ruler);
+            resp = resp.union(ui.interact(r, id, Sense::click_and_drag()));
+        }
+        cuts = cut(ui, t, &painter, view, st, rows, &resp, pointer, out);
+    }
+    if cuts {
+        // The scissors have it.
+    } else if resp.drag_started() {
         let press = ui
             .input(|i| i.pointer.press_origin())
             .or(resp.interact_pointer_pos());
@@ -1347,7 +1414,7 @@ pub fn lanes(
         st.selected_clip = Some(hit.clip.id.clone());
         st.selected_track = Some(hit.track.clone());
         st.open_shapes(&hit, at_end, p);
-    } else if resp.clicked() {
+    } else if resp.clicked() && !cuts {
         if let Some(p) = resp.interact_pointer_pos() {
             st.cursor = tl.sample_index_at((p.x - area.left()) as f64);
             st.take_lanes.selected = None;
@@ -1470,6 +1537,15 @@ pub fn lanes(
                     "clip.mute {id} {}",
                     if muted { "off" } else { "on" }
                 ));
+                ui.close();
+            }
+            if ui
+                .button("Join with the next clip")
+                .on_hover_text("J; or drag along several clips first")
+                .explains("edit.join")
+                .clicked()
+            {
+                out.push(format!("clip.join {id}"));
                 ui.close();
             }
             ui.menu_button("Repeat", |ui| {
@@ -1713,6 +1789,63 @@ fn rolls_under(st: &EditState, p: Pos2) -> bool {
     st.lanes.contains(p) && st.hits.iter().any(|h| h.rolled && h.rect.contains(p))
 }
 
+/// The scissors over a clip: the line where the cut will land, and the cut
+/// when the button comes up. Says whether they have the pointer.
+#[allow(clippy::too_many_arguments)]
+fn cut(
+    ui: &egui::Ui,
+    t: &Theme,
+    painter: &egui::Painter,
+    view: &SongView,
+    st: &mut EditState,
+    rows: &[(usize, Rect)],
+    resp: &egui::Response,
+    pointer: Option<Pos2>,
+    out: &mut Vec<String>,
+) -> bool {
+    let shown = painter.clip_rect();
+    let on_clip = |p: Pos2| Some(hit_at(st, Some(p).filter(|p| shown.contains(*p))?)?.0);
+    let p = resp.interact_pointer_pos().or(pointer);
+    let press = ui.input(|i| i.pointer.press_origin());
+    let began = resp.drag_started() && press.or(p).and_then(on_clip).is_some();
+    let over = p.and_then(|p| Some((on_clip(p)?, p)));
+    st.cutting |= began;
+    let held = st.cutting;
+    if resp.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
+        st.cutting = false;
+    }
+    // A drag that began elsewhere, in the ruler say, isn't a cut.
+    if !held && (resp.dragged() || resp.drag_stopped()) {
+        return false;
+    }
+    let Some((hit, p)) = over else {
+        return held;
+    };
+    let (free, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.alt));
+    let all = alt || st.cut_all;
+    let left = st.lanes.left();
+    let picked = sample_at(&st.timeline, left, p.x);
+    let at = if st.mode == EditMode::Grid && !free {
+        grid(view, st.division).snap(picked)
+    } else {
+        picked
+    };
+    let cut = Cut::new(&hit, at, picked, st.range.as_ref(), all);
+    let rows = rows.iter().map(|(i, r)| (view.nodes[*i].id.as_str(), *r));
+    let rows: Vec<_> = rows.collect();
+    cut.draw(painter, t.accent_bright, &hit, &rows, &st.timeline, left);
+    crate::explain::here(ui.ctx(), "edit.scissors");
+    ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    let up = resp.clicked_by(egui::PointerButton::Primary)
+        || resp.drag_stopped_by(egui::PointerButton::Primary);
+    if up {
+        st.selected_clip = Some(hit.clip.id.clone());
+        st.selected_track = Some(hit.track.clone());
+        out.push(cut.command());
+    }
+    true
+}
+
 fn sample_at(tl: &Timeline, left: f32, x: f32) -> i64 {
     tl.sample_index_at((x - left) as f64)
 }
@@ -1945,13 +2078,9 @@ fn draw_clip_lines(
         } else {
             (r.left(), px(len))
         };
-        let shape = if out {
-            c.fade_out.shape
-        } else {
-            c.fade_in.shape
-        };
+        let fade = if out { c.fade_out } else { c.fade_in };
         let part = Rect::from_x_y_ranges(a..=b, r.y_range());
-        fades::draw(painter, t, shape, out, part, t.text.gamma_multiply(0.85));
+        fades::draw(painter, t, fade, out, part, t.text.gamma_multiply(0.85));
     }
     // The gain line, quiet unless it's being adjusted.
     let shaped = c.gain_db != 0.0 || !c.gain_points.is_empty();
@@ -2394,7 +2523,7 @@ fn gesture(
                 end: end.clamp(first, most),
             }
         }
-        Zone::Select => return None,
+        Zone::Select | Zone::Cut => return None,
     })
 }
 

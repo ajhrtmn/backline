@@ -252,3 +252,12 @@
 - Fixed: with automation in the song, the toolbar was too wide for a narrow window and pushed the tracks past its edge.
 - Fixed: pasting a damaged piece of automation could close Backline. It's refused now.
 - Fixed: editing automation during playback, just before it rises, could make a track louder than asked for a moment.
+- **A blend knob on every plugin's slot,** whoever made it: 100 % is the plugin alone, 0 % is the sound that went in. The dry side is delayed by what the plugin reports, so the two line up. It can be automated and modulated, and strips and templates keep it. `insert.mix <track> <slot> <percent>`.
+- **Every send in the mixer,** with its level knob, on and off, before or after the fader, and a button to add one. Before, a strip named the first three. Turning a send off keeps its level (`send.on`).
+- **Scissors** (Shift+X, or F9 in the editor-first keys): a line shows where the cut lands, on the grid in Grid mode, exactly where you point with Shift or in Slip mode. Inside a time selection every selected track is cut, and with "All tracks" (or Alt/Option) all of them, as one undo step. `clip.cut` does the same by command.
+- **Join clips** (J, or a clip's menu): several clips on a track become one, as they sound: fades, gain, stretching and crossfades included. Recordings go into a new file and the old ones stay. `clip.join`.
+- Everything new works with a finger as well: no action needs a held key, a right-click or hovering.
+- Fixed: a cut could be heard. A clip in pieces now plays as it does whole, also inside a fade, a crossfade, a loop, a gain line or a stretched clip.
+- Fixed: every audio file played two samples (0.04 ms) late, and one at another sample rate changed slightly with the buffer size.
+- Fixed: an installed plugin that reported an absurd delay could make Backline set aside room for all of it. Ten seconds is the most that's believed.
+- Edits on many tracks at once land faster: a cut through 1,000 of them takes under 100 ms.
