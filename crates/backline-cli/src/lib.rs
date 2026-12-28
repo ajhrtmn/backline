@@ -164,7 +164,13 @@ fn main_unfiltered(
             // Re-quote each word so names with spaces survive the shell.
             let line = command
                 .iter()
-                .map(|w| quote(w))
+                // The shell took the quotes: what looks like an option is one.
+                .map(
+                    |w| match w.starts_with("--") && !w.contains(char::is_whitespace) {
+                        true => w.to_string(),
+                        false => quote(w),
+                    },
+                )
                 .collect::<Vec<_>>()
                 .join(" ");
             with_project(project, true, &flags, out, |b, out| {

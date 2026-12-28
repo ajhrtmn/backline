@@ -3,7 +3,7 @@
 //! line through [`window_command`] first; the CLI and scripts, which have
 //! no window, get a plain refusal from the registry entry.
 
-use crate::{args::Args, registry::CommandSpec, tokenize, CommandError, Result};
+use crate::{args::Args, registry::CommandSpec, CommandError, Result};
 
 /// Where in the song's life to go.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -213,12 +213,12 @@ impl AudioChange {
 /// If `line` is a window command, what it asks the window to do (or why
 /// it can't); `None` for every other line.
 pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
-    let words = match tokenize(line) {
+    let words = match crate::syntax::words(line) {
         Ok(w) => w,
         Err(_) => return None,
     };
     let (name, rest) = words.split_first()?;
-    let spec = crate::find_command(name)?;
+    let spec = crate::find_command(&name.text)?;
     // By name: a `const` slice has no single address to compare.
     let mut window = SPECS.iter().chain(crate::printing::SPECS);
     if !window.any(|s| s.name == spec.name) {

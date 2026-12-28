@@ -247,10 +247,11 @@ pub type Result<T> = std::result::Result<T, CommandError>;
 
 /// Run one command line. Blank lines and lines starting with `#` do nothing.
 pub fn run(ws: &mut dyn Workspace, line: &str, ctx: &Context) -> Result<Outcome> {
-    let words = tokenize(line)?;
+    let words = syntax::words(line)?;
     let Some((name, rest)) = words.split_first() else {
         return Ok(Outcome::said(""));
     };
+    let name = &name.text;
     let spec = find_command(name).ok_or_else(|| CommandError::Unknown(name.clone()))?;
     let args = Args::parse(spec, rest)?;
     (spec.run)(ws, &args, ctx)

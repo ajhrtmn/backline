@@ -6,7 +6,7 @@ use crate::edit::clip;
 use crate::lookup::{node, path_of};
 use crate::range::one_scope;
 use crate::registry::CommandSpec;
-use crate::{tokenize, Args, CommandError, Outcome, Result};
+use crate::{Args, CommandError, Outcome, Result};
 use bl_model::{freezes_as, Bounced, NodeSnapshot, PrintJob, Project, ProjectSnapshot};
 
 /// What such a line comes to in this song.
@@ -23,10 +23,10 @@ pub enum ToPrint {
 /// What a `track.freeze`, `track.bounce`, `clip.bounce` or `range.bounce`
 /// line would render. An error says why it can't be.
 pub fn to_print(p: &Project, line: &str) -> Result<ToPrint> {
-    let words = tokenize(line)?;
+    let words = crate::syntax::words(line)?;
     let not = || CommandError::Failed("that isn't a bounce or a freeze".into());
     let (name, rest) = words.split_first().ok_or_else(not)?;
-    let spec = crate::find_command(name).ok_or_else(not)?;
+    let spec = crate::find_command(&name.text).ok_or_else(not)?;
     let a = &Args::parse(spec, rest)?;
     let s = p.snapshot();
     let bounce = |of: Bounced, what: String| {

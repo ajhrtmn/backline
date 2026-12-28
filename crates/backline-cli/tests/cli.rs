@@ -303,3 +303,50 @@ fn a_song_is_rendered_by_our_own_engine_and_what_is_left_out_is_said() {
         r.out
     );
 }
+
+/// Names people (and hostile files) give things come back as they were: typed,
+/// saved, opened again, and as the name of the song's folder.
+#[test]
+fn awkward_names_survive_a_save() {
+    let dir = tempfile::tempdir().unwrap();
+    // What no Windows disk takes in a file's name stays out of the folder's.
+    let folder = dir
+        .path()
+        .join("It's `my` $HOME & 100% (co); song.backline");
+    let folder = folder.to_str().unwrap();
+    let names = [
+        "It's",
+        "say \"hi\"",
+        "ends in \"",
+        "back\\slash\\",
+        "`tick` $HOME %PATH%",
+        "--in",
+        "--in Drums",
+        "a  b",
+        "<b>&amp;</b>",
+        "{\"json\": [1]}",
+        "\u{e9}t\u{e9} \u{1f3b8} \u{65e5}\u{672c}",
+        "null",
+    ];
+    let title = "It's \"so\" \\ <x>";
+    let script: String = (names.iter())
+        .map(|n| format!("track.add audio {}\n", bl_commands::quote(n)))
+        .collect();
+    let file = dir.path().join("lines.txt");
+    std::fs::write(&file, script).unwrap();
+    let lines = file.to_str().unwrap();
+    assert_eq!(cli(&["new", folder, "--title", title], "").code, OK);
+    let r = cli(&["script", folder, lines], "");
+    assert_eq!(r.code, OK, "{}{}", r.out, r.err);
+    // And one by one, as a shell hands them over: a name with a space in it
+    // isn't an option there either.
+    let r = cli(&["run", folder, "track.rename", "null", "--not one"], "");
+    assert_eq!(r.code, OK, "{}{}", r.out, r.err);
+    let (b, _) = bl_project::ProjectBundle::open(folder, None).unwrap();
+    let s = b.project().snapshot();
+    let found: Vec<&str> = s.walk().iter().map(|(_, n)| n.name.as_str()).collect();
+    for n in names.iter().filter(|n| **n != "null").chain(&["--not one"]) {
+        assert!(found.contains(n), "{n:?} isn't in {found:?}");
+    }
+    assert_eq!(s.title, title);
+}

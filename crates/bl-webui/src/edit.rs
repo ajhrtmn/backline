@@ -10,6 +10,7 @@ use crate::explain::Explains;
 use crate::fades;
 use crate::scissors::Cut;
 use crate::theme::Theme;
+use bl_commands::quote;
 use bl_edit::keys::{Action, Chord, Keymap};
 use bl_edit::zones::{self, ClipBox, Tool, Zone};
 use bl_edit::{Division, EditMode, Grid, Timeline};
@@ -364,10 +365,6 @@ fn y_to_db(y: f32, r: Rect) -> f64 {
 
 pub(crate) fn grid(view: &SongView, division: Division) -> Grid {
     Grid::new(division, view.tempo.clone())
-}
-
-fn quote(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 /// The keys egui reports, by the names keymaps use.

@@ -60,9 +60,9 @@ impl Side {
 /// What a `compare` line asks for: a window shows it instead of running it.
 /// `None` for any other line.
 pub fn asked(line: &str) -> Option<Result<[String; 2]>> {
-    let words = crate::tokenize(line).ok()?;
+    let words = crate::syntax::words(line).ok()?;
     let (name, rest) = words.split_first()?;
-    let spec = crate::find_command(name).filter(|c| c.name == "compare")?;
+    let spec = crate::find_command(&name.text).filter(|c| c.name == "compare")?;
     let now = || "now".to_owned();
     Some(
         crate::Args::parse(spec, rest)

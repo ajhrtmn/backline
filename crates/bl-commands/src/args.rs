@@ -2,6 +2,7 @@
 //! arguments in order, plus `--flags` (some take a value).
 
 use crate::registry::CommandSpec;
+use crate::syntax::Word;
 use crate::{CommandError, Result};
 
 pub struct Args {
@@ -11,13 +12,13 @@ pub struct Args {
 }
 
 impl Args {
-    pub(crate) fn parse(spec: &'static CommandSpec, words: &[String]) -> Result<Self> {
+    pub(crate) fn parse(spec: &'static CommandSpec, words: &[Word]) -> Result<Self> {
         let mut positional = Vec::new();
         let mut flags: Vec<(String, Option<String>)> = Vec::new();
         let mut i = 0;
         while i < words.len() {
             let w = &words[i];
-            if let Some(name) = w.strip_prefix("--").filter(|n| !n.is_empty()) {
+            if let Some(name) = (w.text.strip_prefix("--")).filter(|n| !n.is_empty() && !w.quoted) {
                 let Some(&(_, takes_value)) = spec.flags.iter().find(|(f, _)| *f == name) else {
                     return Err(usage(spec, format!("{} has no --{name} option", spec.name)));
                 };
@@ -29,7 +30,7 @@ impl Args {
                     Some(
                         words
                             .get(i)
-                            .cloned()
+                            .map(|w| w.text.clone())
                             .ok_or_else(|| usage(spec, format!("--{name} needs a value")))?,
                     )
                 } else {
@@ -37,7 +38,7 @@ impl Args {
                 };
                 flags.push((name.to_string(), value));
             } else {
-                positional.push(w.clone());
+                positional.push(w.text.clone());
             }
             i += 1;
         }
