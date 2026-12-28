@@ -61,12 +61,18 @@ struct EngineBehaviour : tracktion::EngineBehaviour
     is off: with 32 inputs it was half a gigabyte. */
 struct EngineSettings : tracktion::PropertyStorage
 {
-    explicit EngineSettings (const juce::String& appName);
+    /** Kept in `folder`, or in the app's own if there's none: a test that
+        runs as the app has to leave the player's settings alone. */
+    explicit EngineSettings (const juce::String& appName, const juce::File& folder = {});
 
+    juce::File getAppPrefsFolder() override;
     juce::var getProperty (tracktion::SettingID, const juce::var& defaultValue) override;
     juce::var getPropertyItem (tracktion::SettingID, juce::StringRef item, const juce::var& defaultValue) override;
     void setPropertyItem (tracktion::SettingID, juce::StringRef item, const juce::var& value) override;
     void removePropertyItem (tracktion::SettingID, juce::StringRef item) override;
+
+private:
+    const juce::File folder;
 };
 
 } // namespace bl

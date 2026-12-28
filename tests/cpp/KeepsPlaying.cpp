@@ -937,6 +937,30 @@ static void settingsStaySmall()
         CHECK (bl::EngineSettings (name).getPropertiesFile().getValue ("somethingElse") == "5"); // and on disk
         CHECK (folder.getFileName() == name && folder.deleteRecursively());
 
+        // The smoke test's own: nothing of it lands beside the player's.
+        const auto apart = juce::File::createTempFile ("settings");
+        {
+            bl::EngineSettings own (name, apart);
+            CHECK (own.getAppPrefsFolder() == apart && own.getAppCacheFolder() == apart);
+            own.getPropertiesFile().setValue ("somethingElse", "6");
+        }
+        CHECK (apart.getChildFile ("Settings.xml").existsAsFile() && ! folder.exists());
+        CHECK (bl::EngineSettings (name, apart).getPropertiesFile().getValue ("somethingElse") == "6");
+
+        // A test's device with no hardware, saved as the player's by a smoke
+        // test before that: it goes. A real one stays.
+        for (const juce::String type : { "Hosted Device", "ALSA", "CoreAudio", "Windows Audio" })
+        {
+            juce::XmlElement setup ("DEVICESETUP");
+            setup.setAttribute ("deviceType", type);
+            setup.setAttribute ("audioOutputDeviceName", "Out");
+            bl::EngineSettings (name, apart).setXmlProperty (te::SettingID::audio_device_setup, setup);
+            const auto kept = bl::EngineSettings (name, apart).getXmlProperty (te::SettingID::audio_device_setup);
+            CHECK ((kept == nullptr) == (type == "Hosted Device"));
+            CHECK (kept == nullptr || kept->getStringAttribute ("deviceType") == type);
+        }
+        CHECK (apart.deleteRecursively());
+
         Stage s;
         s.others (8, 1);
         s.bind();

@@ -38,9 +38,14 @@ static bool isTrackInputName (juce::StringRef item)
     return name.endsWith ("_alias") && (name.contains ("Track Wave Inputin_") || name.contains ("Track MIDI Inputin_"));
 }
 
-EngineSettings::EngineSettings (const juce::String& appName) : tracktion::PropertyStorage (appName)
+EngineSettings::EngineSettings (const juce::String& appName, const juce::File& f) : tracktion::PropertyStorage (appName), folder (f)
 {
     auto& file = getPropertiesFile();
+    // Smoke tests before Dec 28, 2026 saved their device, which has no
+    // hardware, as the player's.
+    if (const auto setup = PropertyStorage::getXmlProperty (tracktion::SettingID::audio_device_setup);
+        setup != nullptr && setup->getStringAttribute ("deviceType") == "Hosted Device")
+        PropertyStorage::removeProperty (tracktion::SettingID::audio_device_setup);
     const auto& all = file.getAllProperties();
     juce::StringArray keys, values;
     for (int i = 0; i < all.size(); ++i)
@@ -56,6 +61,14 @@ EngineSettings::EngineSettings (const juce::String& appName) : tracktion::Proper
     file.clear();
     for (int i = 0; i < keys.size(); ++i)
         file.setValue (keys[i], values[i]);
+}
+
+juce::File EngineSettings::getAppPrefsFolder()
+{
+    if (folder == juce::File())
+        return PropertyStorage::getAppPrefsFolder();
+    folder.createDirectory();
+    return folder;
 }
 
 juce::var EngineSettings::getProperty (tracktion::SettingID setting, const juce::var& defaultValue)
