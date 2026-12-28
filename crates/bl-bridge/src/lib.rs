@@ -565,6 +565,9 @@ mod ffi {
         input_channels: Vec<String>,
         output_channels: Vec<String>,
         latency_ms: f32,
+        output_ms: f32,
+        held_ms: f32,
+        held_by: String,
         error: String,
     }
 
@@ -1120,8 +1123,14 @@ mod ffi {
         /// Free GL resources; call with the context still current.
         fn detach_gl(self: &mut CanvasPainter);
         fn has_gl(self: &CanvasPainter) -> bool;
+        /// The processor does the painting (GL thread, context current).
+        fn is_software(self: &CanvasPainter) -> bool;
         /// Paint the newest frame: milliseconds taken, or -1 if none.
         fn paint(self: &mut CanvasPainter) -> f32;
+        /// Paint the last frame again, all of it rather than what changed.
+        fn paint_whole(self: &mut CanvasPainter) -> f32;
+        /// How much of the window the last frame painted, 0 to 1.
+        fn painted_share(self: &CanvasPainter) -> f32;
         /// Meter readings for the next frame, by node id; the master's
         /// (`live` false hides it); forget them all.
         fn set_meter(self: &mut Canvas, node_id: &str, reading: &MeterReading);
@@ -1392,6 +1401,9 @@ mod ffi {
         // Stream-safe mode (plan §2i): hide paths, names and emails on screen.
         fn set_stream_safe(on: bool);
         fn stream_safe() -> bool;
+        /// A name or path as one word of a command line. Never build one by
+        /// hand: juce::String::quoted leaves the end open after a quote.
+        fn quoted_word(word: &str) -> String;
         /// Turn stream-safe mode on if BACKLINE_STREAM_SAFE=1.
         fn stream_safe_from_env();
         /// Text for the screen: unchanged unless stream-safe mode is on.
@@ -2240,6 +2252,10 @@ fn set_stream_safe(on: bool) {
     bl_privacy::set_stream_safe(on);
     tracing::info!("stream-safe mode {}", if on { "on" } else { "off" });
 }
+fn quoted_word(word: &str) -> String {
+    bl_commands::quote(word)
+}
+
 fn stream_safe() -> bool {
     bl_privacy::stream_safe()
 }

@@ -318,3 +318,10 @@
 - Multiband: its own noise is 48 dB lower. It was far below the sound, but the plugin lifts what's quiet.
 - Fixed: once the sound had gone, a plugin could go on working many times as hard on numbers too small to hear (the Utility's DC filter 50 times).
 - Fixed: moving the playhead, and a meter's reset, made the audio thread ask for memory, which it never may.
+- The window costs a quarter of what it did while a song plays on a computer without a graphics card (1.1 processor cores, was 4.2): only what changed is painted, and there what follows the song is drawn 30 times a second. Keys and mouse are answered as before. The smoke test compares the picture with one painted whole.
+- The smoke test no longer saves its make-believe sound device in your settings, and one it left there is taken out.
+- Fixed: a track or clip can be called "--in", or anything else that looks like an option, and a sound folder whose name ends in a quote can be added.
+- Musical typing has a button, "♪ Typing", beside the song's name while an instrument track is selected, and is in the Track menu with the chord pads. While it's on, its keys are on screen, each with its letter: they light up as you play and can be played with a finger or the mouse, and octave and velocity have buttons.
+- Fixed: in the desktop app a note typed on the keyboard ended the moment it began, however long the key was held.
+- Every track's header has its level: a small fader lying down with the meter in it, or the meter by itself in a low row. You hear it as you drag it, like every fader. It only moves by being dragged across, so a tap or a scroll with a finger leaves it alone.
+- How late the sound is heard is in the bar as DELAY when it's enough to feel (60 ms), and says who holds it. Through a sound server (PulseAudio) it's measured with a second of silence, and on Linux inside Windows it's about 260 ms, timed from there until Windows plays it. "Round trip" in the settings left that out, and was far too low there.

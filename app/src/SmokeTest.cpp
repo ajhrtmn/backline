@@ -89,6 +89,10 @@ struct SmokeTest::Device : juce::Thread
             }
             juce::MidiBuffer midi;
             io.processBlock (buf, midi);
+            const auto peak = buf.getMagnitude (0, block);
+            if (double none = 0.0; peak > 0.0003f)
+                test.soundedAt.compare_exchange_strong (none, juce::Time::getMillisecondCounterHiRes());
+            for (auto was = test.loudest.load(); peak > was && ! test.loudest.compare_exchange_weak (was, peak);) {}
             const auto now = juce::Time::getMillisecondCounterHiRes();
             due = juce::jmax (due + blockMs, now - 100.0);
             if (due > now)
@@ -135,11 +139,7 @@ void SmokeTest::finish()
     if (app.canvasWindow != nullptr)
     {
         const auto c = app.canvasWindow->view->getStats();
-        const auto line = "canvas: " + juce::String ((juce::int64) c.frames) + " frames laid out (mean "
-                        + juce::String (c.meanLayoutMs, 2) + " ms, worst " + juce::String (c.worstLayoutMs, 2)
-                        + "), " + juce::String ((juce::int64) c.painted) + " painted (mean "
-                        + juce::String (c.meanPaintMs, 2) + " ms, worst " + juce::String (c.worstPaintMs, 2)
-                        + "), " + juce::String ((int) c.triangles) + " triangles";
+        const auto line = app.canvasWindow->view->describeStats();
         log_info (toRust (line));
         std::cout << line << "\n";
         expect (c.failedFrames == 0, "canvas: " + juce::String (c.failedFrames) + " frames failed");
@@ -161,6 +161,10 @@ void SmokeTest::timerCallback()
 
 void SmokeTest::checkShell()
 {
+    // What this test sets up isn't the player's.
+    const auto settings = app.engine->getPropertyStorage().getAppPrefsFolder();
+    expect (settings != getAppDataDirectory() && ! settings.isAChildOf (getAppDataDirectory()), "the smoke test uses the player's own settings");
+
     // Plugins are scanned out of process, with at least one format to scan.
     auto& pm = app.engine->getPluginManager();
     expect (app.engine->getEngineBehaviour().canScanPluginsOutOfProcess() && pm.usesSeparateProcessForScanning(),
@@ -407,6 +411,16 @@ void SmokeTest::addCanvasSteps()
     step ("playing again", key (KP (KP::spaceKey, {}, ' ')), [playing, position] { return playing() && position() > 58 * 48000 + 12000; });
     step ("R punches in", key (KP ('r', {}, 'r')), [this, playing] { return app.recorder->isPunchedIn() && playing(); });
     step ("a little is played", {}, [position] { return position() > 59 * 48000; });
+    // Only what changed is painted: that has to give the same picture.
+    step ("the playing window is painted right", [this, view] { if (! noGl) view->checkPainting(); },
+          [this, view]
+          {
+              const auto c = view->getStats();
+              if (c.differing > 0)
+                  expect (false, juce::String (c.differing) + " pixels weren't painted when they changed, by up to "
+                                     + juce::String (c.furthest) + " of 255, within " + c.where.toString());
+              return noGl || c.differing >= 0;
+          });
     step ("R punches out, and the song plays on", key (KP ('r', {}, 'r')), [this, playing]
     {
         return ! app.recorder->isRecording() && playing() && app.binder->getNumBoundClips() == 5;
@@ -518,6 +532,46 @@ void SmokeTest::addCanvasSteps()
         app.toggleStreamSafe();
     }, {});
     type ("actions.show off");
+
+    // Musical typing: a key held down is a note held down.
+    const auto choose = [view] (const juce::String& name)
+    {
+        const auto items = view->gui().menu_items (false);
+        for (size_t i = 0; i < items.size(); ++i)
+            if (toJuce (items[i].name) == name)
+                view->gui().choose_item (i);
+        view->requestFrame();
+    };
+    step ("a new instrument track", [choose] { choose ("New Instrument Track"); },
+          [this] { return app.project->nodes().size() == 6 && app.binder->getNumBoundTracks() >= 5; });
+    step ("musical typing from the menu", [this, view, choose]
+    {
+        choose ("Musical Typing");
+        view->onLiveNotes = [this, play = view->onLiveNotes] (const rust::Vec<BridgeLiveNote>& notes)
+        {
+            for (const auto& n : notes)
+                typed.push_back (n.velocity);
+            play (notes);
+        };
+        view->isKeyDown = [] (int) { return true; };
+    }, {});
+    picture ("6d-keys");
+    step ("a key is held, and repeats", [view]
+    {
+        for (int i = 0; i < 5; ++i)
+            view->keyPressed (KP ('a', {}, 'a'));
+    }, [this] { return ! typed.empty() && juce::Time::getMillisecondCounterHiRes() - since > 200.0; });
+    step ("it comes up", [this, view]
+    {
+        expect (typed == std::vector<int> { 100 }, "a held key played " + juce::String ((int) typed.size()) + " times, or ended early");
+        view->isKeyDown = [] (int) { return false; };
+    }, [this] { return typed.size() > 1; });
+    step ("the note ended once", [this, view, choose]
+    {
+        expect (typed == std::vector<int> { 100, 0 }, "a typed note didn't end with its key");
+        view->isKeyDown = [] (int code) { return KP::isKeyCurrentlyDown (code); };
+        choose ("Musical Typing");
+    }, {});
     step ("diagnostics", [this]
     {
         expect (rt::getViolationCount() == 0, "real-time violations: " + juce::String ((juce::int64) rt::getViolationCount()));

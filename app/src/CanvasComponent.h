@@ -43,6 +43,9 @@ public:
         True: handled. */
     std::function<bool (const juce::KeyPress&)> onShellKey;
 
+    /** Whether a key is down now, by its code; the smoke test has no hands. */
+    std::function<bool (int)> isKeyDown { [] (int code) { return juce::KeyPress::isKeyCurrentlyDown (code); } };
+
     /** A command from the canvas changed the project: rebind the engine. */
     std::function<void()> onSongChanged;
     /** Called before each frame is laid out, to hand the GUI live state
@@ -64,11 +67,17 @@ public:
         juce::uint64 frames = 0;    // laid out (message thread)
         juce::uint64 painted = 0;   // painted (GL thread)
         float meanLayoutMs = 0, worstLayoutMs = 0, meanPaintMs = 0, worstPaintMs = 0;
+        float meanShare = 0;        // of the window, painted per frame
+        int differing = -1;         // pixels checkPainting found wrong; -1 before it did
+        int furthest = 0;           // the largest difference in one of their colours, of 255
+        juce::Rectangle<int> where; // around them
         juce::uint32 triangles = 0;
         juce::uint32 songNodes = 0;
         int failedFrames = 0;       // frames where the GUI failed (and was skipped)
     };
     Stats getStats() const;
+    /** The same in a line, for the log. */
+    juce::String describeStats() const;
 
     /** Ask for a picture of the next painted frame; poll `takeSnapshot`. */
     void requestSnapshot();
@@ -76,6 +85,9 @@ public:
         for no frames; the smoke test needs some). */
     void requestFrame() { triggerAsyncUpdate(); }
     juce::Image takeSnapshot();
+    /** Only what changed is painted. Have the next frame compared with all of
+        it painted afresh; poll Stats::differing. */
+    void checkPainting();
 
     void resized() override;
     void mouseMove (const juce::MouseEvent&) override;
@@ -85,6 +97,7 @@ public:
     void mouseExit (const juce::MouseEvent&) override;
     void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails&) override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool isKeyDown) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override { return true; } // refused in words
     void filesDropped (const juce::StringArray&, int x, int y) override;
     void focusGained (FocusChangeType) override;
@@ -98,30 +111,35 @@ private:
     void newOpenGLContextCreated() override;
     void renderOpenGL() override;
     void openGLContextClosing() override;
-    void readBackSnapshot();
+    static juce::Image readBack();
 
     // Message thread.
-    void handleAsyncUpdate() override { runFrame(); }
+    void handleAsyncUpdate() override;
     void timerCallback() override;
     void runFrame();
     CanvasEvent event (juce::uint8 kind, const juce::ModifierKeys&) const;
     CanvasEvent pointer (juce::uint8 kind, const juce::MouseEvent&) const;
     void push (CanvasEvent);
+    void letGoOfKeys (bool all);
 
     Project* project;
     rust::Box<Canvas> canvas;               // message thread
     rust::Box<CanvasPainter> painter;       // GL thread
     std::vector<CanvasEvent> pending;       // message thread
+    std::vector<std::pair<int, juce::String>> heldKeys; // code and egui's name; message thread
     int repaintAfterMs = -1;
     double lastRunAt = 0;
     bool animating = false;
+    bool frameWaits = false;                // asked for, and not due yet
+    /** The processor paints: every frame takes time from the song's sound. */
+    std::atomic<bool> software { false };
     int shownCursor = -1;
 
     juce::OpenGLContext gl;
     mutable juce::CriticalSection lock;     // stats and the snapshot
     Stats stats;
-    double layoutTotal = 0, paintTotal = 0;
-    bool snapshotWanted = false;
+    double layoutTotal = 0, paintTotal = 0, shareTotal = 0;
+    bool snapshotWanted = false, checkWanted = false;
     juce::Image snapshot;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CanvasComponent)

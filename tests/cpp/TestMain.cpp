@@ -2012,6 +2012,27 @@ int main (int argc, char** argv)
         CHECK (s.save (tmp.getFile()));
         CHECK (bl::SessionState::load (tmp.getFile()) == s);
 
+        // Awkward names: in the session file, in the settings, and as a word
+        // of a command line, they come back as they were.
+        const auto apart = juce::File::createTempFile ("settings");
+        for (const char* text : { "It's", "/a \"b\"/c\"", "C:\\Samples\\", "`tick` $HOME %PATH%", "<b>&amp;</b>", "{\"json\": [1]}", "--in Drums",
+                                  "two\nlines", "", " ", "\xc3\xa9t\xc3\xa9 \xf0\x9f\x8e\xb8" })
+        {
+            const auto name = juce::String::fromUTF8 (text);
+            auto odd = s;
+            odd.projectPath = odd.canvasState = odd.windowState = name;
+            CHECK (odd.save (tmp.getFile()) && bl::SessionState::load (tmp.getFile()) == odd);
+            bl::EngineSettings ("BacklineTests", apart).setPropertyItem (te::SettingID::invalid, "odd", name);
+            CHECK (bl::EngineSettings ("BacklineTests", apart).getPropertyItem (te::SettingID::invalid, "odd", "gone").toString() == name);
+            if (! name.contains ("\n"))
+            {
+                auto p = bl::project_new();
+                p->run_command (bl::toRust ("track.add audio " + bl::toJuce (bl::quoted_word (bl::toRust (name.isEmpty() ? "x" : name)))), 0);
+                CHECK (name.trim().isEmpty() || bl::toJuce (p->nodes().back().name) == name);
+            }
+        }
+        CHECK (apart.deleteRecursively());
+
         bl::SessionState out;
         CHECK (! bl::SessionState::fromJson ("not json", out));
         CHECK (out == bl::SessionState {});

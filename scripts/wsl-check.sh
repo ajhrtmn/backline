@@ -3,7 +3,7 @@
 # git checkout is ~/backline itself (from Windows: \\wsl.localhost\Ubuntu\
 # home\<you>\backline). Nothing is copied from Windows any more.
 #
-#   wsl -d Ubuntu -- bash -lc ~/backline/scripts/wsl-check.sh [fast|full|web]
+#   wsl -d Ubuntu --exec bash -lc '~/backline/scripts/wsl-check.sh [fast|full|web]'
 #     fast  fmt, clippy, tests                     (default)
 #     full  fast + performance budgets + web build and its test
 #     web   web build and its test only

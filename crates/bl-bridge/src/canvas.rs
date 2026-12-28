@@ -40,7 +40,8 @@ pub struct Canvas(
     /// Where Compare plays, once the shell has handed it over.
     Option<Box<crate::Hearing>>,
 );
-pub struct CanvasPainter(bl_canvas::Painter);
+/// The painter, and how much of the window it painted last.
+pub struct CanvasPainter(bl_canvas::Painter, f32);
 
 /// The open project is the canvas GUI's song, so a command from the GUI
 /// changes the same document the engine binder mirrors.
@@ -219,7 +220,7 @@ fn input_of(e: &CanvasEvent) -> Option<Input> {
 
 impl Canvas {
     pub fn painter(&self) -> Box<CanvasPainter> {
-        Box::new(CanvasPainter(self.0.painter()))
+        Box::new(CanvasPainter(self.0.painter(), 0.0))
     }
 
     pub fn use_preview(&mut self, deck: &crate::Preview) {
@@ -279,6 +280,9 @@ impl Canvas {
             input_channels: s.input_channels,
             output_channels: s.output_channels,
             latency_ms: s.latency_ms,
+            output_ms: s.output_ms,
+            held_ms: s.held_ms,
+            held_by: s.held_by,
             error: s.error,
         });
     }
@@ -658,11 +662,33 @@ impl CanvasPainter {
         self.0.has_gl()
     }
 
+    pub fn is_software(&self) -> bool {
+        self.0.is_software()
+    }
+
     /// Paint the newest frame; the milliseconds it took, or -1 if nothing
     /// was painted (no frame yet, no GL, or a failure).
     pub fn paint(&mut self) -> f32 {
-        match catch_unwind(AssertUnwindSafe(|| self.0.paint())) {
-            Ok(Some(p)) => p.ms,
+        self.painted(bl_canvas::Painter::paint)
+    }
+
+    pub fn paint_whole(&mut self) -> f32 {
+        self.painted(bl_canvas::Painter::paint_whole)
+    }
+
+    pub fn painted_share(&self) -> f32 {
+        self.1
+    }
+
+    fn painted(
+        &mut self,
+        paint: impl FnOnce(&mut bl_canvas::Painter) -> Option<bl_canvas::Painted>,
+    ) -> f32 {
+        match catch_unwind(AssertUnwindSafe(|| paint(&mut self.0))) {
+            Ok(Some(p)) => {
+                self.1 = (p.pixels as f64 / (f64::from(p.size[0]) * f64::from(p.size[1]))) as f32;
+                p.ms
+            }
             Ok(None) => -1.0,
             Err(_) => {
                 tracing::error!("the canvas painter panicked; skipping this frame");

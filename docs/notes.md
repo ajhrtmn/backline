@@ -95,6 +95,9 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   something in it is chosen. Test with `tap_narrow` (`app/more_tests.rs`).
 - **A thousand of anything over the lanes is one `egui::Mesh`,** not a shape each: marks as strokes and texts took 3.3 ms a frame, as one mesh about 1.
 - **Taller rows cost more:** over a certain height a stereo waveform is drawn as two. 1,000 of them take 4.2 ms a frame (3 in short rows). The budget test has short rows, so measure what a feature makes of the rows as well (plan §2q has what to do about it).
+- **Only what changed is painted** (`bl-canvas/src/changed.rs`): the picture is kept in a buffer of its own, two frames are compared triangle by triangle, and the areas that differ are painted again (about 5% of the window while a song plays). The smoke test compares it, playing, with all of it painted afresh. The app logs frames, times and the share painted when it's closed.
+- **AJ's WSL has no graphics card for Linux apps:** Mesa paints with the processor (`llvmpipe`), as on any Linux machine without a driver. Playing took 4.2 cores in a 1592 x 1023 window; now about 1.1. Most of what's left is copying the whole picture to the window: 1.5 cores at 60 frames a second, so what only follows the song is drawn 30 times there. Copying less needs GLX's buffer age, which none of the drivers here has. `GALLIUM_DRIVER=d3d12` uses the graphics card, to compare.
+- **The desktop window on the real screen, without a hand:** run the app with another `HOME` and a copy of the song, silenced (`master.fader -inf`, and the points of the master's own lane: a lane wins from a fader). `session.json` in that `HOME` has the playhead every 2 s; `XSendEvent` presses its buttons.
 
 ## Bridge
 
@@ -247,6 +250,7 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   write fail everywhere, put a file where the folder should be, or take the
   finished file away.
 - A song in a folder only takes clips of files it has: `Stage::inFolder` puts the tone and the silence in it, and lines go on saying `tone` and `quiet`.
+- **The smoke test keeps its own settings** (`EngineSettings`' folder), as it does its library. Until Dec 28, 2026 it saved its device without hardware as the player's; `EngineSettings` takes that out again.
 
 ## Waiting and timing in tests
 
@@ -299,6 +303,8 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - **A CI budget missed by a little:** compare the step with the last runs first (`gh run view --job <id> --log`). If a test nothing touched, or the ordinary tests, took as much longer, it was the runner. The Intel Macs differ threefold, Windows by two thirds.
 - A cargo test program's path as `perf-*` also matches its `.d` file, which
   then counts as a filter: everything "passes" with 0 tests.
+- **"It's impossibly slow" can be the laptop:** on Dec 28, 2026 Windows had hibernated AJ's for heat an hour before, and the app was started seconds after it woke. Six runs in real time later that was the only thing left. Look first: `Get-WinEvent` in the System log, Kernel-Power, event 88 ("critical thermal event"), and the time it woke.
+- **"I only hear it when I let go" is the sound's way out of WSL:** its bridge to Windows (WSLg's `RDPSink`) holds about 220 ms, so 250 to 270 with the device's own, whatever the block size or `PULSE_LATENCY_MSEC`. What its server says it holds (`snd_pcm_delay`) is anything from 233 to 618 ms: don't believe it. Timed with blips played there and Windows' loopback recording, the two clocks compared over an open pipe to a `powershell.exe` (within 0.1 ms; starting a program for each look is 100 ms off). A typed note takes the app 15 to 18 ms (a tour's `time` step). A quick move is over before it's heard. In the app every control is live while held; a tour's `level` step (`app/src/Tour.cpp`) says so in dB: `hold` a control, `level held`, `drop` it. The Windows app has no such bridge. The bar shows it as DELAY (`app/src/SoundDelay.cpp`). Right after Ubuntu starts the sound server refuses for a few seconds.
 
 ## Building here
 
@@ -331,6 +337,8 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   in an optimised build. Include the header (`app/src/Folders.h`).
 - `juce::String ("…")` asserts on anything but ASCII: use
   `juce::String::fromUTF8`.
+- **Commands from Windows:** `wsl -d Ubuntu --exec bash -l` with the script on standard input, always. Without `--exec` the text goes through a second shell, which eats `$`, backticks and quotes; and Git Bash turns a `/mnt/c/...` argument into a Windows path.
+- **A name in a command line** goes through `bl_commands::quote` (`quoted_word` in C++), never by hand: `juce::String::quoted` leaves the end open after a name that ends in a quote. In quotes a word is a name, also if it looks like an option (`"--in"`). Awkward names are tested through a save (`awkward_names_survive_a_save`, and the session test in C++).
 
 ## Pictures of the app
 
@@ -356,6 +364,7 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   clippy can fail on lines that are silent locally.
 - A push to main cancels the run before it, and the Mac apps finish last. Several
   pushes close together and nobody has built them: commit as you go, push once.
+- **The Windows app to try** is `Backline-Windows` under a green run on main (`gh run download <run> -n Backline-Windows`), for 30 days. Nobody has seen its window on CI: its Windows and Intel Mac machines have no OpenGL, so the smoke test skips painting there, the comparison of what's painted too.
 
 ## Sound in a page (M6b, ADR-0019; the code is in `spikes/web-audio`)
 

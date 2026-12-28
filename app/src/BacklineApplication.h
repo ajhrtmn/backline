@@ -6,6 +6,7 @@
 #include "BacklineLookAndFeel.h"
 #include "BuiltInPlugins.h"
 #include "CanvasWindow.h"
+#include "SoundDelay.h"
 #include "CrashReporter.h"
 #include "EditBinder.h"
 #include "Folders.h"
@@ -87,7 +88,9 @@ public:
 
         juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
 
-        engine = smokeTest ? std::make_unique<te::Engine> (std::make_unique<bl::EngineSettings> ("Backline"), std::make_unique<BacklineUI>(), std::make_unique<HeadlessBehaviour>())
+        if (smokeTest)
+            smokeHome = juce::File::createTempFile ("smoke");
+        engine = smokeTest ? std::make_unique<te::Engine> (std::make_unique<bl::EngineSettings> ("Backline", smokeHome.getChildFile ("Settings")), std::make_unique<BacklineUI>(), std::make_unique<HeadlessBehaviour>())
                            : std::make_unique<te::Engine> (std::make_unique<bl::EngineSettings> ("Backline"), std::make_unique<BacklineUI>(), std::make_unique<BacklineBehaviour>());
         registerBuiltInPlugins (*engine);
         // Tracktion plays silence for a block when the last one took too
@@ -156,6 +159,8 @@ public:
     {
         if (scanChild)
             return;
+        if (canvasWindow != nullptr && ! smokeTest)
+            log_info (toRust (canvasWindow->view->describeStats()));
         log_info ("shutting down");
         smoke.reset();
         canvasWindow.reset(); // its GL context goes before anything else
@@ -179,6 +184,9 @@ public:
         binder = nullptr;
         edit = nullptr;
         engine = nullptr;
+        sounds.reset();
+        if (smokeHome != juce::File())
+            smokeHome.deleteRecursively();
         juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
     }
 
@@ -339,10 +347,11 @@ private:
     std::unique_ptr<CanvasWindow> canvasWindow;
     std::unique_ptr<juce::FileChooser> chooser;
     std::optional<rust::Box<Sounds>> sounds;
-    juce::File smokeLibrary;
+    juce::File smokeHome;
     juce::TimedCallback autosaveTimer { [this] { autosaveNow(); } };
     juce::TimedCallback sessionTimer { [this] { saveSessionIfChanged(); } };
     juce::TimedCallback buildWatcher { [this] { checkForNewBuild(); } };
+    SoundDelay soundDelay;
     juce::TimedCallback transportTimer { [this] { tickTransport(); } };
     std::unique_ptr<juce::DialogWindow> diagnosticsWindow;
     std::unique_ptr<juce::DialogWindow> versionsWindow;
@@ -1422,6 +1431,8 @@ private:
         const auto setup = dm.getAudioDeviceSetup();
         s.input = rust::String (setup.inputDeviceName.toStdString());
         s.output = rust::String (setup.outputDeviceName.toStdString());
+        if (! smokeTest)
+            soundDelay.follow (dm.getCurrentAudioDevice());
         if (auto* dev = dm.getCurrentAudioDevice())
         {
             for (auto r : dev->getAvailableSampleRates())
@@ -1433,14 +1444,19 @@ private:
             names (dev->getInputChannelNames(), s.input_channels);
             names (dev->getOutputChannelNames(), s.output_channels);
             const auto rate = juce::jmax (1.0, dev->getCurrentSampleRate());
-            s.latency_ms = (float) (1000.0 * (dev->getInputLatencyInSamples() + dev->getOutputLatencyInSamples()) / rate);
+            const auto delay = soundDelay.get (*dev);
+            s.output_ms = (float) delay.outputMs;
+            s.held_ms = (float) delay.heldMs;
+            s.held_by = rust::String (delay.by.toStdString());
+            s.latency_ms = (float) (1000.0 * dev->getInputLatencyInSamples() / rate + delay.outputMs);
         }
         s.error = rust::String (audioError.toStdString());
         // Only when something changed: the window keeps what it has.
         juce::String sig;
         sig << toJuce (s.driver) << "|" << toJuce (s.input) << "|" << toJuce (s.output) << "|" << (int) s.rate << "|"
             << (int) s.buffer << "|" << (int) s.inputs.size() << "|" << (int) s.outputs.size() << "|"
-            << (int) s.input_channels.size() << "|" << (int) s.output_channels.size() << "|" << audioError;
+            << (int) s.input_channels.size() << "|" << (int) s.output_channels.size() << "|" << audioError << "|"
+            << juce::roundToInt (s.output_ms);
         if (sig == audioSig)
             return;
         audioSig = sig;
@@ -1658,8 +1674,7 @@ private:
     void openLibrary()
     {
         // The smoke test keeps its own, so it never touches yours.
-        const auto dir = smokeTest ? juce::File::createTempFile ("library") : getAppDataDirectory().getChildFile ("Library");
-        smokeLibrary = smokeTest ? dir : juce::File();
+        const auto dir = (smokeTest ? smokeHome : getAppDataDirectory()).getChildFile ("Library");
         const auto home = smokeTest ? juce::String() : juce::File::getSpecialLocation (juce::File::userHomeDirectory).getFullPathName();
         try { sounds.emplace (library_open (toRust (dir.getFullPathName()), toRust (home))); }
         catch (const std::exception& e) { log_warn (toRust ("no sound library: " + juce::String (e.what()))); }
@@ -1691,7 +1706,7 @@ private:
             const auto dir = fc.getResult();
             if (dir == juce::File())
                 return;
-            try { project->run_command (toRust ("library.add " + dir.getFullPathName().replace ("\\", "\\\\").replace ("\"", "\\\"").quoted()), nowMs()); }
+            try { project->run_command (toRust ("library.add " + toJuce (quoted_word (toRust (dir.getFullPathName())))), nowMs()); }
             catch (const std::exception& e) { showError ("Couldn't add " + dir.getFileName(), e); }
             if (canvasWindow != nullptr)
                 canvasWindow->view->requestFrame();

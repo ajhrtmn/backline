@@ -10,6 +10,9 @@
 //   hold <x> <y> <x> <y>, drop <x> <y>    a drag in two parts
 //   hear <wav>        what the inputs get from now on
 //   picture <name>    into BL_SCREENSHOT_DIR
+//   time <key>        presses a key and says how long until there's sound
+//   level <name>      says how loud the next 300 ms are, and how many hands
+//                     are on controls
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "BacklineApplication.h"
 #include "SmokeTest.h"
@@ -97,6 +100,27 @@ void SmokeTest::addTour (const juce::File& file)
                 const juce::ScopedLock lock (playing);
                 played = b;
             }, {});
+        else if (what == "time")
+        {
+            step (line, [this, view, rest]
+            {
+                view->isKeyDown = [] (int) { return true; }; // until it sounds
+                soundedAt = 0.0;
+                pressedAt = juce::Time::getMillisecondCounterHiRes();
+                view->keyPressed (juce::KeyPress ((int) rest[0], {}, rest[0]));
+            }, [this] { return soundedAt.load() > 0.0; });
+            step (line, [this, view, rest] { view->isKeyDown = [] (int) { return false; }; std::cout << "level " << rest << " sounds after " << juce::roundToInt (soundedAt.load() - pressedAt) << " ms" << std::endl; }, {});
+        }
+        else if (what == "level")
+        {
+            step (line, {}, [this] { return juce::Time::getMillisecondCounterHiRes() - since > 250.0; });
+            step (line, [this] { loudest = 0.0f; }, [this] { return juce::Time::getMillisecondCounterHiRes() - since > 300.0; });
+            step (line, [this, rest]
+            {
+                std::cout << "level " << rest << ": " << juce::Decibels::toString (juce::Decibels::gainToDecibels (loudest.load())) << ", "
+                          << app.project->hands_on() << " hands" << std::endl;
+            }, {});
+        }
         else if (what == "picture")
             picture (rest);
         else

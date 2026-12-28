@@ -536,3 +536,38 @@ fn a_frame_with_compare_on_is_under_4_ms_and_1000_marks_under_2_5() {
     assert!(typical < 4.0 * slack(), "{typical:.2} ms");
     assert!(marks < 2.5 * slack(), "{marks:.2} ms");
 }
+
+/// Comparing a frame with the last one has to cost far less than what it
+/// saves: 1,000 clips in view, the playhead moving.
+#[test]
+#[ignore = "speed: run by the budget step"]
+fn finding_what_changed_is_quick() {
+    let mut song = big_song();
+    let mut c = canvas(&mut song);
+    let mut painter = c.painter();
+    let (mut ms, mut shares) = (Vec::new(), Vec::new());
+    for i in 0..120i64 {
+        c.app_mut().set_transport(state(48_000 + i * 1600, true));
+        c.run(&mut song, 1920, 1080, 1.0, 0);
+        let t = Instant::now();
+        let painted = painter.skip();
+        if i >= 20 {
+            ms.push(t.elapsed().as_secs_f64() * 1000.0);
+            shares.push(painted);
+        }
+    }
+    ms.sort_by(f64::total_cmp);
+    shares.sort_by(f64::total_cmp);
+    let (middle, share) = (ms[ms.len() / 2], shares[shares.len() / 2]);
+    // The view turning a page, or a letter not drawn before.
+    let whole = shares.iter().filter(|s| **s == 1.0).count();
+    println!(
+        "what changed, 1,000 clips: {middle:.2} ms (budget 1), {:.1}% of the window, {whole} of 100 frames whole",
+        share * 100.0
+    );
+    assert!(
+        share < 0.2 && whole <= 5,
+        "{share} of the window, {whole} frames whole"
+    );
+    assert!(middle < slack(), "{middle} ms");
+}

@@ -13,6 +13,7 @@
 //! Without GL (tests, machines with no OpenGL 3.2) the canvas still runs the
 //! GUI and reports what it would draw.
 
+mod changed;
 pub mod input;
 mod painter;
 

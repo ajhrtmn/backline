@@ -48,6 +48,12 @@ private:
     std::unique_ptr<Device> device;
     juce::StringArray failures;
     juce::File songFolder, dropped;
+    /** The loudest sample played since it was last set to 0. */
+    std::atomic<float> loudest { 0.0f };
+    /** When a sound was first played since this was last set to 0 (ms). */
+    std::atomic<double> soundedAt { -1.0 };
+    double pressedAt = 0;
+    std::vector<int> typed; // how hard each typed note was hit, 0 for its end
 
     std::vector<Step> steps;
     size_t at = 0;

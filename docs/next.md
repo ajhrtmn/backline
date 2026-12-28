@@ -6,7 +6,7 @@
 
 **State:** piece 3 is closed (numbers in M6b.md). Playing already, but only fader lanes are compared with Tracktion: lanes on pans, mutes, sends and plugins, and modulators. They come with `bl_dsp::slot` and `GainStage`. Stretched copies play if their files are there.
 
-**First:** the last finished CI and nightly on main, which has two new steps for our engine. The Intel Mac is the one to watch: "eight times round the cycle" is mended, but never failed here. If "the transport plays, stops and moves" (`TestMain.cpp:1931`) comes back, look at `Transport::poll`'s guard for a device that stops answering.
+**First:** the last finished CI and nightly on main, which has two new steps for our engine. Piece 3's CI was green on all four platforms, the Intel Mac too. After it came what Dec 28 brought up: the window paints only what changed, one function quotes names, the C++ tests stop at the first failure.
 
 **From January 3, ask AJ** to open the test page (https://ajhrtmn.github.io/backline/) on their iPhone and send the report: is the song still there after a week ("Song", "Here before")? Write it into ADR-0019.
 

@@ -16,6 +16,8 @@ target_sources(Backline PRIVATE
     src/SmokeTest.cpp
     src/Tour.cpp
     src/CanvasWindow.h
+    src/SoundDelay.h
+    src/SoundDelay.cpp
     src/BacklineLookAndFeel.h
     src/BacklineLookAndFeel.cpp
     src/DiagnosticsPanel.h
