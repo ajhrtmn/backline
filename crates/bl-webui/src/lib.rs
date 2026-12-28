@@ -17,6 +17,7 @@ pub mod fader;
 mod fades;
 mod fold;
 pub mod heights;
+pub mod keys;
 pub mod knob;
 pub mod law;
 pub mod live;

@@ -30,6 +30,8 @@ pub struct LiveNote {
 const MAX_PENDING: usize = 512;
 /// Most step-input commands kept for the window between frames.
 const MAX_LINES: usize = 256;
+/// As big as a finger needs (BL-TCH-02).
+const FINGER: f32 = 32.0;
 
 /// Step input (M4): the clip it writes into, that clip's track, the cursor.
 #[derive(Debug)]
@@ -57,6 +59,8 @@ pub struct Live {
     capture: Capture,
     /// This frame's time, in seconds.
     now: f64,
+    /// The key on screen a finger or the mouse holds down.
+    finger: Option<u8>,
     /// Chord pads, while they're open, and the chords they play now.
     pads: Option<Pads>,
     scale: Option<bl_model::ScaleLock>,
@@ -132,6 +136,95 @@ impl Live {
         }
     }
 
+    /// Draw the keys, and play what a finger or the mouse does to them.
+    pub fn key_strip(&mut self, ui: &mut egui::Ui, t: &crate::theme::Theme) {
+        let Some(typing) = self.typing.as_mut() else {
+            return;
+        };
+        let octave =
+            bl_model::pitch_name(((i16::from(typing.octave()) + 1) * 12).clamp(0, 127) as u8);
+        let velocity = typing.velocity().to_string();
+        // Beside them where there's room, else on a line of its own.
+        let (wide, none) = (ui.available_width() > 620.0, self.node.is_none());
+        let hint = |ui: &mut egui::Ui| {
+            if none {
+                ui.label(egui::RichText::new("Select an instrument track to play").color(t.solo));
+            }
+        };
+        ui.horizontal(|ui| {
+            // The words share a middle line with the buttons.
+            ui.set_min_height(FINGER);
+            for (what, now, [down, up], hint) in [
+                ("Octave", octave, ["Z", "X"], "Z and X"),
+                (
+                    "Velocity",
+                    velocity,
+                    ["C", "V"],
+                    "C and V: how hard a key is hit",
+                ),
+            ] {
+                ui.label(egui::RichText::new(what).color(t.muted));
+                let button = |ui: &mut egui::Ui, says: &str| {
+                    let b = egui::Button::new(says).min_size(egui::vec2(FINGER, FINGER));
+                    ui.add(b).on_hover_text(hint).clicked()
+                };
+                if button(ui, "−") {
+                    typing.press(down);
+                }
+                ui.label(egui::RichText::new(now).monospace().color(t.accent_bright));
+                if button(ui, "+") {
+                    typing.press(up);
+                }
+                ui.add_space(t.gap(2));
+            }
+            if wide {
+                hint(ui);
+            }
+        });
+        if !wide {
+            hint(ui);
+        }
+        let plays = self.node.is_some();
+        let on = crate::keys::strip(ui, t, typing, self.finger, plays);
+        self.point(on);
+    }
+
+    /// The finger is on this key now, or on none. Sliding plays the next.
+    fn point(&mut self, on: Option<u8>) {
+        if on == self.finger {
+            return;
+        }
+        self.lift();
+        let Some(t) = self.typing.as_ref() else {
+            return;
+        };
+        // One the keyboard holds already sounds, and is the keyboard's to end.
+        if let Some(pitch) = on.filter(|p| !t.held().any(|h| h == *p)) {
+            let velocity = t.velocity();
+            self.finger = Some(pitch);
+            let sent = self.send(Played { pitch, velocity });
+            if let Some(st) = self.step.as_mut() {
+                st.input.press(sent, velocity);
+            }
+        } else if on.is_none() && self.nothing_held() {
+            self.write_step();
+        }
+    }
+
+    fn lift(&mut self) {
+        if let Some(pitch) = self.finger.take() {
+            self.send(Played { pitch, velocity: 0 });
+        }
+    }
+
+    fn nothing_held(&self) -> bool {
+        let keys = self
+            .typing
+            .as_ref()
+            .is_some_and(|t| t.held().next().is_some());
+        !keys && self.finger.is_none() && !self.pads.as_ref().is_some_and(Pads::any_held)
+    }
+
     /// Press or let go of pad `i` on the selected instrument track. With
     /// step input on, a pad's chord is written as the step.
     pub fn pad(&mut self, i: usize, down: bool) {
@@ -156,11 +249,7 @@ impl Live {
             for &n in c.pitches() {
                 self.queue(n, 0);
             }
-            let keys_up = self
-                .typing
-                .as_ref()
-                .is_none_or(|t| t.held().next().is_none());
-            if keys_up && pads_up {
+            if pads_up && self.nothing_held() {
                 self.write_step();
             }
         }
@@ -366,15 +455,13 @@ impl Live {
             } else {
                 t.release(name(key))
             };
-            let all_up =
-                t.held().next().is_none() && !self.pads.as_ref().is_some_and(Pads::any_held);
             if let Some(p) = played {
                 let sent = self.send(p);
                 if let (Some(st), true) = (self.step.as_mut(), p.velocity > 0) {
                     st.input.press(sent, p.velocity);
                 }
             }
-            if !pressed && all_up {
+            if !pressed && self.nothing_held() {
                 self.write_step();
             }
         }
@@ -418,6 +505,7 @@ impl Live {
                 self.send(p);
             }
         }
+        self.lift();
         self.release_pads();
         if let Some(s) = self.step.as_mut() {
             s.input.cancel();

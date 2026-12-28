@@ -5,6 +5,7 @@
 //! level while dragging and `committed` once, when the move ends, so one
 //! gesture is one command.
 
+use crate::meter::Reading;
 use crate::taper::{db_text, db_to_pos, pos_to_db, round_db, MARKS};
 use crate::theme::Theme;
 use egui::{pos2, vec2, Align2, CornerRadius, FontId, Rect, Sense, Stroke, StrokeKind, Ui};
@@ -45,7 +46,6 @@ pub fn fader_with(
 
     // Where the gesture started, so a drag that ends where it began sends nothing.
     let start_key = id.with("start");
-    let mut committed = false;
     let fine = ui.input(|i| i.modifiers.shift);
 
     if response.drag_started() {
@@ -63,46 +63,7 @@ pub fn fader_with(
         let p = (db_to_pos(*db) + dy as f64).clamp(0.0, 1.0);
         *db = round_db(pos_to_db(p));
     }
-    if response.drag_stopped() {
-        let start = ui.data(|d| d.get_temp::<f64>(start_key));
-        committed = start
-            .is_none_or(|s| round_db(s) != round_db(*db) && !(s.is_infinite() && db.is_infinite()));
-    }
-    if response.double_clicked() {
-        *db = 0.0;
-        committed = true;
-    }
-    if response.has_focus() {
-        let step = ui.input(|i| {
-            let s = if i.modifiers.shift { 0.1 } else { 0.5 };
-            if i.key_pressed(egui::Key::ArrowUp) {
-                s
-            } else if i.key_pressed(egui::Key::ArrowDown) {
-                -s
-            } else if i.key_pressed(egui::Key::PageUp) {
-                3.0
-            } else if i.key_pressed(egui::Key::PageDown) {
-                -3.0
-            } else {
-                0.0
-            }
-        });
-        if step != 0.0 {
-            let from = if db.is_finite() { *db } else { -60.0 };
-            *db = round_db((from + step).clamp(-60.0, 12.0));
-            committed = true;
-        }
-    }
-
-    // Screen readers get the value as text.
-    let label = db_text(*db);
-    response.widget_info(|| {
-        egui::WidgetInfo::slider(
-            true,
-            if db.is_finite() { *db } else { -144.0 },
-            format!("{label} dB"),
-        )
-    });
+    let committed = settled(ui, &response, start_key, db);
 
     if ui.is_rect_visible(rect) {
         let g = ui.painter();
@@ -240,6 +201,174 @@ pub fn fader_with(
         }
     }
 
+    FaderOutput {
+        response,
+        committed,
+    }
+}
+
+/// What both faders do besides being dragged: the end of a drag, a
+/// double-click for 0 dB, the arrow keys, and what a screen reader hears.
+/// True when there's a new level to send.
+fn settled(ui: &Ui, response: &egui::Response, start_key: egui::Id, db: &mut f64) -> bool {
+    let mut committed = false;
+    if response.drag_stopped() {
+        let start = ui.data(|d| d.get_temp::<f64>(start_key));
+        committed = start
+            .is_none_or(|s| round_db(s) != round_db(*db) && !(s.is_infinite() && db.is_infinite()));
+    }
+    if response.double_clicked() {
+        *db = 0.0;
+        committed = true;
+    }
+    if response.has_focus() {
+        let step = ui.input(|i| {
+            let s = if i.modifiers.shift { 0.1 } else { 0.5 };
+            if i.key_pressed(egui::Key::ArrowUp) {
+                s
+            } else if i.key_pressed(egui::Key::ArrowDown) {
+                -s
+            } else if i.key_pressed(egui::Key::PageUp) {
+                3.0
+            } else if i.key_pressed(egui::Key::PageDown) {
+                -3.0
+            } else {
+                0.0
+            }
+        });
+        if step != 0.0 {
+            let from = if db.is_finite() { *db } else { -60.0 };
+            *db = round_db((from + step).clamp(-60.0, 12.0));
+            committed = true;
+        }
+    }
+
+    // Screen readers get the value as text.
+    let label = db_text(*db);
+    response.widget_info(|| {
+        egui::WidgetInfo::slider(
+            true,
+            if db.is_finite() { *db } else { -144.0 },
+            format!("{label} dB"),
+        )
+    });
+    committed
+}
+
+/// The cap of [`across`], in points.
+const SMALL_CAP: egui::Vec2 = vec2(8.0, 16.0);
+
+/// Where on a small fader or meter a level is.
+fn x_of(rail: Rect, db: f64) -> f32 {
+    let p = if db.is_nan() { 0.0 } else { db_to_pos(db) };
+    rail.left() + p.clamp(0.0, 1.0) as f32 * rail.width()
+}
+
+/// A meter lying down: the solid part is the RMS, the thin one the peak, with
+/// a tick where it was highest. Over 0 dB its end says so.
+pub fn lying_meter(ui: &Ui, t: &Theme, rail: Rect, reading: Option<&Reading>) {
+    let g = ui.painter();
+    g.rect_filled(rail, CornerRadius::same(1), t.bg);
+    let Some(r) = reading else { return };
+    let to = |db: f64, thick: f32| {
+        let end = pos2(x_of(rail, db), rail.center().y + thick / 2.0);
+        Rect::from_min_max(pos2(rail.left(), rail.center().y - thick / 2.0), end)
+    };
+    let high = rail.height();
+    g.rect_filled(
+        to(r.peak_db, (high / 3.0).max(1.0)),
+        CornerRadius::ZERO,
+        t.text,
+    );
+    g.rect_filled(to(r.rms_db, high), CornerRadius::ZERO, t.signal);
+    if r.peak_hold_db > -90.0 {
+        let x = x_of(rail, r.peak_hold_db);
+        let tick = Rect::from_x_y_ranges(x - 1.0..=x + 1.0, rail.y_range());
+        g.rect_filled(tick, CornerRadius::ZERO, t.text);
+    }
+    if r.clipped() {
+        let end = Rect::from_x_y_ranges(rail.right() - 4.0..=rail.right(), rail.y_range());
+        g.rect_filled(end, CornerRadius::ZERO, t.clip);
+    }
+}
+
+/// A small fader lying down in `rect`, with the meter in its rail, for a
+/// track's header. It only moves by being dragged across: tapped, or
+/// scrolled over with a finger, the level stays.
+pub fn across(
+    ui: &Ui,
+    theme: &Theme,
+    id: egui::Id,
+    rect: Rect,
+    db: &mut f64,
+    reading: Option<&Reading>,
+) -> FaderOutput {
+    let response = ui
+        .interact(rect, id, Sense::click_and_drag())
+        .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+    let room = vec2(SMALL_CAP.x / 2.0, (rect.height() - 6.0) / 2.0);
+    let rail = rect.shrink2(room);
+    let start_key = id.with("start");
+    if response.drag_started() {
+        ui.data_mut(|d| d.insert_temp(start_key, *db));
+    }
+    // Rounded only when it's read: a slow hand on a short fader moves less
+    // than a tenth of a dB at a time.
+    let place = id.with("place");
+    if response.dragged() {
+        let fine = if ui.input(|i| i.modifiers.shift) {
+            0.1
+        } else {
+            1.0
+        };
+        let by = response.drag_delta().x / rail.width().max(1.0) * fine;
+        let from = ui
+            .data(|d| d.get_temp::<f64>(place))
+            .filter(|_| !response.drag_started());
+        let p = (from.unwrap_or_else(|| db_to_pos(*db)) + f64::from(by)).clamp(0.0, 1.0);
+        ui.data_mut(|d| d.insert_temp(place, p));
+        if by != 0.0 {
+            *db = round_db(pos_to_db(p));
+        }
+    }
+    let committed = settled(ui, &response, start_key, db);
+
+    if ui.is_rect_visible(rect) {
+        lying_meter(ui, theme, rail, reading);
+        let g = ui.painter();
+        let edge = Stroke::new(1.0, theme.line);
+        g.rect_stroke(rail, CornerRadius::same(1), edge, StrokeKind::Outside);
+        // Where 0 dB is.
+        let zero = x_of(rail, 0.0).round() + 0.5;
+        g.line_segment(
+            [
+                pos2(zero, rail.bottom() + 2.0),
+                pos2(zero, rail.bottom() + 5.0),
+            ],
+            Stroke::new(1.0, theme.muted),
+        );
+        let hot = response.dragged() || response.hovered();
+        let cap = Rect::from_center_size(pos2(x_of(rail, *db), rail.center().y), SMALL_CAP);
+        let round = CornerRadius::same(2);
+        g.rect_filled(
+            cap,
+            round,
+            if hot {
+                theme.accent_bright
+            } else {
+                theme.accent
+            },
+        );
+        let mark = [
+            cap.center_top() + vec2(0.0, 3.0),
+            cap.center_bottom() - vec2(0.0, 3.0),
+        ];
+        g.line_segment(mark, Stroke::new(1.0, theme.accent_deep));
+        if response.has_focus() {
+            let ring = Stroke::new(2.0, theme.accent_bright);
+            g.rect_stroke(rect, CornerRadius::same(2), ring, StrokeKind::Inside);
+        }
+    }
     FaderOutput {
         response,
         committed,

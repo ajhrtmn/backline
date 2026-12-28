@@ -71,6 +71,9 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Use the Selected Take", Do::Key(Action::UseTake))),
         Some(("Listen to the Selected Take", Do::Key(Action::ListenToTake))),
         None,
+        Some(("Musical Typing", Do::Line("keys.musical"))),
+        Some(("Chord Pads", Do::Line("pads"))),
+        None,
         Some(("Solo", Do::Key(Action::Solo))),
         Some(("Mute", Do::Key(Action::Mute))),
         Some(("Move Up", Do::Key(Action::MoveTrackUp))),
@@ -272,6 +275,8 @@ impl App {
             Do::Line("transport.follow") => self.transport.follow,
             Do::Line("start") => self.saved.open,
             Do::Line("roll") => self.roll_open,
+            Do::Line("keys.musical") => self.live.on(),
+            Do::Line("pads") => self.live.pads().is_some(),
             Do::Line("actions.show") => self.shown.on,
             Do::Line("history") => self.life.open,
             Do::Line("history.comp") => self.life.open && self.life.comping,
@@ -332,6 +337,12 @@ impl App {
             return Some("No tracks are hidden");
         }
         None
+    }
+
+    /// An instrument track is selected.
+    pub(super) fn plays_notes(&self) -> bool {
+        self.selected()
+            .is_some_and(|n| n.kind == "instrument_track")
     }
 
     fn selected(&self) -> Option<&bl_web::NodeView> {

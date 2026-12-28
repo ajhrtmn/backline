@@ -24,6 +24,11 @@ pub struct AudioSetup {
     pub output_channels: Vec<String>,
     /// Input plus output latency, in ms.
     pub latency_ms: f32,
+    /// From playing a sound to hearing it, and how much of that the system
+    /// adds after Backline and the device: `held_by` says who.
+    pub output_ms: f32,
+    pub held_ms: f32,
+    pub held_by: String,
     /// Why the last change failed ("" if it didn't).
     pub error: String,
 }
@@ -68,6 +73,13 @@ impl AudioSetup {
             v.dedup();
             v
         };
+        let ms = |x: f32| {
+            if x.is_finite() {
+                x.clamp(0.0, 10_000.0)
+            } else {
+                0.0
+            }
+        };
         AudioSetup {
             drivers: names(self.drivers),
             driver: name(self.driver),
@@ -89,11 +101,10 @@ impl AudioSetup {
             },
             input_channels: names(self.input_channels),
             output_channels: names(self.output_channels),
-            latency_ms: if self.latency_ms.is_finite() {
-                self.latency_ms.clamp(0.0, 10_000.0)
-            } else {
-                0.0
-            },
+            latency_ms: ms(self.latency_ms),
+            output_ms: ms(self.output_ms),
+            held_ms: ms(self.held_ms),
+            held_by: name(self.held_by),
             error: self
                 .error
                 .chars()
@@ -101,6 +112,37 @@ impl AudioSetup {
                 .take(400)
                 .collect(),
         }
+    }
+}
+
+impl AudioSetup {
+    /// From here on a move is felt to come late (ms).
+    const FELT: f32 = 60.0;
+
+    /// The delay to show, if there's enough of it to notice.
+    pub(super) fn delay(&self) -> Option<String> {
+        // Past the device nothing is known to the millisecond.
+        let about = if self.held() { "~" } else { "" };
+        (self.output_ms >= Self::FELT).then(|| format!("{about}{:.0} ms", self.output_ms))
+    }
+
+    fn held(&self) -> bool {
+        !self.held_by.is_empty() && self.held_ms >= 1.0
+    }
+
+    /// What it means, and whose it is.
+    pub(super) fn delay_words(&self) -> Option<String> {
+        let all = self.delay()?;
+        let mut s = format!("You hear a sound, or a move, {all} after it's made.");
+        if self.held() {
+            s += &format!(
+                " About {:.0} ms of that is held by {}, where Backline can't shorten it.",
+                self.held_ms, self.held_by
+            );
+        } else {
+            s += " A smaller buffer makes it shorter.";
+        }
+        Some(s)
     }
 }
 
@@ -272,6 +314,9 @@ impl App {
                     });
                 ui.label(format!("Round trip: {:.1} ms", a.latency_ms))
                     .on_hover_text("What the interface reports for input plus output; the buffer adds to it both ways.");
+                if let Some(why) = a.delay_words() {
+                    ui.label(RichText::new(why).color(t.muted));
+                }
                 if ui.button("Test tone").on_hover_text("A short tone on the outputs").clicked() {
                     out.push("audio --tone".into());
                 }

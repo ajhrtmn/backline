@@ -48,7 +48,7 @@ fn note(n: &Note) -> RollNote {
     }
 }
 
-fn black(pitch: u8) -> bool {
+pub(crate) fn black(pitch: u8) -> bool {
     matches!(pitch % 12, 1 | 3 | 6 | 8 | 10)
 }
 

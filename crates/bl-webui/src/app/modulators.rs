@@ -504,7 +504,7 @@ mod tests {
             index,
         };
         let line = dropped(&drag(&place, 0), &place, &u, param("width")).unwrap();
-        assert_eq!(line, "mod.target \"Keys\" 1 1 width 25");
+        assert_eq!(line, "mod.target Keys 1 1 width 25");
         run(&mut app, &mut song, &line);
         assert_eq!(keys(&app).inserts[0].modulators[0].targets.len(), 2);
         assert_eq!(dropped(&drag(&place, 0), &place, &u, param("gain")), None);

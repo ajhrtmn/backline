@@ -82,6 +82,15 @@ impl MusicalTyping {
             .map(|(k, _)| *k)
     }
 
+    /// Each key and the pitch it plays at the current octave, lowest first;
+    /// not those above what MIDI has.
+    pub fn keys(&self) -> impl Iterator<Item = (&'static str, u8)> + '_ {
+        let base = (i16::from(self.octave) + 1) * 12;
+        KEYS.iter().filter_map(move |(k, s)| {
+            Some((*k, u8::try_from(base + s).ok().filter(|p| *p <= 127)?))
+        })
+    }
+
     /// Whether musical typing uses `key` (so the edit keys don't see it).
     pub fn uses(key: &str) -> bool {
         slot(key).is_some()

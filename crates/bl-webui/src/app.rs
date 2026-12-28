@@ -5,7 +5,7 @@
 
 use crate::edit::{self, EditState};
 use crate::explain::{self, Explains};
-use crate::fader::fader_with;
+use crate::fader::{fader_with, FaderOutput};
 use crate::knob::{knob, law_knob, Look, PanMode, Spec, Travel};
 use crate::meter::{meter, Reading, Readout};
 use crate::taper::{db_text, db_to_pos, pos_to_db, round_db};
@@ -73,6 +73,8 @@ pub struct App {
     /// Where each fader was drawn this frame (node id, rect): for tests and
     /// hit-testing from outside.
     pub(crate) fader_hits: Vec<(String, egui::Rect)>,
+    /// The same for those in the tracks' headers.
+    pub(crate) head_faders: Vec<(String, egui::Rect)>,
     /// The same for the mixer's strips.
     pub(crate) strip_hits: Vec<(String, egui::Rect)>,
     /// Latest meter readings by node id, and the master's; the shell sets
@@ -247,6 +249,63 @@ impl App {
         labels: bool,
         out: &mut Vec<String>,
     ) -> f64 {
+        let (db, rect) = self.level_by(ui, n, salt, out, |ui, t, id, db, reading| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let mut f = fader_with(ui, t, id, db, height, labels);
+                f.response = f.response.explains("mixer.fader");
+                meter(ui, t, height, reading).explains("mixer.meter");
+                f
+            })
+            .inner
+        });
+        self.fader_hits.push((n.id.clone(), rect));
+        db
+    }
+
+    /// The level in a track's header, as much as there's room for: the meter
+    /// in a small fader, or by itself along the bottom of a low row.
+    fn header_level(
+        &mut self,
+        ui: &mut egui::Ui,
+        n: &NodeView,
+        header: Rect,
+        out: &mut Vec<String>,
+    ) {
+        if n.kind == "folder_stack" {
+            return; // sound goes through none
+        }
+        // Switches' width, and the monitor switch under the last of them.
+        let monitor = (n.armed || !n.monitor) && has_monitor(n);
+        let left = header.right() - 6.0 - SWITCHES + if monitor { 28.0 } else { 0.0 };
+        let word = n.frozen > 0 || n.away;
+        if header.height() >= 54.0 && !word && left > header.left() + 30.0 {
+            let from = egui::pos2(left, header.top() + 31.0);
+            let at = Rect::from_min_max(from, egui::pos2(header.right() - 8.0, from.y + 24.0));
+            let (_, rect) = self.level_by(ui, n, "head-fader", out, |ui, t, id, db, reading| {
+                let mut f = crate::fader::across(ui, t, id, at, db, reading);
+                f.response = f.response.explains("mixer.fader");
+                f
+            });
+            self.head_faders.push((n.id.clone(), rect));
+        } else if header.height() >= 16.0 {
+            let foot = header.shrink2(vec2(6.0, 1.0));
+            let line = Rect::from_min_max(egui::pos2(foot.left(), foot.bottom() - 3.0), foot.max);
+            let reading = self.meters.get(&n.id).copied();
+            crate::fader::lying_meter(ui, &self.theme, line, reading.as_ref());
+        }
+    }
+
+    /// What every fader of a strip does, however it's `draw`n: the level
+    /// shown, and where it is.
+    fn level_by(
+        &mut self,
+        ui: &mut egui::Ui,
+        n: &NodeView,
+        salt: &str,
+        out: &mut Vec<String>,
+        draw: impl FnOnce(&mut egui::Ui, &Theme, egui::Id, &mut f64, Option<&Reading>) -> FaderOutput,
+    ) -> (f64, Rect) {
         let t = self.theme.clone();
         let key = n.id.as_str();
         let id = ui.scope_id().with((salt, key));
@@ -263,16 +322,8 @@ impl App {
         } else {
             self.meters.get(key).copied()
         };
-        let f = ui
-            .horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                let mut f = fader_with(ui, &t, id, &mut db, height, labels);
-                f.response = f.response.explains("mixer.fader");
-                meter(ui, &t, height, reading.as_ref()).explains("mixer.meter");
-                f
-            })
-            .inner;
-        self.fader_hits.push((key.to_owned(), f.response.rect));
+        let f = draw(ui, &t, id, &mut db, reading.as_ref());
+        let rect = f.response.rect;
         if f.response.dragged() {
             self.dragging.insert(key.to_owned(), (id, db));
             hands::on(ui, n, &fader, db, stored_db);
@@ -294,7 +345,7 @@ impl App {
             f.response
                 .context_menu(|ui| Self::automate_menu(ui, n, &fader, out));
         }
-        db
+        (db, rect)
     }
 
     /// Give the GUI a node's latest meter reading (by node id).
@@ -374,6 +425,7 @@ impl App {
             answer: None,
             dragging: Default::default(),
             fader_hits: Vec::new(),
+            head_faders: Vec::new(),
             strip_hits: Vec::new(),
             meters: Default::default(),
             master_meter: None,
@@ -1369,6 +1421,7 @@ impl App {
         self.note_selected();
         self.see_hands(song);
         self.fader_hits.clear();
+        self.head_faders.clear();
         self.strip_hits.clear();
         self.width = ctx.content_rect().width();
         let mut commands: Vec<String> = std::mem::take(&mut self.menu_lines);
@@ -1427,6 +1480,13 @@ impl App {
             egui::Panel::bottom("pads")
                 .frame(egui::Frame::new().fill(t.bg).inner_margin(t.gap(1)))
                 .show(root, |ui| self.live.pad_strip(ui, &t, &self.view));
+        }
+        // A window lower than this has no room for them beside the song.
+        if self.live.on() && ctx.content_rect().height() >= 420.0 {
+            let t = self.theme.clone();
+            egui::Panel::bottom("keys")
+                .frame(egui::Frame::new().fill(t.panel).inner_margin(t.gap(1)))
+                .show(root, |ui| self.live.key_strip(ui, &t));
         }
         let side = egui::Frame::new()
             .fill(self.theme.bg)
@@ -1960,14 +2020,19 @@ impl App {
                         .instrument
                         .as_ref()
                         .map_or("no instrument", |i| i.name.as_str());
-                    ui.painter().text(
-                        egui::pos2(under, header.bottom() - 4.0),
-                        Align2::LEFT_BOTTOM,
-                        format!("INST {}", what.chars().take(24).collect::<String>()),
-                        FontId::monospace(t.size(0) - 2.0),
-                        t.muted,
-                    );
+                    let mut room = header;
+                    room.set_right(header.right() - 8.0 - SWITCHES);
+                    ui.painter()
+                        .with_clip_rect(room.intersect(ui.clip_rect()))
+                        .text(
+                            egui::pos2(under, header.bottom() - 4.0),
+                            Align2::LEFT_BOTTOM,
+                            format!("INST {}", what.chars().take(24).collect::<String>()),
+                            FontId::monospace(t.size(0) - 2.0),
+                            t.muted,
+                        );
                 }
+                self.header_level(ui, n, header, out);
                 ui.scope_builder(
                     egui::UiBuilder::new().max_rect(Rect::from_center_size(
                         egui::pos2(
@@ -3070,6 +3135,8 @@ fn section(_ui: &egui::Ui, t: &Theme, title: &str) -> egui::CollapsingHeader<'st
 /// The key the master's fader and meter go by (no node id looks like it).
 pub(crate) use bl_web::MASTER;
 
+/// What the switches in a header take.
+const SWITCHES: f32 = 112.0;
 /// The left pane's width.
 const LEFT: f32 = 236.0;
 /// Tracks remembered as selected lately.
@@ -3199,9 +3266,7 @@ impl RollView {
     }
 }
 
-pub(crate) fn quote(s: &str) -> String {
-    format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-}
+pub(crate) use bl_commands::quote;
 
 #[cfg(test)]
 mod around_tests;
@@ -3213,6 +3278,8 @@ mod click_tests;
 mod cut_tests;
 #[cfg(test)]
 mod fade_tests;
+#[cfg(test)]
+mod head_tests;
 #[cfg(test)]
 mod inspector_tests;
 #[cfg(test)]
@@ -3235,3 +3302,5 @@ mod take_tests;
 mod tempo_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod typing_tests;

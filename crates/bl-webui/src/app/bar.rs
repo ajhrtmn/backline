@@ -30,6 +30,7 @@ const GROUPS: &[(Group, u8)] = &[
     (Group::Sections, 0),
     (Group::Setup, 0),
     (Group::Usage, 1),
+    (Group::Delay, 2),
     (Group::Panes, 9),
     (Group::StreamSafe, 10),
     (Group::Stretching, 8),
@@ -55,6 +56,7 @@ enum Group {
     Sections,
     Setup,
     Usage,
+    Delay,
     Panes,
     StreamSafe,
     Stretching,
@@ -150,7 +152,7 @@ impl App {
             .hash(&mut h);
         format!("{:.1}", v.tempo_bpm).len().hash(&mut h);
         self.transport.state().is_some().hash(&mut h);
-        self.live.status().hash(&mut h);
+        (self.live.status(), self.plays_notes()).hash(&mut h);
         // As wide as its digits, so a count going down doesn't measure again.
         self.stretching.to_string().len().hash(&mut h);
         (self.stretching > 0).hash(&mut h);
@@ -158,7 +160,7 @@ impl App {
         self.printing
             .map(|p| (p.freeze, p.percent.is_some(), p.waiting.min(99)))
             .hash(&mut h);
-        self.usage.hidden.hash(&mut h);
+        (self.usage.hidden, self.audio.delay()).hash(&mut h);
         (v.sections.is_empty(), self.edit.section_row.shown).hash(&mut h);
         self.low_latency_now().hash(&mut h);
         format!(
@@ -273,6 +275,7 @@ impl App {
                     self.usage.show(ui, t).explains("song.usage");
                 }
             }
+            Group::Delay => self.delay_readout(ui, t),
             Group::Panes => self.pane_switches(ui),
             Group::StreamSafe => {
                 if self.view.stream_safe {
@@ -305,9 +308,24 @@ impl App {
     }
 
     fn live_status(&mut self, ui: &mut egui::Ui, t: &Theme, out: &mut Vec<String>) {
-        let Some(s) = self.live.status() else { return };
-        ui.label(RichText::new(s).color(t.accent_bright))
-            .on_hover_text("Musical typing: Z/X octave, C/V velocity; keys.musical off to stop");
+        let Some(s) = self.live.status() else {
+            // Offered where there's something to play.
+            if self.plays_notes()
+                && (ui.button("♪ Typing"))
+                    .on_hover_text("Play this track from your keyboard, or from keys on screen")
+                    .clicked()
+            {
+                out.push("keys.musical on".into());
+            }
+            return;
+        };
+        let on = egui::Button::selectable(true, RichText::new(s).color(t.accent_bright));
+        if (ui.add(on))
+            .on_hover_text("Musical typing: Z/X octave, C/V velocity; click to stop")
+            .clicked()
+        {
+            out.push("keys.musical off".into());
+        }
         if ui
             .small_button("Capture")
             .on_hover_text(
@@ -427,6 +445,22 @@ impl App {
             } else {
                 out.push("section.row on".into());
             }
+        }
+    }
+
+    /// DELAY: how late the sound is heard, when it's enough to feel. A click
+    /// goes to where it can be changed.
+    fn delay_readout(&mut self, ui: &mut egui::Ui, t: &Theme) {
+        let Some(delay) = self.audio.delay().filter(|_| !self.usage.hidden) else {
+            return;
+        };
+        let r = readout_box(ui, t, "DELAY", |ui| {
+            let value = RichText::new(delay).monospace().color(t.solo);
+            ui.add(egui::Label::new(value).extend().sense(Sense::click()))
+        })
+        .on_hover_text(self.audio.delay_words().unwrap_or_default());
+        if r.clicked() {
+            self.settings_open = true;
         }
     }
 

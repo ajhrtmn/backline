@@ -46,6 +46,9 @@ fn settings_show_the_audio_device_and_ask_the_shell_for_changes() {
         input_channels: vec!["In 1".into(), "In 2".into()],
         output_channels: vec!["Out 1".into(), "Out 2\u{0}".into()],
         latency_ms: f32::NAN,
+        output_ms: 20.0,
+        held_ms: 0.0,
+        held_by: String::new(),
         error: String::new(),
     });
     assert_eq!(app.audio.rates, vec![44_100, 48_000, 96_000]);
