@@ -309,3 +309,7 @@
 - The song's name looks like the menu it is, History and Comp Sections are in the View menu, and Compare names A and B right above the buttons that play them.
 - **The classic window is gone** (`--classic`). The canvas has all of it.
 - Fixed: far beyond any song's end, the ruler's times ran out of numbers. There are none there now.
+
+## M6b — Backline Web (in progress; plan in docs/milestones/M6b.md)
+
+- **Inside: what's played has a crate of its own,** `bl-play`, with no C++ in it, so the web can use the same rules. Nothing sounds or looks different.

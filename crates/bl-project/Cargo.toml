@@ -12,6 +12,7 @@ bl-assets.workspace = true
 bl-dsp.workspace = true
 bl-meters.workspace = true
 bl-edit.workspace = true
+bl-play.workspace = true
 bl-record.workspace = true
 serde.workspace = true
 serde_json.workspace = true

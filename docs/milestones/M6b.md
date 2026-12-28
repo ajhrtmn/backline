@@ -102,6 +102,19 @@ Android and Chromebook results are missing.
 - **Exit test:** every C++ and golden test passes unchanged, and the crate builds for the web.
 - **Budget:** no edit reaches the engine more than 5% later than now (the bench "measure"), at 1,024 tracks.
 - **Hostile and fuzz:** the "any run of edits" test in both forms: against the old answer before that one goes, then against a song built from nothing.
+- **Built and closed (Dec 27, 2026).** `bl-play` works out what's played, from a song's snapshot to the steps between two songs. It knows no C++, file or engine; stretched copies come through a port (`bl_play::copies::Copies`) that `bl-project` fills in. `bl-bridge/src/song.rs` puts it in C++'s words, a row or its clips only when C++ asks.
+- **Against the old code:** 40,804 songs after random edits, 16 of the 416 runs with recordings and stretched copies on disk, gave C++ the same answers to the letter: rows, clips, lanes, steps, and what goes in during a take.
+- **An edit reaches the engine sooner,** at 1,024 tracks of ten clips and two plugins (AJ's PC, the middle of 25 or 9, new and old one after the other):
+
+| Edit | Before | After |
+|---|---|---|
+| A fader | 17.8 ms | 11.1 ms |
+| A clip moved | 16.4 ms | 9.2 ms |
+| A plugin's setting | 16.8 ms | 12.5 ms |
+| A plugin added | 22.7 ms | 21.6 ms |
+
+  The old code's fader took from 14.9 to 18.4 ms in other runs. Again: `BL_MEASURE=1024 build-release/tests/cpp/BacklineTests --only "measure: "`, five minutes. The new sound graph after a clip or a plugin still takes Tracktion 4 s at that size, as before.
+- **Tests:** 1,430 in Rust and 6,163 checks in C++; the C++ and golden tests are as they were (only the bench can be told how many tracks). New: `bl-play/tests/hostile.rs` (1,200 random songs, each against one worked out from nothing) and a budget in `tests/perf.rs`. The web build and its page test pass.
 
 ### 3. Our engine: clips and the mixer
 - **Delivers:** a crate that plays a song into a buffer: clips with gain, fades, crossfades, loops and patches; faders, pans, mute, solo, stacks, busses, sends, sidechains, blend, inserts, delay compensation, the master. Sound comes through a port, so it doesn't know about files or browsers. A desktop command renders with it, for tests only.

@@ -28,8 +28,8 @@ them with the new ones, and does the smallest thing that is right:
 4. **Anything it can't classify:** the full rebuild, as today, counted in the
    metrics so we can see which changes still do it.
 
-The comparison is a pure Rust function (`bl-bridge`, old list and new list
-in, a list of steps out). C++ only carries the steps out.
+The comparison is a pure Rust function (`bl-play` since M6b piece 2, first in
+`bl-bridge`; old list and new list in, a list of steps out). C++ only carries the steps out.
 
 The full rebuild stays as the reference: after any run of edits, the edit
 described by `EditBinder::describe` must equal one built from scratch.

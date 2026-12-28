@@ -98,18 +98,22 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 
 ## Bridge
 
-- A new field in `BridgeNode`, `BridgeInsert`, `BridgeClip` or
-  `BridgeSettings` stops `bl-bridge/src/steps.rs` from compiling until you
-  decide which step carries it. Add it to `EditBinder::describeAll` and the
+- A new field in `EngineNode`, `EnginePlugin`, `EngineClip` or
+  `EngineSettings` (`bl-play/src/types.rs`) stops `steps.rs` there from
+  compiling until you decide which step carries it, and `song.rs` in the
+  bridge until C++ hears of it. Add it to `EditBinder::describeAll` and the
   edit to `AnyEdit::next` in `tests/cpp/KeepsPlaying.cpp`, or the fuzz test
   can't see it.
 - What would change the plugin chain waits during a take: `during_take` in
-  `bl-bridge/src/steps.rs`.
+  `bl-play/src/take.rs`.
+- `EngineSong::clips` and `node` give C++ a copy: keep it (`const auto`),
+  never a reference into it (`const auto& c = song->clips (row)[k]`), and
+  don't ask again for every clip.
 - `cmake --build` alone can leave C++ compiled against an old bridge header
   after a change to `bl-bridge/src/lib.rs` (crash: "stack smashing").
   `wsl-check.sh app` builds `cargo-build_bl_bridge` first; do the same by hand.
 
-- After an installed plugin's settings are kept, the engine's song must hear their new name (`EngineSong::note_state`), or going back to the ones before them looks like no change.
+- After an installed plugin's settings are kept, the engine's song must hear their new name (`note_state`), or going back to the ones before them looks like no change.
 - `rust::Str` and `rust::String` both go through `toJuce`.
 
 ## Tracktion: playing
@@ -125,7 +129,7 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   rounds to single precision, unless the curve is under 0.5 and both are
   equal. It looks for clicks and notes by block, so a beat exactly on a
   block's edge can get the wrong click or be a sample early (`LATE_BY` in
-  `steps.rs`). A beat is the meter's unit, an eighth in 6/8. `setState` with
+  `bl-play/src/song.rs`). A beat is the meter's unit, an eighth in 6/8. `setState` with
   a new list isn't noticed by playback: `restartPlayback`.
 - Tracktion's `WaveNode` played every file two samples late and caught up in
   the block a clip starts in. `cmake/TracktionFixes.cmake` mends it: each
@@ -157,7 +161,7 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - Tracktion's punch uses the loop range, so cycle and punch can't both be on
   there (ADR-0013).
 - **What Tracktion loses,** found by the random songs of piece 9 and worked
-  round in `bl-bridge/src/steps.rs`: stacks and folders in a plain folder in a
+  round in `bl-play/src/tree.rs`: stacks and folders in a plain folder in a
   submix, and what's sent to a submix with no tracks. Its solo doesn't know
   submixes routed to a track (`bl_model::silenced` does it), and a muted
   track's sends are silent too. A folder with any plugin is a submix to it:

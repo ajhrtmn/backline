@@ -2,6 +2,7 @@
 #include "EditBinder.h"
 #include "BuiltInPlugins.h"
 #include <algorithm>
+#include <optional>
 #include "ClipGainPlugin.h"
 #include "DspPlugin.h"
 #include "GainPlugin.h"
@@ -289,12 +290,12 @@ static tracktion::Plugin::Ptr makeInsert (tracktion::Edit& edit, const BridgeIns
 
 //==============================================================================
 // Carrying the steps out (ADR-0010). What to do is decided in Rust
-// (crates/bl-bridge/src/steps.rs); here each step is done to the live edit.
+// (crates/bl-play/src/steps.rs); here each step is done to the live edit.
 // Tracktion swaps its playback graph for a new one after a change and hands
 // over what the two have in common by item id and plugin object, so the
 // objects an edit doesn't touch must stay the same objects.
 
-static bool isPlainFolder (const rust::String& kind)   { return kind == "folder_stack" || kind == "vca_track"; }
+static bool isPlainFolder (rust::Str kind)   { return kind == "folder_stack" || kind == "vca_track"; }
 
 template <typename PluginType>
 static te::Plugin::Ptr newPlugin (te::Edit& edit)
@@ -395,7 +396,8 @@ void EditBinder::carryOut (rust::Box<EngineSong> next, const BridgePlan& plan, c
             rows[i] = std::move (was[(size_t) o]);
             before[i] = o;
         }
-        rows[i].id = toJuce (next->nodes()[i].id);
+        else
+            rows[i].id = toJuce (next->node (i).id); // one that goes on has its own
     }
     was.clear();
     const auto last = std::exchange (song, std::move (next)); // the steps read the new song
@@ -412,7 +414,7 @@ void EditBinder::carryOut (rust::Box<EngineSong> next, const BridgePlan& plan, c
             case StepKind::Remove:     valuesOnly = false; routesChanged = true; break;
             case StepKind::Add:        addTrack (i, s.other, s.after); valuesOnly = false; routesChanged = true; break;
             case StepKind::Move:       putTrack (i, s.other, s.after); valuesOnly = false; routesChanged = true; break;
-            case StepKind::Name:       rows[i].track->setName (toJuce (song->nodes()[i].name)); break;
+            case StepKind::Name:       rows[i].track->setName (toJuce (song->node (i).name)); break;
             case StepKind::Fader:      onMaster ? setMasterFader() : setFader (i); break;
             case StepKind::Switches:   setSwitches (i); break;
             case StepKind::Chain:
@@ -421,16 +423,19 @@ void EditBinder::carryOut (rust::Box<EngineSong> next, const BridgePlan& plan, c
                     arrangeMaster (s, *last);
                 else
                 {
-                    arrangeTrack (i, s, before[i] >= 0 ? &last->nodes()[(size_t) before[i]] : nullptr);
+                    std::optional<BridgeNode> had;
+                    if (before[i] >= 0)
+                        had = last->node ((size_t) before[i]);
+                    arrangeTrack (i, s, had ? &*had : nullptr);
                     // Its first plugin (a send) makes a plain folder one that has an output.
-                    routesChanged = routesChanged || isPlainFolder (song->nodes()[i].kind);
+                    routesChanged = routesChanged || isPlainFolder (song->kind (i));
                 }
                 break;
             case StepKind::Insert:
             {
                 const auto slot = (size_t) juce::jmax (0, (int) s.slot);
                 auto& r = onMaster ? master : rows[i];
-                const auto& list = onMaster ? song->settings().master_inserts : song->nodes()[i].inserts;
+                const auto list = onMaster ? song->settings().master_inserts : song->node (i).inserts;
                 if (slot < r.inserts.size() && slot < list.size())
                     setInsert (r.inserts[slot], list[slot], s.row, (int) slot, s.lanes);
                 break;
@@ -515,7 +520,7 @@ void EditBinder::removeRow (size_t row)
 
 void EditBinder::addTrack (size_t row, int parentRow, int afterRow)
 {
-    const auto& n = song->nodes()[row];
+    const auto n = song->node (row);
     auto* parent = parentRow >= 0 ? trackForNode ((size_t) parentRow) : nullptr;
     te::TrackInsertPoint ip (parent, siblingBefore (parent, afterRow));
     te::Track::Ptr track;
@@ -581,7 +586,7 @@ void EditBinder::setFader (size_t row)
 
 void EditBinder::setSwitches (size_t row)
 {
-    const auto& n = song->nodes()[row];
+    const auto n = song->node (row);
     // A solo is silence on all the others, by the song's own rule: Tracktion
     // has another, that knows no stacks that play into a bus.
     const bool silent = n.mute || ! n.active || n.silenced;
@@ -734,7 +739,7 @@ static void addInserts (std::vector<te::Plugin::Ptr>& want, const std::vector<te
 
 void EditBinder::arrangeTrack (size_t row, const BridgeStep& step, const BridgeNode* had)
 {
-    const auto& n = song->nodes()[row];
+    const auto n = song->node (row);
     auto& r = rows[row];
     auto* list = r.track != nullptr ? pluginListFor (*r.track) : nullptr;
     if (list == nullptr)
@@ -941,7 +946,7 @@ void EditBinder::setInsert (Slot& slot, const BridgeInsert& ins, int row, int at
 
 void EditBinder::setInstrument (size_t row, bool lanes)
 {
-    const auto& n = song->nodes()[row];
+    const auto n = song->node (row);
     auto& r = rows[row];
     if (n.instrument.empty())
         return;
@@ -966,7 +971,7 @@ void EditBinder::setInstrument (size_t row, bool lanes)
 
 void EditBinder::setSend (size_t row, size_t slot)
 {
-    const auto& n = song->nodes()[row];
+    const auto n = song->node (row);
     auto* send = slot < rows[row].sends.size() ? dynamic_cast<te::AuxSendPlugin*> (rows[row].sends[slot].get()) : nullptr;
     if (send == nullptr || slot >= n.sends.size())
         return;
@@ -1083,14 +1088,14 @@ void EditBinder::changeClips (size_t row, const rust::Vec<BridgeClipChange>& cha
     auto had = std::move (r.clips);
     r.clips.clear();
     r.clips.resize (changes.size());
+    const auto clips = song->clips (row);
     // Tracktion goes straight from the old sound to the new, which clicks.
     if (auto* seam = dynamic_cast<SeamPlugin*> (r.seam.get()))
     {
         const auto at = song->playhead();
         bool midway = false;
-        const auto now = song->clips (row);
-        for (size_t k = 0; k < changes.size() && k < now.size(); ++k)
-            midway |= ! changes[k].same && now[k].start < at && at < now[k].start + now[k].length;
+        for (size_t k = 0; k < changes.size() && k < clips.size(); ++k)
+            midway |= ! changes[k].same && clips[k].start < at && at < clips[k].start + clips[k].length;
         seam->expectJump (midway);
     }
     for (size_t k = 0; k < changes.size(); ++k)
@@ -1099,13 +1104,12 @@ void EditBinder::changeClips (size_t row, const rust::Vec<BridgeClipChange>& cha
     for (auto& gone : had)
         if (gone.clip != nullptr)
             gone.clip->removeFromParent();
-    const auto clips = song->clips (row);
     for (size_t k = 0; k < changes.size() && k < clips.size(); ++k)
     {
         auto& p = r.clips[k];
         const auto& ch = changes[k];
         if (p.clip == nullptr)
-            placeClip (row, k, resolve);
+            placeClip (row, k, clips[k], resolve);
         else if (! ch.same)
         {
             // The same clip goes on in another file.
@@ -1128,15 +1132,14 @@ void EditBinder::changeClips (size_t row, const rust::Vec<BridgeClipChange>& cha
     }
 }
 
-void EditBinder::placeClip (size_t row, size_t k, const AssetResolver& resolve)
+void EditBinder::placeClip (size_t row, size_t k, const BridgeClip& c, const AssetResolver& resolve)
 {
     auto* at = dynamic_cast<te::AudioTrack*> (rows[row].track.get());
     if (at == nullptr || ! resolve)
         return;
-    const auto& c = song->clips (row)[k];
     auto& p = rows[row].clips[k];
     const double rate = juce::jmax (1.0, (double) song->sample_rate());
-    if (song->nodes()[row].kind == "instrument_track")
+    if (song->kind (row) == "instrument_track")
     {
         const te::TimeRange range { te::TimePosition::fromSeconds ((double) c.start / rate),
                                     te::TimeDuration::fromSeconds ((double) c.length / rate) };
@@ -1334,10 +1337,16 @@ void EditBinder::tidyClips (const AssetResolver& resolve)
         if (at == nullptr)
             continue;
         int ours = 0;
+        std::optional<rust::Vec<BridgeClip>> clips; // asked for once, and only if one is missing
         for (size_t k = 0; k < rows[i].clips.size(); ++k)
         {
             if (rows[i].clips[k].clip == nullptr)
-                placeClip (i, k, resolve);
+            {
+                if (! clips)
+                    clips = song->clips (i);
+                if (k < clips->size())
+                    placeClip (i, k, (*clips)[k], resolve);
+            }
             ours += rows[i].clips[k].clip != nullptr ? 1 : 0;
         }
         if (at->getClips().size() == ours)

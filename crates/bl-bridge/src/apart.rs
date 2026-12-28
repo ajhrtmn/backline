@@ -32,7 +32,7 @@ impl AllKept {
 
 impl Apart {
     pub fn new(project: &Project, songs: Vec<EngineSong>) -> Apart {
-        let kept: Arc<Kept> = Arc::new(songs.iter().flat_map(EngineSong::wants).collect());
+        let kept: Arc<Kept> = Arc::new(songs.iter().flat_map(|s| s.core.wants()).collect());
         if !kept.is_empty() {
             project.apart.0.borrow_mut().push(Arc::downgrade(&kept));
             // Asked for from now on, until it's dropped.
@@ -61,9 +61,9 @@ impl Apart {
         let blank = engine_song_blank();
         let mut ready = true;
         for s in &mut self.songs {
-            s.dress(copies, &blank, false);
-            for row in 0..s.rows().len() {
-                ready &= s.hurry_copies(row)? == 0 && !s.is_rough(row);
+            s.core.dress(&crate::port(copies), &blank.core, false);
+            for row in 0..s.core.rows().len() {
+                ready &= s.core.hurry_copies(row)? == 0 && !s.core.is_rough(row);
             }
         }
         if ready {

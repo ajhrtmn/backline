@@ -836,15 +836,18 @@ static void measure()
 {
     run ("measure: rebuilding and changing, and what is heard", []
     {
-        const auto what = juce::SystemStats::getEnvironmentVariable ("BL_MEASURE", {});
-        for (int others : { 7, 63 })
+        // BL_MEASURE=1024: only what an edit costs, in a song of that many tracks.
+        const int tracks = fromEnvironment ("BL_MEASURE", 1);
+        for (int others : tracks > 1 ? std::vector<int> { tracks - 1 } : std::vector<int> { 7, 63 })
         {
             const juce::StringArray moves { "fader.set T1 -%", "clip.move T1#1 0.%s", "insert.set T1 1 threshold -1%", "insert.add T1 delay" };
             for (bool full : { true, false })
                 for (int m = 0; m < moves.size(); ++m)
                 {
-                    if (full && m > 0)
+                    if (full && (m > 0 || tracks > 1))
                         continue;
+                    // A new graph of so many tracks takes seconds; a value is quick to do again.
+                    const int rounds = tracks > 1 && m % 2 == 0 ? 25 : 9;
                     Stage s;
                     s.others (others, 10);
                     s.bind();
@@ -852,9 +855,9 @@ static void measure()
                     s.settle();
                     s.sound (4);
                     std::vector<double> took, graph;
-                    for (int i = 0; i < 9; ++i)
+                    for (int i = 0; i < rounds; ++i)
                     {
-                        s.run (moves[m].replace ("%", juce::String (1 + i)));
+                        s.run (moves[m].replace ("%", juce::String (1 + i % 9)));
                         const auto t0 = nowMs();
                         full ? s.bind() : s.apply();
                         const auto t1 = nowMs();
@@ -866,8 +869,10 @@ static void measure()
                     std::sort (took.begin(), took.end());
                     std::sort (graph.begin(), graph.end());
                     std::cout << "  " << others + 1 << " tracks, " << (full ? "full rebuild" : moves[m].toRawUTF8()) << ": "
-                              << took[4] << " ms (worst " << took.back() << "), new graph " << graph[4] << " ms\n";
+                              << took[(size_t) rounds / 2] << " ms (worst " << took.back() << "), new graph " << graph[(size_t) rounds / 2] << " ms\n" << std::flush;
                 }
+            if (tracks > 1)
+                continue;
             for (bool full : { true, false })
                 for (const char* through : { "compressor", "reverb" })
                     for (const char* line : { "fader.set T1 -%", "insert.add Tone utility" })
@@ -952,9 +957,10 @@ void keepsPlayingTests()
     anyInput();
     if (fromEnvironment ("BL_BUDGET", 0) > 0)
         budget();
-    if (juce::SystemStats::getEnvironmentVariable ("BL_MEASURE", {}).isNotEmpty())
+    if (const int tracks = fromEnvironment ("BL_MEASURE", 0); tracks > 0)
     {
-        measureTempo();
+        if (tracks == 1)
+            measureTempo();
         measure();
     }
 }

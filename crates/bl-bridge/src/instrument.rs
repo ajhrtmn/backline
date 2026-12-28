@@ -25,9 +25,10 @@
 
 use crate::clock::SongClock;
 use crate::ffi::{BridgeModulator, BridgeNoteEvent};
-use crate::lanes::{fx_and_setting, fx_setting, Follower, SettingLanes};
+use crate::lanes::{Follower, SettingLanes};
 use crate::modulation::Modulation;
 use bl_dsp::{Instrument, MidiChain, NoteEvent, MAX_BLOCK, MAX_EVENTS};
+use bl_play::{fx_and_setting, fx_setting};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::Mutex;

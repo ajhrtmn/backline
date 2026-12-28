@@ -77,7 +77,7 @@ impl Desk {
     /// Render `seconds` more of a job, at the level its fader says.
     fn render(&mut self, k: usize, seconds: i64) {
         let j = &mut self.jobs[k];
-        let level = 10f32.powf(j.song.rows()[0].fader_db as f32 / 20.0);
+        let level = 10f32.powf(j.song.core.rows()[0].fader_db as f32 / 20.0);
         let from = j.start + j.writing.frames() as i64 + j.start.signum() * 20_000;
         for b in (from..from + seconds * S).step_by(512) {
             let l: Vec<f32> = (b..b + 512).map(|i| tone(i, level)).collect();
@@ -275,7 +275,7 @@ fn an_edit_begins_only_its_own_side_again_once_the_song_is_left_alone() {
     assert!(!d.tick().again);
     assert_eq!(d.names(), ["whole A 0", "whole B 0"]);
     assert!(Arc::ptr_eq(&d.jobs[0].alive, &a), "A goes on");
-    assert_eq!(d.jobs[1].song.rows()[0].fader_db, -9.0);
+    assert_eq!(d.jobs[1].song.core.rows()[0].fader_db, -9.0);
     // Undone: what was rendered of it then is still good.
     d.render_both(11);
     d.pair(0.0, -6.0);

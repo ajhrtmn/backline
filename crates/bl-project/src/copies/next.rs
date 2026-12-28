@@ -28,8 +28,17 @@ pub(super) enum Job {
     Good(String),
 }
 
-impl Use {
+/// Where a use needs its sound, and how soon.
+trait Needs {
     /// The samples of the sound it plays.
+    fn window(&self) -> (i64, i64);
+    /// How long until it's heard.
+    fn lead(&self, at: i64) -> i64;
+    /// Its sample heard at the playhead, or its first.
+    fn from(&self, at: i64) -> i64;
+}
+
+impl Needs for Use {
     fn window(&self) -> (i64, i64) {
         if self.repeat.length > 0 {
             (self.repeat.from, self.repeat.end())
@@ -41,7 +50,6 @@ impl Use {
         }
     }
 
-    /// How long until it's heard.
     fn lead(&self, at: i64) -> i64 {
         if at >= self.end {
             BEHIND.saturating_add(at - self.end)
@@ -50,7 +58,6 @@ impl Use {
         }
     }
 
-    /// Its sample heard at the playhead, or its first.
     fn from(&self, at: i64) -> i64 {
         if self.repeat.length > 0 {
             self.repeat.from

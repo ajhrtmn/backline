@@ -2,6 +2,7 @@ use super::next::Job;
 use super::*;
 use crate::ProjectBundle;
 use bl_dsp::stretcher::{Failed, Job as Stretch, Read, Write};
+use bl_model::{Patches, Repeat};
 use proptest::prelude::*;
 use std::path::Path;
 use std::sync::atomic::AtomicUsize;

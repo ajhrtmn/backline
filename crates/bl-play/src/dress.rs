@@ -3,9 +3,9 @@
 //! quick copies there are, joined by short crossfades, and where there is
 //! none yet nothing plays. Once the good copy comes it's one clip again.
 
-use super::ffi::BridgeClip;
+use crate::copies::{piece_id, quick_margin, Have};
+use crate::types::EngineClip;
 use bl_model::{Fade, FadeShape};
-use bl_project::copies::{piece_id, quick_margin, Have};
 
 /// The gain line's step where a clip has none of its own, in samples.
 const STEP: i64 = 64;
@@ -20,7 +20,7 @@ const MOST: i64 = 1 << 20;
 
 /// `b` with its fades worked into its gain line, for a clip that is cut
 /// where it fades.
-fn fades_in_line(b: &BridgeClip) -> BridgeClip {
+fn fades_in_line(b: &EngineClip) -> EngineClip {
     let mut b = b.clone();
     if b.gain_line.is_empty() {
         b.gain_line_origin = b.start;
@@ -30,13 +30,13 @@ fn fades_in_line(b: &BridgeClip) -> BridgeClip {
         let n = b.length / b.gain_line_step + 2;
         b.gain_line = vec![1.0; n as usize];
     }
-    let fade = |shape: &str, part| Fade {
+    let fade = |shape, part| Fade {
         length: 0,
-        shape: FadeShape::parse(shape).unwrap_or_default(),
+        shape,
         part: Some(part),
     };
-    let up = fade(&b.fade_in_shape, b.fade_in_part);
-    let down = fade(&b.fade_out_shape, b.fade_out_part);
+    let up = fade(b.fade_in_shape, b.fade_in_part);
+    let down = fade(b.fade_out_shape, b.fade_out_part);
     for (k, g) in b.gain_line.iter_mut().enumerate() {
         let at = b.gain_line_origin + k as i64 * b.gain_line_step - b.start;
         if b.fade_in > 0 && at < b.fade_in {
@@ -53,19 +53,19 @@ fn fades_in_line(b: &BridgeClip) -> BridgeClip {
 }
 
 /// All of a fade's shape.
-pub(super) const WHOLE: [f64; 2] = [0.0, 1.0];
+pub(crate) const WHOLE: [f64; 2] = [0.0, 1.0];
 
 /// Without a fade-in, and ready for a whole one.
-fn no_fade_in(b: &mut BridgeClip) {
+fn no_fade_in(b: &mut EngineClip) {
     (b.fade_in, b.fade_in_part) = (0, WHOLE);
 }
 
-fn no_fade_out(b: &mut BridgeClip) {
+fn no_fade_out(b: &mut EngineClip) {
     (b.fade_out, b.fade_out_part) = (0, WHOLE);
 }
 
 /// The clips that play `b` with what there is of its sound.
-pub(super) fn dress(b: &BridgeClip, have: &Have, rate: u32, out: &mut Vec<BridgeClip>) {
+pub(crate) fn dress(b: &EngineClip, have: &Have, rate: u32, out: &mut Vec<EngineClip>) {
     let pieces = match have {
         Have::Whole => return out.push(b.clone()),
         Have::Pieces(p) => p,
@@ -121,7 +121,7 @@ pub(super) fn dress(b: &BridgeClip, have: &Have, rate: u32, out: &mut Vec<Bridge
         let (mut a, mut z) = (a, z);
         if a > from {
             no_fade_in(&mut c);
-            c.fade_in_shape = FadeShape::Linear.as_str().into();
+            c.fade_in_shape = FadeShape::Linear;
             c.fade_in = own;
             if k > 0 && joined(k - 1) {
                 let (at, half) = after(k - 1);
@@ -130,7 +130,7 @@ pub(super) fn dress(b: &BridgeClip, have: &Have, rate: u32, out: &mut Vec<Bridge
         }
         if z < to {
             no_fade_out(&mut c);
-            c.fade_out_shape = FadeShape::Linear.as_str().into();
+            c.fade_out_shape = FadeShape::Linear;
             c.fade_out = own;
             if joined(k) {
                 let (at, half) = after(k);
@@ -151,7 +151,7 @@ pub(super) fn dress(b: &BridgeClip, have: &Have, rate: u32, out: &mut Vec<Bridge
 
 /// Where in its sound an engine clip starts, whichever copy it reads. A
 /// loop's offset counts from the loop, which is the same in both.
-pub(super) fn offset_in_sound(c: &BridgeClip, rate: u32) -> i64 {
+pub(crate) fn offset_in_sound(c: &EngineClip, rate: u32) -> i64 {
     let piece = c.asset.split_once('~').and_then(|p| p.1.parse().ok());
     match piece {
         Some(from) if c.loop_length == 0 => {
@@ -165,12 +165,12 @@ pub(super) fn offset_in_sound(c: &BridgeClip, rate: u32) -> i64 {
 /// `at`, and there it takes over with a crossfade. `playing` is what plays
 /// `b` now. None if it can simply take over, as when nothing of it is heard.
 /// Gives where the quick copies are done with.
-pub(super) fn hand_over(
-    b: &BridgeClip,
-    playing: &[&BridgeClip],
+pub(crate) fn hand_over(
+    b: &EngineClip,
+    playing: &[&EngineClip],
     at: i64,
     rate: u32,
-    out: &mut Vec<BridgeClip>,
+    out: &mut Vec<EngineClip>,
 ) -> Option<i64> {
     let half = quick_margin(rate) / 2;
     // Under way already: it stays where it was put.
@@ -196,7 +196,7 @@ pub(super) fn hand_over(
         let mut q = (*q).clone();
         if end >= here + half {
             q = cut(&q, q.start, here + half);
-            (q.fade_out, q.fade_out_shape) = (2 * half, FadeShape::Linear.as_str().into());
+            (q.fade_out, q.fade_out_shape) = (2 * half, FadeShape::Linear);
             q.fade_in = q.fade_in.min(q.length - q.fade_out);
         } else if q.start <= at && at < end {
             // The one heard now stops before the good copy could be ready.
@@ -209,14 +209,14 @@ pub(super) fn hand_over(
         return None;
     }
     let mut c = cut(b, here - half, b.start + b.length);
-    (c.fade_in, c.fade_in_shape) = (2 * half, FadeShape::Linear.as_str().into());
+    (c.fade_in, c.fade_in_shape) = (2 * half, FadeShape::Linear);
     c.fade_out = c.fade_out.min(c.length - c.fade_in);
     out.push(c);
     Some(here + half)
 }
 
 /// Only `from..to` of a clip. A fade it cuts goes into the gain line.
-fn cut(b: &BridgeClip, from: i64, to: i64) -> BridgeClip {
+fn cut(b: &EngineClip, from: i64, to: i64) -> EngineClip {
     let end = b.start + b.length;
     let mut c = if from > b.start && from < b.start + b.fade_in || to < end && to > end - b.fade_out
     {
@@ -254,20 +254,17 @@ mod tests {
 
     const RATE: u32 = 48_000;
 
-    fn clip(start: i64, length: i64, offset: i64) -> BridgeClip {
-        super::super::bridge_clip(
-            0,
-            &bl_model::Clip {
-                asset: "a@x".into(),
-                start,
-                length,
-                offset,
-                ..Default::default()
-            },
-        )
+    fn clip(start: i64, length: i64, offset: i64) -> EngineClip {
+        crate::flat::engine_clip(&bl_model::Clip {
+            asset: "a@x".into(),
+            start,
+            length,
+            offset,
+            ..Default::default()
+        })
     }
 
-    fn dressed(b: &BridgeClip, pieces: &[(i64, i64)]) -> Vec<BridgeClip> {
+    fn dressed(b: &EngineClip, pieces: &[(i64, i64)]) -> Vec<EngineClip> {
         let mut out = Vec::new();
         dress(b, &Have::Pieces(pieces.to_vec()), RATE, &mut out);
         out
@@ -275,7 +272,7 @@ mod tests {
 
     /// The gain with which song sample `at` is heard, and that each clip
     /// plays the sound's right sample there.
-    fn heard(clips: &[BridgeClip], at: i64, sample: i64) -> f64 {
+    fn heard(clips: &[EngineClip], at: i64, sample: i64) -> f64 {
         let mut sum = 0.0;
         for c in clips {
             let into = at - c.start;
@@ -284,14 +281,13 @@ mod tests {
             }
             let first: i64 = c.asset.split_once('~').unwrap().1.parse().unwrap();
             assert_eq!(c.offset + into + (first - 480).max(0), sample);
-            let shape = |s: &str| FadeShape::parse(s).unwrap();
             let mut g = 1.0;
             if into < c.fade_in {
-                g *= shape(&c.fade_in_shape).gain((into as f64 + 0.5) / c.fade_in as f64);
+                g *= c.fade_in_shape.gain((into as f64 + 0.5) / c.fade_in as f64);
             }
             if c.length - into <= c.fade_out {
                 let left = (c.length - into) as f64 - 0.5;
-                g *= shape(&c.fade_out_shape).gain(left / c.fade_out as f64);
+                g *= c.fade_out_shape.gain(left / c.fade_out as f64);
             }
             if !c.gain_line.is_empty() {
                 let k = (at - c.gain_line_origin) as f64 / c.gain_line_step as f64;
@@ -318,7 +314,7 @@ mod tests {
     fn the_good_copy_takes_over_a_little_ahead_with_a_crossfade() {
         let b = clip(1_000, 900_000, 5_000);
         let quick = dressed(&b, &[(0, 100_000), (100_000, 300_000)]);
-        let playing: Vec<&BridgeClip> = quick.iter().collect();
+        let playing: Vec<&EngineClip> = quick.iter().collect();
         let mut out = Vec::new();
         let done = hand_over(&b, &playing, 50_000, RATE, &mut out).unwrap();
         assert_eq!(done, 50_000 + 12_000 + 240);
@@ -346,7 +342,7 @@ mod tests {
             assert!((g - 1.0).abs() < 0.01, "{g} at {at}");
         }
         // Looked at again before it's done, nothing moves; after, one clip.
-        let now: Vec<&BridgeClip> = out.iter().collect();
+        let now: Vec<&EngineClip> = out.iter().collect();
         let mut again = Vec::new();
         assert_eq!(hand_over(&b, &now, 60_000, RATE, &mut again), Some(done));
         assert_eq!(format!("{again:?}"), format!("{out:?}"));
@@ -374,7 +370,7 @@ mod tests {
 
     #[test]
     fn a_gain_line_keeps_a_fades_shape_wherever_its_steps_fall() {
-        let line = |c: &BridgeClip, at: i64| {
+        let line = |c: &EngineClip, at: i64| {
             let k = (at - c.gain_line_origin) as f64 / c.gain_line_step as f64;
             let (x, y) = (c.gain_line[k as usize], c.gain_line[k as usize + 1]);
             f64::from(x) + f64::from(y - x) * k.fract()
@@ -383,8 +379,8 @@ mod tests {
             for more in 0..STEP {
                 let mut b = clip(0, 20_000 + more, 0);
                 (b.fade_in, b.fade_out) = (fade, fade);
-                b.fade_in_shape = "convex".into();
-                b.fade_out_shape = "s-curve".into();
+                b.fade_in_shape = FadeShape::Convex;
+                b.fade_out_shape = FadeShape::SCurve;
                 let c = fades_in_line(&b);
                 for n in 0..fade + STEP {
                     let x = ((n as f64 + 0.5) / fade as f64).min(1.0);
@@ -413,8 +409,8 @@ mod tests {
             let mut b = clip(start, length, offset);
             b.fade_in = (length as f64 * fade_in) as i64;
             b.fade_out = (length as f64 * fade_out) as i64;
-            b.fade_in_shape = "convex".into();
-            b.fade_out_shape = "s-curve".into();
+            b.fade_in_shape = FadeShape::Convex;
+            b.fade_out_shape = FadeShape::SCurve;
             let mut at: Vec<i64> = cuts.into_iter().collect();
             at.dedup_by(|a, b| *a - *b < 1_000);
             let mut ends = vec![0];

@@ -3,15 +3,15 @@
 //! recording's parts the patches' own files play. The cuts are exact, as
 //! those a musician makes are, so nothing is heard of them and every other
 //! sample is the recording's. (A loop, or a stretched clip, reads a copy
-//! that was made with the patches in it instead: `bl_project::copies`.)
+//! that was made with the patches in it instead: `crate::copies`.)
 
-use super::dress::WHOLE;
-use super::ffi::BridgeClip;
+use crate::copies::{patch_id, patch_of, Copies};
+use crate::dress::WHOLE;
+use crate::types::EngineClip;
 use bl_model::Patches;
-use bl_project::copies::{patch_id, patch_of, Copies};
 
 /// `b`, which plays its recording as it is, with `patches` over it.
-pub(super) fn patched(b: BridgeClip, patches: &Patches, out: &mut Vec<BridgeClip>) {
+pub(crate) fn patched(b: EngineClip, patches: &Patches, out: &mut Vec<EngineClip>) {
     let (from, to) = (b.offset, b.offset.saturating_add(b.length));
     let mut at = from;
     for (h, p) in patches.heard_in(from, to) {
@@ -32,9 +32,9 @@ pub(super) fn patched(b: BridgeClip, patches: &Patches, out: &mut Vec<BridgeClip
 }
 
 /// The recording in place of a patch whose file isn't there.
-pub(super) fn or_recording(c: &BridgeClip, copies: &Copies) -> Option<BridgeClip> {
+pub(crate) fn or_recording(c: &EngineClip, copies: &dyn Copies) -> Option<EngineClip> {
     let (asset, p) = patch_of(&c.asset)?;
-    (!copies.has_patch(&p)).then(|| BridgeClip {
+    (!copies.has_patch(&p)).then(|| EngineClip {
         asset: asset.into(),
         offset: c.offset + p.from,
         ..c.clone()
@@ -43,7 +43,7 @@ pub(super) fn or_recording(c: &BridgeClip, copies: &Copies) -> Option<BridgeClip
 
 /// Samples `x0..x1` of a clip, each as loud as it was: a fade that's cut
 /// goes on in the next slice.
-fn slice(b: &BridgeClip, x0: i64, x1: i64) -> BridgeClip {
+fn slice(b: &EngineClip, x0: i64, x1: i64) -> EngineClip {
     // Part of a fade of `long`, by how far from its quiet end.
     let part = |long: i64, span: [f64; 2], a: i64, z: i64| {
         let z = z.min(long);
@@ -64,8 +64,7 @@ fn slice(b: &BridgeClip, x0: i64, x1: i64) -> BridgeClip {
     };
     let first = k(start);
     let line = &b.gain_line[first..(k(b.start + x1) + 3).min(b.gain_line.len())];
-    BridgeClip {
-        node: b.node,
+    EngineClip {
         asset: b.asset.clone(),
         start,
         length: x1 - x0,
@@ -74,10 +73,10 @@ fn slice(b: &BridgeClip, x0: i64, x1: i64) -> BridgeClip {
         loop_length: 0,
         gain_db: b.gain_db,
         fade_in: up.0,
-        fade_in_shape: b.fade_in_shape.clone(),
+        fade_in_shape: b.fade_in_shape,
         fade_in_part: up.1,
         fade_out: down.0,
-        fade_out_shape: b.fade_out_shape.clone(),
+        fade_out_shape: b.fade_out_shape,
         fade_out_part: down.1,
         gain_line: line.to_vec(),
         gain_line_step: b.gain_line_step,
@@ -88,10 +87,10 @@ fn slice(b: &BridgeClip, x0: i64, x1: i64) -> BridgeClip {
 
 #[cfg(test)]
 mod tests {
-    use crate::ffi::BridgeClip;
-    use crate::xfade::engine_clips;
+    use crate::clips::engine_clips;
+    use crate::copies::patch_of;
+    use crate::types::EngineClip;
     use bl_model::{Clip, Fade, FadeShape, GainPoint, Patch, Patches, Repeat, TempoMap};
-    use bl_project::copies::patch_of;
     use proptest::prelude::*;
 
     fn map() -> TempoMap {
@@ -126,11 +125,11 @@ mod tests {
     }
 
     /// What's read at each of a clip's samples, and how loud it is there.
-    fn plays(out: &[BridgeClip]) -> Vec<(i64, i64, f64)> {
-        let fade = |shape: &str, part, at: f64| {
+    fn plays(out: &[EngineClip]) -> Vec<(i64, i64, f64)> {
+        let fade = |shape, part, at: f64| {
             Fade {
                 length: 0,
-                shape: FadeShape::parse(shape).unwrap(),
+                shape,
                 part: Some(part),
             }
             .gain(at)
@@ -144,16 +143,12 @@ mod tests {
                 let line = |k: usize| f64::from(c.gain_line[k.min(c.gain_line.len() - 1)]);
                 let mut g = line(k) * (1.0 - t) + line(k + 1) * t;
                 if i < c.fade_in {
-                    g *= fade(
-                        &c.fade_in_shape,
-                        c.fade_in_part,
-                        i as f64 / c.fade_in as f64,
-                    );
+                    g *= fade(c.fade_in_shape, c.fade_in_part, i as f64 / c.fade_in as f64);
                 }
                 let left = c.length - i;
                 if left <= c.fade_out && c.fade_out > 0 {
                     g *= fade(
-                        &c.fade_out_shape,
+                        c.fade_out_shape,
                         c.fade_out_part,
                         left as f64 / c.fade_out as f64,
                     );
@@ -167,7 +162,7 @@ mod tests {
 
     #[test]
     fn a_patch_plays_from_its_own_file_between_two_parts_of_the_recording() {
-        let out = engine_clips(0, &[clip(patches(&[(800, 40)]))], &map()).0;
+        let out = engine_clips(&[clip(patches(&[(800, 40)]))], &map()).0;
         let at: Vec<_> = out.iter().map(|c| (c.start, c.length, c.offset)).collect();
         assert_eq!(at, [(1_000, 500, 300), (1_500, 40, 0), (1_540, 4_460, 840)]);
         assert_eq!(out[1].asset, format!("a!{:064x}+800+40", 0));
@@ -181,7 +176,7 @@ mod tests {
             from: 300,
             length: 1_000,
         };
-        let (out, wants) = engine_clips(0, &[c.clone()], &map());
+        let (out, wants) = engine_clips(&[c.clone()], &map());
         assert_eq!((out.len(), wants.len()), (1, 1));
         assert_eq!(
             (out[0].offset, out[0].loop_start, out[0].loop_length),
@@ -194,11 +189,10 @@ mod tests {
         );
         // One that isn't heard changes nothing.
         c.patches = patches(&[(9_000, 10)]);
-        assert!(engine_clips(0, &[c.clone()], &map()).1.is_empty());
+        assert!(engine_clips(&[c.clone()], &map()).1.is_empty());
         c.repeat = Repeat::default();
         c.stretch.speed = 0.5;
         let bare = engine_clips(
-            0,
             &[Clip {
                 patches: Patches::default(),
                 ..c.clone()
@@ -206,7 +200,7 @@ mod tests {
             &map(),
         )
         .0;
-        let with = engine_clips(0, &[c], &map()).0;
+        let with = engine_clips(&[c], &map()).0;
         assert_ne!(bare[0].asset, with[0].asset);
     }
 
@@ -217,9 +211,9 @@ mod tests {
         fn patches_change_nothing_but_which_file_is_read(
             all in prop::collection::vec((0i64..6_000, 1i64..700), 0..12),
         ) {
-            let bare = plays(&engine_clips(0, &[clip(Patches::default())], &map()).0);
+            let bare = plays(&engine_clips(&[clip(Patches::default())], &map()).0);
             let set = patches(&all);
-            let out = engine_clips(0, &[clip(set.clone())], &map()).0;
+            let out = engine_clips(&[clip(set.clone())], &map()).0;
             let with = plays(&out);
             prop_assert_eq!(bare.len(), with.len());
             for (a, b) in bare.iter().zip(&with) {

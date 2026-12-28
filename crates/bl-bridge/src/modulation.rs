@@ -5,7 +5,7 @@
 
 use crate::clock::{song_clock_new, SongClock};
 use crate::ffi::BridgeModulator;
-use bl_dsp::{ModRack, ParamSpec, BLEND};
+use bl_dsp::{ModRack, ParamSpec};
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -89,44 +89,4 @@ impl Modulation {
             .get(index as usize)
             .map_or(NOT_MOVED, |s| f32::from_bits(s.load(Ordering::Relaxed)))
     }
-}
-
-/// The modulators that play: known kinds that are on and move something, on
-/// a plugin Backline runs, with their settings in catalogue order.
-pub(crate) fn bridge_modulators(
-    plugin: &bl_model::Insert,
-    spec: Option<&'static bl_dsp::PluginSpec>,
-) -> Vec<BridgeModulator> {
-    let Some(spec) = spec.filter(|s| s.host == bl_dsp::Host::Backline) else {
-        return Vec::new();
-    };
-    plugin
-        .modulators
-        .iter()
-        .filter(|m| m.on)
-        .filter_map(|m| {
-            let kind = bl_dsp::modulator_spec(&m.kind)?;
-            let (targets, depths): (Vec<u32>, Vec<f32>) = m
-                .targets
-                .iter()
-                .filter_map(|(id, depth)| {
-                    // An insert's blend comes after its plugin's own.
-                    let blend = id == BLEND.id && bl_dsp::spec(&plugin.kind).is_some();
-                    let blend = blend.then_some((spec.params.len(), &BLEND));
-                    let (i, p) = spec.param(id).or(blend)?;
-                    p.can_modulate().then_some((i as u32, *depth as f32))
-                })
-                .unzip();
-            (!targets.is_empty()).then(|| BridgeModulator {
-                kind: m.kind.clone(),
-                values: kind
-                    .params
-                    .iter()
-                    .map(|p| p.clamp(m.param(p.id).map_or(p.default, |v| v as f32)))
-                    .collect(),
-                targets,
-                depths,
-            })
-        })
-        .collect()
 }

@@ -8,7 +8,7 @@ before it's done. This page says how to run each layer and what it covers.
 | What | Command | When CI runs it |
 |---|---|---|
 | Everything in Rust (unit, property, hostile input) | `cargo test --workspace` | every push, Linux, Windows, both Macs |
-| Performance budgets | `cargo test --release -p bl-model -p bl-project -p bl-record -p bl-edit -p bl-library -p bl-dsp -p bl-canvas -p bl-stretch -p bl-web --test perf -- --ignored --nocapture --test-threads=1` | every push, every OS |
+| Performance budgets | `cargo test --release -p bl-model -p bl-project -p bl-record -p bl-edit -p bl-library -p bl-dsp -p bl-canvas -p bl-stretch -p bl-play -p bl-web --test perf -- --ignored --nocapture --test-threads=1` | every push, every OS |
 | What's held in memory | `cargo test -p bl-project --test memory -- --nocapture` | every push, with everything in Rust |
 | Random brings between Alternates | `PROPTEST_CASES=2000 cargo test -p bl-commands --test sequences random_brings` | 64 every push, 20,000 nightly |
 | Deep fuzz | `PROPTEST_CASES=20000 cargo test --release --workspace --no-fail-fast` | nightly, three OSes (Windows in two jobs: `bl-project`, and everything else) |
@@ -83,7 +83,9 @@ to CI.
   smoke test): keys, search, hostile recent songs, a song made from a
   template plays in the engine, a failed one leaves no folder.
 - **Edits while it plays** (`tests/cpp/KeepsPlaying.cpp`,
-  `crates/bl-bridge/src/steps_tests.rs`): after any run of random edits, undo,
+  `crates/bl-play/src/steps_tests.rs`, and `tests/hostile.rs` there: random
+  commands, the song worked out from the last one against one worked out from
+  nothing): after any run of random edits, undo,
   redo, Versions and low latency switches the engine is the same as one built
   from nothing; a tone through a compressor, a reverb or a delay is the same
   sample for sample while everything else is edited (and a full rebuild fails
@@ -106,7 +108,7 @@ to CI.
   and along a ramp, pitch in cents, exact lengths for random maps and sounds,
   stopped anywhere), `bl-project/src/copies/tests.rs` (order, cancelling, a
   full disk, a cleared cache, the limit, a broken stretcher; random runs of
-  all of it), `bl-bridge/src/dress.rs` (quick pieces add up to the clip) and
+  all of it), `bl-play/src/dress.rs` (quick pieces add up to the clip) and
   `tests/cpp/Following.cpp`: the same clicks heard from the engine, a new
   tempo while playing (no silence, no step larger than the tone's own), a
   freeze that refuses quick copies. That last file plays in real time and
@@ -195,7 +197,7 @@ to CI.
   worked out by hand; one drawn while it plays; files gone or broken. Below
   it: `patches/tests.rs` in `bl-model` (against the plain way, frame by
   frame), `patched/tests.rs` in `bl-project` (random drawings, limits, damage),
-  `patching.rs` in `bl-bridge`, `tests/patching.rs` in `bl-commands` (random
+  `patching.rs` in `bl-play`, `tests/patching.rs` in `bl-commands` (random
   runs with cuts, loops and stretches, undone), `mend.rs` in `bl-dsp`, and
   `hostile.rs` (a patch file with anything in it). The window:
   `app/click_tests.rs`, on a real song in a folder. Budgets: `bl-project`

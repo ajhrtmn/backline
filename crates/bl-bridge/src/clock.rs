@@ -28,7 +28,7 @@ impl SongClock {
 
     /// Not the audio thread: keep the time of `song` from here on.
     pub fn follow(&self, song: &EngineSong) {
-        self.set(song.tempo_map().clone());
+        self.set(song.core.tempo_map().clone());
     }
 
     pub(crate) fn set(&self, map: Arc<TempoMap>) {

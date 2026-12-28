@@ -20,7 +20,7 @@ namespace bl
 
     `apply` changes only what changed since the last time (ADR-0010), so what
     isn't touched plays on. What has to change is worked out in Rust
-    (bl-bridge steps.rs); this class carries the steps out. `rebuild` makes
+    (bl-play steps.rs); this class carries the steps out. `rebuild` makes
     everything again from nothing, and both must end at the same edit.
 
     It is one-way: edits made directly on the Edit are not looked at.
@@ -328,7 +328,7 @@ private:
         here. Tracktion does it on a thread of its own, up to a few blocks
         late, and is silent until then. */
     void openIfSoon (const BridgeClip&, const juce::File&) const;
-    void placeClip (size_t row, size_t index, const AssetResolver&);
+    void placeClip (size_t row, size_t index, const BridgeClip&, const AssetResolver&);
     tracktion::WaveAudioClip::Ptr insertWave (tracktion::AudioTrack&, const BridgeClip&, const juce::File&);
     static tracktion::ClipPosition positionOf (const BridgeClip&, double rate);
     void setWaveClip (tracktion::WaveAudioClip&, PlacedClip&, const BridgeClip&, bool placed, bool line);

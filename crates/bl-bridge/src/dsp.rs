@@ -413,7 +413,9 @@ mod tests {
     #[test]
     fn a_blend_of_every_plugin_is_exact_at_both_ends_and_between_in_the_middle() {
         let x = noise(30_000);
-        for spec in bl_dsp::every_effect().filter(|s| crate::host_of(s.kind) == 0) {
+        for spec in
+            bl_dsp::every_effect().filter(|s| bl_play::run_by(s.kind) == bl_play::RunBy::Backline)
+        {
             let with = |mix: Option<f32>| {
                 let d = dsp_new(spec.kind, 48_000.0).unwrap();
                 if let Some(m) = mix {

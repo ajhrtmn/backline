@@ -26,6 +26,7 @@ bl-web = { path = "../bl-web" }
 bl-meters.workspace = true
 bl-dsp.workspace = true
 bl-edit.workspace = true
+bl-play.workspace = true
 bl-privacy.workspace = true
 tracing.workspace = true
 

@@ -549,6 +549,7 @@ dependencies = [
  "bl-meters",
  "bl-metrics",
  "bl-model",
+ "bl-play",
  "bl-privacy",
  "bl-project",
  "bl-record",
@@ -681,6 +682,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "bl-play"
+version = "0.0.1"
+dependencies = [
+ "bl-commands",
+ "bl-dsp",
+ "bl-edit",
+ "bl-model",
+ "blake3",
+ "proptest",
+]
+
+[[package]]
 name = "bl-privacy"
 version = "0.0.1"
 dependencies = [
@@ -696,6 +709,7 @@ dependencies = [
  "bl-edit",
  "bl-meters",
  "bl-model",
+ "bl-play",
  "bl-record",
  "bl-stretch",
  "blake3",

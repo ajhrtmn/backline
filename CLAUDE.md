@@ -23,7 +23,7 @@ Keep this file under 1,500 tokens. Long documents are read by section: `gw outli
 - `main` keeps building on all four CI targets. Songs from every earlier version open and keep their positions.
 
 ## Where code goes
-Song rules → `bl-model`, `bl-edit`; user actions → commands in `bl-commands` (ADR-0004), never a one-off bridge function; files and formats → `bl-assets`; the project folder over time → `bl-project`; C++ access → `bl-bridge`; sound → `engine/`; pixels and gestures → `bl-webui`, `app/`. Dependencies point inward: adapters → commands → model. JUCE and Tracktion types stay in `engine/` and `app/`.
+Song rules → `bl-model`, `bl-edit`; what is played of a song → `bl-play`; user actions → commands in `bl-commands` (ADR-0004), never a one-off bridge function; files and formats → `bl-assets`; the project folder over time → `bl-project`; C++ access → `bl-bridge`; sound → `engine/`; pixels and gestures → `bl-webui`, `app/`. Dependencies point inward: adapters → commands → model. JUCE and Tracktion types stay in `engine/` and `app/`.
 
 ## Conventions
 Same words in code and on screen: Version, stack, scope, take, clip, asset. Tests are sentences (`a_project_cannot_be_open_twice`); fuzz and failures in `tests/hostile.rs`, budgets in `tests/perf.rs`. Errors say what a musician can do about it. A header comment says what each file holds. A folder's README changes with its code.

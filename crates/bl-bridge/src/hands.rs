@@ -6,13 +6,13 @@
 //! last on the master, so whatever moved in a block has been heard by then.
 
 use crate::ffi::BridgeHeld;
-use crate::lanes::{self, Place};
 use crate::publish::Published;
-use crate::steps::EngineSong;
+use crate::EngineSong;
 use bl_dsp::hands::{Hands, Stamp, Stamper, Table};
 use bl_edit::writer::{Control, LetGo, Writer};
 use bl_edit::writing::WriteMode;
 use bl_model::{LaneTarget, Strip, TempoMap, Written};
+use bl_play::Place;
 use std::cell::{RefCell, UnsafeCell};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
@@ -70,8 +70,8 @@ impl HandStamper {
     /// Not the audio thread: `song`'s hands from here on.
     pub fn follow(&self, song: &EngineSong) {
         if let Some(s) = &song.stamping {
-            s.rate.store(song.rate(), Ordering::Relaxed);
-            let to = song.song_settings().cycle_to;
+            s.rate.store(song.core.rate(), Ordering::Relaxed);
+            let to = song.core.settings().cycle_to;
             s.hands.set_cycle_end((to > 0).then_some(to as f64));
         }
         let same = |now: &Option<Arc<Stamping>>| match (now, &song.stamping) {
@@ -135,7 +135,7 @@ impl Desk {
     /// The engine plays `song` now.
     pub(crate) fn engine_has(&self, p: &bl_model::Project, song: &EngineSong) {
         let mut w = self.writer();
-        w.new_tempo(song.tempo_map());
+        w.new_tempo(song.core.tempo_map());
         w.tidy(p);
         self.stamping.hands.hush(false);
     }
@@ -277,24 +277,24 @@ impl crate::Project {
                 }
                 Strip::Node(id) => {
                     let n = s.find(id)?;
-                    let row = i32::try_from(song.row_of(&id.to_string())?).ok()?;
-                    let made = |to: &bl_model::NodeId| song.row_of(&to.to_string()).is_some();
+                    let row = i32::try_from(song.core.row_of(id)?).ok()?;
+                    let made = |to: &bl_model::NodeId| song.core.row_of(*to).is_some();
                     let sends = n.sends.iter().map(|x| x.to).filter(made).collect();
                     (row, &n.inserts[..], n.instrument.as_ref(), sends)
                 }
             };
             // During a take the engine can have other plugins than the song.
-            if !song.has_plugins(row, inserts, instrument) {
+            if !song.core.has_plugins(row, inserts, instrument) {
                 return None;
             }
             let none = std::iter::empty();
-            let (place, _) = lanes::place_of(&c.target, inserts, instrument, none, &sends)?;
+            let (place, _) = bl_play::place_of(&c.target, inserts, instrument, none, &sends)?;
             let (slot, param) = match place {
                 Place::Hosted(slot, param) => (Some(slot), param),
                 Place::HostedInstrument(param) => (None, param),
                 Place::Send(n) => {
                     // Off, it's silent whoever holds it.
-                    let sends = &song.nodes().get(usize::try_from(row).ok()?)?.sends;
+                    let sends = &song.core.rows().get(usize::try_from(row).ok()?)?.sends;
                     sends.get(n).filter(|s| s.on)?;
                     return Some(BridgeHeld {
                         row,
@@ -307,7 +307,7 @@ impl crate::Project {
                 }
                 _ => return None,
             };
-            let (index, param) = lanes::named(song, row, slot, param);
+            let (index, param) = bl_play::named(&song.core, row, slot, param);
             Some(BridgeHeld {
                 row,
                 slot: slot.map_or(-1, |s| s as i32),

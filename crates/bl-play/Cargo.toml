@@ -1,0 +1,19 @@
+[package]
+name = "bl-play"
+description = "What is played of a song: which clip where, with which fades, lanes, modulators and routes, and the steps from one song to the next"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bl-model.workspace = true
+bl-edit.workspace = true
+bl-dsp.workspace = true
+blake3.workspace = true
+
+[dev-dependencies]
+# Edits for the tests, as a musician makes them. It depends on this crate
+# (through bl-project), which cargo allows for tests only.
+bl-commands.workspace = true
+proptest.workspace = true

@@ -18,7 +18,11 @@ use crate::media::{AudioInfo, CACHE_DIR};
 use bl_assets::PROJECT_DIR;
 use bl_dsp::stretcher::{Light, Stretcher};
 use bl_dsp::time_map::TimeMap;
-use bl_model::{Along, Clip, Course, Patch, Patches, Repeat, Sound};
+use bl_model::{Along, Patch, Sound};
+use bl_play::copies::sound_key;
+pub use bl_play::copies::{
+    asset_of, copy_id, heard, is_quick, patch_id, patch_of, piece_id, quick_margin, Have, Use, Want,
+};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -32,38 +36,6 @@ pub const QUICK_DIR: &str = "Quick";
 /// now: about 100 stereo tracks of four minutes.
 pub const CACHE_LIMIT: u64 = 10 << 30;
 
-/// Where a sound is heard: song samples `start..end`, from its own sample
-/// `offset` on, or going round `repeat` of it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Use {
-    pub start: i64,
-    pub end: i64,
-    pub offset: i64,
-    pub repeat: Repeat,
-}
-
-/// A sound the song plays that isn't simply a recording.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Want {
-    /// What the engine calls it: [`copy_id`].
-    pub id: String,
-    pub asset: String,
-    pub sound: Sound,
-    pub transpose: i8,
-    /// Drawn over the recording before anything is done to it.
-    pub patches: Patches,
-    pub uses: Vec<Use>,
-}
-
-/// What there is of a sound to play.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Have {
-    /// The good copy.
-    Whole,
-    /// Quick copies of these of its samples, in order.
-    Pieces(Vec<(i64, i64)>),
-}
-
 /// Where a recording is, and what it is.
 #[derive(Debug, Clone)]
 pub struct Source {
@@ -71,116 +43,6 @@ pub struct Source {
     pub hash: String,
     /// The folder of the song it's in, where its patches are.
     pub root: PathBuf,
-}
-
-/// Quick copies hold this much more at both ends, to fade one into the next.
-pub fn quick_margin(rate: u32) -> i64 {
-    i64::from(rate / 100).max(1)
-}
-
-/// Everything that decides how a sound turns out, but for its recording.
-fn sound_key(h: &mut blake3::Hasher, sound: &Sound, transpose: i8, patches: &Patches, rate: u32) {
-    let mut n = |v: u64| {
-        h.update(&v.to_le_bytes());
-    };
-    n(u64::from(rate));
-    n(transpose as u8 as u64);
-    match sound {
-        Sound::Recording => n(0),
-        Sound::Even { speed, from, to } => {
-            n(1);
-            n(speed.to_bits());
-            n(*from);
-            n(*to);
-        }
-        // Not where in the song it starts: moved along with its tempo, it's
-        // the same sound.
-        Sound::Along(a) => {
-            n(2);
-            n(a.from as u64);
-            n(a.repeat.from as u64);
-            n(a.repeat.length as u64);
-            for p in &a.points {
-                n(p.0);
-                n(p.1);
-            }
-        }
-    }
-    // Without any it's named as it was before there were patches.
-    let (from, to) = sound.window();
-    for (heard, p) in patches.heard_in(from, to) {
-        for v in [heard.from, heard.to, p.from] {
-            h.update(&v.to_le_bytes());
-        }
-        h.update(p.file.as_bytes());
-    }
-}
-
-/// What's read for a clip, and the patches over it. Where a patched
-/// recording goes round as it is, the engine can't be sent past the patches
-/// piece by piece: its loop is copied with them in it, at its own speed.
-pub fn heard(c: &Clip, course: &Course) -> (Course, Patches) {
-    let mut course = course.clone();
-    let (from, to) = match course.repeat {
-        r if r.length > 0 && course.sound == Sound::Recording => (r.from, r.end()),
-        _ => course.sound.window(),
-    };
-    let patches = c.patches.around(from, to);
-    if !patches.is_empty() && course.sound == Sound::Recording && course.repeat.length > 0 {
-        course.sound = Sound::Even {
-            speed: 1.0,
-            from: from.max(0) as u64,
-            to: to.max(0) as u64,
-        };
-        course.offset -= from;
-        course.repeat.from = 0;
-    }
-    (course, patches)
-}
-
-/// What the engine calls a stretch of a recording that's heard from a
-/// patch's file.
-pub fn patch_id(asset: &str, p: &Patch) -> String {
-    format!("{asset}!{}+{}+{}", p.file, p.from, p.length)
-}
-
-/// The asset and the patch such a name is about.
-pub fn patch_of(id: &str) -> Option<(&str, Patch)> {
-    let (asset, rest) = id.split_once('!')?;
-    let mut parts = rest.splitn(3, '+');
-    let p = Patch {
-        file: parts.next()?.into(),
-        from: parts.next()?.parse().ok()?,
-        length: parts.next()?.parse().ok()?,
-        layer: 0,
-    };
-    Some((asset, p))
-}
-
-/// One name for "this asset, heard like this": the asset's own id when it's
-/// played as recorded. The engine keys its files by it.
-pub fn copy_id(asset: &str, sound: &Sound, transpose: i8, patches: &Patches, rate: u32) -> String {
-    if *sound == Sound::Recording || asset.is_empty() {
-        return asset.to_string();
-    }
-    let mut h = blake3::Hasher::new();
-    sound_key(&mut h, sound, transpose, patches, rate);
-    format!("{asset}@{}", &h.finalize().to_hex()[..24])
-}
-
-/// What the engine calls the quick copy starting at sample `from` of `id`.
-pub fn piece_id(id: &str, from: i64) -> String {
-    format!("{id}~{from}")
-}
-
-/// The asset an engine name is about.
-pub fn asset_of(id: &str) -> &str {
-    id.split_once(['@', '!']).map_or(id, |(asset, _)| asset)
-}
-
-/// Whether an engine name is a quick copy's.
-pub fn is_quick(id: &str) -> bool {
-    id.contains('~')
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -657,6 +519,28 @@ impl Copies {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+}
+
+/// What's played hears of the copies through this.
+impl bl_play::copies::Copies for Copies {
+    fn version(&self) -> u64 {
+        self.version()
+    }
+    fn have(&self, id: &str) -> Have {
+        self.have(id)
+    }
+    fn has_patch(&self, p: &Patch) -> bool {
+        self.has_patch(p)
+    }
+    fn playhead_at(&self) -> i64 {
+        self.playhead_at()
+    }
+    fn waits(&self, ids: &mut dyn Iterator<Item = &str>) -> bool {
+        self.waits(ids)
+    }
+    fn hurry(&self, ids: &[&str]) -> Result<usize, String> {
+        self.hurry(ids)
     }
 }
 

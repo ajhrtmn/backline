@@ -5,16 +5,16 @@
 //! Files are at the song's rate, so the loop is a whole number of samples
 //! and never drifts. A MIDI clip has its notes written out for every pass.
 
-use super::ffi::{BridgeClip, BridgeNote};
+use crate::types::{EngineClip, EngineNote};
 use bl_model::{Clip, Course, TempoMap, TICKS_PER_QUARTER};
 
 /// Most notes one looped MIDI clip is written out to.
-pub(super) const MAX_LOOPED_NOTES: usize = 200_000;
+pub(crate) const MAX_LOOPED_NOTES: usize = 200_000;
 
 /// `b` plays `into` samples into a clip whose sound goes round: send its
 /// reader round the loop. From here its offset counts from the loop's
 /// start, as the engine's does.
-pub(super) fn go_round(c: &Course, into: i64, b: &mut BridgeClip) {
+pub(crate) fn go_round(c: &Course, into: i64, b: &mut EngineClip) {
     let r = c.repeat;
     b.loop_start = r.from;
     b.loop_length = r.length;
@@ -31,7 +31,7 @@ pub(super) fn go_round(c: &Course, into: i64, b: &mut BridgeClip) {
 /// `None` when the notes can go as they're kept, counted in quarter notes
 /// from the clip's content: it plays once, in a song of one tempo whose
 /// beats are quarter notes, as every song was before there was a map.
-pub(super) fn heard_notes(c: &Clip, map: &TempoMap) -> Option<Vec<BridgeNote>> {
+pub(crate) fn heard_notes(c: &Clip, map: &TempoMap) -> Option<Vec<EngineNote>> {
     let quarters = map.one_tempo() && map.meters().iter().all(|m| m.meter.unit == 4);
     let as_kept = quarters && c.place.is_none() && c.own_time.is_none();
     if as_kept && !c.is_looped() {
@@ -56,7 +56,7 @@ pub(super) fn heard_notes(c: &Clip, map: &TempoMap) -> Option<Vec<BridgeNote>> {
                 beat(on(h.end).max(first + 1.0)) - start,
             )
         };
-        BridgeNote {
+        EngineNote {
             pitch: n.pitch,
             velocity: n.velocity,
             start_beats: at.max(0.0),
@@ -68,7 +68,7 @@ pub(super) fn heard_notes(c: &Clip, map: &TempoMap) -> Option<Vec<BridgeNote>> {
 
 #[cfg(test)]
 mod tests {
-    use crate::xfade::engine_clips;
+    use crate::clips::engine_clips;
     use bl_model::{Clip, Meter, NodeKind, Note, Project, TempoMap, TICKS_PER_QUARTER};
     use proptest::prelude::*;
 
@@ -89,13 +89,8 @@ mod tests {
         c
     }
 
-    fn play(clips: &[Clip]) -> Vec<super::BridgeClip> {
-        engine_clips(
-            0,
-            clips,
-            &TempoMap::steady(120.0, Default::default(), 48_000),
-        )
-        .0
+    fn play(clips: &[Clip]) -> Vec<super::EngineClip> {
+        engine_clips(clips, &TempoMap::steady(120.0, Default::default(), 48_000)).0
     }
 
     #[test]
@@ -160,7 +155,7 @@ mod tests {
     }
 
     /// What an engine clip reads, sample by sample.
-    fn reads(b: &super::BridgeClip) -> impl Iterator<Item = (i64, i64)> + '_ {
+    fn reads(b: &super::EngineClip) -> impl Iterator<Item = (i64, i64)> + '_ {
         (0..b.length).map(|k| {
             let src = if b.loop_length > 0 {
                 b.loop_start + (b.offset + k) % b.loop_length
@@ -173,7 +168,7 @@ mod tests {
 
     /// Where the engine puts a clip's notes, in song samples.
     fn sounding(c: &Clip, map: &TempoMap) -> Vec<(i64, i64)> {
-        let b = &engine_clips(0, std::slice::from_ref(c), map).0[0];
+        let b = &engine_clips(std::slice::from_ref(c), map).0[0];
         let origin = map.meter_beats(map.quarter((b.start - b.offset) as f64));
         // The other way from beats to quarters: walk the meters.
         let frame = |beat: f64| {
@@ -188,7 +183,7 @@ mod tests {
             }
             map.frame(hi).round() as i64
         };
-        let of = |n: &super::BridgeNote| {
+        let of = |n: &super::EngineNote| {
             let at = origin + n.start_beats;
             (frame(at), frame(at + n.length_beats))
         };
