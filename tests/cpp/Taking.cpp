@@ -58,8 +58,9 @@ struct Loop : Stage
     std::unique_ptr<bl::Transport> transport;
     std::vector<juce::String> said;
     juce::String lost;
-    /** What came out, and where the song was then. */
+    /** What came out, and how much of it there is so far, for any thread. */
     std::vector<float> out;
+    std::atomic<size_t> kept { 0 };
     std::atomic<bool> keep { false }, running { true };
     std::atomic<int> pauseUs { 700 }, allocated { 0 };
     /** When it isn't 0, every input has this instead of what goes round. */
@@ -207,7 +208,10 @@ struct Loop : Stage
                 for (int i = 0; i < n; ++i)
                     lopsided += b.getSample (0, i) != b.getSample (1, i) ? 1 : 0;
             if (keep && out.size() + (size_t) n <= out.capacity())
+            {
                 out.insert (out.end(), b.getReadPointer (0), b.getReadPointer (0) + n);
+                kept = out.size();
+            }
             const int us = pauseUs;
             std::this_thread::sleep_for (std::chrono::microseconds (us));
         }
@@ -379,6 +383,8 @@ static void eightPasses()
         CHECK (s.rec->isRecording() && s.poll().recording);
         // Eight whole ones and a bit of the ninth.
         CHECK (s.heardFor (8.4 * (double) (to - from) / rate));
+        const size_t asked = s.kept;
+        s.pauseUs = 0; // as on a slow machine, blocks pass while it stops
         s.stop();
         s.keep = false;
         const bool late = cache.hasCacheMissed (true);
@@ -411,10 +417,10 @@ static void eightPasses()
         size_t i = 0;
         while (i < s.out.size() && s.out[i] == 0.0f)
             ++i;
-        // Up to where it was stopped, which fades. The block before that can
-        // be smoothed too: a stop tells the play head twice.
-        const auto end = s.out.size() > 0 ? (size_t) std::distance (s.out.begin(), std::find_if (s.out.rbegin(), s.out.rend(), [] (float x) { return x != 0.0f; }).base()) : 0;
-        for (++i; i + 2 * block < end; ++i, ++near)
+        // Up to where Stop was asked for. After that it fades, and the block
+        // before that can be smoothed too: a stop tells the play head twice,
+        // and any number of blocks can pass between the two.
+        for (++i; i < asked; ++i, ++near)
         {
             const int a = placeOf (s.out[i - 1]), b = placeOf (s.out[i]);
             if (b == (a + 1) % period)
@@ -425,7 +431,7 @@ static void eightPasses()
                 near = 0;
             }
             else if (near > smoothing && ++gaps < 12)
-                std::cerr << "  a gap, " << near << " after the seam: " << a << " then " << b << ", " << end - i << " before the end\n";
+                std::cerr << "  a gap, " << near << " after the seam: " << a << " then " << b << ", " << asked - i << " before Stop\n";
         }
         std::cout << "  heard: " << rounds << " times round, " << gaps << " gaps" << (late ? ", a file read too late" : "") << "\n";
         CHECK (rounds >= 8 && gaps == 0);
