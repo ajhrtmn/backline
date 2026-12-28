@@ -276,6 +276,25 @@ jobs:
           name: screenshots-${{ matrix.name }}
           path: screenshots
           if-no-files-found: ignore
+      # To mix with, without WSL's sound delay. Only a build that passed all of
+      # the above; with its licences and where its source is, as the AGPL asks.
+      - name: Gather the Windows app
+        if: runner.os == 'Windows' && github.event_name != 'pull_request'
+        shell: bash
+        env:
+          APP: ${{ matrix.app }}
+        run: |
+          mkdir -p Backline-Windows
+          cp "$APP" LICENSE licenses/AGPL-3.0.txt THIRD_PARTY.md Backline-Windows/
+          echo "Source: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA" > Backline-Windows/SOURCE.txt
+      - name: Keep the Windows app
+        if: runner.os == 'Windows' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v5
+        with:
+          name: Backline-Windows
+          path: Backline-Windows
+          retention-days: 30
+          if-no-files-found: error
       # upload-artifact needs one common root, and on Windows the user profile
       # is on a different drive from the checkout: copy the logs in first.
       - name: Gather logs on failure
