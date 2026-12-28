@@ -126,7 +126,7 @@ pub(crate) fn short(s: &str) -> String {
 }
 
 /// Whose inserts: a track or bus, or the master.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Strip {
     Node(NodeId),
     Master,

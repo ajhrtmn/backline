@@ -39,6 +39,7 @@ bl-stretch = { path = "crates/bl-stretch" }
 bl-meters = { path = "crates/bl-meters" }
 bl-dsp = { path = "crates/bl-dsp" }
 bl-play = { path = "crates/bl-play" }
+bl-engine = { path = "crates/bl-engine" }
 bl-canvas = { path = "crates/bl-canvas" }
 bl-assets = { path = "crates/bl-assets" }
 bl-record = { path = "crates/bl-record" }

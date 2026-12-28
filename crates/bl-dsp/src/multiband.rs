@@ -9,6 +9,10 @@
 //! magnitude. Depth scales how far each band's gain moves (0 = none);
 //! time scales every attack and release. Stereo-linked per band; real-time
 //! safe (no allocation after `new`).
+//!
+//! The filters and the levels count in double precision: in single, a split
+//! at 88 Hz made noise of its own 90 dB under the sound, which the lift then
+//! brought up.
 
 use crate::{clamp_rate, clamped, coef, db_to_gain, Processor};
 
@@ -20,22 +24,22 @@ const LIFT_FADE_DB: (f32, f32) = (-90.0, -70.0);
 
 #[derive(Clone, Copy, Default)]
 struct Biquad {
-    b0: f32,
-    b1: f32,
-    b2: f32,
-    a1: f32,
-    a2: f32,
-    z1: f32,
-    z2: f32,
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    z1: f64,
+    z2: f64,
 }
 
 impl Biquad {
     /// A Butterworth low-pass (`high` false) or high-pass section.
     fn butterworth(freq: f32, rate: f32, high: bool) -> Self {
-        let f = freq.clamp(10.0, rate * 0.45);
-        let w = 2.0 * std::f32::consts::PI * f / rate;
+        let f = f64::from(freq.clamp(10.0, rate * 0.45));
+        let w = 2.0 * std::f64::consts::PI * f / f64::from(rate);
         let (s, c) = w.sin_cos();
-        let alpha = s / (2.0 * std::f32::consts::FRAC_1_SQRT_2);
+        let alpha = s / (2.0 * std::f64::consts::FRAC_1_SQRT_2);
         let a0 = 1.0 + alpha;
         let (b0, b1) = if high {
             ((1.0 + c) / 2.0, -(1.0 + c))
@@ -62,7 +66,7 @@ impl Biquad {
     }
 
     #[inline]
-    fn run(&mut self, x: f32) -> f32 {
+    fn run(&mut self, x: f64) -> f64 {
         let y = self.b0 * x + self.z1;
         self.z1 = self.b1 * x - self.a1 * y + self.z2;
         self.z2 = self.b2 * x - self.a2 * y;
@@ -76,6 +80,13 @@ impl Biquad {
     fn clear(&mut self) {
         self.z1 = 0.0;
         self.z2 = 0.0;
+    }
+
+    /// See [`crate::faded`].
+    fn fade(&mut self) {
+        if self.z1.abs() < 1e-30 && self.z2.abs() < 1e-30 {
+            self.clear();
+        }
     }
 }
 
@@ -94,12 +105,15 @@ impl Lr4 {
         self.0[1].retune(b);
     }
     #[inline]
-    fn run(&mut self, x: f32) -> f32 {
+    fn run(&mut self, x: f64) -> f64 {
         let y = self.0[0].run(x);
         self.0[1].run(y)
     }
     fn clear(&mut self) {
         self.0.iter_mut().for_each(Biquad::clear);
+    }
+    fn fade(&mut self) {
+        self.0.iter_mut().for_each(Biquad::fade);
     }
 }
 
@@ -136,22 +150,27 @@ impl Split {
     }
     #[inline]
     fn bands(&mut self, x: f32) -> [f32; 3] {
+        let x = f64::from(x);
         let low = self.low.run(x);
         let low = self.ap_lp.run(low) + self.ap_hp.run(low);
         let rest = self.rest.run(x);
-        [low, self.mid.run(rest), self.high.run(rest)]
+        [low, self.mid.run(rest), self.high.run(rest)].map(|b| b as f32)
     }
-    fn clear(&mut self) {
-        for f in [
+    fn all(&mut self) -> [&mut Lr4; 6] {
+        [
             &mut self.low,
             &mut self.rest,
             &mut self.mid,
             &mut self.high,
             &mut self.ap_lp,
             &mut self.ap_hp,
-        ] {
-            f.clear();
-        }
+        ]
+    }
+    fn clear(&mut self) {
+        self.all().into_iter().for_each(Lr4::clear);
+    }
+    fn fade(&mut self) {
+        self.all().into_iter().for_each(Lr4::fade);
     }
 }
 
@@ -169,9 +188,9 @@ pub struct Multiband {
     output: f32,
     split: [Split; 2],
     /// Per band: detector level (linear), attack and release coefficients.
-    level: [f32; 3],
-    attack: [f32; 3],
-    release: [f32; 3],
+    level: [f64; 3],
+    attack: [f64; 3],
+    release: [f64; 3],
     /// The most any band was pulled down in the last block, dB (≤ 0).
     gr: f32,
 }
@@ -203,8 +222,8 @@ impl Multiband {
 
     fn times(&mut self) {
         for b in 0..3 {
-            self.attack[b] = coef(ATTACK_MS[b] * self.time, self.rate);
-            self.release[b] = coef(RELEASE_MS[b] * self.time, self.rate);
+            self.attack[b] = coef(ATTACK_MS[b] * self.time, self.rate).into();
+            self.release[b] = coef(RELEASE_MS[b] * self.time, self.rate).into();
         }
     }
 
@@ -280,13 +299,14 @@ impl Processor for Multiband {
             }
             let mut gain = [1.0f32; 3];
             for b in 0..3 {
-                let k = if peak[b] > self.level[b] {
+                let peak = f64::from(peak[b]);
+                let k = if peak > self.level[b] {
                     self.attack[b]
                 } else {
                     self.release[b]
                 };
-                self.level[b] = peak[b] + (self.level[b] - peak[b]) * k;
-                let x = 20.0 * self.level[b].max(1e-9).log10();
+                self.level[b] = peak + (self.level[b] - peak) * k;
+                let x = 20.0 * (self.level[b] as f32).max(1e-9).log10();
                 let moved = self.curve(x) * self.depth;
                 most = most.min(moved);
                 gain[b] = db_to_gain(moved) * band_gain[b];
@@ -298,6 +318,8 @@ impl Processor for Multiband {
         }
         // Channels past two pass untouched (the engine gives one or two).
         self.gr = most;
+        self.split.iter_mut().for_each(Split::fade);
+        self.level = self.level.map(|l| if l < 1e-30 { 0.0 } else { l });
     }
 
     fn reduction_db(&self) -> f32 {

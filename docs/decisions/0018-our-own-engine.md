@@ -85,6 +85,12 @@ where Tracktion can't run, and its songs must null with the desktop's.
 5. **iOS and Android come after playing and recording are ours,** or with A's
    licences if that takes too long.
 
+**Since then.** M6b piece 3 (Dec 27, 2026): our engine plays clips and the
+mixer, nulls with Tracktion below -120 dB on 300 random songs, and renders
+faster, 2 times where plugins do the work and 30 to 120 where mixing does. So
+the first of these pieces, offline renders, waits only for piece 4 (lanes,
+tempo, instruments) and 5 (the six effects that are Tracktion's).
+
 ## Consequences
 
 - One engine for desktop, web and phones, and faults are ours to mend.

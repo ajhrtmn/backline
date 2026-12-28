@@ -67,8 +67,8 @@ devices; it may change them, and says so here.
 | # | Piece | Needs | Model, effort |
 |---|---|---|---|
 | 1 | Spike: sound in the browser (ADR-0019), done | — | Opus 5.6, high |
-| 2 | What's played, out of the bridge | — | Opus 5.6, high |
-| 3 | Our engine: clips and the mixer | 2 | Opus 5.6, high |
+| 2 | What's played, out of the bridge, done | — | Opus 5.6, high |
+| 3 | Our engine: clips and the mixer, done | 2 | Opus 5.6, high |
 | 4 | Our engine: automation, tempo and instruments | 3 | Opus 5.6, high |
 | 5 | Our own EQ, reverb, delay, chorus, phaser and pitch | — | Opus 5.6, high |
 | 6 | Songs kept in the browser | — | Opus 5.6, high |
@@ -121,6 +121,22 @@ Android and Chromebook results are missing.
 - **Exit test:** 300 random songs null below -120 dB against Tracktion's render, as ADR-0018 asks of anything that may replace it.
 - **Budget:** a render takes no longer than Tracktion's of the same song. No allocation, lock or panic in the audio path (debug builds trap it).
 - **Hostile and fuzz:** sound that arrives late (silence and a count, never a wait), NaN in a file, 1,024 tracks, routes that change at every block, blocks from 1 to 4,096 frames.
+- **Built and closed (Dec 27, 2026).** `bl-engine` plays what `bl-play` works out (its README says how). `backline render <song> <file.wav>` renders with it.
+- **Exit test: met.** 350 random songs, 324 of them with a sound in them, are at most -126.4 dB apart. All 350 took Tracktion 198 s and ours 11. No song took ours longer, even leaving out the half second Tracktion waits before each.
+- **What's in those songs:** up to five tracks, three stacks or folders and two busses, any routes, sends, keys, mutes and solos; clips cut, moved over each other, faded, looped, trimmed, drawn on, with gain lines; our seven plugins set by chance, blended, gain-matched, keyed, bypassed; fader lanes; the master's own. *Not in them:* the EQ, reverb, delay, chorus, phaser and pitch (Tracktion's until piece 5), instruments, tempo changes and other lanes (piece 4). Fifteen more have what chance seldom brings, such as keys from muted tracks, busses of busses and 36 busses.
+- **Budget: met** (AJ's PC, the middle of three):
+
+| Rendered | Tracktion, playing only | Ours, reading the files too |
+|---|---|---|
+| 64 tracks, 30 s | 2.59 s | 0.08 s |
+| 64 tracks with a compressor and a limiter each, 10 s | 1.96 s | 0.99 s |
+| 512 tracks, 10 s | 10.98 s | 0.09 s |
+
+  Tracktion also waits half a second before each render, which isn't counted here. Both use half the cores; on one, ours is slower than Tracktion on four where plugins do most of the work (2.8 s for the second row).
+- **Playing live** has room to spare, on one core, for each second of the song: 16 tracks 0.7 ms, 16 with a compressor each 13 ms, 1,024 tracks 25 to 38 ms, 1,024 silent ones 1 ms. An edit among 1,024 tracks is ready in 2 ms and put in between two blocks in under 0.1 ms.
+- **Hostile:** all of the above, and routes that lead round in circles, files that can't be read, clips with absurd numbers (60,000 cases), a mix out of turn. Every request for memory on the audio path is a panic in a debug build, and says where.
+- **Found on the way, and mended for the desktop too:** a stack as a key was silent (Tracktion leads only tracks to what listens); the multiband's filters made noise 100 dB down, now 148; resetting a plugin or a meter asked for memory on the audio thread; a DC filter cost 53 times as much once the sound had gone.
+- **Tests:** 1,470 in Rust and 6,264 checks in C++. New: `tests/cpp/OurEngine.cpp` (random songs, odd corners, budgets), 26 in `bl-engine` with 4 budgets, and `bl-dsp`, `bl-meters`, `bl-play` and `bl-project` each have some for what moved or was mended. The nightly compares 300 new songs and plays 200 through the hostile tests.
 
 ### 4. Our engine: automation, tempo and instruments
 - **Delivers:** lanes, modulators, tempo and meter changes, stretched copies, the metronome, instruments with MIDI FX, live notes, the cycle; edits while it plays, without a gap.

@@ -4,7 +4,7 @@ The rules between a song and whatever plays it: which clip is heard where and
 with which fades, which lanes and modulators move what, where every track, send
 and bus leads, and what an edit changes of all that. No engine, file, screen or
 clock is in here, so it builds for the web. Two sides use it: `bl-bridge` puts it
-in C++'s words for Tracktion, and our own engine (M6b piece 3) reads it as it is.
+in C++'s words for Tracktion, and our own engine, `bl-engine`, reads it as it is.
 
 ```rust
 let song = bl_play::song_from(&snapshot, &master_inserts, cycle, &listening, &last);
@@ -19,6 +19,8 @@ let plan = bl_play::plan(&last, &song); // the steps from the one to the other
 | `src/clips.rs`, `loops.rs`, `patching.rs` | A track's clips as pieces of sound: overlaps, crossfades, loops, drawn-out clicks |
 | `src/lanes.rs`, `modulation.rs`, `plugins.rs` | What moves which setting, and who runs a plugin |
 | `src/tree.rs` | Folders, stacks and busses as Tracktion can have them |
+| `src/ways.rs` | Where each row leads, whether it's heard there, and what a mute silences: what our own engine mixes by |
+| `src/time.rs` | A time in the song as beats and bars, for what keeps time with it |
 | `src/steps.rs`, `take.rs` | From one song to the next (ADR-0010), and what waits while recording |
 | `src/copies.rs`, `dress.rs` | Stretched sounds (ADR-0012): their names, the port they come through, and what plays until they're there |
 

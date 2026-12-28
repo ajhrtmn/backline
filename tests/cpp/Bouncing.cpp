@@ -1,7 +1,7 @@
 // Bounce in place and freezes (SongPrint): the song sounds the same with the
 // bounce in place of what it was made from, and nothing waits for it.
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "SongFolder.h"
+#include "AnySong.h"
 
 namespace
 {
@@ -215,59 +215,19 @@ static void theSame()
     });
 }
 
-/** Any stacks, routes, mutes and solos, any part of it bounced. */
-/** A random song and what's done to it, as lines: tracks ("+T0 0.4 0.1
-    44100": how long, from when, at which rate), commands, then what's
-    bounced ("!bounce S0", "!freeze T1", "!part S0 0.25"). */
+/** A random song (AnySong.h) and what's done to it: "!bounce S0", "!freeze
+    T1", "!part S0 0.25". */
 static juce::StringArray songOf (unsigned seed)
 {
     std::mt19937 random (seed);
     const auto one = [&] (int n) { return (int) (random() % (unsigned) n); };
     // A part of a compressed track isn't compressed as all of it is.
     const bool even = one (2) == 0;
-    juce::StringArray lines, names;
-    const auto tracks = 2 + one (4), stacks = one (4), busses = one (3);
-    for (int i = 0; i < stacks; ++i)
-    {
-        names.add ("S" + juce::String (i));
-        lines.add ("track.add " + juce::String (one (3) == 0 ? "folder " : "stack ") + names[i]);
-    }
-    for (int i = 0; i < busses; ++i)
-    {
-        names.add ("X" + juce::String (i));
-        lines.add ("track.add aux X" + juce::String (i));
-    }
-    for (int i = 0; i < tracks; ++i)
-    {
-        names.add ("T" + juce::String (i));
-        const auto length = 0.3 + 0.1 * one (6), start = 0.05 * one (9);
-        lines.add ("+T" + juce::String (i) + " " + juce::String (length, 2) + " " + juce::String (start, 2) + " " + (one (4) == 0 ? "44100" : "48000"));
-    }
+    juce::StringArray plugins { "delay", "eq", "compressor", "limiter", "gate" }, names;
+    if (even)
+        plugins.removeRange (2, 3);
+    auto lines = anySong (random, plugins, names);
     const auto any = [&] { return names[one (names.size())]; };
-    for (const auto& n : names)
-    {
-        if (stacks > 0 && one (3) > 0)
-            lines.add ("track.move " + n + " --in S" + juce::String (one (stacks)));
-        if (one (2) == 0)
-            lines.add ("insert.add " + n + " " + juce::StringArray { "delay", "eq", "compressor", "limiter", "gate" }[one (even ? 2 : 5)]);
-        lines.add ("fader.set " + n + " -" + juce::String (one (12)));
-        if (one (3) == 0)
-            lines.add ("pan.set " + n + " L" + juce::String (one (90)));
-    }
-    for (int i = 0; i < 4 + busses * 3; ++i)
-    {
-        const auto a = any(), b = any();
-        switch (one (8))
-        {
-            case 0: lines.add ("mute " + a); break;
-            case 1: lines.add ("solo " + a); break;
-            case 2: lines.add ("track.output " + a + " " + b); break;
-            case 3: lines.add ("insert.sidechain " + a + " 1 " + b); break;
-            case 4: lines.add ("track.active " + a + " off"); break;
-            case 5: lines.add ("auto.draw " + a + " fader 0.1s=-9,0.5s=0"); break;
-            default: lines.add ("send.set " + a + " " + b + " -" + juce::String (one (12)) + (one (2) == 0 ? " --pre" : "")); break;
-        }
-    }
     for (int go = 0; go < 2; ++go)
     {
         const auto what = any();
@@ -286,13 +246,11 @@ static Played play (const juce::StringArray& lines)
     std::optional<juce::AudioBuffer<float>> before;
     for (const auto& l : lines)
     {
-        const auto w = juce::StringArray::fromTokens (l.substring (1), " ", "");
-        if (l.startsWith ("+"))
-            s.track (w[0], w[1].getDoubleValue(), w[2].getDoubleValue(), w[3].getDoubleValue());
-        else if (! l.startsWith ("!"))
-            s.can (l);
+        if (! l.startsWith ("!"))
+            addLine (s, l);
         else
         {
+            const auto w = juce::StringArray::fromTokens (l.substring (1), " ", "");
             if (! before.has_value())
                 before = s.mix();
             const auto from = w[2].getDoubleValue();
@@ -315,29 +273,6 @@ static Played play (const juce::StringArray& lines)
     return p;
 }
 
-/** The same going wrong with as few lines as it takes. */
-static juce::StringArray fewest (juce::StringArray lines)
-{
-    // Many at once first: most of a song has nothing to do with it.
-    for (int many = lines.size() / 2; many > 0;)
-    {
-        bool less = false;
-        for (int i = lines.size() - many; i > -many; i -= many)
-        {
-            auto fewer = lines;
-            fewer.removeRange (juce::jmax (0, i), many + juce::jmin (0, i));
-            if (play (fewer).off >= nothing)
-            {
-                lines = fewer;
-                less = true;
-            }
-        }
-        if (! less || many > 1)
-            many /= 2;
-    }
-    return lines;
-}
-
 /** Songs of every shape (BL_SONGS of them, from BL_SEED on): stacks in
     stacks, routes, sends, keys, solos and mutes, bounced twice. */
 static void anySong()
@@ -348,11 +283,8 @@ static void anySong()
         const auto first = (unsigned) fromEnvironment ("BL_SEED", 1);
         Played all;
         juce::StringArray wrong;
-        // Or one that was printed here: BL_SONG="+T0 0.40 0.00 48000; !bounce T0".
-        if (const auto song = juce::SystemStats::getEnvironmentVariable ("BL_SONG", {}); song.isNotEmpty())
+        if (const auto lines = songToPlayAgain(); ! lines.isEmpty())
         {
-            auto lines = juce::StringArray::fromTokens (song, ";", "");
-            lines.trim();
             const auto p = play (lines);
             std::cout << "  " << db (p.off) << ", from " << p.from << " to " << p.to << " samples\n";
             CHECK (p.off < nothing);
@@ -368,7 +300,7 @@ static void anySong()
             if (p.off >= nothing)
                 std::cout << "  seed " << seed << " is wrong: " << lines.joinIntoString ("; ") << "\n" << std::flush;
             if (p.off >= nothing)
-                wrong.add ("  seed " + juce::String (seed) + ", " + db (p.off) + ": " + (wrong.size() < 2 ? fewest (lines) : lines).joinIntoString ("; "));
+                wrong.add ("  seed " + juce::String (seed) + ", " + db (p.off) + ": " + (wrong.size() < 2 ? fewest (lines, [] (const auto& l) { return play (l).off >= nothing; }) : lines).joinIntoString ("; "));
         }
         std::cout << "  " << songs << " songs, " << all.bounced << " bounced or frozen, " << all.refused << " refused, the worst " << db (all.off) << " apart, " << wrong.size() << " wrong\n";
         for (const auto& w : wrong)

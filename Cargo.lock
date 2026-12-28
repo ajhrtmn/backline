@@ -461,9 +461,12 @@ version = "0.0.1"
 dependencies = [
  "bl-assets",
  "bl-commands",
+ "bl-engine",
  "bl-model",
+ "bl-play",
  "bl-privacy",
  "bl-project",
+ "bl-record",
  "hound",
  "tempfile",
 ]
@@ -544,6 +547,7 @@ dependencies = [
  "bl-commands",
  "bl-dsp",
  "bl-edit",
+ "bl-engine",
  "bl-library",
  "bl-loops",
  "bl-meters",
@@ -612,6 +616,17 @@ version = "0.0.1"
 dependencies = [
  "bl-dsp",
  "bl-model",
+ "proptest",
+]
+
+[[package]]
+name = "bl-engine"
+version = "0.0.1"
+dependencies = [
+ "bl-commands",
+ "bl-dsp",
+ "bl-model",
+ "bl-play",
  "proptest",
 ]
 
@@ -707,6 +722,7 @@ dependencies = [
  "bl-assets",
  "bl-dsp",
  "bl-edit",
+ "bl-engine",
  "bl-meters",
  "bl-model",
  "bl-play",

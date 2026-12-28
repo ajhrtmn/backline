@@ -1,32 +1,32 @@
-# Next: M6b piece 3, our engine: clips and the mixer
+# Next: M6b piece 4, our engine: automation, tempo and instruments
 
-**What it's for:** M6b makes the web page a real, free studio. What's played of a song is now worked out in a crate of its own, `bl-play`, that a page can use. This piece builds the engine that turns it into sound: clips, fades, loops, faders, busses, sends, plugins and the master. When it's done, a command on your computer renders a song with our own engine, and it sounds the same as today's. Piece 4 adds automation, tempo and instruments, and then the page can play real songs.
+**What it's for:** M6b makes the web page a real, free studio. Our own engine now plays recordings through the whole mixer, and sounds the same as the desktop. This piece teaches it the rest: automation on every setting, tempo changes, instruments and their notes, the metronome, the cycle, and edits while it plays without a gap. When it's done, it plays any song made with our own plugins. Piece 5 adds our own EQ, reverb and four more, and in piece 7 the page plays.
 
-**Model and effort:** Opus 5.6, max. If one chat isn't enough, write here where it stopped.
+**Model and effort:** Opus 5.6, high.
 
-**State:** piece 2 is closed: `bl-play` has the rules, the bridge only translates, and edits reach the engine sooner than before (the numbers are in M6b.md).
+**State:** piece 3 is closed (numbers in M6b.md). Playing already, but only fader lanes are compared with Tracktion: lanes on pans, mutes, sends and plugins, and modulators. They come with `bl_dsp::slot` and `GainStage`. Stretched copies play if their files are there.
 
-**First:** the last finished CI and nightly on main. Red on the run before piece 2 was pushed: a key's name in `shown_tests.rs` on both Macs (mended, not yet seen green there); "a cut through 1,000 tracks" 3% over on Linux (a slow runner); and on the Intel Mac a take that ended by itself in "the transport plays, stops and moves" (`TestMain.cpp:1931`). That one passed six at once here. If it comes back, look at `Transport::poll`'s guard for a device that stops answering.
+**First:** the last finished CI and nightly on main, which has two new steps for our engine. The Intel Mac is the one to watch: "eight times round the cycle" is mended, but never failed here. If "the transport plays, stops and moves" (`TestMain.cpp:1931`) comes back, look at `Transport::poll`'s guard for a device that stops answering.
 
 **From January 3, ask AJ** to open the test page (https://ajhrtmn.github.io/backline/) on their iPhone and send the report: is the song still there after a week ("Song", "Here before")? Write it into ADR-0019.
 
 **Read**
 ```gw
-section docs/milestones/M6b.md 3.
 section docs/milestones/M6b.md 4.
 section docs/decisions/0018-our-own-engine.md Decision
+section crates/bl-engine/README.md bl-engine
 section crates/bl-play/README.md bl-play
 section docs/notes.md Tracktion: playing
-section docs/notes.md Speed
+section docs/notes.md Our engine beside Tracktion's
 ```
 
 **Where it starts**
-- `bl_play::EngineSong` is all there is to play: rows, clips, gains, sends, busses. `bl-play/src/types.rs` first.
-- The judge: random songs in `tests/cpp/Bouncing.cpp` (`BL_SEED`, `BL_SONGS`), Tracktion's render in `engine/src/SongRender.cpp`.
-- The spike's engine (`spikes/web-audio`) is thrown away; its way of getting sound to the audio thread stays (ADR-0019).
+- `songOf` in `tests/cpp/OurEngine.cpp`: add lanes, tempo and instruments there first, and see the songs part. Then `examples/nulls.rs` for a loop of seconds (`docs/testing.md` says how).
+- Instruments still run in the bridge (`bl-bridge/src/instrument.rs`). Move what isn't C++'s next to `bl-dsp/src/slot.rs`, as piece 3 did for inserts.
+- `Maker` carries plugins, faders, delays and sound from one mix to the next. A clip that's edited under the playhead still jumps: `SeamPlugin.cpp` has the rule.
 
 **Watch out for**
-- `tree.rs` places folders and busses as *Tracktion* can have them. Ours needn't lose what Tracktion loses, but has to sound the same.
-- Backline's plugins are in `bl-dsp`. EQ, reverb, delay, chorus, phaser and pitch are Tracktion's until piece 5: leave them out of the random songs, and say so.
+- Tracktion's beats are a hair late on purpose (`LATE_BY` in `bl-play/src/song.rs`).
+- What a gate or a gain-match does depends on all it has heard: compare those only in songs played from the start.
 
-**Done when:** the exit test of piece 3. The report has the worst null of the 300 songs, and render times beside Tracktion's.
+**Done when:** the exit test of piece 4. The report has the worst null of the 300 songs, and what an edit while playing costs.

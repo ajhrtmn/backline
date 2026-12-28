@@ -13,8 +13,11 @@ the project folder, the asset list, file formats and metrics. The C++ app
  (help texts)  |
            bl-project
             /      \
-       bl-play    bl-assets ── bl-record
-  (what's played)  (files, hashes, BWF)  (input to files and passes)
+      bl-engine   bl-assets ── bl-record
+     (our engine)  (files, hashes, BWF)  (input to files and passes)
+          |
+       bl-play
+  (what's played)
           |
       bl-model
      (the song)
@@ -27,6 +30,7 @@ the project folder, the asset list, file formats and metrics. The C++ app
 | [`bl-project`](bl-project) | A song on disk: save/open, session lock, autosave and recovery, audio import, rate conversion cache, recordings | `src/lib.rs` (`ProjectBundle`), `src/media.rs`, `src/recording.rs` |
 | [`bl-record`](bl-record) | Recording: input blocks to files on a thread of its own, and which part of them each pass and punch is | `README.md`, `src/passes.rs`, `src/tape.rs` |
 | [`bl-play`](bl-play) | What is played of a song: clips with their fades and loops, lanes, modulators and routes, and the steps from one song to the next. No engine in it; also for the web | `README.md`, `src/song.rs`, `src/steps.rs` |
+| [`bl-engine`](bl-engine) | Our own engine: plays what `bl-play` says into a buffer. Clips, fades, the mixer, delay compensation; no files or threads in it. In the browser, and for renders beside Tracktion's | `README.md`, `src/route.rs`, `src/mix.rs` |
 | [`bl-commands`](bl-commands) | Every user action as a named command (ADR-0004): parser, lookup by name, help, log and replay | `src/lib.rs`, then a family like `src/mixer.rs` |
 | [`bl-explain`](bl-explain) | The "What is this doing?" explainers: reads `content/explainers`, finds a topic, draws nothing | `src/lib.rs`, then `content/explainers/README.md` |
 | [`bl-privacy`](bl-privacy) | Stream-safe display: home as ~, and in stream-safe mode short paths and no names or emails | `src/lib.rs` |
@@ -36,7 +40,7 @@ the project folder, the asset list, file formats and metrics. The C++ app
 | [`bl-canvas`](bl-canvas) | The canvas GUI inside the desktop app: JUCE input in, `bl-webui` frames painted with OpenGL on JUCE's context (ADR-0005) | `src/lib.rs` |
 | [`bl-meters`](bl-meters) | Smart meters, audio-thread safe: peak with hold, RMS, true peak, LUFS (momentary, short-term, integrated), loudness range | `src/lib.rs`, then `src/loudness.rs` |
 | [`bl-web`](bl-web) | The core for the browser (WebAssembly) used by `web/` | `src/lib.rs` |
-| [`backline-cli`](backline-cli) | The `backline` command: `run`, `script`, `info`, `doctor` | `src/lib.rs` |
+| [`backline-cli`](backline-cli) | The `backline` command: `run`, `script`, `info`, `doctor`, `render` | `src/lib.rs` |
 | [`bl-metrics`](bl-metrics) | Counters and an event ring the audio thread may touch; log files | `src/lib.rs` |
 | [`bl-bridge`](bl-bridge) | The `cxx` bridge: every function C++ may call | `src/lib.rs` |
 

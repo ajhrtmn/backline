@@ -1,93 +1,70 @@
 //! Backline's built-in plugins (bl-dsp) for the engine. The engine makes
 //! one `Dsp` per insert, sets values from the message thread, and runs it
-//! on the audio thread; neither side ever waits for the other.
+//! on the audio thread; neither side ever waits for the other. What a slot
+//! does is `bl_dsp::slot`'s.
 
-use crate::clock::SongClock;
+use crate::clock::{song_clock_new, SongClock};
 use crate::ffi::BridgeModulator;
-use crate::lanes::{Follower, SettingLanes};
-use crate::modulation::Modulation;
-use bl_dsp::{wetness, DryLine, Fade, BLEND};
+use crate::lanes::SettingLanes;
+use crate::modulation::{targets_of, Shown};
+use crate::publish::Published;
+use bl_dsp::automation::LaneSet;
+use bl_dsp::slot::{Set, Slot};
+use bl_dsp::BLEND;
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
+use std::sync::Arc;
 
 pub struct Dsp {
-    /// Touched only by the audio thread (rt_process), after creation.
-    proc: UnsafeCell<Box<dyn bl_dsp::Processor>>,
+    /// Touched only by the audio thread (rt_process), after creation; with
+    /// it, which lanes it followed last.
+    slot: UnsafeCell<(Slot, u64)>,
     /// Its settings, and its blend last.
     values: Box<[AtomicU32]>,
     dirty: AtomicBool,
     reset: AtomicBool,
     reduction: AtomicU32,
     latency: u32,
-    /// Gain-match state; audio thread only, like `proc`.
-    matcher: UnsafeCell<bl_dsp::GainMatch>,
     gain_match: AtomicBool,
     delta: AtomicBool,
     trim: AtomicU32,
-    /// The dry sound beside it, for its blend. Bypassed, a plugin that delays
-    /// passes it just as late, so its track stays in time with the rest.
-    /// Audio thread only, like `proc`.
-    dry: UnsafeCell<Dry>,
     bypass: AtomicBool,
     /// The processor listens to a sidechain key.
     keyed: bool,
-    /// What moves its settings by itself.
-    modulation: Modulation,
-    /// The lanes that hold settings; audio thread only once it plays.
-    follower: UnsafeCell<Follower>,
+    /// The song's time, for what keeps time with it.
+    clock: SongClock,
+    /// Where the settings that move by themselves stand.
+    shown: Shown,
+    /// The lanes that hold settings.
+    lanes: Arc<Published<LaneSet>>,
     /// Where the block starts, and whether the song moves on with it.
     /// Audio thread.
     at: AtomicI64,
     rolls: AtomicBool,
 }
 
-// SAFETY: `proc` is only used from rt_process / rt_reset (the audio thread,
-// one at a time, as the engine guarantees for a plugin); everything the
-// other threads touch is atomic.
+// SAFETY: `slot` is only used from rt_process (the audio thread, one at a
+// time, as the engine guarantees for a plugin); everything the other threads
+// touch is atomic.
 unsafe impl Sync for Dsp {}
 unsafe impl Send for Dsp {}
 
-/// The dry sound, as late as the processor makes the wet one, and how much
-/// of it is heard: for the insert's blend, and for a bypass.
-struct Dry {
-    line: DryLine,
-    blend: Fade,
-    bypass: Fade,
-    /// How much is to be wet, in percent.
-    to: f32,
-}
-
-/// Longest block taken at once while some of the dry sound is heard.
-const DRY_BLOCK: usize = 256;
-
-impl Dry {
-    fn new(latency: usize, rate: f64) -> Self {
-        Self {
-            line: DryLine::new(latency, DRY_BLOCK, rate),
-            blend: Fade::new(rate),
-            bypass: Fade::new(rate),
-            to: BLEND.default,
-        }
-    }
-}
-
-/// Longest block taken at once (longer ones are split).
-const BLOCK: usize = bl_dsp::MAX_BLOCK;
-
 pub fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>, String> {
     let spec = bl_dsp::spec(kind).ok_or_else(|| format!("no built-in plugin \"{kind}\""))?;
-    let proc = bl_dsp::make(kind, rate).ok_or_else(|| format!("couldn't make \"{kind}\""))?;
-    let latency = proc.latency().min(u32::MAX as usize) as u32;
-    let keyed = proc.keyed();
+    let mut slot = Slot::new(kind, rate).ok_or_else(|| format!("couldn't make \"{kind}\""))?;
+    // It can be asked for at any time.
+    slot.can_match(rate);
     Ok(Box::new(Dsp {
-        modulation: Modulation::new(spec.params, rate),
-        follower: UnsafeCell::new(Follower::new(rate)),
+        latency: slot.latency().min(u32::MAX as usize) as u32,
+        keyed: slot.keyed(),
+        slot: UnsafeCell::new((slot, 0)),
+        clock: *song_clock_new(),
+        // One more, for the blend.
+        shown: Shown::new(spec.params.len() + 1),
+        lanes: Arc::new(Published::new(Arc::default())),
         at: AtomicI64::new(0),
         rolls: AtomicBool::new(false),
-        keyed,
-        dry: UnsafeCell::new(Dry::new(latency as usize, rate)),
         bypass: AtomicBool::new(false),
-        proc: UnsafeCell::new(proc),
         values: spec
             .params
             .iter()
@@ -97,8 +74,6 @@ pub fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>, String> {
         dirty: AtomicBool::new(true),
         reset: AtomicBool::new(false),
         reduction: AtomicU32::new(0f32.to_bits()),
-        latency,
-        matcher: UnsafeCell::new(bl_dsp::GainMatch::new(rate)),
         gain_match: AtomicBool::new(false),
         delta: AtomicBool::new(false),
         trim: AtomicU32::new(0f32.to_bits()),
@@ -124,18 +99,23 @@ impl Dsp {
     }
 
     /// Before it plays: add a modulator.
-    pub fn add_modulator(&mut self, modulator: &BridgeModulator) -> Result<(), String> {
-        self.modulation.add(modulator)
+    pub fn add_modulator(&mut self, m: &BridgeModulator) -> Result<(), String> {
+        let slot = &mut self.slot.get_mut().0;
+        if slot.add_modulator(&m.kind, &m.values, &targets_of(m)) {
+            Ok(())
+        } else {
+            Err(format!("no modulator \"{}\"", m.kind))
+        }
     }
 
     /// Before it plays: the song's time, for what keeps time with it.
     pub fn set_clock(&mut self, clock: &SongClock) {
-        self.modulation.set_clock(clock);
+        self.clock = *clock.share();
     }
 
     /// Before it plays: the lanes it follows.
     pub fn set_lanes(&mut self, lanes: &SettingLanes) {
-        self.follower.get_mut().lanes = lanes.own.clone();
+        self.lanes = lanes.own.clone();
     }
 
     /// Audio thread, before a block: where the song is. Stopped, what moves
@@ -144,14 +124,10 @@ impl Dsp {
         self.at
             .store(sample.clamp(-(1 << 52), 1 << 52), Ordering::Relaxed);
         self.rolls.store(playing, Ordering::Relaxed);
-        if playing {
-            // SAFETY: audio thread, between blocks (see the type's note).
-            unsafe { self.modulation.rt_rack() }.place(sample);
-        }
     }
 
     pub fn modulated(&self, index: u32) -> f32 {
-        self.modulation.position(index)
+        self.shown.position(index)
     }
 
     pub fn latency_samples(&self) -> u32 {
@@ -211,149 +187,53 @@ impl Dsp {
         if left.is_null() || frames == 0 {
             return;
         }
+        let n = frames as usize;
         // SAFETY: only the audio thread gets here (see the type's note).
-        let p = unsafe { &mut *self.proc.get() };
-        // SAFETY: as `proc`.
-        let follower = unsafe { &mut *self.follower.get() };
-        // SAFETY: as `proc`.
-        let dry = unsafe { &mut *self.dry.get() };
-        let blend = self.values.len() - 1;
-        let lanes = follower.lanes.clone();
-        lanes.rt_read(|set, version| {
-            let knob = |i: usize| f32::from_bits(self.values[i].load(Ordering::Relaxed));
-            let put = |p: &mut Box<dyn bl_dsp::Processor>, dry: &mut Dry, i: usize, v: f32| {
-                if i == blend {
-                    dry.to = v;
-                } else {
-                    p.set(i, v);
-                }
+        let (slot, seen) = unsafe { &mut *self.slot.get() };
+        // SAFETY: the caller promises `frames` samples behind each pointer,
+        // and that left and right aren't the same unless they're equal.
+        let (l, r, key) = unsafe {
+            let side = |p: *const f32| match p.is_null() {
+                true => &[][..],
+                false => std::slice::from_raw_parts(p, n),
             };
-            let other_lanes = follower.changed(version);
-            if self.dirty.swap(false, Ordering::Acquire) || other_lanes {
-                for i in 0..self.values.len() {
-                    if follower.reader.value(set, i).is_none() {
-                        put(p, dry, i, knob(i));
-                    }
-                }
-            }
-            let rolls = self.rolls.load(Ordering::Relaxed);
-            let mut at = self.at.load(Ordering::Relaxed);
-            follower.reader.hold(set, at, |i| put(p, dry, i, knob(i)));
-            let held = follower.reader.follows(set);
-            // SAFETY: as `proc`.
-            let gm = unsafe { &mut *self.matcher.get() };
-            // SAFETY: as `proc`.
-            let rack = unsafe { self.modulation.rt_rack() };
-            // One that adds no delay is bypassed by the engine.
-            let late = dry.line.late() > 0;
-            let bypass = self.bypass.load(Ordering::Relaxed);
-            let out = if bypass && late { 0.0 } else { 1.0 };
-            if self.reset.swap(false, Ordering::Relaxed) {
-                p.reset();
-                gm.reset();
-                rack.reset();
-                dry.line.reset();
-            }
-            let matching = self.gain_match.load(Ordering::Relaxed);
-            let delta = self.delta.load(Ordering::Relaxed);
-            // Measure only when someone listens to the result, or the trim still
-            // has to ease back to unity.
-            let measure = matching || delta || gm.trim_db() != 0.0;
-            let n = frames as usize;
-            let mut done = 0;
-            while done < n {
-                let mut len = if rack.is_empty() {
-                    (n - done).min(BLOCK)
-                } else {
-                    rack.step_len(n - done)
-                };
-                if held {
-                    follower.reader.step(set, at, |i, v| {
-                        if !rack.moves(i) {
-                            put(p, dry, i, v);
-                        }
-                    });
-                    if rolls {
-                        len = follower.reader.run(set, at, len);
-                    }
-                }
-                if !(dry.bypass.rests_at(out) && dry.blend.rests_at(wetness(dry.to))) {
-                    len = len.min(DRY_BLOCK);
-                }
-                // SAFETY: the caller promises `frames` samples behind each pointer.
-                unsafe {
-                    let l = std::slice::from_raw_parts_mut(left.add(done), len);
-                    let kl: &[f32] = if key_left.is_null() {
-                        &[]
-                    } else {
-                        std::slice::from_raw_parts(key_left.add(done), len)
-                    };
-                    let kr: &[f32] = if key_right.is_null() || key_left.is_null() {
-                        &[]
-                    } else {
-                        std::slice::from_raw_parts(key_right.add(done), len)
-                    };
-                    let both = [kl, kr];
-                    let key: &[&[f32]] = match (kl.is_empty(), kr.is_empty()) {
-                        (true, _) => &[],
-                        (false, true) => &both[..1],
-                        (false, false) => &both,
-                    };
-                    // The modulators hear this step's sound, then move the
-                    // settings it plays with.
-                    let mut modulate = |p: &mut _, dry: &mut Dry, ch: &[&mut [f32]]| {
-                        if !rack.is_empty() {
-                            rack.hear(bl_dsp::peak_of(ch), len);
-                            let base = |i: usize| {
-                                let lane = follower.reader.value(set, i).filter(|_| held);
-                                lane.unwrap_or_else(|| knob(i))
-                            };
-                            rack.step(
-                                len,
-                                |s| self.modulation.clock.rt_beats(s),
-                                base,
-                                |i, v| put(p, dry, i, v),
-                            );
-                        }
-                    };
-                    let mut run = |ch: &mut [&mut [f32]]| {
-                        modulate(p, dry, ch);
-                        let wet = wetness(dry.to);
-                        let blends = !dry.blend.rests_at(wet);
-                        if late || blends {
-                            dry.line.hear(ch);
-                        }
-                        if measure {
-                            gm.before(ch);
-                        }
-                        p.process_keyed(ch, key);
-                        // What the slot does is judged with its blend.
-                        if blends {
-                            dry.line.cross(ch, 0, &mut dry.blend, wet);
-                        }
-                        if measure {
-                            gm.after(ch, matching, delta);
-                        }
-                        dry.line.cross(ch, 0, &mut dry.bypass, out);
-                    };
-                    if right.is_null() || right == left {
-                        run(&mut [l]);
-                    } else {
-                        run(&mut [l, std::slice::from_raw_parts_mut(right.add(done), len)]);
-                    }
-                }
-                done += len;
-                if rolls {
-                    at += len as i64;
-                }
-            }
+            let both = !right.is_null() && right != left;
+            (
+                std::slice::from_raw_parts_mut(left, n),
+                both.then(|| std::slice::from_raw_parts_mut(right, n)),
+                [side(key_left), side(key_right)],
+            )
+        };
+        let key: &[&[f32]] = match key {
+            [[], _] => &[],
+            [_, []] => &key[..1],
+            _ => &key,
+        };
+        self.lanes.rt_read(|lanes, version| {
+            let set = Set {
+                knob: &|i| f32::from_bits(self.values[i].load(Ordering::Relaxed)),
+                moved: self.dirty.swap(false, Ordering::Acquire),
+                lanes,
+                other_lanes: std::mem::replace(seen, version) != version,
+                bypass: self.bypass.load(Ordering::Relaxed),
+                gain_match: self.gain_match.load(Ordering::Relaxed),
+                delta: self.delta.load(Ordering::Relaxed),
+                fresh: self.reset.swap(false, Ordering::Relaxed),
+                at: self.at.load(Ordering::Relaxed),
+                rolls: self.rolls.load(Ordering::Relaxed),
+                beats: &|s| self.clock.rt_beats(s),
+            };
+            let at = match r {
+                Some(r) => slot.process(&set, &mut [l, r], key),
+                None => slot.process(&set, &mut [l], key),
+            };
             // Where the next block is if nobody says.
             self.at.store(at, Ordering::Relaxed);
-            self.modulation.rt_show(rack);
-            let reduction = if bypass { 0.0 } else { p.reduction_db() };
-            self.reduction.store(reduction.to_bits(), Ordering::Relaxed);
-            self.trim.store(gm.trim_db().to_bits(), Ordering::Relaxed);
         });
+        self.shown.rt_show(slot.positions());
+        self.reduction
+            .store(slot.reduction_db().to_bits(), Ordering::Relaxed);
+        self.trim.store(slot.trim_db().to_bits(), Ordering::Relaxed);
     }
 }
 

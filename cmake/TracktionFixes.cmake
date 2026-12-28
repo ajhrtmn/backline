@@ -348,3 +348,15 @@ bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
             }
 
             if (lastSampleFadeLength > 0)")
+
+# A plugin keyed from a stack heard nothing: only tracks were led to what
+# listens to them. A stack is now too, from the same place in its chain.
+bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
+    "playback/graph/tracktion_EditNodeBuilder.cpp"
+    "    node = createPluginNodeForTrack (submixTrack, *trackMuteState, std::move (node), params.processState.playHeadState, params);
+"
+    "    node = createPluginNodeForTrack (submixTrack, *trackMuteState, std::move (node), params.processState.playHeadState, params);
+
+    if (isSidechainSource (submixTrack)) // Backline
+        node = makeNode<SendNode> (std::move (node), getSidechainBusID (submixTrack.itemID));
+")

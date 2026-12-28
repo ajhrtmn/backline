@@ -172,6 +172,13 @@ impl Loudness {
             }
             i += run;
         }
+        // What's left once the sound has gone would never quite end, and
+        // takes a processor many times as long.
+        for z in self.filters.iter_mut().flatten().flat_map(|f| &mut f.z) {
+            if z.abs() < 1e-30 {
+                *z = 0.0;
+            }
+        }
     }
 
     fn end_step(&mut self) {
@@ -286,7 +293,16 @@ impl Loudness {
         (at(0.95) - at(0.10)).max(0.0)
     }
 
+    /// Back to nothing heard, in place: the audio thread does this.
     pub fn reset(&mut self) {
-        *self = Loudness::new(self.rate, self.channels);
+        self.filters.fill(k_weighting(self.rate));
+        self.step_fill = 0;
+        self.step_sum = 0.0;
+        self.steps = [0.0; STEPS_SHORT];
+        self.step_pos = 0;
+        self.steps_seen = 0;
+        self.blocks.fill(0);
+        self.block_energy.fill(0.0);
+        self.short_blocks.fill(0);
     }
 }

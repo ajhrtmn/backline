@@ -17,6 +17,7 @@ Kept current with each milestone. Decisions are recorded in `docs/decisions/`. T
  ┌──────────────▼──────────── crates/ (Rust) ──────────────────────────────┐
  │ bl-model   CRDT project document (Loro): scopes, clips, Versions, undo  │
  │ bl-play    what is played of a song, and the steps between two songs    │
+ │ bl-engine  our own engine: plays that into a buffer (ADR-0018)          │
  │ bl-assets  content-addressed manifest, readable project folder          │
  │ bl-record  recordings and exports to disk: files, passes, crash journal │
  │ bl-loops   what a loop is (tempo, key, tags) and how it follows a song  │
@@ -29,6 +30,8 @@ Kept current with each milestone. Decisions are recorded in `docs/decisions/`. T
 ```
 
 **Rust owns logic; C++ owns engine integration and GUI.** The crates below `bl-bridge` don't depend on JUCE, Tracktion or `cxx`, so they also build for WASM (the web companion, M8b).
+
+**Two engines play what `bl-play` works out.** Tracktion, through `EditBinder`, is what you hear on the desktop. `bl-engine` is ours, for the browser, and takes pieces over from Tracktion once they null (ADR-0018). Both run the same plugins (`bl_dsp::slot`), and `tests/cpp/OurEngine.cpp` compares them on every push.
 
 ## Data flow
 

@@ -12,6 +12,7 @@
 //! arguments so tests can drive it without starting a process.
 
 mod doctor;
+mod render;
 
 use bl_commands::{quote, CommandLog, Context};
 use bl_project::{ProjectBundle, ProjectError};
@@ -33,6 +34,8 @@ backline: work on a Backline song from the command line
   backline run <project> <command...>         run one command and save
   backline script <project> <file | ->        run a file of commands and save
   backline doctor <project> [--clear-cache]   check a project and its files
+  backline render <project> <file.wav>        its mix by our own engine, which
+                                              is new: for trying it out
   backline help [command]                     the song commands, or one of them
   backline --version
 
@@ -42,13 +45,15 @@ and emails in everything printed, for live streams.
 Song commands are the same ones the app uses (see `backline help`).
 `run` and `script` refuse a song that's open in Backline, or that has
 unrecovered work from a crash, unless you add --force.
-A script stops at its first error and then saves nothing.";
+A script stops at its first error and then saves nothing.
+`render` leaves a file that's there alone, unless you add --replace.";
 
 /// The CLI's own options. Anything after `run <project> <command>` belongs to
 /// the song command instead (so `--in Drums` reaches `track.add`).
 const OPTIONS: &[&str] = &[
     "--version",
     "--force",
+    "--replace",
     "--clear-cache",
     "--stream-safe",
     "--title",
@@ -180,6 +185,9 @@ fn main_unfiltered(
                 }),
             }
         }
+        ["render", project, file] => with_project(project, false, &flags, out, |b, out| {
+            render::to_file(b, Path::new(file), has("--replace"), out).map(|_| false)
+        }),
         ["doctor", project] => Ok(doctor::check(Path::new(project), has("--clear-cache"), out)),
         _ => {
             let _ = writeln!(err, "{USAGE_TEXT}");

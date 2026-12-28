@@ -8,7 +8,7 @@ before it's done. This page says how to run each layer and what it covers.
 | What | Command | When CI runs it |
 |---|---|---|
 | Everything in Rust (unit, property, hostile input) | `cargo test --workspace` | every push, Linux, Windows, both Macs |
-| Performance budgets | `cargo test --release -p bl-model -p bl-project -p bl-record -p bl-edit -p bl-library -p bl-dsp -p bl-canvas -p bl-stretch -p bl-play -p bl-web --test perf -- --ignored --nocapture --test-threads=1` | every push, every OS |
+| Performance budgets | `cargo test --release -p bl-model -p bl-project -p bl-record -p bl-edit -p bl-library -p bl-dsp -p bl-canvas -p bl-stretch -p bl-play -p bl-engine -p bl-web --test perf -- --ignored --nocapture --test-threads=1` | every push, every OS |
 | What's held in memory | `cargo test -p bl-project --test memory -- --nocapture` | every push, with everything in Rust |
 | Random brings between Alternates | `PROPTEST_CASES=2000 cargo test -p bl-commands --test sequences random_brings` | 64 every push, 20,000 nightly |
 | Deep fuzz | `PROPTEST_CASES=20000 cargo test --release --workspace --no-fail-fast` | nightly, three OSes (Windows in two jobs: `bl-project`, and everything else) |
@@ -21,6 +21,8 @@ before it's done. This page says how to run each layer and what it covers.
 | Deep engine fuzz | `BL_FUZZ_CASES=400 build/tests/cpp/BacklineTests --only "any run of edits"`; `BL_FUZZ_SEED` picks the first run | nightly, Linux |
 | Bounce and freeze fuzz | `BL_SONGS=40 BL_SEED=1000 build-release/tests/cpp/BacklineTests --only "after any bounce"` (six at once, each with its own `HOME`); a wrong one is printed in as few lines as show it, and `BL_SONG="…; …"` plays that again | 12 songs every push |
 | Compare by ear, with real renders | `build/tests/cpp/BacklineTests --only` with a name from `tests/cpp/Hearing.cpp`; `BL_FUZZ_HEARING=4000 BL_FUZZ_SEED=7 … --only "sides meanwhile"` for a longer random run | every push, four platforms |
+| Our own engine beside Tracktion's | `scripts/any-song.sh "as Tracktion does" 300 2001` (three minutes, seven processes; the same script takes "after any bounce"). `BL_SONG="…; …"` plays a printed one again | 12 songs and 15 odd corners every push, 300 nightly |
+| The same in seconds, while working on it | `mkdir target/tmp/kept`, then `BL_KEEP=$PWD/target/tmp/kept` before the line above, once; then `cargo run --release -p bl-project --example nulls target/tmp/kept [seed …]` as often as you like, without C++ or Tracktion | — |
 | What an edit costs and what's heard of it | `BL_MEASURE=1 build/tests/cpp/BacklineTests --only measure` (optimised build, two minutes; `--only "measure tempo"` for just the tempo map) | — |
 | A real audio interface: takes that line up, playing at 64 samples | `BL_DEVICE="<its name>" BL_DEVICE_OUT=3 BL_DEVICE_IN=5 build/tests/cpp/BacklineTests --only "real device"`: the first of the two outputs it plays on, and the input that hears that one. On an Apollo 3 and 5 are its VIRTUAL channels, so no cable. Very quiet; the interface goes to 48 kHz and back. `BL_DEVICE_SECONDS` plays for longer | never: by hand, on a quiet machine |
 | What a newcomer looks for, and Show Actions on Screen | `cargo test -p bl-webui --lib -- newcomer shown` | every push, with everything in Rust |
@@ -202,6 +204,18 @@ to CI.
   `hostile.rs` (a patch file with anything in it). The window:
   `app/click_tests.rs`, on a real song in a folder. Budgets: `bl-project`
   `tests/perf.rs`, and "a song with 1,000 patches" with `BL_BUDGET=1`.
+- **Our own engine (M6b piece 3):** `tests/cpp/OurEngine.cpp` renders random
+  songs with Tracktion and with `bl-engine` and compares every sample: stacks,
+  routes, sends, keys, mutes and solos, clips cut, moved over each other, faded,
+  looped, drawn on, with gain lines, and our seven plugins set, blended,
+  matched, keyed and bypassed. Tracktion's own six (EQ, reverb, delay, chorus,
+  phaser, pitch) aren't in it until piece 5. Fifteen songs have what chance
+  seldom brings: keys from muted tracks and stacks, busses of busses, 36 busses.
+  Below it: `bl-engine/tests/hostile.rs` (routes that change at every block and
+  end as a fresh engine does, blocks from 1 to 4,096 frames, late and missing
+  sound, NaN, circles, 1,024 tracks), with every request for memory on the
+  audio path a panic; `bl-dsp` has a test that a change in the last digit of
+  what goes into a plugin is never heard.
 - **Sections (M6 piece 10):** `bl-edit/src/sections/tests.rs` has the exit
   test, a song with everything on its timeline that's the same after a section
   goes and comes back, and the same with random stretches moved several times.

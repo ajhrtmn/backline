@@ -15,6 +15,9 @@ bl-commands.workspace = true
 bl-project.workspace = true
 bl-model.workspace = true
 bl-assets.workspace = true
+bl-engine.workspace = true
+bl-play.workspace = true
+bl-record.workspace = true
 bl-privacy.workspace = true
 
 [dev-dependencies]

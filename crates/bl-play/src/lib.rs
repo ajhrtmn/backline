@@ -22,8 +22,10 @@ mod plugins;
 mod song;
 mod steps;
 mod take;
+mod time;
 mod tree;
 mod types;
+mod ways;
 
 pub use clips::engine_clips;
 pub use flat::{engine_clip, flatten, settings_of, song_from, source_clips, Flat, Listening};
@@ -32,6 +34,8 @@ pub use lanes::{
 };
 pub use plugins::{catalogue_settings, run_by, spec_of};
 pub use song::{ClipSource, EngineSong};
-pub use steps::plan;
+pub use steps::{inserts_of, plan};
 pub use take::during_take;
+pub use time::{beats_at, ON_THE_LINE};
 pub use types::*;
+pub use ways::Way;

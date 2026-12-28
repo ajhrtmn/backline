@@ -55,6 +55,7 @@ pub mod hands;
 pub mod taper;
 pub use gain_stage::{GainStage, StripGains};
 mod modulate;
+pub mod slot;
 pub use modulate::{
     modulator_spec, peak_of, Beats, ModRack, MODULATORS, MOD_LENGTHS, MOD_STEP, MOD_TRIGGERS,
 };
@@ -391,6 +392,11 @@ pub fn is_airwindows(kind: &str) -> bool {
     kind.starts_with("airwindows_") && AIRWINDOWS.iter().any(|s| s.kind == kind)
 }
 
+/// Whether a plugin of ours can listen to another track's sound (a key).
+pub fn takes_key(kind: &str) -> bool {
+    matches!(kind, "compressor" | "gate")
+}
+
 /// Rates and block sizes every processor accepts (others are clamped).
 pub const RATE_MIN: f64 = 8_000.0;
 pub const RATE_MAX: f64 = 768_000.0;
@@ -417,6 +423,18 @@ pub(crate) fn wrap64(x: f64) -> f64 {
 
 pub(crate) fn db_to_gain(db: f32) -> f32 {
     10f32.powf(db / 20.0)
+}
+
+/// What's far too small to hear is nothing. Next to zero a processor takes up
+/// to a hundred times as long over each number, and what feeds back into
+/// itself is full of those once the sound has gone; most never get to zero.
+/// Whoever feeds back does this once a block: it can't get that far in one.
+pub(crate) fn faded(x: f32) -> f32 {
+    if x.abs() < 1e-15 {
+        0.0
+    } else {
+        x
+    }
 }
 
 /// One-pole smoothing coefficient for a time constant in milliseconds.
@@ -572,6 +590,49 @@ mod tests {
                 let off = off.fold(0.0, f32::max);
                 assert!(off < 1e-6, "{kind} at {block}: {off}");
             }
+        }
+    }
+
+    /// A burst that fades in and out, with a low note in it.
+    fn swell(i: usize) -> f32 {
+        let t = i as f32 / 48_000.0;
+        let loud = (t * 3.0 * std::f32::consts::PI).sin().max(0.0).powi(2);
+        let note = |hz: f32| (t * hz * std::f32::consts::TAU).sin();
+        0.3 * loud * (note(70.0) + 0.5 * note(431.0) + 0.2 * note(6_100.0))
+    }
+
+    #[test]
+    fn a_change_in_the_last_digit_is_never_heard() {
+        // What two engines hand a plugin differs by that much. A filter that
+        // counts too coarsely makes other noise of it.
+        const LONG: usize = 72_000;
+        for kind in ["utility", "gate", "compressor", "limiter", "multiband"] {
+            let play = |nudge: bool| {
+                let mut p = make(kind, 48_000.0).unwrap();
+                let one = |i: usize| match swell(i) {
+                    x if nudge && i.is_multiple_of(3) => f32::from_bits(x.to_bits() + 1),
+                    x => x,
+                };
+                let mut l: Vec<f32> = (0..LONG).map(one).collect();
+                let mut r = l.clone();
+                for (l, r) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
+                    p.process(&mut [l, r]);
+                }
+                l
+            };
+            let (a, b) = (play(false), play(true));
+            let off = a.iter().zip(&b).map(|(a, b)| (a - b).abs());
+            let off = off.fold(0.0, f32::max);
+            println!("{kind}: {:.1} dB", 20.0 * off.max(1e-10).log10());
+            assert!(off < 3e-7, "{kind}: {off:e}");
+        }
+    }
+
+    #[test]
+    fn only_those_that_listen_to_a_key_take_one() {
+        for s in CATALOG {
+            let listens = make(s.kind, 48_000.0).is_some_and(|p| p.keyed());
+            assert_eq!(takes_key(s.kind), listens, "{}", s.kind);
         }
     }
 

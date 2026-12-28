@@ -1,6 +1,6 @@
 //! Gate, compressor and true-peak limiter (plan §2k), stereo-linked.
 
-use crate::{clamp_rate, clamped, coef, db_to_gain, Processor};
+use crate::{clamp_rate, clamped, coef, db_to_gain, faded, Processor};
 use bl_meters::truepeak::{interpolator, PHASES, TAPS};
 
 fn clean(x: f32) -> f32 {
@@ -116,6 +116,8 @@ impl Gate {
                 ch[i] = clean(ch[i]) * self.gain;
             }
         }
+        self.env = faded(self.env);
+        self.hpf = self.hpf.map(|(x, y)| (faded(x), faded(y)));
     }
 }
 
@@ -298,6 +300,8 @@ impl Compressor {
                 ch[i] = clean(ch[i]) * g;
             }
         }
+        self.level = faded(self.level);
+        self.gr = faded(self.gr);
     }
 }
 

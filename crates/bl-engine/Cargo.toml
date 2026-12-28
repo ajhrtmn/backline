@@ -1,0 +1,16 @@
+[package]
+name = "bl-engine"
+description = "Our own engine: plays a song into a buffer, clips and the mixer, with no files, threads or browser in it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bl-play.workspace = true
+bl-dsp.workspace = true
+bl-model.workspace = true
+
+[dev-dependencies]
+bl-commands.workspace = true
+proptest.workspace = true

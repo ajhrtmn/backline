@@ -544,6 +544,11 @@ impl ProjectBundle {
         })
     }
 
+    /// The song's stretched copies, as what's played asks for them.
+    pub fn copies_port(&self) -> std::sync::Arc<dyn bl_play::copies::Copies> {
+        std::sync::Arc::new(self.copies().clone())
+    }
+
     /// The song's stretched copies.
     pub fn copies(&self) -> &Copies {
         &self.copies.0

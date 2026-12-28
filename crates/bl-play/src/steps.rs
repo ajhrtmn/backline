@@ -153,7 +153,7 @@ pub(crate) fn keep_instrument(old: &EngineNode, new: &EngineNode, crossed: bool)
 
 /// The inserts the engine makes: none on a track that's off, none on a
 /// plain folder, which carries no audio.
-pub(crate) fn inserts_of(n: &EngineNode) -> &[EnginePlugin] {
+pub fn inserts_of(n: &EngineNode) -> &[EnginePlugin] {
     if n.active && !is_plain_folder(n.kind) {
         &n.inserts
     } else {

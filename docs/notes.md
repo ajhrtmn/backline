@@ -169,12 +169,15 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - **"*** Cache miss" in a test's output** is Tracktion reading a file too late (3 ms at most on the audio thread). That block is silent and the next is faded in over 40 samples, also where Play starts. A recording of it is right to have the fade. To see it at home: six copies of the test under `taskset -c 0,1`.
 - **Play fades in over 40 samples from zero,** except when it starts on a cycle's very first block, which a device block at the wrong moment can prevent. Never line a test up by the first sample that isn't zero.
 - **A clip starting within a block** is a little late until the block ends, by the block's length. To compare two renders sample for sample, start clips at multiples of 512 (`even` in `tests/cpp/Exporting.cpp`).
-- **The block before a stop's fade can be smoothed over 40 samples:** Tracktion tells the play head twice (`setUserDragging (false)`, then `stop`). It's inaudible, but a test that compares what's heard leaves out the last two blocks, and waits for the device to be at rest first (`Loop::rest`).
+- **The block before a stop's fade can be smoothed over 40 samples:** Tracktion tells the play head twice (`setUserDragging (false)`, then `stop`). It's inaudible, but any number of blocks can pass between the two (three, on an Intel Mac on CI, Dec 28, 2026). So a test that compares what's heard judges what came before Stop was asked for (`Loop::kept`), and waits for the device to be at rest first (`Loop::rest`).
 - **A song compared at two buffer sizes** shouldn't have anything at its very start: with a latency plugin on a track, Tracktion's first 512 samples or so differ.
 - **Tracktion's pitch shifter keeps something of what it played before,** also after a reset: the same setting differs by up to 1% after another history. Give renders you compare the same one.
 - **Small jumps in a recording aren't smoothed:** `SeamPlugin` leaves a step alone up to 0.004 plus twice the sound's own largest. Comparing with the line the sound was on would catch nearly all of them (0.07% over 0.04 instead of 3.8%, simulated), but let one whole jump through as tried. Worth doing with care if a tempo change is ever heard to tick.
 - **An installed plugin that's listed but can't be loaded** leaves a shell in its slot (`ExternalPlugin::isMissing`). `tryMissingPlugins` counts it as missing, and tries again when the list grew or its window was closed (`lookForPluginsAgain`).
 - **Something in Tracktion has to change?** It's a submodule we don't edit. `cmake/TracktionFixes.cmake` compiles a changed copy of one file and stops the build if Tracktion's text is no longer what it expects. When Tracktion is updated, look there first.
+
+- **Before a render's first sample Tracktion plays 47 blocks of nothing** (at 48 kHz), 24 standing still and 23 rolling, sleeping through each: half a second per render, whatever the song. A tone or a noise has run that long by then. And it resets a plugin once when it's set up, so its settings don't glide in from their defaults. `bl_engine::Render` does the same.
+- **Which mute silences what** in Tracktion is in `bl-play/src/ways.rs`: a muted track that keys a plugin goes on sending, a stack that plays into a muted bus too.
 
 ## Recording
 
@@ -274,6 +277,12 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   60,000, and again after each fix.
 - Compare lists of what's heard by finding each one's match, not in sorted
   order: a rounded sample at a loop's end changes the order.
+
+## Our engine beside Tracktion's
+
+- **Two renders part though the rules are right?** Look first whether it's a plugin that turns the last digit into something bigger (`a_change_in_the_last_digit_is_never_heard` in `bl-dsp`): the multiband did, 100 dB down. Filters under a few hundred Hz count in double precision.
+- **Near silence:** what feeds back into itself has to clear itself once a block (`bl_dsp::faded`), or it costs fifty times as much once the sound has gone. Tracktion's threads round such numbers away; a browser can't, and `bl-engine` doesn't.
+- **What the audio path runs may not build itself anew in `reset`** (`*self = Self::new(..)` asks for memory). `bl_engine::Trap` finds it: make it a test's `#[global_allocator]`.
 
 ## Speed
 

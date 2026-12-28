@@ -144,7 +144,14 @@ impl Level {
         to_db((2.0 * ms).sqrt())
     }
 
+    /// Back to nothing heard, in place: the audio thread does this.
     pub fn reset(&mut self) {
-        *self = Level::new(self.rate, self.channels);
+        self.peak = 0.0;
+        self.hold = 0.0;
+        self.hold_left = 0.0;
+        self.ring.fill(0.0);
+        self.ring_samples.fill(0);
+        self.slot = 0;
+        self.slot_fill = 0;
     }
 }

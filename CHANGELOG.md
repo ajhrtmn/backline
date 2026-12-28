@@ -313,3 +313,8 @@
 ## M6b — Backline Web (in progress; plan in docs/milestones/M6b.md)
 
 - **Inside: what's played has a crate of its own,** `bl-play`, with no C++ in it, so the web can use the same rules. Nothing sounds or looks different.
+- **Our own engine plays clips and the mixer** (`bl-engine`): fades, crossfades, loops, gain lines, drawn-out clicks, faders, stacks, busses, sends, sidechains, our plugins and the master. It sounds the same as the desktop's: 300 random songs are less than a millionth apart. It's for the browser; the desktop still plays through Tracktion. To try it: `backline render <song> <file.wav>`.
+- Fixed: a compressor or gate keyed from a stack heard nothing, and so did nothing. Only tracks worked as a key.
+- Multiband: its own noise is 48 dB lower. It was far below the sound, but the plugin lifts what's quiet.
+- Fixed: once the sound had gone, a plugin could go on working many times as hard on numbers too small to hear (the Utility's DC filter 50 times).
+- Fixed: moving the playhead, and a meter's reset, made the audio thread ask for memory, which it never may.

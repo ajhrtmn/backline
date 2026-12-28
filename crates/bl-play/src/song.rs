@@ -399,6 +399,11 @@ impl EngineSong {
     pub fn clips_of(&self, row: usize) -> &[EngineClip] {
         self.clips.get(row).map_or(&[], |c| &c.clips)
     }
+    /// The same, to keep: they're the very same ones for as long as nothing
+    /// about them changes.
+    pub fn shared_clips(&self, row: usize) -> Option<&Arc<[EngineClip]>> {
+        self.clips.get(row).map(|c| &c.clips)
+    }
     /// A row's lanes, or (-1) the master's.
     pub fn lanes_of(&self, row: i32) -> &RowLanes {
         match usize::try_from(row) {

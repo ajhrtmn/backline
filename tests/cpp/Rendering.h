@@ -12,8 +12,12 @@ struct Hears : bl::SongRender::Taker
 {
     std::vector<float> l, r;
     uint64_t quiet = 0;
+    /** When the first and the last of it came. */
+    double first = 0, last = 0;
     void add (rust::Slice<const float> a, rust::Slice<const float> b) override
     {
+        last = juce::Time::getMillisecondCounterHiRes();
+        first = l.empty() ? last : first;
         for (size_t i = 0; i < a.size(); ++i)
             quiet = std::abs (a[i]) > 1.0e-7f || std::abs (b[i]) > 1.0e-7f ? 0 : quiet + 1;
         l.insert (l.end(), a.begin(), a.end());
@@ -36,9 +40,9 @@ inline bool waitFor (const std::function<bool()>& done, double ms = 60000.0)
     return true;
 }
 
-/** The song's whole mix, at its own rate, as you'd hear it. (Tracktion's
+/** Hear the song's whole mix, at its own rate, as you'd hear it. (Tracktion's
     renderToFile, and `render` and `made` with it, unmutes what's muted.) */
-inline juce::AudioBuffer<float> mixOf (te::Engine& engine, const bl::Project& song, const bl::EditBinder::AssetResolver& files)
+inline void hear (Hears& h, te::Engine& engine, const bl::Project& song, const bl::EditBinder::AssetResolver& files)
 {
     // Stretched clips first get their good copies, as for an export.
     CHECK (waitFor ([&]
@@ -49,10 +53,15 @@ inline juce::AudioBuffer<float> mixOf (te::Engine& engine, const bl::Project& so
             rough |= now->rough (i);
         return ! rough;
     }));
-    Hears h;
     bl::SongRender r (engine, song.engine_song_kept (*bl::engine_song_blank()), { files, bl::stateLoaderFor (song) }, h, {});
     CHECK (waitFor ([&] { return r.isDone(); }));
     CHECK (r.getProblem().isEmpty() && r.getRefusal().isEmpty() && r.getNumMissing() == 0);
+}
+
+inline juce::AudioBuffer<float> mixOf (te::Engine& engine, const bl::Project& song, const bl::EditBinder::AssetResolver& files)
+{
+    Hears h;
+    hear (h, engine, song, files);
     juce::AudioBuffer<float> b (2, (int) h.l.size());
     b.copyFrom (0, 0, h.l.data(), (int) h.l.size());
     b.copyFrom (1, 0, h.r.data(), (int) h.r.size());

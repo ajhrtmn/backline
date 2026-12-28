@@ -254,3 +254,52 @@ fn song_command_flags_pass_through_and_cli_options_are_checked() {
     assert!(r.err.contains("no --frobnicate option"), "{}", r.err);
     assert_eq!(cli(&["new", "x", "--title"], "").code, USAGE);
 }
+
+#[test]
+fn a_song_is_rendered_by_our_own_engine_and_what_is_left_out_is_said() {
+    let d = tempfile::tempdir().unwrap();
+    let (song, tone) = (d.path().join("S.backline"), d.path().join("tone.wav"));
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48_000,
+        bits_per_sample: 24,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(&tone, spec).unwrap();
+    let x = |i: i32| (i % 100 - 50) * 40_000;
+    (0..48_000).for_each(|i| w.write_sample(x(i)).unwrap());
+    w.finalize().unwrap();
+    assert_eq!(cli(&["new", p(&song)], "").code, OK);
+    let script = format!("track.import {}\n", bl_commands::quote(p(&tone)));
+    let r = cli(&["script", p(&song), "-"], &script);
+    assert_eq!(r.code, OK, "{}", r.err);
+
+    let mix = d.path().join("mix.wav");
+    let r = cli(&["render", p(&song), p(&mix)], "");
+    assert_eq!(r.code, OK, "{}", r.err);
+    assert!(r.out.contains("rendered \"mix.wav\": 1.0 s"), "{}", r.out);
+    assert!(!r.out.contains("left out"), "{}", r.out);
+    let all: Vec<i32> = hound::WavReader::open(&mix)
+        .unwrap()
+        .samples::<i32>()
+        .map(|s| s.unwrap())
+        .collect();
+    assert_eq!(all.len(), 2 * 48_000);
+    for (i, s) in all.chunks(2).enumerate() {
+        assert_eq!(s, [x(i as i32); 2], "at {i}");
+    }
+
+    // The file is somebody's now.
+    let r = cli(&["render", p(&song), p(&mix)], "");
+    assert!(r.code == FAILED && r.err.contains("--replace"), "{}", r.err);
+    let more =
+        "track.add instrument Keys\ninstrument.set Keys synth\ntrack.add aux X\ninsert.add X eq\n";
+    assert_eq!(cli(&["script", p(&song), "-"], more).code, OK);
+    let r = cli(&["render", p(&song), p(&mix), "--replace"], "");
+    assert!(
+        r.out
+            .contains("left out: instrument tracks (1); plugins it doesn't run (eq)"),
+        "{}",
+        r.out
+    );
+}

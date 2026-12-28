@@ -134,6 +134,19 @@ mod ffi {
         value: f32,
     }
 
+    /// A song's mix by our own engine (`Project::mix_by_ours`).
+    struct BridgeMix {
+        left: Vec<f32>,
+        right: Vec<f32>,
+        /// Frames of sound that weren't there when they were due.
+        late: u64,
+        /// Sounds whose file isn't there.
+        missing: u32,
+        /// Seconds it took to get the song ready, and to play it.
+        readying: f64,
+        playing: f64,
+    }
+
     /// A tempo from `beat` on. A beat is one of the meter's units, as
     /// Tracktion counts; `bpm` is in quarter notes a minute, as shown.
     struct BridgeTempo {
@@ -782,6 +795,10 @@ mod ffi {
         /// (built now if missing, so this can take a moment).
         fn playable_path(self: &Project, asset_id: &str) -> Result<String>;
 
+        /// The song's mix by our own engine (bl-engine), `block` frames at a
+        /// time (0: as many as it likes): for the tests that compare it with Tracktion's (ADR-0018).
+        fn mix_by_ours(self: &Project, block: u32) -> Result<BridgeMix>;
+
         // The mix to a WAV (export.rs, engine/src/SongExport.h).
         type Export;
         /// What the file is called unless you say otherwise: "Song.wav".
@@ -1406,6 +1423,7 @@ mod lanes;
 mod matcher;
 mod meters;
 mod modulation;
+mod ours;
 mod preview;
 mod printing;
 mod publish;

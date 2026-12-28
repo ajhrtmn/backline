@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 
 pub mod alternates;
 pub mod copies;
+pub mod cores;
 pub mod history;
 mod join;
 pub mod media;
@@ -35,6 +36,7 @@ pub mod print;
 pub mod recording;
 mod rf64;
 pub mod shelf;
+pub mod sounds;
 mod wav;
 pub mod waves;
 

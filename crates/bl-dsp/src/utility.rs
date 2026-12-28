@@ -1,7 +1,7 @@
 //! The utility shelf in one plugin: gain, polarity per side, width,
 //! channel swap, mid/side encode or decode, and a DC filter.
 
-use crate::{clamp_rate, clamped, coef, db_to_gain, Processor};
+use crate::{clamp_rate, clamped, coef, db_to_gain, faded, Processor};
 
 pub struct Utility {
     rate: f32,
@@ -97,6 +97,7 @@ impl Processor for Utility {
             }
             [] => {}
         }
+        self.dc_state = self.dc_state.map(|(x, y)| (faded(x), faded(y)));
     }
 
     fn reset(&mut self) {
