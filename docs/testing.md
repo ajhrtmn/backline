@@ -254,6 +254,8 @@ to CI.
   20, so set `BL_PERF_SLACK=10` there, as CI does.
 - **The C++ tests in parts:** `scripts/cpp-tests.sh` runs four at once, each
   with an empty HOME. `--part 2/4` runs one of them, `--only` some by name.
+  A failure is printed as it happens and the other parts stop; `BL_ALL=1` runs
+  them all, as CI does.
 
 ## When a fuzz test fails
 
