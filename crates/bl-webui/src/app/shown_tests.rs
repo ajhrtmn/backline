@@ -137,18 +137,21 @@ fn the_view_menu_switches_it() {
 
 #[test]
 fn a_key_is_shown_beside_what_it_did() {
-    let mut w = Watched::new();
-    w.run("track.add audio Whistle");
-    w.later(20.0);
-    w.press(egui::Key::Z, egui::Modifiers::COMMAND);
-    // Cmd+Z on a Mac.
-    let undo = w.app.edit.keymap.label_for(Action::Undo, false).unwrap();
-    assert_eq!(w.says(), ["undo".to_string(), undo]);
-    // One that only changes what you see has no command: it says what it does.
-    w.later(20.0);
-    let zoom = w.app.edit.keymap.label_for(Action::ZoomIn, false).unwrap();
-    w.press(egui::Key::Plus, egui::Modifiers::COMMAND);
-    assert_eq!(w.says(), [Action::ZoomIn.describe(), zoom]);
+    use egui::os::OperatingSystem::{Mac, Windows};
+    for (os, undo) in [(Mac, "Cmd+Z"), (Windows, "Ctrl+Z")] {
+        let mut w = Watched::new();
+        w.ctx.set_os(os);
+        w.run("track.add audio Whistle");
+        w.later(20.0);
+        w.press(egui::Key::Z, egui::Modifiers::COMMAND);
+        assert_eq!(w.says(), ["undo", undo]);
+        // One that only changes what you see has no command: it says what it does.
+        w.later(20.0);
+        let keys = &w.app.edit.keymap;
+        let zoom = keys.label_for(Action::ZoomIn, os.is_mac()).unwrap();
+        w.press(egui::Key::Plus, egui::Modifiers::COMMAND);
+        assert_eq!(w.says(), [Action::ZoomIn.describe(), zoom]);
+    }
 }
 
 #[test]
