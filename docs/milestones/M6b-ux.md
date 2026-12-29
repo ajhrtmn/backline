@@ -164,9 +164,23 @@ customizable really for what is there and positioning."
 - **How it starts:** a few header layouts as pictures, low, middle and tall, for AJ to pick
   from, together with the fader cap above. Our own layouts: no copied faceplates.
 
-**To choose from** (Dec 29): [caps and headers](https://claude.ai/artifact/5DDVyKYrhqd3stFGQrYSjs),
-AJ's own, private. Caps: A Needle (a thin bar, its line runs out to the scale and the meter),
-B Window (hollow, the scale shows through), C Grip (tall and narrow, like a desk's). On all
-three the scale is on both sides, between the slot and the meter too, and the header's small
-fader is the same cap lying down. Headers: Clean, Mix as you go, Studio, and Yours, whose
-parts come in the order you tap them; each low, middle and tall. AJ's choice goes here.
+**What AJ said to the first pictures** (Dec 29): "I'd like a few more fader options, and let
+people select their own. I was thinking more of a stacked view for the track headers, but
+maybe its responsive, so it can go out wide horizontal, but collapses when shrunk?"
+
+**So** ([the board](https://claude.ai/artifact/5DDVyKYrhqd3stFGQrYSjs), AJ's own, private; its
+`arrange` is the rule in code):
+
+- **The cap is a setting.** Seven to choose from: Needle, Window, Grip, Line, Console, Round,
+  Pointer; and a colour: orchid, silver, cream, or the track's. The same choice lies down in
+  the track headers. All are grabbed in the same finger-sized place, unseen, and all have one
+  line at the exact level. AJ says which one a new user gets.
+- **A header stacks when it's narrow and spreads into columns as it's widened** by dragging
+  its edge. Parts go in the order you chose: under each other while the height lasts, then in
+  the next column. The knob and the switches share a line where there's room.
+- **What doesn't fit** first gets shorter lists (four inserts, then "+2 more", then
+  "4 inserts"), then as little as possible is folded away, the least missed first: in and out,
+  pan, sends, inserts, level, switches. The name always stays, with "+3" beside it, which opens
+  the rest.
+- **One layout for all tracks of a height,** so parts line up down the page.
+- **Sets to start from:** Clean, Mix as you go, Studio. Tapping parts makes your own.
