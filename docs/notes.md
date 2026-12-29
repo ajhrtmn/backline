@@ -364,7 +364,7 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   clippy can fail on lines that are silent locally.
 - A push to main cancels the run before it, and the Mac apps finish last. Several
   pushes close together and nobody has built them: commit as you go, push once.
-- **The Windows app to try** is in the nightly pre-release (`session-build.yml`: `gh release list`), or for the last push `Backline-Windows` under a green run on main (`gh run download <run> -n Backline-Windows`), for 30 days. Nobody has seen its window on CI: its Windows and Intel Mac machines have no OpenGL, so the smoke test skips painting there, the comparison of what's painted too.
+- **The Windows app to try** is in the nightly pre-release (`session-build.yml`: `gh release list`), or for the last push `Backline-Windows` under a green run on main (`gh run download <run> -n Backline-Windows`), for 30 days. Nobody has seen its window on CI: that machine has no OpenGL, so the smoke test skips painting there, the comparison of what's painted too. The Macs and Linux do paint.
 
 ## Sound in a page (M6b, ADR-0019; the code is in `spikes/web-audio`)
 

@@ -143,6 +143,10 @@ Android and Chromebook results are missing.
 - **Exit test:** the same 300 songs with all of it, below -120 dB. The same edits while playing as `KeepsPlaying.cpp`, with no click and no stuck note.
 - **Budget:** an edit is heard within 100 ms, as on the desktop (M6 piece 2). 16 tracks, each with a compressor and an EQ, take under 5% of one core on AJ's PC.
 - **Hostile and fuzz:** the stuck-note hour (M4) on this engine; random transport and edits by seed.
+- **Where it starts:** `songOf` in `tests/cpp/OurEngine.cpp`: add lanes, tempo and instruments there first, and see the songs part. Then `examples/nulls.rs` for a loop of seconds (`docs/testing.md` says how). Lanes on pans, mutes, sends and plugins, and modulators, already play (`bl_dsp::slot`, `GainStage`) but only fader lanes are compared with Tracktion.
+- **Instruments** still run in the bridge (`bl-bridge/src/instrument.rs`). Move what isn't C++'s next to `bl-dsp/src/slot.rs`, as piece 3 did for inserts.
+- **Edits:** `Maker` carries plugins, faders, delays and sound from one mix to the next. A clip that's edited under the playhead still jumps: `SeamPlugin.cpp` has the rule.
+- **Traps:** Tracktion's beats are a hair late on purpose (`LATE_BY` in `bl-play/src/song.rs`). What a gate or a gain-match does depends on all it has heard: compare those only in songs played from the start.
 
 ### 5. Our own EQ, reverb, delay, chorus, phaser and pitch
 - **Delivers:** the six in `bl-dsp`, written from published formulas, with today's names, ranges and defaults, modulated and gain-matched like the others; the desktop can use both.
