@@ -124,3 +124,18 @@ Mine to decide, and decided; AJ's are in `M6b.md`.
    copy" beside it, until there is a copy.
 6. **"Desktop app" goes from every message** the page can now do itself (a dozen or so, in
    `bl-webui` and `bl-web`).
+
+## Wanted: a fader cap that says precision (AJ, Dec 29, 2026)
+
+"kinda big and clunky looking and that doesnt scream precision to me... I want it to be
+easy to grab and use sure, but I want to make sure everything fits well and looks well
+balanced, well thought out and designed to be clean and obvious."
+
+- **What's wrong:** the cap (36 × 22, ridged) covers the scale and the slot just where the
+  level is read, and nothing on it says which line of it counts.
+- **Try:** a slimmer cap with one crisp line at the exact level. What a finger or a mouse
+  can grab stays as big as it is, unseen. Weigh it against the scale, the meter beside it
+  and the small faders in the track headers, so they're one family.
+- **It's a design decision:** `faderCap` in `design/tokens.json` and the Fader rule change
+  with it. Two or three versions as pictures, before and after, for AJ to choose from
+  before anything is built. A piece by itself, with the M6b screens (piece 7 at the latest).
