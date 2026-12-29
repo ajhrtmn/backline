@@ -18,7 +18,7 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 | # | Question | When | What we'd do |
 |---|---|---|---|
 | 1 | Which themes, from pictures | piece 1 | **Decided** (Dec 29, 2026): all eight, Orchid first, controls in the track's colour off until it's switched on |
-| 2 | Signing: a Mac opens an app from the internet without a fight only if it's signed and notarised, which takes an Apple developer account that costs money every year. Windows: SignPath signs open source for free, once the project is approved (`release.yml` waits for it) | before 9 | Ask SignPath now, it takes time; Apple before piece 9 |
+| 2 | Signing: a Mac opens an app from the internet without a fight only if it's signed and notarised, which takes an Apple developer account that costs money every year. Windows: SignPath signs open source for free, once the project is approved (`release.yml` waits for it) | at 9 | **Decided** (Dec 29, 2026): both wait until piece 9. SignPath's approval takes time, so asking is the first thing that piece does |
 | 3 | Where testers send reports and talk | before 7 is done | An address of its own, no account needed to write |
 | 4 | Who the five are | before 11 | People who make music, not programmers; one who has never used a DAW |
 | 5 | Of piece 8's list, what's in and what waits | piece 8 | |

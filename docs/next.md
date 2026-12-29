@@ -19,6 +19,6 @@ section docs/design/backline-rules.md Making it your own
 
 **Watch out for:** an export and every meter come before the listening level; test that bit for bit. Nothing may be asked for, locked or logged on the audio thread. Never run anything beside the app check: its recording tests are in real time.
 
-**Ask AJ:** how the themes, the headers and Arrange feel in use. Did the Windows app take the typing delay away, and does its window resize? Whether to ask SignPath now for the free Windows signing (`alpha.md`, question 2). From January 3: is the song still on their iPhone ("Song", "Here before")? Into ADR-0019.
+**Ask AJ:** how the themes, the headers and Arrange feel in use. Did the Windows app take the typing delay away, and does its window resize? From January 3: is the song still on their iPhone ("Song", "Here before")? Into ADR-0019.
 
 **Done when:** piece 2's two exit tests in `alpha.md`. The report says how fast the guard is, in ms, and what it costs.
