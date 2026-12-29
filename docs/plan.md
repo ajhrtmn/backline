@@ -1873,7 +1873,7 @@ now:
 | **Tracking** | Headphone mixes: one per player from sends that ignore solo, a talkback key that dims the room | M8, with hardware |
 | | Input and output names per studio, so a song from another room opens with its routing asked once | M8 |
 | **Mixing** | Instruments with many outputs, each on its own strip | M7b |
-| | Dim, mono and a second pair of speakers on one key | M7b |
+| | Listening levels to jump between, behind the master (`alpha.md`, piece 2); mono and a second pair of speakers on one key | alpha, M7b |
 | | Mix snapshots: faders and plugins of chosen tracks from another Version, without the rest. Compare already names what differs (M6 piece 12); this puts chosen lines of it into the song | M7b |
 | **Repair** | Hum, clicks, breaths and noise, by ordinary signal processing; a view of the sound by frequency, to paint out a cough ("Repair", below) | after M8, own ADR |
 | **MIDI** | Program and bank changes, aftertouch, system exclusive kept with the song | M7b, with controller lanes |

@@ -240,3 +240,159 @@ well."
   numbers in range, colours that pass the readability test or are said to fail it, and what
   a newer Backline added is skipped and said.
 - **A piece by itself,** after the headers and Arrange. Pictures first, for AJ to choose from.
+
+## Wanted: several at once, and a right-click that has it all (AJ, Dec 29, 2026)
+
+"Select multiple tracks and right click to make a stack from them. select regions and ctrl m to
+mute and unmute, the right click context menu should feel like logic in a lot of ways... bounce
+in place... change colors and other valuable things like that..."
+
+- **There today:** Ctrl/Cmd+M mutes the selected clip; a clip's right-click has mute, bounce in
+  place, colour, fades, normalize, join, repeat, follow. A track's has bounce, freeze, on/off,
+  automate and the headers' look.
+- **What's missing under it:** only one clip and one track are selected at a time
+  (`EditState::selected_clip`, `selected_track`); no command makes a stack from tracks; a track's
+  colour is its place in the list (`Theme::track_colour`), so it can't be chosen, and changes
+  when the track is moved.
+- **Several at once:** Shift takes all in between, Ctrl/Cmd one more; a box dragged round clips;
+  a Select button for a finger (BL-TCH-01). Mute, solo, arm, faders, colour, delete, move,
+  duplicate and bounce then do them all, as one step to undo. Mixed ones go the same way: with
+  any still sounding, Ctrl/Cmd+M mutes all.
+- **A track's menu:** Make a stack from these (summing or folder), take out of the stack, colour,
+  rename, duplicate with or without its clips, bounce in place, freeze, on/off, hide, save as a
+  patch, delete. The headers' look stays, last.
+- **A clip's menu:** what it has, and cut, copy, paste, split at the cursor, rename, loop, select
+  all after it or on its track, a new track from these. Grouped the same in both: what's done
+  most is on top, its key beside it. Order and words our own.
+- **Cmd/Ctrl+D duplicates the selected tracks** (AJ: "cmd/ctrl D to duplicate tracks like
+  logic"): a new one below each, with its instrument, plugins, sends and settings, and no
+  clips. What was clicked last decides: with a clip or a stretch of time selected it duplicates
+  that. There's no `track.duplicate` command yet, and
+  Cmd/Ctrl+D is Duplicate in one of the key sets only (`bl-edit/src/keys.rs`): all of them get it.
+- **Colour** is a grid of swatches, for tracks and clips; it's kept in the song.
+
+## Wanted: a tuner, and recording that's set up at a glance (AJ, Dec 29, 2026)
+
+"Easy tuner like logic, and easy count in and pre-post rolling for looped takes and such like a
+tools and logic blend"; "Smart punch ins like pro tools"
+
+- **There today** (M6 piece 5, tested to the sample): count-in of 0 to 2 bars, pre-roll and
+  post-roll of 0 to 16, a cycle whose every pass is a take, a punch range, and punch on the fly:
+  R while an armed track plays drops in and out, nothing missing at either end, and what was
+  played around it is kept in the file.
+- **What's missing is seeing it.** Pre-roll and post-roll are in the ruler's right-click menu;
+  nothing says that R drops in; the click "while recording" is silent for a punch by hand;
+  pre-roll has no place in a cycle that begins at the song's start.
+- **One small panel by the Record button:** count-in, pre-roll, post-roll, click, cycle as takes,
+  punch; each a tap, and what Record will do now in one line ("2 bars before, takes from bar 9
+  to 13, 1 bar after"). The rolls are flags on the ruler too, dragged like the cycle.
+- **With looped takes:** the count-in or pre-roll plays once, before the first pass; the
+  post-roll once, after the last.
+- **Smart punches:** Record drops in and out while it plays (the button too, for a finger); the
+  punched clip's edges drag out to uncover what was played before and after; short crossfades at
+  both ends; several tracks at once; a second punch over the first is a take of its own.
+- **A tuner:** one tap on an audio track or by the bar at the top, big enough to read with a
+  guitar in your hands: note, cents, a needle; reference pitch; mutes the track while it's open
+  if you like. Listens before the inserts, adds nothing to the sound. No pitch finder in the
+  code yet: look in Groundwork and open source first.
+
+## Wanted: the bar at the top, your way (AJ, Dec 29, 2026)
+
+"The top "control bar" should probably be customizable to for order and visibility and such too"
+
+- **The same hands as the track headers** (BL-OWN-01): in Arrange its parts lift; drag one to its
+  place, drag it off to hide it, pull others in from the tray. Ready-made sets are one tap, and a
+  command and the right-click menu do the same.
+- **There today:** `app/bar.rs` draws groups in a fixed order (`Group`), and folds what doesn't
+  fit under "More". That stays: what you hide is under "More" too, so nothing is ever lost, and
+  Play and Record always stay on the bar.
+- **Parts that aren't on it to begin with,** in the tray: the listening level, count-in and rolls,
+  the tuner, Save a Version, Undo and Redo.
+- **It goes in the look's file** (`bl-webui/src/look.rs`, a field `bar`): an older Backline skips
+  it and says so. Order and moving are `header.rs`'s; make them a part both use.
+
+## Wanted: windows of their own (AJ, Dec 29, 2026)
+
+"I also think they will want break out windows for editor vs mixer vs piano roll and plugins and
+stuff that arent locked to the main window..."
+
+- **Any of them can be pulled out:** the mixer, the tracks, the piano roll, the browser and our
+  own plugins' settings. Drag its tab off the window, or tap a button on it; a command and the
+  menu do the same. Closing the window puts it back where it was.
+- **Free of the main one:** on any screen, in front or behind, any size. Each remembers its
+  place and its screen, and comes back there next time; a screen that's gone brings its
+  windows onto one that's there.
+- **One song, one app:** the same selection, playhead, undo, keys and look in all of them.
+  A key works whichever window is in front.
+- **There today:** hosted plugins have windows of their own (`EditBinder::openPluginWindow`).
+  The canvas is one window: `CanvasWindow` runs one `App` for one size. Each window needs its
+  own place, size and egui input, over the one `App` and song; what's under it (waveforms,
+  fonts) is shared, and a window that's hidden costs nothing.
+- **On a phone, a tablet and the page** there's one window: there it's a full screen that
+  swipes, or a split.
+
+## Wanted: backwards, twice and half as fast, and a choice of stretching (AJ, Dec 29, 2026)
+
+"right click menu option on regions/clips to reverse and quick 2x and .5 speed stretches (I like
+how ableton lets you pick different stretch algorithms and how some shift pitch with speed, and
+some that maintain pitch and formant) I would also love a formant shift plugin..."
+
+- **There today:** `clip.stretch <clip> 2x` at the same pitch, one way of stretching (Rubber
+  Band's finer engine, ADR-0012). `2x` means twice as long. Nothing plays a clip backwards.
+- **Right-click a clip:** Reverse, Twice as fast, Half as fast, Speed as recorded; on one or
+  many, one step to undo, each a command. In words, so nobody has to know which way "2x" goes.
+- **Reverse** plays what the clip shows, backwards: the same place and length, fades and gain
+  lines turned with it, and twice is exactly as before. The recording isn't touched. MIDI clips
+  too: the notes are mirrored.
+- **How it's stretched** is picked per clip, by what it's for, with a sound to compare on the
+  clip itself:
+  - *Like tape:* faster is higher, slower is lower. No stretching at all, so nothing is smeared.
+  - *Keep the pitch* (today's, what a new clip gets), and one for drums, whose hits stay sharp.
+  - *Voice:* pitch and formants are kept apart, so a voice moved up is the same person.
+- **A formant plugin:** formants up and down in semitones without the pitch, pitch without the
+  formants, and a mix; on a track, played live. Rubber Band has both for a file; live it's the
+  delay that decides, so measure that first. Our own DSP in `bl-dsp` if it's too long.
+
+## Wanted: a clip knows its key, and can be put in another (AJ, Dec 29, 2026)
+
+"Also some sort of auto key detection for a clip and a "re-key/transpose" feature that isn't just
+straight +/- steps, it intelligently changes the key of the clip..."
+
+- **There today:** a song has a key (`song.rs`), the scale lock knows its notes (`scale.rs`), a
+  clip can be moved by whole semitones (`clip_transpose`). A finder of keys, from
+  the pitches heard, works in the loop library (`bl-loops/src/analyse.rs`); start there.
+- **A clip shows the key it hears,** with how sure it is, and up to two others it could be. It's
+  worked out off the audio thread, once per recording, and kept. You can say it's another.
+  Drums, and what has no key, say nothing.
+- **Change key…** in the clip's right-click, first choice the song's key. You hear it before you
+  take it. Rules only, no model:
+  - Every note keeps its place in the scale: the third of A minor becomes the third of C major.
+    A note outside the scale keeps its distance to the step under it.
+  - The nearest way there, up or down, so a part stays in its range; "Only shift it" is beside
+    it, for straight semitones.
+  - MIDI is exact and can be undone to the note. One voice at a time (singing, bass, a lead) has
+    each note found and moved by itself, slides and vibrato kept, formants kept (8e's Voice).
+- **Recorded chords come after the alpha** (AJ: "chords can be post-alpha"): their notes have to be pulled apart first. A spike says
+  what's good enough to offer; until then such a clip says so and offers the straight shift.
+
+## Wanted: everything done to a clip, in one list (AJ, Dec 29, 2026)
+
+"Logics clip inspector is a good feature - shows all things done that are "soft-mutations" like
+gain, transposition, fades and such"
+
+- **Select a clip and the Inspector says what's been done to it:** gain and its line, fades and
+  crossfades, repairs drawn on its wave, stretch and how, transpose, loop, mute, tempo, colour,
+  what it was bounced from; later reverse (8e) and key (8g). None of it touches the recording.
+- **Only what was done stands out.** What's as recorded is one quiet line, "+ Change something",
+  that opens the rest; so a clip that's untouched is a short list.
+- **Each is changed right there,** with a knob, a number or a switch, and has "as recorded" to
+  put it back by itself; "All as recorded" is one step to undo. The same commands as by hand.
+- **Several clips:** what's the same in all is shown, what differs says "mixed", and a change
+  goes to all of them, gain and transpose by the same amount.
+- **A clip with something done to it shows that on itself** where there's room (gain, x2, +3), so
+  you know to look. A tap on it opens that line.
+- **Where:** in the Inspector on the left, there as soon as a clip is selected on the grid, like
+  Logic's region inspector (AJ: "In logic its on the left when you select a region on the grid").
+  It folds, and stays as you left it; the track's inserts and fader are under it. With no clip
+  selected it's gone. In a narrow window it's where the Inspector is.
+

@@ -17,11 +17,13 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 
 | # | Question | When | What we'd do |
 |---|---|---|---|
-| 1 | Which themes, from pictures | piece 1 | |
+| 1 | Which themes, from pictures | piece 1 | **Decided** (Dec 29, 2026): all eight, Orchid first, controls in the track's colour off until it's switched on |
 | 2 | Signing: a Mac opens an app from the internet without a fight only if it's signed and notarised, which takes an Apple developer account that costs money every year. Windows: SignPath signs open source for free, once the project is approved (`release.yml` waits for it) | before 9 | Ask SignPath now, it takes time; Apple before piece 9 |
 | 3 | Where testers send reports and talk | before 7 is done | An address of its own, no account needed to write |
 | 4 | Who the five are | before 11 | People who make music, not programmers; one who has never used a DAW |
 | 5 | Of piece 8's list, what's in and what waits | piece 8 | |
+| 6 | The formant plugin: in the alpha, or right after it | before 8e | **Decided** (Dec 29, 2026): in the alpha, piece 8f, its delay measured first |
+| 7 | Changing a clip's key: in the alpha, or after it | before 8g | **Decided** (Dec 29, 2026): in it, for MIDI and one voice at a time; recorded chords after the alpha |
 
 ## Decided here
 
@@ -32,7 +34,11 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
   to do; every way out can be undone (`alpha-risks.md`).
 - **Every screen made or changed** follows "Wanted" in `M6b-ux.md`: familiar to people from any
   DAW, changed by hand on the thing itself, big enough for a finger.
-- **Not in the alpha:** our own engine, the web, sharing, stand-ins for plugins, video.
+- **Must be in it** (AJ, Dec 29, 2026: "All the aforementioned should be in alpha"): themes and
+  look files (1), the listening level (2), and all of 8a to 8h. None of
+  them is put off.
+- **Not in the alpha:** our own engine, the web, sharing, stand-ins for plugins, video,
+  changing the key of recorded chords.
 
 ## Build order
 
@@ -54,6 +60,20 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
   songs and a mastered one at full level, sample for sample as without it.
 - **Budget:** nothing asked for on the audio thread; under 0.1% of a core.
 - **Where it starts:** `engine/src/` beside `MeterPlugin`, its core in `bl-dsp`.
+- **And a listening level** (AJ, Dec 29, 2026: "A global master output volume... that doesn't
+  impact the actual levels and such, but can turn things down while streaming... a way to
+  jump between levels instead of having to drag the volume"). It sits in the same place,
+  behind the master and its meters, before the guard: the mix, the meters, bounces and
+  exports are the same whatever it says.
+  - A few levels of your own (to begin with 0, -10, -20 dB and off), each a button in the bar
+    and a key, and one key that goes back and forth between the last two. Saving one is
+    holding its button; a fader for anything between. Commands do the same.
+  - It says so when it isn't at 0, so a quiet song isn't mistaken for a quiet mix. It belongs
+    to this computer, not to the song, and changes over some 20 ms, without a click.
+  - A program that records the computer's sound for a stream hears it turned down too. The
+    stream's own bus (plan §2i) will have a choice.
+  - **Exit test:** an export and every meter, bit for bit the same at any listening level; no
+    click between two of them; kept after a restart.
 
 ### 3. A song that's damaged opens and is mended
 - **Delivers:** all that can be read opens. What can't is listed piece by piece in plain words
@@ -111,9 +131,73 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 ### 8. What a tester would miss at once
 - **Delivers:** a walk through a first evening, as somebody from each of Logic, Pro Tools,
   Ableton, Reaper and GarageBand, and as a beginner; a list with what each gap costs, ordered
-  with AJ; then the first of it. Likely on it: MP3 and FLAC, your own keys, a tuner, finding
+  with AJ; then the first of it. Likely on it: MP3 and FLAC, your own keys, finding
   missing plugins, groups, the demo song, a first-run tour that ends with a sound made.
 - **Exit test:** the walks again, with nobody stuck.
+
+### 8a. Several at once, and right-click
+- **Delivers:** `M6b-ux.md`, "Wanted: several at once": tracks and clips selected together,
+  a stack made from them, colours for tracks, Cmd/Ctrl+D for tracks, and menus with everything
+  your hand looks for. It stands alone, any time after 1.
+- **Exit test:** each thing in both menus, on one and on fifty, is one step to undo and also
+  a command; a song from before opens with the colours it had.
+
+### 8b. Recording at a glance, and a tuner
+- **Delivers:** `M6b-ux.md`, "Wanted: a tuner": count-in, rolls, looped takes and punches set
+  up and seen in one place, punches you can open up, and a tuner one tap away.
+- **Exit test:** the takes and punches of M6 piece 5, to the sample, with every mix of count-in,
+  rolls, cycle and punch; the tuner within 1 cent on recorded strings and voices, 27 Hz to 2 kHz.
+
+### 8c. The bar at the top, your way
+- **Delivers:** `M6b-ux.md`, "Wanted: the bar at the top": its parts in your order, hidden or
+  shown, by hand; kept in the look's file. After 2 and 8b, whose parts go on it.
+- **Exit test:** any order at any width loses nothing (it's under "More"); Play and Record stay;
+  an older look's file leaves the bar alone.
+
+### 8d. Windows of their own
+- **Delivers:** `M6b-ux.md`, "Wanted: windows of their own": the mixer, the piano roll, the
+  tracks and the browser each pulled out into a window that isn't tied to the main one.
+- **Exit test:** mixer on one screen and tracks on another while the song plays, one selection
+  and one undo; places kept after a restart, also with a screen gone; no edit or key is lost
+  between them.
+- **Budget:** two windows in view stay under 4 ms a frame each; a hidden one draws nothing.
+
+### 8e. Backwards, and a choice of stretching
+- **Delivers:** `M6b-ux.md`, "Wanted: backwards": Reverse, twice and half as fast in a clip's
+  right-click, and how it's stretched: like tape, keeping the pitch, for drums, for voices.
+  After 8a, whose menus it goes in. The formant plugin is 8f.
+- **Exit test:** reversed twice is the same, sample for sample; like tape is exactly the
+  resampled recording; a voice moved by an octave keeps its formants within a semitone; a song
+  from before sounds the same, bit for bit.
+
+### 8f. A formant plugin
+- **Delivers:** `M6b-ux.md`, "Wanted: backwards", its last point: formants without the pitch,
+  pitch without the formants, and a mix, live on any track.
+- **First, a spike:** the delay and the cost of Rubber Band's live shifter against a small one of
+  our own in `bl-dsp`, on a voice. AJ listens to both and picks; the choice goes in an ADR.
+- **Exit test:** a voice's formants land within a semitone of what's asked while its pitch stays
+  within 5 cents, and the other way round; at zero it's the same sound, only later; its delay
+  is reported and made up for on playback; the hostile sounds every plugin of ours is given.
+- **Budget:** under 1% of a core for a stereo track; nothing asked for on the audio thread. The
+  delay's limit is set by the spike, and low latency mode says what it does with it.
+
+### 8g. A clip's key, and changing it
+- **Delivers:** `M6b-ux.md`, "Wanted: a clip knows its key": the key it hears, shown on the clip,
+  and Change key, which moves notes to their place in the new scale. MIDI and one voice at a
+  time; recorded chords come after the alpha, and offer the straight shift until then. After 8e, whose
+  Voice setting it uses.
+- **Exit test:** the right key, or its relative, on nine of ten labelled clips of our own, and
+  "not sure" rather than wrong on noise and drums; A minor to C major and back is the same MIDI,
+  note for note; a sung scale lands within 10 cents of the new one.
+
+### 8h. Everything done to a clip
+- **Delivers:** `M6b-ux.md`, "Wanted: everything done to a clip": the Inspector lists it, changes
+  it and puts it back, for one clip or many. After 8a. Best before 8e and 8g, which add their
+  lines to it.
+- **Exit test:** every change a clip can have is in the list (a test fails when a new one isn't);
+  each put back by itself, and all of them, sounds as recorded, sample for sample; on fifty
+  clips it's one step to undo.
+- **Budget:** a frame with a clip selected stays under 4 ms.
 
 ### 9. Installing, first run, updates
 - **Delivers:** one file for each of Windows, Mac (both kinds) and Linux that installs and
