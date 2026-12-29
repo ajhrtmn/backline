@@ -163,3 +163,10 @@ customizable really for what is there and positioning."
   anything else, and each change is a command.
 - **How it starts:** a few header layouts as pictures, low, middle and tall, for AJ to pick
   from, together with the fader cap above. Our own layouts: no copied faceplates.
+
+**To choose from** (Dec 29): [caps and headers](https://claude.ai/artifact/5DDVyKYrhqd3stFGQrYSjs),
+AJ's own, private. Caps: A Needle (a thin bar, its line runs out to the scale and the meter),
+B Window (hollow, the scale shows through), C Grip (tall and narrow, like a desk's). On all
+three the scale is on both sides, between the slot and the meter too, and the header's small
+fader is the same cap lying down. Headers: Clean, Mix as you go, Studio, and Yours, whose
+parts come in the order you tap them; each low, middle and tall. AJ's choice goes here.

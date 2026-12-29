@@ -325,3 +325,4 @@
 - Fixed: in the desktop app a note typed on the keyboard ended the moment it began, however long the key was held.
 - Every track's header has its level: a small fader lying down with the meter in it, or the meter by itself in a low row. You hear it as you drag it, like every fader. It only moves by being dragged across, so a tap or a scroll with a finger leaves it alone.
 - How late the sound is heard is in the bar as DELAY when it's enough to feel (60 ms), and says who holds it. Through a sound server (PulseAudio) it's measured with a second of silence, and on Linux inside Windows it's about 260 ms, timed from there until Windows plays it. "Round trip" in the settings left that out, and was far too low there.
+- Fixed: bringing the same stretch from another Alternate or Version twice could lay another splinter of a clip on top each time (songs in different tempos), or add a point to a level automation lane that said nothing.

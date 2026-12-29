@@ -286,6 +286,8 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 
 - **Two renders part though the rules are right?** Look first whether it's a plugin that turns the last digit into something bigger (`a_change_in_the_last_digit_is_never_heard` in `bl-dsp`): the multiband did, 100 dB down. Filters under a few hundred Hz count in double precision.
 - **Near silence:** what feeds back into itself has to clear itself once a block (`bl_dsp::faded`), or it costs fifty times as much once the sound has gone. Tracktion's threads round such numbers away; a browser can't, and `bl-engine` doesn't.
+- **Where Tracktion plays a note** (read in its source, Dec 29; not yet compared): the frame nearest its beat, counted from the block's start, but never past the block's last frame, so a beat between two samples can come a frame early at a block's edge. The end of a note that reaches its clip's end is a frame before that. A note that runs into the next one of its pitch gets no end of its own. One that sounds already where a trimmed clip starts begins 0.1 ms into the *block*, not at the clip: have `heard_notes` (`bl-play/src/loops.rs`) write those out. In a block where the tempo changes, notes lie on a straight line through it: wrong by up to a hundred frames.
+- **The click isn't in Tracktion's renders,** so it can't be compared there: test ours by itself.
 - **What the audio path runs may not build itself anew in `reset`** (`*self = Self::new(..)` asks for memory). `bl_engine::Trap` finds it: make it a test's `#[global_allocator]`.
 
 ## Speed
