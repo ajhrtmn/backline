@@ -32,6 +32,8 @@ pub enum SongRequest {
         replace: bool,
     },
     StopExport,
+    /// Choose a folder to look for missing sounds in ([`super::App::look_in`]).
+    LookIn,
     /// Read installed plugins' settings into the song: something is about
     /// to be saved.
     KeepPlugins,
@@ -298,7 +300,7 @@ impl App {
             SongRequest::Open { path: None, .. } => "choose a song's folder".into(),
             SongRequest::Open { .. } => "opening the song".into(),
             SongRequest::Forget(_) => "taken off the list; the song is still there".into(),
-            SongRequest::KeepPlugins => String::new(),
+            SongRequest::KeepPlugins | SongRequest::LookIn => String::new(),
         };
         self.saved.requests.push(r);
         self.saved.stale();

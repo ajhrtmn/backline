@@ -5,6 +5,7 @@
 //! engine, so the joined clip plays as they did.
 
 use crate::copies::{copy_id, Source, Want};
+use crate::made::{self, How, MadeFrom};
 use crate::patched::Patched;
 use crate::wav::Floats;
 use crate::{ProjectBundle, ProjectError, Result};
@@ -106,6 +107,15 @@ impl ProjectBundle {
         let asset = self.folder_mut().adopt(&file.0, AssetKind::Audio, &name)?;
         self.folder().save()?;
         tracing::info!("joined {} clips into {}", ids.len(), asset.path);
+        let from = MadeFrom {
+            made: asset.id.clone(),
+            how: How::Join,
+            start: plan.start,
+            rate: self.project().tempo_map().rate(),
+            moment: self.project().mark().to_hex(),
+            of: made::pieces(plan.clips.iter()),
+        };
+        made::note(self.root(), &[from]);
         Ok(self.project_mut().join(&plan, Some(&asset.id))?)
     }
 

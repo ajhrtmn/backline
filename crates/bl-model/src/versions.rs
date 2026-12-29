@@ -110,10 +110,43 @@ impl Moment {
     }
 }
 
+/// Every Version of a song that's only for this, the newest first: each is a
+/// short way back from the one after it, where [`Project::snapshot_at`]
+/// begins at the end every time.
+pub struct Walk {
+    whole: Project,
+    left: Vec<(Version, Frontiers)>,
+}
+
+impl Walk {
+    /// The next one that `seen` hasn't, which has it then: Alternates share
+    /// the Versions from before they were made.
+    pub fn next(
+        &mut self,
+        seen: &mut HashSet<Vec<u8>>,
+    ) -> Option<Result<(Version, ProjectSnapshot)>> {
+        loop {
+            let (v, at) = self.left.pop()?;
+            if !seen.insert(at.encode()) {
+                continue;
+            }
+            let there = self.whole.doc().checkout(&at).map_err(Into::into);
+            return Some(there.map(|()| (v, snapshot_of(self.whole.doc()))));
+        }
+    }
+}
+
 impl Mark {
     /// To be kept, and gone back to with [`Past::moment`].
     pub fn to_bytes(&self) -> Vec<u8> {
         self.0.encode()
+    }
+
+    /// The same as text, for a file of lines.
+    pub fn to_hex(&self) -> String {
+        let hex =
+            |b: &u8| [b >> 4, b & 15].map(|n| char::from(b"0123456789abcdef"[usize::from(n)]));
+        self.to_bytes().iter().flat_map(hex).collect()
     }
 }
 
@@ -292,6 +325,17 @@ impl Project {
             Some(ValueOrContainer::Value(LoroValue::Binary(b))) => frontiers_decode(&b),
             _ => Err(ModelError::NoSuchVersion(id.to_string())),
         }
+    }
+
+    /// Go through all of its Versions. The song is of no other use then.
+    pub fn walk_versions(self) -> Result<Walk> {
+        let all = self.versions().into_iter();
+        let left = all.map(|v| Ok((self.version_frontiers(&v.id)?, v)));
+        let left: Result<Vec<_>> = left.map(|r| r.map(|(at, v)| (v, at))).collect();
+        Ok(Walk {
+            left: left?,
+            whole: self,
+        })
     }
 
     /// The project as it was at a Version, without changing the current state.
@@ -488,6 +532,44 @@ impl Project {
         self.doc().commit();
         let first = self.doc().get_change(ID::new(peer, 0));
         first.is_some_and(|c| c.message.as_deref() == Some(BORN))
+    }
+
+    /// Whether both were one song once: some of their history is the same.
+    pub fn same_song(&self, other: &Project) -> bool {
+        let (mine, theirs) = (self.doc().oplog_vv(), other.doc().oplog_vv());
+        mine.iter()
+            .any(|(p, n)| *n > 0 && theirs.get(p).is_some_and(|m| *m > 0))
+    }
+
+    /// Whether everything that was done in `other` is in this one.
+    pub fn has_all_of(&self, other: &Project) -> bool {
+        other.doc().commit();
+        self.doc().commit();
+        self.doc().oplog_vv().includes_vv(&other.doc().oplog_vv())
+    }
+
+    /// The peer ids that Alternates in its history began under, its own among
+    /// them.
+    pub fn born(&self) -> Vec<u64> {
+        let peers: Vec<u64> = self.doc().oplog_vv().keys().copied().collect();
+        peers.into_iter().filter(|p| self.began_as(*p)).collect()
+    }
+
+    /// The peer id this very Alternate began under: the last one born in its
+    /// history. None for a song that was never forked.
+    pub fn born_last(&self) -> Option<u64> {
+        let at = |p: &u64| self.doc().get_change(ID::new(*p, 0)).map(|c| c.lamport);
+        self.born().into_iter().max_by_key(at)
+    }
+
+    /// The song an Alternate was made from, as it was then, if its history
+    /// has one that began under this peer id.
+    pub fn made_from(&self, born: u64) -> Option<Project> {
+        if !self.began_as(born) {
+            return None;
+        }
+        let then = self.doc().get_change(ID::new(born, 0))?.deps;
+        self.doc().fork_at(&then).ok().map(Project::wrap)
     }
 
     /// How far its history goes: the same as before if nothing was edited.

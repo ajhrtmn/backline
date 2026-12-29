@@ -330,6 +330,7 @@ bool EditBinder::apply (const Project& project, const AssetResolver& resolve, co
 void EditBinder::rebuild (const Project& project, const AssetResolver& resolve)
 {
     seenAt.clear();
+    files.clear(); // a repair may have put one back in another place
     const auto nothing = engine_song_blank();
     build (project.engine_song (*nothing), resolve);
     project.engine_has (*song);

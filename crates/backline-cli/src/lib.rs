@@ -33,7 +33,9 @@ backline: work on a Backline song from the command line
   backline info <project>                     what's in a song
   backline run <project> <command...>         run one command and save
   backline script <project> <file | ->        run a file of commands and save
-  backline doctor <project> [--clear-cache]   check a project and its files
+  backline doctor <project>                   check a project and its files, and
+                                              say what mends what's wrong
+         [--fix | --undo | <a line it said>]  mend it, or take that back
   backline render <project> <file.wav>        its mix by our own engine, which
                                               is new: for trying it out
   backline help [command]                     the song commands, or one of them
@@ -55,6 +57,8 @@ const OPTIONS: &[&str] = &[
     "--force",
     "--replace",
     "--clear-cache",
+    "--fix",
+    "--undo",
     "--stream-safe",
     "--title",
 ];
@@ -194,7 +198,20 @@ fn main_unfiltered(
         ["render", project, file] => with_project(project, false, &flags, out, |b, out| {
             render::to_file(b, Path::new(file), has("--replace"), out).map(|_| false)
         }),
-        ["doctor", project] => Ok(doctor::check(Path::new(project), has("--clear-cache"), out)),
+        ["doctor", project, line @ ..] => {
+            let root = Path::new(project);
+            let line = line.iter().map(|w| quote(w)).collect::<Vec<_>>().join(" ");
+            let line = if has("--undo") { "mend.undo" } else { &line };
+            let mended = match line {
+                "" if has("--fix") => doctor::fix(root, now_ms, out),
+                "" => Ok(()),
+                line => match bl_commands::mend::mend_closed(root, line, now_ms) {
+                    Ok(said) => writeln!(out, "done {said}").map_err(|e| e.to_string()),
+                    Err(e) => Err(e.to_string()),
+                },
+            };
+            mended.map(|()| doctor::check(root, has("--clear-cache"), now_ms, out))
+        }
         _ => {
             let _ = writeln!(err, "{USAGE_TEXT}");
             return USAGE;

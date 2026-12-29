@@ -198,3 +198,46 @@ fn an_export_is_marked_where_it_was_begun() {
     assert_eq!(v.len(), 1);
     assert_eq!(s.p.model().snapshot_at(&v[0].id).unwrap(), was);
 }
+
+/// The engine keeps the files it opened: after a repair it's to open them
+/// anew, and only then.
+#[test]
+fn the_shell_hears_once_that_files_were_put_back() {
+    let mut s = Song::new(&["track.add audio A"]);
+    let wav = s._dir.path().join("a.wav");
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 48_000,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+    (0..480).for_each(|i| w.write_sample(i as i16).unwrap());
+    w.finalize().unwrap();
+    let wav = bl_commands::quote(&wav.to_string_lossy());
+    s.run(&format!("audio.import A {wav}"));
+    assert!(!s.p.take_remade(), "an import is an edit like any other");
+    let clip = s.p.clips()[0].asset.clone();
+    let there = std::path::PathBuf::from(s.p.playable_path(&clip).unwrap());
+    std::fs::rename(&there, s._dir.path().join("S.backline/moved.wav")).unwrap();
+    assert!(s.p.playable_path(&clip).is_err());
+    s.run("mend");
+    assert!(!s.p.take_remade(), "it only said something");
+    let folder = bl_commands::quote(&s._dir.path().to_string_lossy());
+    s.run(&format!("mend.find {folder}"));
+    assert!(s.p.take_remade() && !s.p.take_remade());
+    assert!(s.p.playable_path(&clip).is_ok());
+}
+
+#[test]
+fn no_file_is_moved_under_a_recording() {
+    let mut s = Song::new(&["track.add audio A"]);
+    let under = std::sync::Arc::new(capture::Under::Way);
+    *s.p.recording.borrow_mut() = std::sync::Arc::downgrade(&under);
+    for line in ["mend.find", "mend.undo", "clean.up", "bin.back 1"] {
+        let why = s.p.run_command(line, 1).unwrap_err().to_string();
+        assert!(why.contains("Stop recording first"), "{line}: {why}");
+    }
+    drop(under);
+    s.run("clean.up");
+}

@@ -602,3 +602,91 @@ fn drawing_on_a_ten_minute_recording_is_instant() {
         t.elapsed()
     });
 }
+
+/// A song with 1,000 sounds, half of them used by a clip now and all of them
+/// in one of its 100 Versions but for 100 that nothing uses.
+fn a_lot_of_sounds(root: &std::path::Path) -> ProjectBundle {
+    let mut b = ProjectBundle::create(root, "Long", None).unwrap();
+    let track = b
+        .project_mut()
+        .add_node(None, NodeKind::AudioTrack, "T")
+        .unwrap();
+    let from = root.with_extension("wav");
+    for i in 0..1000u32 {
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut w = hound::WavWriter::create(&from, spec).unwrap();
+        for k in 0..200u32 {
+            w.write_sample((k * 3 + i * 7) as i16).unwrap();
+        }
+        w.write_sample((i % 30_000) as i16).unwrap();
+        w.finalize().unwrap();
+        b.import_audio(&from, track, i64::from(i) * 300).unwrap();
+    }
+    let now = b.project().snapshot();
+    let clips: Vec<_> = now.roots[0].clips.iter().map(|c| c.id.clone()).collect();
+    for c in &clips[..100] {
+        b.project_mut().delete_clip(c).unwrap();
+    }
+    for v in 0..100i64 {
+        b.project_mut().save_version(&format!("v{v}"), v).unwrap();
+        for c in &clips[100 + v as usize * 4..104 + v as usize * 4] {
+            b.project_mut().delete_clip(c).unwrap();
+        }
+    }
+    b.save().unwrap();
+    b
+}
+
+#[test]
+#[ignore = "performance budget: run in release mode"]
+fn a_song_is_looked_over_mended_and_cleaned_up_without_a_wait() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().join("Long.backline");
+    let mut b = a_lot_of_sounds(&root);
+    // What every opening pays for, healthy or not.
+    middle_of_nine("a glance at 1,000 sounds", 10.0, |_| {
+        let t = Instant::now();
+        assert!(b.glance().troubles(0).is_empty());
+        t.elapsed()
+    });
+    // On a thread, but not for long.
+    let spares = timed("what's unused, by 100 Versions", 1_500, || {
+        b.spares().unwrap()
+    });
+    assert_eq!(
+        (spares.unused.len(), spares.only_versions.len()),
+        (100, 400)
+    );
+    b.expect_clean(spares);
+    let gone = timed("100 sounds to the bin", 250, || b.clean_up(1).unwrap());
+    assert_eq!(gone.len(), 100);
+    timed("and back", 50, || b.unmend(false).unwrap());
+
+    // 50 of them are in a folder with 5,000 other files.
+    let away = d.path().join("away");
+    fs::create_dir(&away).unwrap();
+    for i in 0..5_000u32 {
+        fs::write(away.join(format!("{i}.wav")), i.to_le_bytes()).unwrap();
+    }
+    let used = &b.project().snapshot().roots[0].clips;
+    for c in &used[..50] {
+        let path = b.folder().get(&c.asset).unwrap().path.clone();
+        let name = path.rsplit('/').next().unwrap();
+        fs::rename(root.join(&path), away.join(format!("x{name}"))).unwrap();
+    }
+    b.close().unwrap();
+    timed("a look at a damaged song that's closed", 100, || {
+        let found = bl_project::mend::look(&root, false).unwrap();
+        assert_eq!(found.sounds.len(), 50);
+    });
+    let does = bl_project::mend::judge::Does::Find(Some(away));
+    let said = timed("50 sounds found among 5,000 files", 250, || {
+        bl_project::mend::mend(&root, &does, 2).unwrap()
+    });
+    assert_eq!(said, "Found 50 sounds");
+}

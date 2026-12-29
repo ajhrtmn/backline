@@ -58,17 +58,18 @@ pub fn leaves_song(line: &str) -> bool {
         .ok()
         .and_then(|w| crate::find_command(w.first()?))
         .is_some_and(|c| {
-            matches!(
-                c.name,
-                "bring"
-                    | "section.choose"
-                    | "song.comp"
-                    | "alt.new"
-                    | "alt.switch"
-                    | "alt.remove"
-                    | "sketch"
-                    | "sketch.drop"
-            )
+            crate::mend::changes_files(c.name)
+                || matches!(
+                    c.name,
+                    "bring"
+                        | "section.choose"
+                        | "song.comp"
+                        | "alt.new"
+                        | "alt.switch"
+                        | "alt.remove"
+                        | "sketch"
+                        | "sketch.drop"
+                )
         })
 }
 

@@ -602,6 +602,61 @@ void SmokeTest::addCanvasSteps()
         app.autosaveNow();
     }, {});
 
+    // A song that can't be read says so, and the one that's open stays.
+    step ("a damaged song", [this]
+    {
+        const auto broken = songFolder.getSiblingFile (songFolder.getFileNameWithoutExtension() + "-broken.backline");
+        try
+        {
+            project_create_at (toRust (broken.getFullPathName()), "Broken")->close_session();
+            broken.getChildFile ("Project/song.loro").replaceWithText ("loro, once");
+            app.openProjectAt (broken);
+            expect (juce::File (toJuce (app.project->root_path())) == songFolder, "a damaged song took the place of a whole one");
+        }
+        catch (const std::exception& e) { failures.add (juce::String ("a damaged song threw: ") + e.what()); }
+    }, [this] { return app.canvasWindow->view->gui().mending_shows() > 0; });
+    picture ("6c-damaged-song");
+    step ("it's put away", [this]
+    {
+        songFolder.getSiblingFile (songFolder.getFileNameWithoutExtension() + "-broken.backline").deleteRecursively();
+    }, {});
+
+    // Sounds that went missing are found again, and the engine plays them.
+    step ("a song without its sounds", [this]
+    {
+        lost = songFolder.getSiblingFile (songFolder.getFileNameWithoutExtension() + "-lost");
+        // One at the song's rate: it plays from its own file, where the others
+        // may go on playing from copies in the cache.
+        const auto wav = songFolder.getSiblingFile (songFolder.getFileNameWithoutExtension() + "-plain.wav");
+        writeTestTone (wav, 48000.0, 48000);
+        try { app.project->run_command (toRust ("audio.import Meanwhile " + toJuce (quoted_word (toRust (wav.getFullPathName())))), juce::Time::currentTimeMillis()); }
+        catch (const std::exception& e) { failures.add (juce::String ("audio.import: ") + e.what()); }
+        wav.deleteFile();
+        app.rebind();
+        clipsBefore = app.binder->getNumBoundClips();
+        app.adopt (project_demo());
+        expect (songFolder.getChildFile ("Audio Files").moveFileTo (lost), "the sounds couldn't be moved");
+        app.openProjectAt (songFolder);
+        const auto left = app.binder->getNumBoundClips();
+        expect (left < clipsBefore, "a clip plays that has no file: " + juce::String ((int) left) + " of " + juce::String ((int) clipsBefore));
+    }, [this] { return app.canvasWindow->view->gui().mending_shows() > 0; });
+    picture ("6d-missing-sounds");
+    step ("they're found in a folder", [this]
+    {
+        try { app.project->run_command (toRust ("mend.find " + toJuce (quoted_word (toRust (lost.getFullPathName())))), juce::Time::currentTimeMillis()); }
+        catch (const std::exception& e) { failures.add (juce::String ("mend.find: ") + e.what()); }
+        app.rebind();
+        lost.deleteRecursively();
+    }, [this] { return app.binder->getNumBoundClips() == clipsBefore; });
+    // It fades in, and looks through the song on a thread.
+    step ("clean up", [this, choose]
+    {
+        choose (juce::String::fromUTF8 ("Clean Up\xe2\x80\xa6"));
+        opened = juce::Time::getMillisecondCounter();
+    }, [this] { return juce::Time::getMillisecondCounter() - opened > 700; });
+    picture ("6e-clean-up");
+    step ("clean up closed", [choose] { choose (juce::String::fromUTF8 ("Clean Up\xe2\x80\xa6")); }, {});
+
     // Small, narrow and tall windows still lay out.
     for (auto size : { juce::Point<int> (360, 640), juce::Point<int> (900, 420) })
     {

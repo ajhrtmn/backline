@@ -23,6 +23,11 @@ pub fn write_state(root: impl AsRef<Path>, bytes: &[u8]) -> Result<String> {
     STATES.write(root.as_ref(), bytes)
 }
 
+/// Whether there's a file for this state, without reading it.
+pub fn has_state(root: impl AsRef<Path>, hash: &str) -> bool {
+    STATES.path(root.as_ref(), hash).is_ok_and(|p| p.is_file())
+}
+
 /// The state kept under `hash`, checked.
 pub fn read_state(root: impl AsRef<Path>, hash: &str) -> Result<Vec<u8>> {
     STATES.read(root.as_ref(), hash)

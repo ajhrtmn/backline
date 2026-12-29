@@ -150,6 +150,28 @@ impl bl_web::Song for Project {
         bl_commands::history::past(&self.session, alternate).map_err(|e| e.to_string())
     }
 
+    fn mending(&self, now_ms: i64) -> Option<bl_commands::mend::Sheet> {
+        let b = self.bundle().ok()?;
+        Some(bl_commands::mend::sheet(b, now_ms))
+    }
+
+    fn to_clean(&self) -> Result<bl_project::clean::Search, String> {
+        let b = self.bundle().map_err(|e| e.to_string())?;
+        b.to_search().map_err(|e| e.to_string())
+    }
+
+    fn expect_mend(&mut self, planned: bl_project::mend::Planned) {
+        if let Some(b) = bl_commands::Workspace::bundle_mut(&mut self.session) {
+            b.expect(planned);
+        }
+    }
+
+    fn expect_clean(&mut self, found: bl_project::clean::Spares) {
+        if let Some(b) = bl_commands::Workspace::bundle_mut(&mut self.session) {
+            b.expect_clean(found);
+        }
+    }
+
     fn recent_songs(&mut self) -> Vec<bl_commands::start::RecentSong> {
         self.kept.as_ref().map_or(Vec::new(), |k| k.recents.list())
     }
@@ -177,6 +199,7 @@ fn song_requests(
             KeepPlugins => request("keep_plugins", None, None),
             Export { path, replace } => request("export", path, replace.then(|| "replace".into())),
             StopExport => request("stop_export", None, None),
+            LookIn => request("look_in", None, None),
             Forget(folder) => {
                 if let Some(k) = &project.kept {
                     if let Err(e) = k.recents.forget(&folder) {
@@ -350,6 +373,22 @@ impl Canvas {
 
     pub fn open_settings(&mut self) {
         self.0.app_mut().open_settings(true);
+    }
+
+    pub fn look_over(&mut self, project: &Project, now_ms: i64) {
+        self.0.app_mut().look_over(project, now_ms);
+    }
+
+    pub fn cant_open(&mut self, path: &str, why: &str) {
+        self.0.app_mut().cant_open(std::path::Path::new(path), why);
+    }
+
+    pub fn mending_shows(&self) -> usize {
+        self.0.app().mending_shows()
+    }
+
+    pub fn look_in(&mut self, folder: &str) {
+        self.0.app_mut().look_in(std::path::Path::new(folder));
     }
 
     pub fn show_start(&mut self, on: bool) {

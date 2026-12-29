@@ -116,4 +116,26 @@ fn only_what_is_worked_on_is_held() {
     b.switch_alternate("song").unwrap();
     let resting = held();
     println!("two Alternates: {working} KB; just switched, before the first look: {resting} KB");
+
+    // What joins and bounces were made of stays on the disk, and looking a
+    // song over keeps nothing.
+    b.glance();
+    let before = held();
+    let line =
+        r#"{"made":"a-0123456789abcdef","how":"join","start":0,"rate":48000,"moment":"","of":[]}"#;
+    let file = root.join("Project").join("made-from.jsonl");
+    std::fs::write(&file, format!("{line}\n").repeat(50_000)).unwrap();
+    b.close().unwrap();
+    let (b, _) = ProjectBundle::open(&root, None).unwrap();
+    // Any song that's shown has this.
+    drop(b.project().snapshot());
+    let opened = held();
+    b.glance();
+    drop(b.spares().unwrap());
+    let over = held() - opened;
+    println!(
+        "open with 50,000 joins noted: {opened} KB (was {before}); looked over: {over} KB more"
+    );
+    assert!(opened - before <= 500, "{opened} KB, not {before}");
+    assert!(over <= 50, "{over} KB held after looking over");
 }

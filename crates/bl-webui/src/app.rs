@@ -29,6 +29,7 @@ mod inserts;
 mod listening;
 mod looks;
 mod lost;
+mod mending;
 mod menus;
 pub use menus::MenuItem;
 mod heads;
@@ -126,6 +127,7 @@ pub struct App {
     /// The Settings window (§2s), the audio device as the shell reports
     /// it, and changes asked of it, oldest first.
     pub settings_open: bool,
+    mending: mending::Mending,
     /// The explainer card that's open (`compressor.ratio`; empty for the
     /// list of everything explained).
     explaining: Option<String>,
@@ -443,6 +445,7 @@ impl App {
             budget_dismissed: false,
             big_song_seen: false,
             settings_open: false,
+            mending: Default::default(),
             explaining: None,
             audio: AudioSetup::default(),
             audio_requests: Vec::new(),
@@ -507,6 +510,7 @@ impl App {
     fn run_now(&mut self, song: &mut dyn Song, line: &str, now_ms: i64) {
         let (said, added) = (self.to_show(line), self.shown_so_far());
         self.run_it(song, line, now_ms);
+        self.mending.changed();
         self.has_run(line, said, added);
     }
 
@@ -568,6 +572,8 @@ impl App {
                 },
                 Ok(bl_commands::WindowChange::StopPrinting) => self.stop_printing(),
                 Ok(bl_commands::WindowChange::HiddenTracks(on)) => self.show_hidden(on),
+                Ok(bl_commands::WindowChange::Mending(on)) => self.show_mending(song, on),
+                Ok(bl_commands::WindowChange::Cleaning(on)) => self.show_cleaning(song, on),
                 Ok(bl_commands::WindowChange::History(on)) => self.show_history(song, on),
                 Ok(bl_commands::WindowChange::HistoryAt(to)) => self.history_at(song, &to),
                 Ok(bl_commands::WindowChange::HistoryComp(on)) => self.comp_sections(song, on),
@@ -1444,6 +1450,7 @@ impl App {
     pub fn refresh(&mut self, song: &dyn Song) {
         self.see(song);
         self.edit.waves.song_changed();
+        self.mending.changed();
     }
 
     /// Draw one frame of `song`. `now_ms` stamps any command the frame runs.
@@ -1471,6 +1478,7 @@ impl App {
         self.shortcuts(ctx, &mut commands);
         self.edit.pointer = None;
         self.saved_frame(ctx, song, now_ms);
+        self.mending_frame(ctx, song, now_ms);
         let now = ctx.input(|i| i.time);
         self.browser.cursor = self.edit.cursor;
         let playing = self.transport.playing();
@@ -1571,6 +1579,7 @@ impl App {
         let t = self.theme.clone();
         self.edit.cheat_sheet_window(ctx, &t);
         self.naming_window(ctx, &mut commands);
+        self.mending_windows(ctx, song, now_ms);
         self.look_tray(ctx, middle, start, &mut commands);
         self.shown_look(ctx, &mut commands);
         if self.tab == View::Tracks && !start {

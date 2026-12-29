@@ -18,7 +18,9 @@
 //! The list is only a help: the documents are the truth. Without it, or with
 //! a damaged one, they are found by their files.
 
-use crate::{autosaves_in, ProjectBundle, ProjectError, Result, AUTOSAVE_DIR, SONG_FILE};
+use crate::{
+    autosaves, autosaves_in, ProjectBundle, ProjectError, Result, AUTOSAVE_DIR, SONG_FILE,
+};
 use bl_assets::{write_atomic, PROJECT_DIR};
 use bl_model::{Mark, Project};
 use serde::{Deserialize, Serialize};
@@ -176,7 +178,12 @@ fn id_for(name: &str, peer: u64) -> String {
         "" => "alternate",
         w => w,
     };
-    format!("{word}-{:08x}", (peer ^ (peer >> 32)) as u32)
+    format!("{word}-{}", short(peer))
+}
+
+/// The digits an id ends in.
+fn short(peer: u64) -> String {
+    format!("{:08x}", (peer ^ (peer >> 32)) as u32)
 }
 
 /// A name as it can be shown on one line, or nothing.
@@ -218,6 +225,20 @@ impl Alternates {
         if let Some(name) = read.get(MAIN).and_then(|m| clean(&m.name)) {
             list.alternates[0].name = name;
         }
+        let there = fs::read_dir(project.join(ALTERNATES_DIR));
+        let files: Vec<String> = there
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|f| Some(f.file_name().to_str()?.strip_suffix(".loro")?.to_owned()))
+            .filter(|id| is_id(id))
+            .collect();
+        let twice =
+            |p: u64, all: &[Alternate]| all.iter().filter(|a| a.peer() == Some(p)).count() > 1;
+        let twins: Vec<u64> = (read.alternates.iter())
+            .filter_map(Alternate::peer)
+            .filter(|p| twice(*p, &read.alternates))
+            .collect();
         for mut a in read.alternates {
             if !is_id(&a.id) || list.get(&a.id).is_some() {
                 continue;
@@ -225,19 +246,35 @@ impl Alternates {
             if list.alternates.len() > MAX_ALTERNATES {
                 break;
             }
+            // An id says who began it as well. If the two don't agree, one is
+            // damaged: the id is right if there's a file called so.
+            // (Two of the same are another matter, and refused as such.)
+            let peer = a.peer().filter(|p| !twins.contains(p));
+            let theirs = peer.map(short);
+            if let Some(began) = theirs.filter(|_| !file_of(project, &a.id).exists()) {
+                let its = |id: &&String| id.ends_with(began.as_str()) && list.get(id).is_none();
+                if let Some(id) = files.iter().find(its) {
+                    a.id.clone_from(id);
+                }
+            }
+            if peer.map(short).is_some_and(|b| !a.id.ends_with(b.as_str())) {
+                a.peer = None;
+            }
             a.name = clean(&a.name).unwrap_or_else(|| name_of_file(&a.id));
             a.from_version = a.from_version.as_deref().and_then(clean);
             list.alternates.push(a);
         }
-        let there = fs::read_dir(project.join(ALTERNATES_DIR));
-        let mut found: Vec<String> = there
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter_map(|f| Some(f.file_name().to_str()?.strip_suffix(".loro")?.to_owned()))
-            .filter(|id| is_id(id) && list.get(id).is_none())
-            .collect();
+        let mut found = files;
+        found.retain(|id| list.get(id).is_none());
+        // Without a list, one whose file is gone too is known by its autosaves.
+        if damaged || !project.join(LIST_FILE).exists() {
+            let saves = fs::read_dir(project.join(AUTOSAVE_DIR));
+            let dirs = saves.into_iter().flatten().flatten();
+            let ids = dirs.filter_map(|f| f.file_name().into_string().ok());
+            found.extend(ids.filter(|id| is_id(id) && list.get(id).is_none()));
+        }
         found.sort();
+        found.dedup();
         let room = (MAX_ALTERNATES + 1).saturating_sub(list.alternates.len());
         for id in found.into_iter().take(room) {
             let name = list.free_name(&name_of_file(&id));
@@ -300,6 +337,10 @@ impl Alternates {
                     a.name, twin.name
                 )));
             }
+            // It says so itself, whatever the list has of where it came from.
+            if p.born_last() == Some(own) {
+                return Ok(());
+            }
             if !p.began_as(own) {
                 let whose = others().find(|o| o.peer().is_some_and(|q| p.began_as(q)));
                 return Err(no(match whose {
@@ -313,6 +354,13 @@ impl Alternates {
                     ),
                 }));
             }
+        }
+        // Without the list, the id still says who began it.
+        if (a.is_main() || a.peer().is_none()) && !self.is_whose(&a.id, p) {
+            return Err(no(format!(
+                "the file of \"{}\" holds another Alternate",
+                a.name
+            )));
         }
         // Unknown for one that was only found by its file.
         if a.is_main() || a.from.is_some() {
@@ -426,10 +474,28 @@ pub(crate) fn autosave_dir(project: &Path, id: &str) -> PathBuf {
 pub(crate) fn newer_autosave(project: &Path, id: &str) -> Result<Option<PathBuf>> {
     let saved = fs::metadata(file_of(project, id))?.modified()?;
     let newest = autosaves_in(&autosave_dir(project, id))?.pop();
-    Ok(newest.filter(|a| {
+    let newer = newest.filter(|a| {
         let at = fs::metadata(a).and_then(|m| m.modified());
         at.is_ok_and(|t| t > saved)
-    }))
+    });
+    // One with nothing new in it isn't worth a question.
+    Ok(match newer {
+        Some(a) if autosaves::holds(&a, &fs::read(file_of(project, id))?)? => None,
+        other => other,
+    })
+}
+
+/// No song is as long as this: what says it is isn't read into memory.
+const MOST_SONG: u64 = 1 << 30;
+
+/// Whether a file begins as a song does, without reading more of it. Anything
+/// may lie where a song was: a recording of hours too.
+pub(crate) fn looks_like_a_song(file: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 23];
+    let is_file = fs::metadata(file).is_ok_and(|m| m.is_file() && m.len() < MOST_SONG);
+    let mut read = || fs::File::open(file)?.read_exact(&mut head);
+    is_file && read().is_ok() && head.starts_with(b"loro")
 }
 
 impl ProjectBundle {
@@ -460,7 +526,12 @@ impl ProjectBundle {
             .list
             .get(id)
             .ok_or_else(|| no("there's no such Alternate"))?;
-        let bytes = fs::read(file_of(dir, id)).map_err(|e| match e.kind() {
+        let file = file_of(dir, id);
+        // Whatever lies there isn't read to its end before it's seen to be one.
+        if file.exists() && !looks_like_a_song(&file) {
+            return Err(no(format!("the file of \"{}\" is damaged", a.name)));
+        }
+        let bytes = fs::read(file).map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => no(format!(
                 "the file of \"{}\" is missing ({})",
                 a.name,
@@ -509,6 +580,7 @@ impl ProjectBundle {
     /// `next` is open from here on: the one with this id.
     fn go_to(&mut self, id: &str, next: Left) -> Result<()> {
         let was = self.alternates.list.open.clone();
+        self.second_copy();
         let written = self.save_if_changed().and_then(|()| {
             self.alternates.list.open = id.to_owned();
             self.alternates.write(&self.dir())
@@ -753,6 +825,137 @@ impl ProjectBundle {
         for (id, l) in self.alternates.left.iter().filter(|(_, l)| !l.is_saved()) {
             write_atomic(file_of(&self.dir(), id), &l.project.save()?)?;
         }
+        Ok(())
+    }
+}
+
+/// What mending a damaged song needs of the list (`crate::mend`).
+impl Alternates {
+    pub(crate) fn all(&self) -> &[Alternate] {
+        &self.list.alternates
+    }
+
+    /// The document of one, if these bytes are it.
+    pub(crate) fn document(&self, id: &str, bytes: &[u8]) -> Result<Project> {
+        let a = self
+            .list
+            .get(id)
+            .ok_or_else(|| no("there's no such Alternate"))?;
+        let p = Project::load(bytes, None)?;
+        self.check(a, &p)?;
+        Ok(p)
+    }
+
+    /// Whether a document says itself that it's this one, by the id that's
+    /// made from who began it: for when the list doesn't know.
+    pub(crate) fn is_whose(&self, id: &str, p: &Project) -> bool {
+        match id {
+            MAIN => {
+                let born: Vec<String> = p.born().into_iter().map(short).collect();
+                let named = |id: &str| born.iter().any(|b| id.ends_with(b.as_str()));
+                !self.list.alternates.iter().any(|a| named(&a.id))
+            }
+            // One made from it has its history too, and was born later.
+            id => p.born_last().is_some_and(|b| id.ends_with(&short(b))),
+        }
+    }
+
+    /// The list without this one, as its file has it.
+    pub(crate) fn without(&self, id: &str) -> Result<Vec<u8>> {
+        let mut list = self.list.clone();
+        let up = list.get(id).and_then(|a| a.from.clone());
+        list.alternates.retain(|a| a.id != id || a.is_main());
+        for a in &mut list.alternates {
+            if a.from.as_deref() == Some(id) {
+                a.from.clone_from(&up);
+            }
+        }
+        if list.open == id {
+            list.open = MAIN.into();
+        }
+        serde_json::to_vec_pretty(&list).map_err(bad_list)
+    }
+
+    /// The list with this one as the one that's open.
+    pub(crate) fn opening(&self, id: &str) -> Result<Vec<u8>> {
+        let mut list = self.list.clone();
+        list.open = id.into();
+        serde_json::to_vec_pretty(&list).map_err(bad_list)
+    }
+
+    /// The list with one more, made from `from`: its id, its name, and the
+    /// list as its file has it.
+    pub(crate) fn with(
+        &self,
+        name: &str,
+        from: &str,
+        p: &Project,
+        now_ms: i64,
+    ) -> Result<(String, String, Vec<u8>)> {
+        let mut list = self.list.clone();
+        if list.alternates.len() > MAX_ALTERNATES {
+            return Err(no("the song has as many Alternates as it can"));
+        }
+        let name = list.free_name(&clean(name).unwrap_or_else(|| "Other copy".into()));
+        let id = id_for(&name, p.peer_id());
+        list.alternates.push(Alternate {
+            id: id.clone(),
+            name: name.clone(),
+            from: Some(from.into()),
+            made_ms: now_ms,
+            peer: Some(p.peer_id().to_string()),
+            ..Alternate::main()
+        });
+        let bytes = serde_json::to_vec_pretty(&list).map_err(bad_list)?;
+        Ok((id, name, bytes))
+    }
+}
+
+/// The Alternate (or the song) that a file beside the documents was copied
+/// from, going by its name: "song (conflicted copy).loro", "song 2.loro". None
+/// for the documents themselves.
+pub(crate) fn copy_of(file: &Path, within_alternates: bool) -> Option<String> {
+    let stem = file.file_name()?.to_str()?.strip_suffix(".loro")?;
+    if !within_alternates {
+        return (stem != MAIN && stem.starts_with(MAIN)).then(|| MAIN.into());
+    }
+    if is_id(stem) {
+        return None;
+    }
+    // An id ends in eight digits after its last dash.
+    let ends = stem.match_indices('-').map(|(i, _)| i + 9);
+    let mut ids = ends.filter_map(|i| stem.get(..i)).filter(|id| is_id(id));
+    ids.next_back().map(str::to_owned)
+}
+
+impl ProjectBundle {
+    /// The list and the documents on disk were changed: read the list again,
+    /// and let go of those in memory that `paths` names.
+    /// The one that's open stays so, whatever the list says: what's in memory
+    /// must never be saved as another.
+    pub(crate) fn reread_alternates(&mut self, paths: &[String]) -> Result<()> {
+        let dir = self.dir();
+        let mut read = Alternates::read(&dir);
+        let open = self.alternates.open_id().to_owned();
+        if read.list.get(&open).is_none() {
+            return Err(no("the one that's open isn't in the list any more"));
+        }
+        let other = read.list.open != open;
+        read.list.open = open;
+        if other {
+            read.write(&dir)?;
+        }
+        let left = std::mem::take(&mut self.alternates.left);
+        let there = |id: &str| {
+            let file = file_of(Path::new(PROJECT_DIR), id);
+            let file = file.to_string_lossy().replace('\\', "/");
+            !paths.contains(&file)
+        };
+        read.left = left
+            .into_iter()
+            .filter(|(id, _)| there(id) && read.list.get(id).is_some())
+            .collect();
+        self.alternates = read;
         Ok(())
     }
 }

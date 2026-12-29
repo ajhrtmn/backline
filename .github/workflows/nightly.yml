@@ -45,6 +45,10 @@ jobs:
         with:
           key: ${{ matrix.part }}
       - name: Property and hostile-input tests
+        # Files are ten times slower on Windows: a quarter of the cases there
+        # still fits, and the rules are the same ones the others try in full.
+        env:
+          PROPTEST_CASES: ${{ matrix.part && '5000' || env.PROPTEST_CASES }}
         # Run every test program even after one fails, so a failure never
         # hides the ones after it.
         run: cargo test --release ${{ matrix.part == 'bl-project' && '-p bl-project' || matrix.part == 'most' && '--workspace --exclude bl-stretch --exclude bl-project' || '--workspace --exclude bl-stretch' }} --no-fail-fast -- --skip whatever_happens_the_song_ends_up_with_its_good_copies --skip any_hand_in_the_lanes_leaves_a_song_that_draws_and_saves --skip no_drag_or_zoom_loses_a_track_or_a_clip --skip random_edits_never_cross_between_alternates --skip random_files_in_the_folder_never_crash --skip any_run_of_them_leaves_the_others_alone
@@ -59,6 +63,14 @@ jobs:
           cargo test --release -p bl-project --test alternates random_
         env:
           PROPTEST_CASES: "1000"
+      # Other songs every night. A failure names its own: play it again with
+      # BL_SEED=<that> BL_SONGS=1.
+      - name: Damaged songs
+        if: matrix.part != 'most'
+        shell: bash
+        run: BL_SEED=${{ github.run_number }}0000 cargo test --release -p bl-project --test mending -- --nocapture
+        env:
+          BL_SONGS: ${{ matrix.os == 'windows-2022' && '1000' || '6000' }}
       - name: Fuzz tests with slow cases (the rest)
         if: matrix.part != 'bl-project'
         shell: bash

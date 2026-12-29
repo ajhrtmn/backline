@@ -76,7 +76,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let huge = dir.path().join("x.backline-look");
         let f = std::fs::File::create(&huge).unwrap();
-        f.set_len(1 << 40).unwrap();
+        // Windows takes the room at once, so not more than any disk has.
+        f.set_len(MOST_BYTES as u64 * 64).unwrap();
         assert_eq!(read(&huge).unwrap().len(), MOST_BYTES + 1);
         assert!(read(dir.path()).unwrap_err().contains("isn't a file"));
         assert!(read(&dir.path().join("gone")).is_err());

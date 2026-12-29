@@ -471,8 +471,13 @@ fn build(things: &[Thing], tempos: &[(i64, u8, bool)], meter: Option<u8>) -> Pro
             } else {
                 300 + x.more % 300
             };
+        // Nor does it end a hair from one: as long as a splinter may be, it's
+        // cut or not by how the bars there round.
+        let near = |t: i64| (1..60).contains(&(t.rem_euclid(960)).min(960 - t.rem_euclid(960)));
+        let long = x.long * 480;
+        let long = if near(tick + long) { long + 120 } else { long };
         let start = map.sample(quarters(tick));
-        let end = map.sample(quarters(tick + x.long * 480));
+        let end = map.sample(quarters(tick + long));
         let mut c = Clip {
             asset: "a".into(),
             start,

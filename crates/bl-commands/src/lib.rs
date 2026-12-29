@@ -33,6 +33,7 @@ pub mod library;
 mod log;
 mod lookup;
 mod media;
+pub mod mend;
 mod midifx;
 mod mixer;
 mod modulators;

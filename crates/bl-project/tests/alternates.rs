@@ -552,8 +552,10 @@ fn whatever_the_list_says_the_song_itself_opens() {
     json["alternates"][1]["peer"] = "1".into();
     fs::write(&list, json.to_string()).unwrap();
     let mut b = open(&s.root);
-    assert_eq!(b.open_alternate().id, MAIN);
-    assert!(b.switch_alternate(&a).is_err());
+    // Its id says who began it as well: the wrong number costs nothing.
+    assert_eq!(b.open_alternate().id, a);
+    b.switch_alternate(MAIN).unwrap();
+    b.switch_alternate(&a).unwrap();
 }
 
 #[test]

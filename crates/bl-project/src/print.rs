@@ -5,6 +5,7 @@
 //! becomes a 32-bit file. Until [`ProjectBundle::finish_printing`] nothing
 //! has changed: a print that's dropped leaves no file and no trace.
 
+use crate::made::{self, How, MadeFrom};
 use crate::wav::Floats;
 use crate::{ProjectBundle, ProjectError, Result};
 use bl_assets::hash_file_while;
@@ -284,6 +285,25 @@ impl ProjectBundle {
                 })
             })
             .collect();
+        let how = if p.is_freeze() {
+            How::Freeze
+        } else {
+            How::Bounce
+        };
+        let moment = self.project().mark().to_hex();
+        let made = p.songs().into_iter().zip(&printed);
+        let made = made.filter_map(|(song, f)| {
+            let nodes = song.walk();
+            Some(MadeFrom {
+                made: f.as_ref()?.asset.clone(),
+                how,
+                start: f.as_ref()?.start,
+                rate: song.sample_rate,
+                moment: moment.clone(),
+                of: made::pieces(nodes.iter().flat_map(|(_, n)| n.clips.iter())),
+            })
+        });
+        made::note(self.root(), &made.collect::<Vec<_>>());
         match &p.plan {
             Plan::Bounce(b) => Ok(vec![self.project_mut().bounce(b, &printed, now_ms)?]),
             Plan::Freeze(all) => {

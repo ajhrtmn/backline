@@ -104,7 +104,7 @@ fn usage_mistakes_and_help() {
 fn refuses_a_song_open_in_the_app_and_one_with_unrecovered_work() {
     let d = tempfile::tempdir().unwrap();
     let song = d.path().join("Busy.backline");
-    let app = bl_project::ProjectBundle::create(&song, "Busy", Some(1)).unwrap();
+    let mut app = bl_project::ProjectBundle::create(&song, "Busy", Some(1)).unwrap();
     let r = cli(&["run", p(&song), "track.add", "audio", "X"], "");
     assert_eq!(r.code, FAILED);
     assert!(r.err.contains("open in Backline"), "{}", r.err);
@@ -114,6 +114,7 @@ fn refuses_a_song_open_in_the_app_and_one_with_unrecovered_work() {
 
     // The app crashes after an autosave newer than the saved song.
     std::thread::sleep(std::time::Duration::from_millis(30));
+    app.project_mut().set_title("Busier").unwrap();
     app.autosave(9_999_999_999_999).unwrap();
     app.abandon();
     let r = cli(&["run", p(&song), "track.add", "audio", "X"], "");
@@ -156,7 +157,18 @@ fn doctor_finds_missing_files_and_unsafe_projects() {
     }
     let r = cli(&["doctor", p(&song), "--clear-cache"], "");
     assert_eq!(r.code, FAILED);
-    assert!(r.out.contains("missing: Audio Files/"), "{}", r.out);
+    assert!(r.out.contains("is missing."), "{}", r.out);
+    // The sound comes back from where it is, by the line that was said.
+    let away = d.path().join("My old \"takes\"");
+    if fs::create_dir(&away).is_ok() {
+        fs::copy(&wav, away.join("x.wav")).unwrap();
+        let r = cli(&["doctor", p(&song), "mend.find", p(&away)], "");
+        assert_eq!(r.code, OK, "{}{}", r.out, r.err);
+        assert!(r.out.starts_with("done Found 1 sound"), "{}", r.out);
+        let r = cli(&["doctor", p(&song), "--undo"], "");
+        assert_eq!(r.code, FAILED);
+        assert!(r.out.contains("is missing."), "{}", r.out);
+    }
 
     fs::write(
         song.join("Project").join("assets.json"),
@@ -164,7 +176,10 @@ fn doctor_finds_missing_files_and_unsafe_projects() {
     )
     .unwrap();
     let r = cli(&["doctor", p(&song)], "");
-    assert!(r.out.contains("unsafe or damaged"), "{}", r.out);
+    assert!(r.out.contains("sounds is damaged"), "{}", r.out);
+    let r = cli(&["doctor", p(&song), "--fix"], "");
+    assert!(r.out.starts_with("done The list has"), "{}", r.out);
+    assert!(!r.out.contains("sounds is damaged"), "{}", r.out);
     assert!(cli(&["doctor", p(d.path())], "")
         .out
         .contains("isn't a Backline project"));
@@ -215,13 +230,19 @@ fn doctor_checks_every_alternate_and_changes_none() {
     assert!(r.out.contains("Alternate \"Radio\": 1 sound"), "{}", r.out);
     assert!(r.out.contains("sketch \"Riff\""), "{}", r.out);
     // Only Radio has a clip, and its file is asked for all the same.
-    assert!(r.out.contains("1 clips point at files"), "{}", r.out);
+    assert!(r.out.contains("isn't in its list"), "{}", r.out);
     assert_eq!(bytes(), was);
 
     fs::write(&files()[0], b"not a song").unwrap();
     let r = cli(&["doctor", p], "");
     assert_eq!(r.code, FAILED);
     assert!(r.out.contains("won't open"), "{}", r.out);
+    let r = cli(&["doctor", p, "--fix"], "");
+    assert!(
+        r.out.contains("the Alternate \"Radio\" is damaged"),
+        "{}",
+        r.out
+    );
 }
 
 #[test]

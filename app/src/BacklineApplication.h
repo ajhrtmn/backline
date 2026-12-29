@@ -1234,7 +1234,9 @@ private:
         const auto ms = juce::jmax ((juce::uint32) 1, juce::Time::getMillisecondCounter());
         const bool mayWait = ! anotherSong && recording.empty() && transport != nullptr && transport->isBusy()
                              && (waitingSince == 0 || ms - waitingSince < mostWaitMs);
-        if (anotherSong)
+        // Files a repair put back are read as if for the first time.
+        const bool remade = project->take_remade();
+        if (anotherSong || remade)
             binder->rebuild (*project, resolve);
         else if (binder->apply (*project, resolve, recording, mayWait))
         {
@@ -1596,6 +1598,8 @@ private:
                     return;
                 if (what == "new")
                     alive->newProject (value);
+                else if (what == "look_in")
+                    alive->chooseWhereToLook();
                 else if (what == "export")
                     alive->exportSong (value, version == "replace");
                 else if (what == "look_open")
@@ -1809,6 +1813,21 @@ private:
         });
     }
 
+    /** The folder in which the song's missing sounds are looked for. */
+    void chooseWhereToLook()
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Look for the song's missing sounds in", juce::File::getSpecialLocation (juce::File::userMusicDirectory));
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [this] (const juce::FileChooser& fc)
+        {
+            const auto dir = fc.getResult();
+            if (dir == juce::File() || canvasWindow == nullptr)
+                return;
+            canvasWindow->view->gui().look_in (toRust (dir.getFullPathName()));
+            canvasWindow->view->requestFrame();
+        });
+    }
+
     /** Make `next` the current project: bind it into the engine and show it. */
     void adopt (rust::Box<Project> next)
     {
@@ -1820,7 +1839,10 @@ private:
         menuItemsChanged();
         project->note_recent (nowMs());
         if (canvasWindow != nullptr)
+            {
             canvasWindow->view->showStart (false);
+            canvasWindow->view->gui().look_over (*project, nowMs());
+        }
         if (const auto trouble = toJuce (project->open_trouble()); trouble.isNotEmpty())
             tell ("Alternates", trouble);
         log_info (toRust ("now showing \"" + toJuce (project->title()) + "\" ("
@@ -1918,7 +1940,15 @@ private:
             if (! here)
                 offerRecovery(); // then offerRecordings
         }
-        catch (const std::exception& e) { showError ("Couldn't open " + folder.getFileName(), e); }
+        catch (const std::exception& e)
+        {
+            if (canvasWindow == nullptr)
+                return showError ("Couldn't open " + folder.getFileName(), e);
+            // Said in a window of its own, with what mends it.
+            log_warn (toRust ("couldn't open " + folder.getFileName() + ": " + e.what()));
+            canvasWindow->view->gui().cant_open (toRust (folder.getFullPathName()), rust::String::lossy (e.what()));
+            canvasWindow->view->requestFrame();
+        }
     }
 
     juce::String versionName (const juce::String& id) const

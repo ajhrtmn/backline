@@ -120,6 +120,11 @@ void cuttingTests()
         std::sort (took.begin(), took.end());
         std::sort (command.begin(), command.end());
         std::cout << "  " << tracks << " tracks: " << took[2] << " ms, of which the command " << command[2] << "\n";
-        CHECK (took[2] < 100.0 * fromEnvironment ("BL_PERF_SLACK", 1.0));
+        // A shared machine can be three times slower than it was an hour ago.
+        // The command has a budget of its own (bl-commands, perf): where it's
+        // slow too, the engine may be as slow beside it as it always is.
+        const double slack = fromEnvironment ("BL_PERF_SLACK", 1.0);
+        const double most = slack > 1.0 ? juce::jmax (100.0 * slack, 3.5 * command[2]) : 100.0;
+        CHECK (took[2] < most);
     });
 }

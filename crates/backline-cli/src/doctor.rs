@@ -1,17 +1,41 @@
-//! `backline doctor`: check a project folder without changing the song.
+//! `backline doctor`: check a project folder without changing the song, and
+//! mend it if that's asked for.
 //!
-//! Looks at, in order: is it a project; is the asset list safe; is it open
-//! elsewhere; did the last session crash, leaving newer work in an autosave;
-//! does the song load, and each of its Alternates; is every file present and
-//! unchanged; does every clip point at a known file. `--clear-cache` also deletes converted copies
+//! What's wrong, and the line that mends each thing, come from the same rules
+//! as the app's window (`bl_commands::mend`). Beside them: whether the last
+//! session crashed, leaving newer work in an autosave, and what the song and
+//! each of its Alternates hold. `--clear-cache` also deletes converted copies
 //! (they're rebuilt when needed).
 
-use bl_assets::{AssetError, AssetProblem, ProjectFolder, PROJECT_DIR};
+use bl_assets::PROJECT_DIR;
+use bl_commands::mend::{self, Row};
 use bl_project::{ProjectBundle, ProjectError};
 use std::io::Write;
 use std::path::Path;
 
-pub(crate) fn check(root: &Path, clear_cache: bool, out: &mut dyn Write) -> i32 {
+/// `--fix`: everything that keeps the song from opening, and every sound that
+/// can be found. What's a choice stays one.
+pub(crate) fn fix(root: &Path, now_ms: i64, out: &mut dyn Write) -> Result<(), String> {
+    let mut done = mend::mend_to_open(root, now_ms)?;
+    for line in ["mend.find", "mend.sounds"] {
+        let sheet = mend::sheet_at(root, true, now_ms, &|| true)?;
+        let rows = sheet.map(|s| s.rows).unwrap_or_default();
+        let fixes = rows.iter().filter_map(|r| r.fixes.first());
+        if { fixes }.any(|f| f.line == line) {
+            // Nowhere to be found: the check says so.
+            done.extend(mend::mend_closed(root, line, now_ms).ok());
+        }
+    }
+    for d in &done {
+        let _ = writeln!(out, "done {d}");
+    }
+    if done.is_empty() {
+        let _ = writeln!(out, "there was nothing to do without asking");
+    }
+    Ok(())
+}
+
+pub(crate) fn check(root: &Path, clear_cache: bool, now_ms: i64, out: &mut dyn Write) -> i32 {
     let mut problems = 0;
     let mut say = |ok: bool, line: String| {
         if !ok {
@@ -30,20 +54,26 @@ pub(crate) fn check(root: &Path, clear_cache: bool, out: &mut dyn Write) -> i32 
         );
         return crate::FAILED;
     }
-    match ProjectFolder::open(root) {
-        Ok(f) => say(
-            true,
-            format!("asset list: {} files", f.manifest().assets.len()),
-        ),
-        Err(AssetError::BadManifest(why)) => {
-            say(false, format!("the asset list is unsafe or damaged: {why}"));
-            say(false, "Backline won't open this project as it is".into());
-            return crate::FAILED;
-        }
+    // Before it's opened, which it may not be.
+    let rows = match mend::sheet_at(root, true, now_ms, &|| true) {
+        Ok(s) => s.map(|s| s.rows).unwrap_or_default(),
         Err(e) => {
-            say(false, format!("the asset list can't be read: {e}"));
+            say(false, format!("it can't be read: {e}"));
             return crate::FAILED;
         }
+    };
+    let told = |r: &Row| {
+        let fixes = r
+            .fixes
+            .iter()
+            .map(|f| format!("\n       {}: {}", f.label, f.line));
+        format!("{}{}", r.says, fixes.collect::<String>())
+    };
+    for r in &rows {
+        say(false, told(r));
+    }
+    if rows.is_empty() {
+        say(true, "every file is present and unchanged".into());
     }
 
     let (mut bundle, report) = match ProjectBundle::open(root, None) {
@@ -56,14 +86,7 @@ pub(crate) fn check(root: &Path, clear_cache: bool, out: &mut dyn Write) -> i32 
             return crate::FAILED;
         }
         Err(e) => {
-            say(false, format!("the song won't load: {e}"));
-            let autosaves = bl_project::autosaves(root).map(|v| v.len()).unwrap_or(0);
-            if autosaves > 0 {
-                let _ = writeln!(
-                    out,
-                    "     {autosaves} autosaves in Project/Autosave may hold a good copy"
-                );
-            }
+            say(false, format!("the song won't open until it's mended: {e}"));
             return crate::FAILED;
         }
     };
@@ -97,7 +120,6 @@ pub(crate) fn check(root: &Path, clear_cache: bool, out: &mut dyn Write) -> i32 
         ),
     );
 
-    let mut played = sounds(bundle.project());
     if let Some(trouble) = &report.trouble {
         say(false, trouble.clone());
     }
@@ -106,38 +128,9 @@ pub(crate) fn check(root: &Path, clear_cache: bool, out: &mut dyn Write) -> i32 
     for a in others.iter().filter(|a| a.id != open) {
         let what = if a.sketch { "sketch" } else { "Alternate" };
         match bundle.in_alternate(&a.id, |b| Ok(sounds(b.project()))) {
-            Ok(s) => {
-                say(
-                    true,
-                    format!("{what} \"{}\": {} sound clips", a.name, s.len()),
-                );
-                played.extend(s);
-            }
+            Ok(n) => say(true, format!("{what} \"{}\": {n} sound clips", a.name)),
             Err(e) => say(false, format!("{what} \"{}\" won't open: {e}", a.name)),
         }
-    }
-
-    let folder = bundle.folder();
-    let bad = folder.verify();
-    if bad.is_empty() {
-        say(true, "every file is present and unchanged".into());
-    }
-    for (id, p) in &bad {
-        let path = folder.get(id).map_or(id.as_str(), |a| a.path.as_str());
-        say(
-            false,
-            match p {
-                AssetProblem::Missing => format!("missing: {path}"),
-                AssetProblem::Changed => format!("changed since it was imported: {path}"),
-            },
-        );
-    }
-    let orphans = played.iter().filter(|id| folder.get(id).is_none()).count();
-    if orphans > 0 {
-        say(
-            false,
-            format!("{orphans} clips point at files the project doesn't list"),
-        );
     }
 
     let cache = bundle.cache_dir();
@@ -182,13 +175,11 @@ pub(crate) fn check(root: &Path, clear_cache: bool, out: &mut dyn Write) -> i32 
     }
 }
 
-/// The file each of its sound clips plays, one entry a clip.
-fn sounds(p: &bl_model::Project) -> Vec<String> {
+fn sounds(p: &bl_model::Project) -> usize {
     let song = p.snapshot();
     let all = song.walk();
     let clips = all.iter().flat_map(|(_, n)| n.every_clip());
-    let sound = clips.filter(|c| !c.is_midi());
-    sound.map(|c| c.asset.clone()).collect()
+    clips.filter(|c| !c.is_midi()).count()
 }
 
 fn mb(bytes: u64) -> String {

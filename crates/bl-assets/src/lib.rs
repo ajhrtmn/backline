@@ -154,6 +154,46 @@ impl ProjectFolder {
         Ok(ProjectFolder { root, manifest })
     }
 
+    /// The list on disk with only what's sound in it, and whether that's all
+    /// of it: for a song whose list is damaged.
+    pub fn salvage(root: impl AsRef<Path>) -> (Manifest, bool) {
+        let mut list = Manifest {
+            version: 1,
+            assets: BTreeMap::new(),
+        };
+        let file = root.as_ref().join(PROJECT_DIR).join(MANIFEST_FILE);
+        let about = match fs::symlink_metadata(&file) {
+            Ok(m) => m,
+            Err(e) => return (list, e.kind() == io::ErrorKind::NotFound),
+        };
+        if !about.is_file() || about.len() > MAX_MANIFEST_BYTES {
+            return (list, false);
+        }
+        let read = fs::read(file).ok();
+        let read = read.and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+        let Some(mut read) = read else {
+            return (list, false);
+        };
+        let versioned = read["version"]
+            .as_u64()
+            .is_some_and(|v| v <= u32::MAX.into());
+        let Some(serde_json::Value::Object(assets)) =
+            read.get_mut("assets").map(serde_json::Value::take)
+        else {
+            return (list, false);
+        };
+        let all = assets.len();
+        for (key, a) in assets {
+            if let Ok(a) = serde_json::from_value::<Asset>(a) {
+                if check_entry(&key, &a).is_ok() {
+                    list.assets.insert(key, a);
+                }
+            }
+        }
+        let whole = versioned && list.assets.len() == all;
+        (list, whole)
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }
@@ -168,6 +208,12 @@ impl ProjectFolder {
 
     pub fn find_by_hash(&self, hash: &str) -> Option<&Asset> {
         self.manifest.assets.values().find(|a| a.hash == hash)
+    }
+
+    /// Take sounds off the list, or put them on it. Their files are the
+    /// caller's to move.
+    pub fn list_mut(&mut self) -> &mut BTreeMap<String, Asset> {
+        &mut self.manifest.assets
     }
 
     pub fn abs_path(&self, a: &Asset) -> PathBuf {
@@ -435,12 +481,26 @@ fn write_and_flush(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut tmp_name = path.file_name().unwrap_or_default().to_os_string();
     tmp_name.push(".tmp");
     let tmp = path.with_file_name(tmp_name);
-    {
-        let mut f = fs::File::create(&tmp)?;
+    // What a crash left there goes, and a link is never written through: a
+    // folder from somebody else could have one to any file.
+    if let Ok(m) = tmp.symlink_metadata() {
+        if !m.is_dir() {
+            fs::remove_file(&tmp)?;
+        }
+    }
+    let write = || {
+        let mut f = fs::File::create_new(&tmp)?;
         f.write_all(bytes)?;
         f.sync_all()?;
+        drop(f);
+        fs::rename(&tmp, path)
+    };
+    let done = write();
+    if done.is_err() {
+        // A full disk isn't helped by half a file.
+        let _ = fs::remove_file(&tmp);
     }
-    fs::rename(&tmp, path)
+    done
 }
 
 #[cfg(test)]

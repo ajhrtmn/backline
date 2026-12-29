@@ -25,11 +25,15 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub mod alternates;
+pub mod autosaves;
+pub mod clean;
 pub mod copies;
 pub mod cores;
 pub mod history;
 mod join;
+pub mod made;
 pub mod media;
+pub mod mend;
 pub mod mixes;
 pub mod patched;
 pub mod print;
@@ -43,8 +47,6 @@ pub mod waves;
 pub const SONG_FILE: &str = "song.loro";
 pub const AUTOSAVE_DIR: &str = "Autosave";
 pub const LOCK_FILE: &str = ".session.lock";
-/// Autosaves kept (at one every 2 minutes, about 40 minutes of history).
-pub const KEEP_AUTOSAVES: usize = 20;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProjectError {
@@ -123,6 +125,12 @@ impl SessionLock {
         ))
     }
 
+    /// Whether another copy of Backline has it now. Changes nothing.
+    fn is_held(project_dir: &Path) -> bool {
+        let file = fs::File::open(project_dir.join(LOCK_FILE));
+        file.is_ok_and(|f| matches!(f.try_lock(), Err(fs::TryLockError::WouldBlock)))
+    }
+
     /// Unlock and remove the file: the session ended cleanly.
     fn release(mut self) {
         drop(self.file.take());
@@ -142,7 +150,24 @@ pub struct ProjectBundle {
     /// How far its history was when it was last saved, if nothing newer was
     /// written beside it since.
     saved: RefCell<Option<Mark>>,
+    /// The autosave written last, how far its song was, and whose it is.
+    autosaved: RefCell<Option<(PathBuf, Mark, String)>>,
+    /// The open one was saved with something new in it, which no autosave has.
+    saved_since_opened: std::cell::Cell<bool>,
+    /// A repair that was worked out ahead, until the next one.
+    planned: Option<mend::Planned>,
+    /// What a clean-up may go by, if the song is as it was then.
+    spares: Option<clean::Spares>,
     lock: SessionLock,
+}
+
+/// A song as it was read, before it's open.
+struct Read {
+    folder: ProjectFolder,
+    alternates: Alternates,
+    project: Project,
+    trouble: Option<String>,
+    stamp: Vec<Option<(std::time::SystemTime, u64)>>,
 }
 
 /// The song's stretched copies while its folder is open: the work on them
@@ -180,6 +205,10 @@ impl ProjectBundle {
             project,
             alternates: Alternates::none(),
             saved: RefCell::default(),
+            autosaved: RefCell::default(),
+            saved_since_opened: Default::default(),
+            planned: None,
+            spares: None,
             lock,
         };
         b.save()?;
@@ -203,50 +232,50 @@ impl ProjectBundle {
             project,
             alternates: Alternates::none(),
             saved: RefCell::default(),
+            autosaved: RefCell::default(),
+            saved_since_opened: Default::default(),
+            planned: None,
+            spares: None,
             lock,
         };
         b.save()?;
         Ok(b)
     }
 
-    /// Open an existing project folder.
+    /// Open an existing project folder. If the song can't be read, nothing in
+    /// its folder was touched, not even its lock: see [`mend::look`].
     pub fn open(root: impl AsRef<Path>, peer: Option<u64>) -> Result<(Self, OpenReport)> {
         let root = root.as_ref();
-        let folder = ProjectFolder::open(root)?;
-        // Lock first, so a second copy of Backline is refused before reading anything.
-        let (lock, unclean) = SessionLock::acquire(&root.join(PROJECT_DIR))?;
-        let song = root.join(PROJECT_DIR).join(SONG_FILE);
         let dir = root.join(PROJECT_DIR);
-        let mut alternates = Alternates::read(&dir);
-        let mut trouble = None;
-        let mut loaded = None;
-        if alternates.open_id() != alternates::MAIN {
-            let id = alternates.open_id().to_owned();
-            match Self::read_alternate(&dir, &alternates, &id, peer) {
-                Ok(p) => loaded = Some(Ok(p)),
+        // A second copy of Backline is refused before anything is read.
+        if SessionLock::is_held(&dir) {
+            return Err(ProjectError::AlreadyOpen(root.to_path_buf()));
+        }
+        // A repair the power went in the middle of: it had been said yes to.
+        if mend::step::is_half_done(root) {
+            mend::finish(root)?;
+        }
+        let mut read = Self::read(root, peer)?;
+        let (lock, unclean) = SessionLock::acquire(&dir)?;
+        // Between the two somebody else may have had it open, and saved it.
+        if Self::stamp(root) != read.stamp {
+            match Self::read(root, peer) {
+                Ok(again) => read = again,
                 Err(e) => {
-                    tracing::warn!("{e}");
-                    trouble = Some(e.to_string());
-                    alternates.fall_back();
+                    if !unclean {
+                        lock.release();
+                    }
+                    return Err(e);
                 }
             }
         }
-        let loaded = loaded.unwrap_or_else(|| {
-            if !song.exists() {
-                return Err(ProjectError::NoSong(root.to_path_buf()));
-            }
-            Self::read_alternate(&dir, &alternates, alternates::MAIN, peer)
-        });
-        let project = match loaded {
-            Ok(p) => p,
-            Err(e) => {
-                // Don't leave a lock behind that would look like a crash next time.
-                if !unclean {
-                    lock.release();
-                }
-                return Err(e);
-            }
-        };
+        let Read {
+            folder,
+            alternates,
+            project,
+            trouble,
+            stamp: _,
+        } = read;
 
         let report = OpenReport {
             previous_session_unclean: unclean,
@@ -260,12 +289,62 @@ impl ProjectBundle {
             known: Default::default(),
             folder,
             saved: RefCell::new(Some(project.mark())),
+            autosaved: RefCell::default(),
+            saved_since_opened: Default::default(),
+            planned: None,
+            spares: None,
             project,
             alternates,
             lock,
         };
         print::clear_unfinished(&b.cache_dir());
         Ok((b, report))
+    }
+
+    /// When the files that make a song were written, and how long they are.
+    fn stamp(root: &Path) -> Vec<Option<(std::time::SystemTime, u64)>> {
+        let dir = root.join(PROJECT_DIR);
+        let files = [SONG_FILE, alternates::LIST_FILE, bl_assets::MANIFEST_FILE];
+        let about = |f: &str| {
+            let m = fs::metadata(dir.join(f)).ok()?;
+            Some((m.modified().ok()?, m.len()))
+        };
+        files.map(about).to_vec()
+    }
+
+    /// What there is to open, without changing anything.
+    fn read(root: &Path, peer: Option<u64>) -> Result<Read> {
+        let stamp = Self::stamp(root);
+        let folder = ProjectFolder::open(root)?;
+        let dir = root.join(PROJECT_DIR);
+        let mut alternates = Alternates::read(&dir);
+        let mut trouble = None;
+        let id = alternates.open_id().to_owned();
+        let mut loaded = None;
+        if id != alternates::MAIN {
+            match Self::read_alternate(&dir, &alternates, &id, peer) {
+                Ok(p) => loaded = Some(p),
+                Err(e) => {
+                    tracing::warn!("{e}");
+                    trouble = Some(e.to_string());
+                    alternates.fall_back();
+                }
+            }
+        }
+        let project = match loaded {
+            Some(p) => p,
+            None if !dir.join(SONG_FILE).exists() => {
+                return Err(ProjectError::NoSong(root.to_path_buf()))
+            }
+            None => Self::read_alternate(&dir, &alternates, alternates::MAIN, peer)?,
+        };
+        Ok(Read {
+            folder,
+            alternates,
+            project,
+            trouble,
+            stamp,
+        })
     }
 
     /// Bring what can be made again back under its limits, the longest
@@ -297,6 +376,9 @@ impl ProjectBundle {
     /// temp file, flushed, then renamed into place.
     pub fn save(&self) -> Result<()> {
         let mark = self.project.mark();
+        if self.saved.borrow().as_ref() != Some(&mark) {
+            self.saved_since_opened.set(true);
+        }
         let file = alternates::file_of(&self.dir(), self.alternates.open_id());
         write_atomic(file, &self.project.save()?)?;
         self.saved.replace(Some(mark));
@@ -315,36 +397,70 @@ impl ProjectBundle {
         self.save()
     }
 
-    /// Write a rolling autosave and prune old ones. `now_ms` comes from the
-    /// caller's clock. Returns the autosave's path.
+    /// Write a rolling autosave if anything changed since the last one, read
+    /// it back, and thin out the old ones ([`autosaves::kept`]). `now_ms` comes
+    /// from the caller's clock. Returns the newest autosave's path.
     pub fn autosave(&self, now_ms: i64) -> Result<PathBuf> {
-        let dir = alternates::autosave_dir(&self.dir(), self.alternates.open_id());
+        let id = self.alternates.open_id();
+        let mark = self.project.mark();
+        if let Some((file, was, of)) = &*self.autosaved.borrow() {
+            // Its length is enough to see that it's still there.
+            let there = || alternates::looks_like_a_song(file);
+            if *was == mark && of == id && there() {
+                return Ok(file.clone());
+            }
+        }
+        let dir = alternates::autosave_dir(&self.dir(), id);
         fs::create_dir_all(&dir)?;
-        // What's saved has to be newer than this once it's left.
-        self.saved.replace(None);
         // Names sort in time order and the oldest are pruned, so a clock that
         // jumps backwards (or a negative time) must never make the newest
         // autosave look oldest: always name it after the last one.
         let last = autosaves_in(&dir)?
             .last()
-            .and_then(|p| {
-                p.file_stem()?
-                    .to_str()?
-                    .strip_prefix("song-")?
-                    .parse::<i64>()
-                    .ok()
-            })
+            .and_then(|p| autosaves::written_ms(p))
             .unwrap_or(-1);
         let stamp = now_ms.max(last + 1).clamp(0, 999_999_999_999_999);
         let path = dir.join(format!("song-{stamp:015}.loro"));
-        write_atomic(&path, &self.project.save()?)?;
+        let bytes = self.project.save()?;
+        write_atomic(&path, &bytes)?;
+        if !autosaves::holds(&path, &bytes)? {
+            let _ = fs::remove_file(&path);
+            return Err(ProjectError::Media(
+                "what was autosaved didn't read back the same: the disk may be failing".into(),
+            ));
+        }
+        drop(bytes);
+        // Only once there's a good new one is an old one let go.
         let all = autosaves_in(&dir)?;
-        if all.len() > KEEP_AUTOSAVES {
-            for old in &all[..all.len() - KEEP_AUTOSAVES] {
+        let times: Vec<i64> = all
+            .iter()
+            .map(|p| autosaves::written_ms(p).unwrap_or(0))
+            .collect();
+        for (old, keep) in all.iter().zip(autosaves::kept(&times)) {
+            if !keep {
                 let _ = fs::remove_file(old);
             }
         }
+        self.autosaved
+            .replace(Some((path.clone(), mark, id.into())));
+        self.saved_since_opened.set(false);
         Ok(path)
+    }
+
+    /// An autosave of the song as it's left, if it was worked on. Before it's
+    /// saved, so that the autosave isn't the newer one of the two.
+    pub(crate) fn second_copy(&self) {
+        let mark = self.project.mark();
+        let worked_on = self.saved.borrow().as_ref() != Some(&mark);
+        let id = self.alternates.open_id();
+        let had = |a: &(PathBuf, Mark, String)| a.2 == id && a.1 != mark;
+        let behind = self.autosaved.borrow().as_ref().is_some_and(had);
+        if !worked_on && !behind && !self.saved_since_opened.get() {
+            return;
+        }
+        if let Err(e) = self.autosave(now_ms()) {
+            tracing::warn!("no second copy: {e}");
+        }
     }
 
     /// Merge an autosave into the open project (CRDT import: lossless), then
@@ -394,10 +510,15 @@ impl ProjectBundle {
     /// Save and release the lock, handing back the document (still usable in
     /// memory). Dropping a bundle without closing it leaves the lock behind,
     /// which the next `open` reports as an unclean session.
+    ///
+    /// If it was worked on, there's an autosave of how it ends as well: a disk
+    /// that spoils the song's file later leaves that one.
     pub fn close(self) -> Result<Project> {
+        self.second_copy();
         self.save()?;
         // Nobody waits for a song that's been closed.
         self.tidy();
+        clean::empty_the_old(self.root(), now_ms());
         let ProjectBundle {
             project,
             lock,
@@ -410,6 +531,12 @@ impl ProjectBundle {
         lock.release();
         Ok(project)
     }
+}
+
+/// This computer's clock.
+fn now_ms() -> i64 {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    now.map_or(0, |d| d.as_millis() as i64)
 }
 
 /// Autosaves of a project folder's song, oldest first.
@@ -537,13 +664,77 @@ mod tests {
     #[test]
     fn autosaves_are_pruned() {
         let d = tempfile::tempdir().unwrap();
-        let b = ProjectBundle::create(d.path().join("P.backline"), "P", Some(1)).unwrap();
-        for i in 0..(KEEP_AUTOSAVES as i64 + 5) {
+        let mut b = ProjectBundle::create(d.path().join("P.backline"), "P", Some(1)).unwrap();
+        for i in 0..30 {
+            touch(&mut b);
             b.autosave(i).unwrap();
         }
+        // The last ten, and the first of the hour.
         let all = autosaves(b.root()).unwrap();
-        assert_eq!(all.len(), KEEP_AUTOSAVES);
-        assert!(all[0].to_string_lossy().contains("song-000000000000005"));
+        let times: Vec<_> = all
+            .iter()
+            .filter_map(|f| autosaves::written_ms(f))
+            .collect();
+        assert_eq!(times, [0, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]);
+    }
+
+    fn touch(b: &mut ProjectBundle) {
+        let kind = NodeKind::AudioTrack;
+        b.project_mut().add_node(None, kind, "T").unwrap();
+    }
+
+    /// An idle night used to push every older one out, twenty times the same.
+    #[test]
+    fn an_idle_song_writes_no_autosaves() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("Idle.backline");
+        let mut b = ProjectBundle::create(&root, "Idle", Some(1)).unwrap();
+        touch(&mut b);
+        let first = b.autosave(1).unwrap();
+        for i in 2..500 {
+            assert_eq!(b.autosave(i).unwrap(), first);
+        }
+        assert_eq!(autosaves(&root).unwrap(), std::slice::from_ref(&first));
+        // One that's gone or broken since isn't counted on.
+        fs::write(&first, b"loro").unwrap();
+        assert_ne!(b.autosave(600).unwrap(), first);
+    }
+
+    /// Whatever happens to the song's file later, there's a second copy.
+    #[test]
+    fn a_closed_song_is_there_twice_and_offers_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("Twice.backline");
+        let mut b = ProjectBundle::create(&root, "Twice", Some(1)).unwrap();
+        b.autosave(1).unwrap();
+        touch(&mut b);
+        let song = b.project().snapshot();
+        b.close().unwrap();
+        let newest = autosaves(&root).unwrap().pop().unwrap();
+        let copy = Project::load(&fs::read(newest).unwrap(), None).unwrap();
+        assert_eq!(copy.snapshot(), song);
+        let (b, report) = ProjectBundle::open(&root, None).unwrap();
+        assert_eq!(report, OpenReport::default());
+        // Opened, looked at and closed: nothing more is written.
+        let before = autosaves(&root).unwrap();
+        b.close().unwrap();
+        assert_eq!(autosaves(&root).unwrap(), before);
+    }
+
+    /// Saved, then autosaved with nothing new, then a crash.
+    #[test]
+    fn an_autosave_with_nothing_new_isnt_offered() {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("Same.backline");
+        let mut b = ProjectBundle::create(&root, "Same", Some(1)).unwrap();
+        touch(&mut b);
+        b.save().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        b.autosave(5).unwrap();
+        b.abandon();
+        let (_b, report) = ProjectBundle::open(&root, None).unwrap();
+        assert!(report.previous_session_unclean);
+        assert_eq!(report.newer_autosave, None);
     }
 
     #[test]

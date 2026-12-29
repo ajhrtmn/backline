@@ -768,6 +768,9 @@ mod ffi {
         fn alternate_name(self: &Project) -> String;
         /// Whether another one was opened since this was last asked.
         fn take_switched(self: &mut Project) -> bool;
+        /// Whether files the engine plays were put back, or changed, since
+        /// this was last asked: then it's to read all of them again.
+        fn take_remade(self: &mut Project) -> bool;
         /// What was wrong with the Alternate that was open last, so the song
         /// itself is open instead; "" if nothing.
         fn open_trouble(self: &Project) -> String;
@@ -1173,6 +1176,15 @@ mod ffi {
         fn set_audio_setup(self: &mut Canvas, setup: &BridgeAudioSetup);
         /// Open the Settings window (the shell's menu).
         fn open_settings(self: &mut Canvas);
+        /// Another song is open: if something's wrong with its files, a
+        /// window says so.
+        fn look_over(self: &mut Canvas, project: &Project, now_ms: i64);
+        /// A song couldn't be opened: a window says what's wrong, and mends it.
+        fn cant_open(self: &mut Canvas, path: &str, why: &str);
+        /// How many things that window shows (0 when it's closed).
+        fn mending_shows(self: &Canvas) -> usize;
+        /// The folder a "look_in" request asked for.
+        fn look_in(self: &mut Canvas, folder: &str);
         /// The start page open or closed.
         fn show_start(self: &mut Canvas, on: bool);
         fn clear_meters(self: &mut Canvas);
@@ -1555,6 +1567,8 @@ pub struct Project {
     recording: std::cell::RefCell<std::sync::Weak<capture::Under>>,
     /// Another Alternate was opened, and the shell hasn't heard yet.
     switched: bool,
+    /// Files that are played were changed by a repair.
+    remade: bool,
     /// The export under way: which Alternate it's of, how far that was, and
     /// the file's name.
     exporting: std::cell::RefCell<Option<(String, bl_model::Mark, String)>>,
@@ -1602,6 +1616,7 @@ impl Project {
             desk: hands::Desk::new(map),
             recording: Default::default(),
             switched: false,
+            remade: false,
             exporting: Default::default(),
         })
     }
@@ -1955,6 +1970,10 @@ impl Project {
         std::mem::take(&mut self.switched)
     }
 
+    fn take_remade(&mut self) -> bool {
+        std::mem::take(&mut self.remade)
+    }
+
     fn open_trouble(&self) -> String {
         self.report.trouble.clone().unwrap_or_default()
     }
@@ -2202,6 +2221,9 @@ impl Project {
         self.log = log;
         if self.alternate() != was {
             self.arrived();
+        }
+        if ran.is_ok() && bl_commands::mend::line_changes_files(line) {
+            self.remade = true;
         }
         match ran {
             Ok(o) => Ok(o.message),

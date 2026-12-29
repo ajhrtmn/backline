@@ -341,3 +341,12 @@
 - The test tone in Settings goes through the listening level too.
 - Fixed: opening a song from outside Backline, or when the last one was gone, forgot the theme, the headers and everything else that's this computer's.
 - Fixed: the bar counted its gaps twice, so things moved into More a little too early.
+- **A damaged song opens.** When a song can't be read, a window says what's wrong in plain words and "Mend it and open it" does the best there is: the newest autosave that's whole, an Alternate that was made from it, a file that's there under another name, or a new song with its recordings where they were played. Its folder isn't touched until you choose, and every repair can be taken back.
+- **Missing sounds are found** by what's in them, whatever they're called now: in the song, in the songs beside it, or in a folder you pick, all at once. File ▸ Check the Song's Files shows what's wrong with a song that's open; "Read every sound" looks for damage nobody has heard yet. Typed: `mend`, `mend.find <folder>`, `mend.undo`.
+- A cloud folder's "conflicted copy" of a song is noticed, and can be put together with it or kept beside it as an Alternate, to compare.
+- **Clean Up** (File menu): the sounds nothing uses in any Alternate or Version go to the song's own bin for 30 days, and those only older Versions use are named with their Versions. Typed: `clean`, `clean.up`, `bin`, `bin.back`.
+- Every join and bounce notes what it was made of, on disk only, so that older Versions can be given something to play when a source is gone (to come).
+- Autosaves go further back in the same room: the last ten, then one an hour, then one a day. Each is read back after it's written, and none is written when nothing changed.
+- `backline doctor <song>` says what mends each thing; `--fix` does what needs no choice, `--undo` takes the last repair back.
+- Fixed: a leftover or planted `.tmp` file could make a save fail, or write somewhere outside the song.
+- Fixed: sending a track to two places, then moving one send onto the other's bus, left the engine playing both.

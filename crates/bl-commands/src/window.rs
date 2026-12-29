@@ -103,6 +103,10 @@ fn listening_button(a: &Args) -> Result<usize> {
 /// A change to the window that ran the command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowChange {
+    /// What's wrong with the song's files, shown, hidden or flipped.
+    Mending(Option<bool>),
+    /// The same for what Clean up found, and the bin.
+    Cleaning(Option<bool>),
     /// The History lane shown, hidden or flipped.
     History(Option<bool>),
     /// See and hear the song as it was at a mark.
@@ -343,6 +347,12 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 },
                 on: a.get(1).map(|w| on_off(spec, w)).transpose()?,
             }),
+            "mend.window" => Ok(WindowChange::Mending(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
+            "clean.window" => Ok(WindowChange::Cleaning(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
             "start" => Ok(WindowChange::Start(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
@@ -859,6 +869,24 @@ CommandSpec {
     usage: "compare.without <track|master> <slot|instrument> [setting]",
     summary: "Hear the difference a plugin or one of its settings makes: its track with it and without it.",
     positional: (2, 3),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "mend.window",
+    aliases: &["health"],
+    usage: "mend.window [on|off]",
+    summary: "Open or close the window that says what's wrong with the song's files, and mends it.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "clean.window",
+    aliases: &[],
+    usage: "clean.window [on|off]",
+    summary: "Open or close the window with the sounds nothing uses, and the song's bin.",
+    positional: (0, 1),
     flags: &[],
     run: |_, _, _| Err(no_window()),
 },

@@ -47,6 +47,15 @@ to CI.
 - **Failure injection** (same files): audio deleted mid-session, project
   folder deleted while open, files left by a crash mid-write, read-only
   project, the project open twice, a clock running backwards.
+- **Damaged songs** (`crates/bl-project/tests/mending.rs`, ADR-0020): songs made
+  by seed, then bytes flipped, files cut off, taken away and swapped, one to
+  several times over; each is opened, mended and every repair taken back. None
+  may crash, lose what could still be read, or differ after Undo. 60 songs at
+  every push, 6,000 others every night (1,000 on Windows); one again with
+  `BL_SEED=<it> BL_SONGS=1`. A power cut at every write of a repair is in
+  `mend/step.rs`; what nobody plans for (a full disk, names of every kind,
+  links, a clock that jumps, a cloud's second copy) in `mend/tests.rs`. The
+  windows are pressed with a pointer in `bl-webui/src/app/mending_tests.rs`.
 - **Performance budgets** (`crates/bl-project/tests/perf.rs`): a 1,024-track,
   10,240-clip session built, snapshotted, saved and loaded; edits and undo on
   it; importing and converting a 2-minute take; stamping a 5-minute recording;
@@ -57,7 +66,7 @@ to CI.
   command log rebuilds the same song. Typed sessions in `tests/commands.rs`.
 - **CLI** (`crates/backline-cli/tests/cli.rs`): new, run, script (a failing
   script saves nothing), doctor (healthy, missing files, unsafe asset list,
-  crash leftovers left untouched), and refusing a song open in the app.
+  crash leftovers left untouched, mending by its own lines and back), and refusing a song open in the app.
 - **Explainers** (`crates/bl-explain`): the build refuses a page it can't read;
   `tests/coverage.rs` checks that every setting of every plugin, instrument,
   MIDI FX and modulator has one; the parser is fuzzed.

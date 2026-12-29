@@ -460,6 +460,15 @@ fn back_and_forth(steps: &[Do]) -> Result<(), String> {
     if again.snapshot().roots != me.song() {
         return Err("another song when it's opened again".into());
     }
+    // Going through its Versions shows each as going to it does, once.
+    let mut walk = again.walk_versions().unwrap();
+    let mut seen = Default::default();
+    while let Some(next) = walk.next(&mut seen) {
+        let (v, there) = next.unwrap();
+        if there != me.p.snapshot_at(&v.id).unwrap() {
+            return Err(format!("{} is another song on the way through", v.name));
+        }
+    }
     Ok(())
 }
 

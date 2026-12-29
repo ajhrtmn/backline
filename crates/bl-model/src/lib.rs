@@ -97,7 +97,7 @@ pub use tempo::{
     grain_quarters, quarters, to_grain, BarBeat, MeterChange, TempoChange, TempoId, TempoMap,
     TempoStep, GRAINS_PER_QUARTER, GRAINS_PER_TICK, MAX_CHANGES, MAX_METER_BAR,
 };
-pub use versions::{Mark, Moment, Past, Version};
+pub use versions::{Mark, Moment, Past, Version, Walk};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ModelError {

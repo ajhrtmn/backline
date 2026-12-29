@@ -6,8 +6,16 @@ and is what the app opens.
 - **Save/open**: atomic writes of `Project/song.loro` and `assets.json`.
 - **Session lock**: an OS file lock on `Project/.session.lock`. A second copy
   of Backline is refused; a crash is detected next time (`OpenReport`).
-- **Autosave** every two minutes into `Project/Autosave/`, pruned to the
-  newest few; recovery merges an autosave in losslessly.
+- **Autosave** (`autosaves.rs`) every two minutes if something changed, into
+  `Project/Autosave/`, read back once it's written: the last 10, then the first
+  of 5 hours and of 5 days. Recovery merges one in losslessly.
+- **Mending** (`mend.rs`, ADR-0020): what's wrong with a song's folder, open or
+  not (`look`, `glance`), and a repair for each thing. `mend/judge.rs` decides
+  (pure), `mend/search.rs` finds sounds by what's in them, `mend/step.rs` swaps
+  files so that a power cut can't halve it and Undo takes it back.
+- **Clean up** (`clean.rs`): the sounds nothing uses, and a bin for 30 days.
+- **What joins and bounces were made of** (`made.rs`): a line each on disk,
+  never held in memory.
 - **Alternates** (`alternates.rs`, ADR-0015): other documents beside the song's
   own in `Project/Alternates/`, one open at a time, each with its autosaves and
   its undo. Damaged, swapped or foreign files are refused, never overwritten.
@@ -23,6 +31,7 @@ and is what the app opens.
 - **Joins** (`join.rs`): writes what's heard of some clips into a new file and
   puts one clip in their place. The old files stay.
 
-Tests: unit tests, `tests/hostile.rs` (damaged files, failure injection),
+Tests: `tests/mending.rs` (damaged songs by seed: `BL_SEED=1 BL_SONGS=6000`),
+unit tests, `tests/hostile.rs` (damaged files, failure injection),
 `tests/alternates.rs` (nothing crosses; stopped at every write; hostile files),
 `tests/perf.rs` (budgets; run with `--release -- --ignored`).

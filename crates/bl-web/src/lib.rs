@@ -107,6 +107,18 @@ pub trait Song {
     fn past(&mut self, _alternate: &str) -> Result<bl_project::history::Life, String> {
         Err("there's no history here".into())
     }
+    /// How the song's files are, at a glance. `None` where it has none.
+    fn mending(&self, _now_ms: i64) -> Option<bl_commands::mend::Sheet> {
+        None
+    }
+    /// What it takes to find the sounds nothing uses, away from the screen.
+    fn to_clean(&self) -> Result<bl_project::clean::Search, String> {
+        Err("save the song to a folder first".into())
+    }
+    /// The next repair was worked out ahead.
+    fn expect_mend(&mut self, _planned: bl_project::mend::Planned) {}
+    /// What the next clean-up may go by, if nothing changed since.
+    fn expect_clean(&mut self, _found: bl_project::clean::Spares) {}
 }
 
 impl Song for Session {

@@ -361,6 +361,22 @@ and especially locally."
 
 The song viewer's Media page shows it (M6b); Clean up in Backline does it (M7b).
 
+**Built in the alpha's piece 3 (Dec 29, 2026, ADR-0020):** File > Clean Up shows the
+sounds nothing uses and those only older Versions do, with names and sizes, and moves the
+first to a bin for 30 days (`clean`, `clean.up`, `bin`). From then on every join and bounce
+notes what it was made of (`Project/made-from.jsonl`). What's left of this section stays
+here for M7b, with two pieces AJ asked for on Dec 29:
+
+- **Old Versions play a stand-in.** A source that's gone for good is played, in the
+  Versions from before the join or bounce, from the matching stretch of the file that was
+  made of it, marked as a stand-in: other effects or fades may be in it. Found through the
+  record, by itself. Then Clean up can offer sources only old Versions use, saying which
+  Versions would play a stand-in. The record is read when a sound is missing, never before.
+- **Several songs at once.** A list of the songs in a folder, with what each could free;
+  one tap for all of them, each into its own bin. The search is there
+  (`bl_project::clean::Search` works without a window); a song that's open or damaged is
+  skipped, and said.
+
 - **Every file, biggest first:** its size, how many times it's used and where (the
   song now, a take, a muted clip, a freeze, which Versions, which Alternates), and
   when it was last used by any of them. A use is a link to its place. What's used
@@ -1731,8 +1747,8 @@ pulled forward on its own.
 | | Groove templates, taken from a clip or a player | §2u has the groove track |
 | | Tap tempo | Nothing |
 | **Everyday basics** | Change any key, with clashes shown; export and share a set | Three fixed sets |
-| | Find missing files: search a folder, match by content, fix them all at once | `doctor` lists them |
-| | Clean up: every file, Version and Alternate by size and use, and safe deleting (§"Clean up") | Nothing is ever deleted |
+| | Find missing files: search a folder, match by content, fix them all at once | Done in the alpha's piece 3 |
+| | Clean up: every file, Version and Alternate by size and use, and safe deleting (§"Clean up") | Unused sounds, with a bin (alpha, piece 3) |
 | | Manage samples and loops, and keep any song's clips as yours (§2g) | Finding, hearing, starring and dropping in |
 | | Notes on a track and on the song | Lyrics & Notes for the song |
 | | Tuner, on any input | Nothing |

@@ -41,6 +41,8 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - A list beside the documents can be wrong as easily as they can. Ask the document whose it is (`began_as`), and never let the list keep a good song shut.
 - **A list of what changed is tested by doing it.** Compare's own test applies the list to A and asks for B; it found what reading didn't: ids that `section.duplicate` changed behind the copy, two swapped plugins told differently from each side, a damaged song with one id twice.
 
+- **Going through many Versions:** `Project::walk_versions` steps back in one copy of the song. `snapshot_at` for each saves and loads the whole song every time (100 Versions: 1.5 s instead of 0.4).
+
 ## Automation and lanes
 
 - Automation, learnt in piece 8: the fader comes 5 ms after a hand, so compare
@@ -98,6 +100,8 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - **Only what changed is painted** (`bl-canvas/src/changed.rs`): the picture is kept in a buffer of its own, two frames are compared triangle by triangle, and the areas that differ are painted again (about 5% of the window while a song plays). The smoke test compares it, playing, with all of it painted afresh. The app logs frames, times and the share painted when it's closed.
 - **AJ's WSL has no graphics card for Linux apps:** Mesa paints with the processor (`llvmpipe`), as on any Linux machine without a driver. Playing took 4.2 cores in a 1592 x 1023 window; now about 1.1. Most of what's left is copying the whole picture to the window: 1.5 cores at 60 frames a second, so what only follows the song is drawn 30 times there. Copying less needs GLX's buffer age, which none of the drivers here has. `GALLIUM_DRIVER=d3d12` uses the graphics card, to compare.
 - **The desktop window on the real screen, without a hand:** run the app with another `HOME` and a copy of the song, silenced (`master.fader -inf`, and the points of the master's own lane: a lane wins from a fader). `session.json` in that `HOME` has the playhead every 2 s; `XSendEvent` presses its buttons.
+
+- **What reads many files goes on a thread first** (`app/mending.rs`): the window works the answer out ahead, hands it to the song (`expect_mend`, `expect_clean`), and then runs the same command line anybody could type. The command goes by it only if the song is still the same.
 
 ## Bridge
 
@@ -276,6 +280,9 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   piece 8a. It runs by itself every night: new fuzz tests get their many cases
   here (above), and a slow one its place in nightly.yml.
 - **Test a shared answer against one made from nothing.** `steps_of` builds both of its sides from the song that shares with the last one, so what's wrong in the sharing is wrong in both. For that, compare with `engine_song(&engine_song_blank())`. And see a new test fail without its fix.
+- **Songs broken by seed** (`bl-project/tests/mending.rs`): a big run is quickest from the test
+  program itself, six of its eight parts at a time: 6,000 songs in two minutes. What it found was
+  never in what was planned: a digit flipped in a list, an Alternate passing for its parent.
 - What rounds to a sample goes wrong once in tens of thousands of cases: the
   128 of every push found nothing in `arrange`. Run a new random test once at
   60,000, and again after each fix.

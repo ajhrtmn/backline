@@ -99,6 +99,23 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
   power lost at any write: none crashes the app, none loses what was still readable, every
   repair can be undone.
 - **Where it starts:** `bl-project` (recovery, `doctor`), the tests named in `alpha-risks.md`, 1.
+- **Clean up came with it** (AJ, Dec 29, 2026: "an easy way to clean up projects and their
+  unused media", without needless storage, memory or processing; and to know where joins and
+  bounces came from, so that sources can go with some sense).
+- **Done (Dec 29, 2026).** 12,000 songs damaged by seed (8001 to 14000, 20001 to 26000), none
+  crashed and none lost what could still be read: 5,176 opened as they were, 6,824 after a
+  repair, 231 of those begun afresh from their sounds since no copy of the song was left.
+  11,769 were whole again. 19,915 repairs, each taken back afterwards, with every recording as it
+  was to the byte.
+  - *It costs a healthy song* 0.6 ms at opening, with 1,000 sounds. What's unused, by 100
+    Versions: 0.4 s on a thread of its own. 50 lost sounds among 5,000 files: 32 ms. What
+    joins were made of holds no memory, with 50,000 of them noted.
+  - *Found on the way, and fixed:* a file name planted as a link could have a save write
+    outside the song; a list of sounds with one digit flipped was believed; an Alternate
+    could pass for the song it came from.
+  - *Set aside, each in the plan (§2, "Clean up"):* old Versions playing a stand-in for a
+    source that's gone, and several songs cleaned up at once.
+  - Decisions: ADR-0020.
 
 ### 4. "No sound" and "Why can't I hear this?"
 - **Delivers:** one place that walks from the device to the speaker with a test tone, finds

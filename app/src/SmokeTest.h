@@ -47,7 +47,9 @@ private:
     BacklineApplication& app;
     std::unique_ptr<Device> device;
     juce::StringArray failures;
-    juce::File songFolder, dropped;
+    juce::File songFolder, dropped, lost;
+    size_t clipsBefore = 0;
+    juce::uint32 opened = 0;
     /** The loudest sample played since it was last set to 0. */
     std::atomic<float> loudest { 0.0f };
     /** When a sound was first played since this was last set to 0 (ms). */

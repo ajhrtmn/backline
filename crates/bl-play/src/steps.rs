@@ -674,6 +674,8 @@ fn strip_steps(
                 || was_sends[k].on != sends[s].on
                 || (new.rides(i, s) && !same)
                 || old.send_busses(o)[k] != new.send_busses(i)[s]
+                // Hands are noted for the track it goes to, whatever its bus.
+                || id_at(old, was_sends[k].to) != id_at(new, sends[s].to)
             {
                 steps.push(Step {
                     slot: s as i32,

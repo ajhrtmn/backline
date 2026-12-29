@@ -174,13 +174,18 @@ Kept current with each milestone. Decisions are recorded in `docs/decisions/`. T
 My Song.backline/
   Audio Files/  MIDI Files/  Samples/  Bounces/  Lyrics & Notes/
   Project/      song.loro (CRDT snapshot) · assets.json (manifest)
-                Autosave/song-<ms>.loro (20 kept) · .session.lock (unclean-shutdown detection)
+                Autosave/song-<ms>.loro (20 at most, further apart the older) · .session.lock
+                (unclean-shutdown detection)
+                Mended/<n>/ (what a repair replaced, and the bin; ADR-0020) ·
+                made-from.jsonl (what joins and bounces were made of)
                 Cache/ (converted copies, ADR-0003; Waves/ for waveforms; Compare/ for
                 what was compared by ear, 1 GB at most; Versions/ for
                 songs as they were; never synced)
                 alternates.json · Alternates/<id>.loro (only once there are some, ADR-0015)
                 Autosave/<id>/ (theirs) · Old Copies/ (what was dropped, removed or damaged)
 ```
+
+**Mending (alpha piece 3, ADR-0020).** `bl-project/src/mend.rs` looks (`look`, `glance`), `mend/judge.rs` says what's wrong and what helps (pure), `mend/search.rs` finds sounds by what's in them, `mend/step.rs` swaps files in a way that a power cut can't halve and Undo takes back. `clean.rs` is Clean up and the bin, on the same steps. `bl-commands/src/mend.rs` makes a line of every fix and a `Sheet` of it all; `bl-webui/src/app/mending.rs` draws that; `backline doctor` prints it. The app calls `Canvas::look_over` after a song opens and `Canvas::cant_open` when one doesn't. After a repair `take_remade` has the engine read its files anew.
 
 **Alternates (M6 piece 11, `bl-project/src/alternates.rs`).** The song itself is "main" and stays in `song.loro`; each other one is a whole Loro document of its own. The audio, the asset list, the cache and the lock are the folder's, shared by all.
 - *Switching* (`ProjectBundle::switch_alternate`): the one that's left is saved, the other is taken from memory (it stays there with its undo until the song is closed) or read from its file, and `alternates.json` says which is open. The order is what makes it safe: a crash between any two of those writes leaves files that are each whole and a list that names one of them. `tests/alternates.rs` stops it at every write.
@@ -228,8 +233,10 @@ My Song.backline/
 | `Cache/Compare/` | renders to compare by ear | 1 GB | as they're made |
 | `Cache/Waves/` | outlines | 256 MB | when the song is closed |
 | `Cache/Versions/` | songs as they were | 64 MB | when the song is closed |
-| `Autosave/` | the last of each Alternate | 20 each | as they're made |
-| `Plugin States/`, `Clip Patches/`, `Old Copies/`, `Audio Files/` | what can't be made again | none | never by itself: Clean up (plan §2) asks |
+| `Autosave/` | of each Alternate the last 10, then the first of 5 hours and 5 days | 20 each | as they're made |
+| `Mended/` | the originals of repairs; what Clean up put in the bin | none; the bin 30 days | originals when you say so (`mend.forget`), the bin when the song is closed after its 30 days |
+| `made-from.jsonl` | a line for each join and bounce, on disk only | 256 MB is read | never |
+| `Plugin States/`, `Clip Patches/`, `Old Copies/`, `Audio Files/` | what can't be made again | none | never by itself: sounds nothing uses go to the bin with Clean up |
 
 A new store that can be made again uses `bl_project::shelf` and gets a line here.
 

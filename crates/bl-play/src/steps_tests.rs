@@ -685,6 +685,16 @@ fn a_ridden_send_is_put_in_the_chain_once() {
     assert_eq!(whats(&plan(&a, &held)), [StepKind::Fader]);
 }
 
+/// Found by the nightly: with the same bus number and level, the engine went on
+/// writing what hands did to the send of the track it went to before.
+#[test]
+fn a_send_to_another_track_on_the_same_bus_is_told_to_the_engine() {
+    let add = ["track.add aux Verb", "track.add aux Room"];
+    let before: Vec<&str> = [BAND, &add, &["send.set A Verb -6"]].concat();
+    let p = steps_of(&before, &["send.remove A Verb", "send.set A Room -6"]);
+    assert!(whats(&p).contains(&StepKind::Send), "{:?}", whats(&p));
+}
+
 /// Found by the nightly: the side of the fader was only looked at for a send
 /// that goes somewhere.
 #[test]
