@@ -397,6 +397,28 @@ impl EditState {
         self.keep_scroll(view, &rows);
     }
 
+    /// Tracks without heights of their own are this high from now on. `keep`,
+    /// or else what's at the window's top, stays where it is.
+    pub(crate) fn fit_heads(&mut self, view: &SongView, high: f32, keep: Option<&str>) {
+        if high == self.row_height {
+            return;
+        }
+        let rows = self.shown_rows(view);
+        let node = rows
+            .iter()
+            .find(|&&i| Some(view.nodes[i].id.as_str()) == keep);
+        let (part, share) = (0, 0.0);
+        let spot = match node {
+            Some(&node) => Some(Spot { node, part, share }),
+            None => self.spot_at(view, &rows, self.scroll_y),
+        };
+        let down = spot.map(|s| self.y_of(view, &rows, s) - self.scroll_y);
+        self.row_height = high;
+        if let Some((s, down)) = spot.zip(down) {
+            self.scroll_y = self.y_of(view, &rows, s) - down;
+        }
+    }
+
     /// Share the window between the tracks without heights of their own,
     /// beside what those and the open lanes take.
     pub(crate) fn fit_rows(&mut self, view: &SongView, rows: &[usize]) {
@@ -428,6 +450,7 @@ impl EditState {
         self.heights.clear();
         self.lane_heights.clear();
         self.row_height = ROW;
+        self.heads.fits = true;
         self.tall = 1.0;
         self.keep_fitting = false;
     }

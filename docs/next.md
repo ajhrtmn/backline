@@ -1,27 +1,26 @@
-# Next: the look first (fader caps, track headers), then on with M6b piece 4
+# Next: colours and themes, the last of the look before the desktop alpha
 
-**What it's for:** AJ wants the look and the metaphor right before more is built on them (Dec 29). This piece builds the fader cap and the track headers AJ chose from the pictures. When it's done, every fader reads exactly and is easy to grab, and you arrange what's on your track headers yourself, starting from a ready-made set. After it, our engine goes on with piece 4, and later the page plays with this look.
+**What it's for:** AJ wants to choose colours and themes, have controls in the track's colour, and pass all of that on as a file. When it's done you pick a theme from pictures that change the whole window as you tap, tint each track's controls in its colour, and share a theme or a header layout by dropping a file. After it comes the desktop alpha: a whole DAW that other people can test (plan §4, "The order from Dec 29").
 
 **Model and effort:** Opus 5.6, high.
 
-**Decided:** a new user gets the Pointer cap and the set Mix as you go; all seven caps are built, as a setting. If CI's Macs are red on "painted right" or the library search, see `c448347`.
+**First:** pictures of a few themes for AJ to choose from, on a board like the one in `M6b-ux.md`; build after that. Ask what they think of the headers and Arrange now that they've used them.
 
-**State:** the three failing checks of Dec 29 are fixed: a stretch brought twice, the Macs' painting check, the Intel Mac's search. Of piece 4 only the first step is there: an instrument with its MIDI FX is one part, `bl_dsp::note_slot`, and the desktop runs it. Our engine doesn't play instruments yet.
+**State:** built on Dec 29: seven fader caps, headers that stack and spread by width, Arrange by hand, copying plugins with Option. Our own engine (M6b piece 4) waits until after the alpha: only its first step is there, `bl_dsp::note_slot`.
 
 **Read**
 ```gw
-section docs/milestones/M6b-ux.md Wanted: a fader cap
-section docs/milestones/M6b-ux.md Wanted: it asks
+section docs/milestones/M6b-ux.md Wanted: colours, themes
+section docs/milestones/M6b-ux.md Wanted: customizing
 section docs/design/backline-rules.md Accent
-section docs/design/backline-rules.md Hands
+section docs/design/backline-rules.md Say it more
+section docs/design/backline-rules.md Making it your own
 ```
 
-**Where:** `bl-webui/src/fader.rs` (both faders), `header_level` and `header_switches` in `app.rs`, `heights.rs`, `fold.rs` (what gives way first). `faderCap` in `design/tokens.json` and the Fader rule change with the cap. What's on the headers is a setting of the window, by command, with undo.
+**Where:** `bl-webui/src/theme.rs` reads `design/tokens.json`; `Theme::own` is the track's colour while its strip is drawn (`level_by`), used by the caps so far. `app/arranging.rs` has the tray to put this in. Prefs are in `App::prefs`.
 
-**Watch out for:** a fader is known by its own id, not its place (`fader_with`). Smoke pictures and the header tests look for controls where they are now. A header is painted for 1,024 tracks: its budget stays.
-
-**Then, piece 4** (`M6b.md`, 4; `docs/notes.md`, "Our engine beside Tracktion's"): give `bl-engine` a step that plays a strip's notes through a `NoteSlot`, then the cycle, the smoothing of jumps (`SeamPlugin.cpp`), the click, and `songOf` with lanes, tempo and instruments.
+**Watch out for:** `Theme` is cloned for every strip that's drawn: keep it small. The painter repaints all when textures change, and a theme changes every colour. JUCE's own windows take their colours from the generated `bl/Tokens.h`.
 
 **Ask AJ:** did the Windows app take the typing delay away? Does its window resize? From January 3: is the song still on their iPhone ("Song", "Here before")? Into ADR-0019.
 
-**Done when:** the caps to choose from and headers that go from flat to tall as they narrow are in the app, on the desktop and in the page, at every height and by touch, with before and after pictures; every test is green.
+**Done when:** a theme and tinted controls are chosen by tapping pictures, on the desktop and in the page; every theme passes the readability tests; a theme file goes out and comes back the same, and a damaged or hostile one changes nothing.

@@ -2305,6 +2305,78 @@ backline/
 
 ## 4. Milestones (brief's M0–M9; spec items and tests folded in)
 
+**The order from Dec 29, 2026 (AJ).** "I also want to like get to an "alpha" for this whole
+thing that is a full functioning DAW that can be tested by other people easily on desktop,
+then we can do the custom engine and web and collab and beyond..." So:
+
+1. **The look** first (`docs/milestones/M6b-ux.md`, the "Wanted" sections): caps, headers,
+   Arrange, then colours and themes.
+2. **The desktop alpha, on Tracktion:** what M0 to M6 built, made good enough for somebody
+   else's first evening. It opens with a list of what's missing, for AJ to order: installers
+   for Windows, Mac and Linux that open without a fight, a first run that finds the sound and
+   plays, a song kept safe whatever happens, a way to send feedback that sends nothing
+   unasked, the quick basics of M7b that a tester would miss at once, and a page that says
+   what it is. Its exit test: five people who aren't AJ record, arrange, mix and export a
+   song on their own computers without help.
+   **Really good logs** (AJ: "Will need really good logs and such for debugging"). What there is
+   to build on: `bl-metrics` (rotating logs, real-time-safe events), the crash reporter, the
+   command log with replay (ADR-0004), `backline doctor`. What it has to come to: from one
+   file a tester hands over, we can see the computer and its sound devices, every command
+   with its time, dropouts and what was loading then, plugins with their versions, refusals
+   and errors with their cause, and the crash with its stack; and play the same commands
+   again here. "Report a problem" makes that file, shows what's in it in plain words, leaves
+   out song and folder names unless they're ticked, and sends nothing by itself.
+   **When something goes wrong with a song** (AJ: "Session repair/merge reconciliation and stuff
+   for when and if shit hits the fan somehow would be good, even if some part gets borked,
+   the hope is that most things can be fixed easily"). There already are the rolling
+   autosaves, recovery that merges the newest one back in, Versions, and the readable folder.
+   To add: a song that's damaged opens with all that can be read; it says in plain words what
+   it couldn't, piece by piece (a missing or cut-off recording, a plugin that falls over, a
+   part of the document that makes no sense), each with its fix beside it: find the file,
+   take it from an autosave or a Version, leave the plugin out for now, or go on without.
+   Two copies of a song that went their own ways are put together, with what differs shown
+   side by side (Compare, Bring over). The damaged original is kept whole until you say
+   otherwise, and every repair can be undone. `backline doctor` does the same without a
+   window. Its test breaks songs on purpose, by seed: bytes flipped, files cut off, taken
+   away or swapped, power lost at any write. None may crash the app, and none may lose what
+   was still readable.
+   **Everything that can go wrong,** what's there against it and what isn't, in the order it's
+   built: `docs/milestones/alpha-risks.md`.
+3. **Then** our own engine (M6b piece 4 on), Backline Web, sharing, and the rest as below.
+
+**Plugins where there are none** (web, phones; also a computer that lacks one). AJ: "we need an
+elegant way to 1) hide them in the GUI, 2) find a way to render the audio accurately cross
+platforms without the plugins, even if that is somehow like a "freeze" render, that can only
+be muted and soloed but not touched or edited? ... it needs to be seemless and not break
+shit." For the web work after the alpha, with an ADR of its own first:
+
+- **A stand-in is a freeze** (M3's) that keeps itself fresh: the desktop renders every track
+  that uses an installed plugin, before the fader, in the background, and saves it with the
+  song. Elsewhere that's what plays; fader, pan, mute, solo, sends and their lanes stay live.
+- **On screen the plugin is one quiet tile,** "Plays as made on the desktop", locked and not
+  vanished, so nobody wonders where the sound comes from. Our own plugins on that track stay
+  editable where they come after the installed ones.
+- **Nothing is lost:** the plugin and its settings stay in the song untouched, and are back
+  on the desktop. When what's before it changes (a note, a clip, the tempo), its fingerprint
+  no longer fits: the track says it needs a fresh render and plays the old one where that's
+  still true, silence nowhere without a word.
+- **No bloat** (AJ: "We also don't want project file/media file bloat - be smart about how and
+  when and where that type of thing happens"), for these and for everything Backline writes:
+  only what's needed (a render for a track that really uses an installed plugin, and only
+  once the song has rested a while); one current one, replaced and never piled up; compressed
+  without loss; what can be made again lives in the song's cache, which is safe to delete,
+  never beside your recordings; and it goes along with a song only when it's going somewhere
+  without those plugins, with its size said first. Each song says what its folder holds and
+  what of it can go (§2, Clean up), and a test keeps an hour's work from growing it past a
+  budget.
+- **To find out first:** how large these are and what goes along when a song is opened on
+  the web; plugins that play on from track to track (sidechains, busses); an instrument that
+  isn't there, whose notes one of ours can play meanwhile if you say so.
+
+**The web has no date** (AJ, Dec 29, 2026): "Alpha first". January 22, 2027, when BandLab's
+Studio leaves its free plan, was M6b's aim; it no longer steers anything.
+
+
 Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): before, the screens it touches are walked and the fixes and decisions written in `docs/milestones/Mx-ux.md`; after, the result is checked against the design rules and fresh screenshots, and what's left goes in the report.
 
 | # | Build | Done when |

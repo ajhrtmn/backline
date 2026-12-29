@@ -202,6 +202,40 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "insert.copy",
+        aliases: &["insert.duplicate"],
+        usage: "insert.copy <track|master> <slot> [slot] [--to <track|master>]",
+        summary: "Copy a plugin with all its settings to another slot, on the same track (right after it, if you name no slot) or another. What's in that slot moves down.",
+        positional: (2, 3),
+        flags: &[("to", true)],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = target(ws.project(), &s, a.at(0))?;
+            let i = slot(a, 1)?;
+            let to = match a.flag("to") {
+                Some(t) => target(ws.project(), &s, t)?,
+                None => target(ws.project(), &s, a.at(0))?,
+            };
+            let at = match (a.count() > 2, a.flag("to")) {
+                (true, _) => slot(a, 2)?,
+                (false, None) => i + 1,
+                (false, Some(_)) => usize::MAX,
+            };
+            let (got, let_go) = ws.project_mut().copy_insert(n.strip, i, to.strip, at)?;
+            let more = match let_go {
+                true => ", without its sidechain: that track can't key it there",
+                false => "",
+            };
+            Ok(Outcome::changed(format!(
+                "\"{}\" insert {} copied to \"{}\" insert {}{more}",
+                n.path,
+                i + 1,
+                to.path,
+                got + 1
+            )))
+        },
+    },
+    CommandSpec {
         name: "insert.sidechain",
         aliases: &["sidechain", "insert.key"],
         usage: "insert.sidechain <track> <slot> <source track|off>",

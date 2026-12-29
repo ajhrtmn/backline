@@ -288,6 +288,12 @@
 > scale.lock off
   Song: scale lock off
   = settings
+> insert.copy Vox 1
+  Vox: Compressor added in slot 2
+  = Compressor on Vox
+> insert.remove Vox 2
+  Vox: Compressor removed from slot 2
+  = Compressor on Vox
 > note.edit Keys#1 #1 --pitch D#4
   Keys: MIDI clip at bar 1: 1 note changed
   = 1 clip on Keys

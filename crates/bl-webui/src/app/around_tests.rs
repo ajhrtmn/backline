@@ -39,6 +39,7 @@ impl Hand {
             shapes: Vec::new(),
             dt: 1.0 / 60.0,
         };
+        h.app.low_tracks(crate::heights::ROW);
         for _ in 0..3 {
             h.step(vec![]);
         }
@@ -177,7 +178,7 @@ impl Hand {
     /// The middle of one part of a zoom control.
     pub fn control(&self, height: bool, part: i32) -> Pos2 {
         let e = &self.app.edit;
-        let right = e.lanes.left() - 4.0;
+        let right = e.lanes.left() - 12.0;
         let one = (crate::zoom::WIDE - 4.0) / 2.0;
         let left = right - crate::zoom::WIDE + if height { one + 4.0 } else { 0.0 };
         let x = left + one / 2.0 + part as f32 * (one / 2.0 - 8.0);

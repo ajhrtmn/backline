@@ -38,6 +38,21 @@ Backline's accent is orchid, in four shades from `design/tokens.json`:
 - **BL-TCH-02** · SHOULD · A target a finger needs is 24 points or more each way, or has a bigger one that does the same (a send's small dot, and the menu its name opens).
 - **BL-TCH-03** · SHOULD · What a drag will do shows beyond the finger (the scissors' line runs down the whole clip), and it happens on letting go, so it can be lined up first.
 
+## Faders
+
+- **BL-FDR-01** · MUST · A fader's cap has one line at the exact level, and hides as little of the scale as it can; the scale is on both its sides. Seven caps and four colours to choose from (`bl-webui/src/cap.rs`); Pointer in orchid is what a new user gets. *Dec 29, 2026 (AJ).*
+- **BL-FDR-02** · MUST · Whatever its cap, a fader is taken hold of in the same place, 44 points high, and a cap that's taken hold of doesn't jump. A fader lying down has the same cap.
+
+## Track headers
+
+- **BL-HDR-01** · MUST · What's on the headers, and in which order, is the user's. Wide lies flat, narrow stacks up and grows taller; "more" only where it's too small, and what's folded opens with a tap. The name always stays (`bl-webui/src/header.rs`). *Dec 29, 2026 (AJ).*
+- **BL-HDR-02** · MUST · One layout for all tracks of a height, so parts line up down the page.
+
+## Making it your own
+
+- **BL-OWN-01** · MUST · What has a look is changed on the thing itself or on a picture of it, by dragging or a tap, and everything follows at once. Undo and Done are always there; a command and a menu do the same. *Dec 29, 2026 (AJ).*
+- **BL-OWN-02** · MUST · Nothing moves away from under a hand that holds something: heights and scroll wait until it lets go.
+
 ## Knobs
 
 - **BL-KNB-01** · MUST · Every rotary setting uses the one knob (`bl-webui/src/knob.rs`): vertical drag, Shift for fine, wheel and arrow keys to step, double-click to reset, a readout underneath, one command per gesture.

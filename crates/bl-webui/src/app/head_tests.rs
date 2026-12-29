@@ -22,7 +22,11 @@ fn open(size: Vec2, row: f32) -> H {
             .unwrap();
     }
     let mut app = App::new(&song);
-    app.edit.row_height = row;
+    // Headers as they come, or lower than they'd be.
+    if row != 56.0 {
+        app.low_tracks(row);
+        app.edit.heads.set_width(heads::WIDTH);
+    }
     let ctx = egui::Context::default();
     let mut h = H {
         song,

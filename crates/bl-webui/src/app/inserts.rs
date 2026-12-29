@@ -12,7 +12,7 @@ use crate::knob::{law_knob, mod_ring, Look, ModRing, Travel};
 use crate::law::{value_text, ControlLaw, Shape};
 use crate::theme::Theme;
 use bl_web::{InsertView, NodeView, ParamView};
-use egui::{vec2, Align2, CornerRadius, FontId, Rect, RichText, Sense, Stroke};
+use egui::{vec2, Align2, Color32, CornerRadius, FontId, Rect, RichText, Sense, Stroke};
 
 /// Slots a strip shows before any are filled (plan §2q).
 pub(crate) const FIRST_SLOTS: usize = 5;
@@ -26,6 +26,28 @@ pub(crate) const HINT_AFTER: usize = 8;
 struct SlotDrag {
     node: String,
     from: usize,
+}
+
+/// A plugin on its way to another slot, by the pointer; with a plus if it's
+/// a copy.
+fn carried(ui: &egui::Ui, t: &Theme, at: egui::Pos2, name: &str, copy: bool) {
+    let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("carried insert"));
+    let g = ui.ctx().layer_painter(layer);
+    let word = if copy {
+        format!("+ {name}")
+    } else {
+        name.to_owned()
+    };
+    let word = g.layout_no_wrap(word, FontId::proportional(t.size(1)), t.accent_bright);
+    let r = Rect::from_min_size(at + vec2(12.0, 8.0), word.size() + vec2(12.0, 6.0));
+    g.rect(
+        r,
+        CornerRadius::same(4),
+        t.raise,
+        Stroke::new(1.0, t.accent),
+        egui::StrokeKind::Inside,
+    );
+    g.galley(r.min + vec2(6.0, 3.0), word, t.text);
 }
 
 /// Slots to show for a strip: the filled ones and one empty, at least
@@ -49,7 +71,7 @@ fn fitted(
     g: &egui::Painter,
     name: &str,
     size: f32,
-    colour: egui::Color32,
+    colour: Color32,
     width: f32,
 ) -> std::sync::Arc<egui::Galley> {
     for smaller in [0.0, 1.0] {
@@ -99,8 +121,20 @@ impl App {
         out: &mut Vec<String>,
     ) {
         for i in 0..rows.min(bl_model::MAX_INSERTS) {
-            self.insert_slot(ui, n, i, false, out);
+            self.insert_slot(ui, n, i, false, None, out);
         }
+    }
+
+    /// One in a track's header, `tall` points high.
+    pub(super) fn head_slot(
+        &mut self,
+        ui: &mut egui::Ui,
+        n: &NodeView,
+        i: usize,
+        tall: f32,
+        out: &mut Vec<String>,
+    ) {
+        self.insert_slot(ui, n, i, false, Some(tall), out);
     }
 
     /// The inspector's INSERTS section: slots, the hint past eight, and the
@@ -113,7 +147,7 @@ impl App {
     ) {
         let t = self.theme.clone();
         for i in 0..slots_for(n) {
-            self.insert_slot(ui, n, i, true, out);
+            self.insert_slot(ui, n, i, true, None, out);
             let open = self
                 .open_insert
                 .as_ref()
@@ -143,16 +177,20 @@ impl App {
         n: &NodeView,
         i: usize,
         wide: bool,
+        tall: Option<f32>,
         out: &mut Vec<String>,
     ) {
         let t = self.theme.clone();
         let ins = n.inserts.get(i);
-        let h = if wide {
+        let h = if let Some(tall) = tall {
+            tall
+        } else if wide {
             t.size(2) + 8.0
         } else {
             t.size(1) + 4.0
         };
-        let w = (ui.available_width() - 4.0).max(20.0);
+        let edge = if tall.is_some() { 0.0 } else { 4.0 };
+        let w = (ui.available_width() - edge).max(20.0);
         let sense = if ins.is_some() {
             Sense::click_and_drag()
         } else {
@@ -163,16 +201,26 @@ impl App {
             .open_insert
             .as_ref()
             .is_some_and(|(id, s)| id == &n.id && *s == i);
+        // With Option (Alt) it's copied, to any track's slots.
+        let copies = ui.input(|i| i.modifiers.alt);
         let dropping = resp
             .dnd_hover_payload::<SlotDrag>()
-            .is_some_and(|p| p.node == n.id);
-        let size = if wide { t.size(1) } else { t.size(0) };
+            .is_some_and(|p| copies || p.node == n.id);
+        let size = if wide || tall.is_some() {
+            t.size(1)
+        } else {
+            t.size(0)
+        };
         if ui.is_rect_visible(r) {
             let g = ui.painter();
             g.rect(
                 r,
                 CornerRadius::same(2),
-                if open { t.raise } else { t.bg },
+                match (open, ins, tall) {
+                    (true, ..) => t.raise,
+                    (_, None, Some(_)) if !resp.hovered() => Color32::TRANSPARENT,
+                    _ => t.bg,
+                },
                 Stroke::new(1.0, if dropping || open { t.accent } else { t.line }),
                 egui::StrokeKind::Inside,
             );
@@ -267,7 +315,7 @@ impl App {
                     g.text(
                         name_at,
                         Align2::LEFT_CENTER,
-                        "—",
+                        if tall.is_some() { "+ Insert" } else { "—" },
                         FontId::proportional(size),
                         t.muted,
                     );
@@ -292,6 +340,9 @@ impl App {
                 node: n.id.clone(),
                 from: i,
             });
+            if let (true, Some(at)) = (resp.dragged(), ui.input(|i| i.pointer.hover_pos())) {
+                carried(ui, &t, at, &x.name, copies);
+            }
             if resp.clicked() {
                 self.edit.selected_track = Some(n.id.clone());
                 self.open_insert = if open { None } else { Some((n.id.clone(), i)) };
@@ -304,7 +355,7 @@ impl App {
                 )
             } else if x.known {
                 format!(
-                    "Insert {}: {} (click for settings, drag to move)",
+                    "Insert {}: {} (click for settings, drag to move, with Option or Alt to copy)",
                     i + 1,
                     x.name
                 )
@@ -335,6 +386,26 @@ impl App {
                     }
                 }
                 ui.separator();
+                ui.menu_button("Copy to…", |ui| {
+                    if ui.button("The next slot").clicked() {
+                        out.push(format!("insert.copy {path} {}", i + 1));
+                        ui.close();
+                    }
+                    ui.separator();
+                    egui::ScrollArea::vertical()
+                        .max_height(320.0)
+                        .show(ui, |ui| {
+                            let all = self.view.nodes.iter().chain([&self.view.master]);
+                            for to in all.filter(|to| to.id != n.id && to.kind != "folder_stack") {
+                                if ui.button(&to.name).clicked() {
+                                    let to = quote(&to.path);
+                                    out.push(format!("insert.copy {path} {} --to {to}", i + 1));
+                                    ui.close();
+                                }
+                            }
+                        });
+                });
+                ui.separator();
                 if ui
                     .button(if x.bypass { "Bring back" } else { "Bypass" })
                     .clicked()
@@ -357,7 +428,15 @@ impl App {
             egui::Popup::menu(&resp).show(|ui| plugin_picker(ui, &t, &path, n, out));
         }
         if let Some(p) = dropped {
-            if p.node == n.id && p.from != i && !n.inserts.is_empty() {
+            if copies {
+                let mut all = self.view.nodes.iter().chain([&self.view.master]);
+                let from = all.find(|m| m.id == p.node);
+                if let Some(from) = from.filter(|m| m.id != n.id || p.from != i) {
+                    let (from, slot) = (quote(&from.path), p.from + 1);
+                    out.push(format!("insert.copy {from} {slot} {} --to {path}", i + 1));
+                    self.open_insert = None;
+                }
+            } else if p.node == n.id && p.from != i && !n.inserts.is_empty() {
                 let to = i.min(n.inserts.len() - 1);
                 if to != p.from {
                     out.push(format!("insert.move {path} {} {}", p.from + 1, to + 1));

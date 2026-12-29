@@ -122,6 +122,13 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Shorter Tracks", Do::Key(Action::ShorterTracks))),
         Some(("Fit Tracks to the Window", Do::Key(Action::FitTracks))),
         Some(("Standard Track Heights", Do::Key(Action::StandardTracks))),
+        None,
+        Some(("Arrange Track Headers", Do::Line("header.arrange"))),
+        Some(("Headers: Clean", Do::Line("header.parts clean"))),
+        Some(("Headers: Mix as You Go", Do::Line("header.parts mix"))),
+        Some(("Headers: Studio", Do::Line("header.parts studio"))),
+        Some(("Tracks as High as Their Headers", Do::Line("header.fit"))),
+        Some(("Fader Cap…", Do::Type("fader.cap "))),
     ]),
     ("Help", &[
         Some(("Keys", Do::Key(Action::CheatSheet))),

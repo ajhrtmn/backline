@@ -50,6 +50,9 @@ fn state(position: i64, playing: bool) -> Option<TransportState> {
 
 fn canvas(song: &mut Session) -> Canvas {
     let mut c = Canvas::new(song);
+    // As much on the lanes as there can be: the headers have their own.
+    c.app_mut()
+        .apply_prefs("header_fit=false\nheader_width=232");
     c.app_mut().edit.row_height = 32.0;
     c.app_mut().panes = bl_webui_panes();
     c.app_mut().set_transport(state(0, false));
@@ -73,6 +76,53 @@ fn bl_webui_panes() -> bl_webui::app::Panes {
         right: false,
         command: false,
     }
+}
+
+/// Headers with everything on them, on every one of 1,024 tracks: while the
+/// song plays, and while their edge is dragged, which lays them all out anew
+/// at every frame.
+#[test]
+#[ignore = "timing: run by the budget step"]
+fn a_frame_with_full_headers_on_1024_tracks_is_under_4_ms_also_while_they_are_widened() {
+    let mut s = Session::empty().unwrap();
+    s.run("track.add aux Verb", 0).unwrap();
+    s.run("track.add aux Echo", 0).unwrap();
+    for t in 0..1_022 {
+        s.run(&format!("track.add audio T{t}"), 0).unwrap();
+        if t < 64 {
+            for plugin in ["compressor", "gate", "utility", "limiter"] {
+                let line = format!("insert.add T{t} {plugin}");
+                s.run(&line, 0).unwrap();
+            }
+            s.run(&format!("send.set T{t} Verb -9"), 0).unwrap();
+            s.run(&format!("send.set T{t} Echo -12"), 0).unwrap();
+        }
+    }
+    let mut c = Canvas::new(&s);
+    c.app_mut().panes = bl_webui_panes();
+    c.app_mut()
+        .apply_prefs("header_parts=name,switches,level,pan,inserts,sends,io");
+    let mut timed = |each: &dyn Fn(&mut Canvas, &mut Session, i64)| {
+        (0..3).for_each(|_| drop(c.run(&mut s, 1920, 1080, 1.0, 0)));
+        let mut ms: Vec<f64> = (0..200)
+            .map(|k| {
+                each(&mut c, &mut s, k);
+                let t = Instant::now();
+                c.run(&mut s, 1920, 1080, 1.0, 0);
+                t.elapsed().as_secs_f64() * 1000.0
+            })
+            .collect();
+        assert!(c.app().edit.rows.len() >= 4, "headers in view");
+        ms.sort_by(f64::total_cmp);
+        (ms[100], ms[180])
+    };
+    let plays = timed(&|c, _, k| c.app_mut().set_transport(state(k * 800, true)));
+    let widened = timed(&|c, s, k| {
+        c.app_mut()
+            .run(s, &format!("header.width {}", 200 + 3 * k), 0);
+    });
+    println!("full headers on 1,024 tracks: {:.2} ms typical while playing ({:.2} at the 90th percentile), {:.2} while they're widened ({:.2})", plays.0, plays.1, widened.0, widened.1);
+    assert!(plays.0 < 4.0 * slack() && widened.0 < 4.0 * slack());
 }
 
 /// 10 tracks of 50 MIDI clips with 8 notes each, all in view.

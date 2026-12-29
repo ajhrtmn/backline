@@ -6,7 +6,7 @@
 use crate::edit::{self, EditState};
 use crate::explain::{self, Explains};
 use crate::fader::{fader_with, FaderOutput};
-use crate::knob::{knob, law_knob, Look, PanMode, Spec, Travel};
+use crate::knob::{knob_with, law_knob, Look, PanMode, Spec, Travel};
 use crate::meter::{meter, Reading, Readout};
 use crate::taper::{db_text, db_to_pos, pos_to_db, round_db};
 use crate::theme::Theme;
@@ -17,6 +17,7 @@ use egui::Rect;
 use std::sync::Arc;
 
 mod alternates;
+mod arranging;
 mod automation;
 mod bar;
 mod comparing;
@@ -28,8 +29,10 @@ mod inserts;
 mod lost;
 mod menus;
 pub use menus::MenuItem;
+mod heads;
 mod hearing;
 mod history;
+pub use heads::Heads;
 mod modulators;
 mod moving;
 mod plugins;
@@ -73,6 +76,8 @@ pub struct App {
     /// Where each fader was drawn this frame (node id, rect): for tests and
     /// hit-testing from outside.
     pub(crate) fader_hits: Vec<(String, egui::Rect)>,
+    /// Arranging the headers by hand.
+    arranging: arranging::Arranging,
     /// The same for those in the tracks' headers.
     pub(crate) head_faders: Vec<(String, egui::Rect)>,
     /// The same for the mixer's strips.
@@ -263,39 +268,6 @@ impl App {
         db
     }
 
-    /// The level in a track's header, as much as there's room for: the meter
-    /// in a small fader, or by itself along the bottom of a low row.
-    fn header_level(
-        &mut self,
-        ui: &mut egui::Ui,
-        n: &NodeView,
-        header: Rect,
-        out: &mut Vec<String>,
-    ) {
-        if n.kind == "folder_stack" {
-            return; // sound goes through none
-        }
-        // Switches' width, and the monitor switch under the last of them.
-        let monitor = (n.armed || !n.monitor) && has_monitor(n);
-        let left = header.right() - 6.0 - SWITCHES + if monitor { 28.0 } else { 0.0 };
-        let word = n.frozen > 0 || n.away;
-        if header.height() >= 54.0 && !word && left > header.left() + 30.0 {
-            let from = egui::pos2(left, header.top() + 31.0);
-            let at = Rect::from_min_max(from, egui::pos2(header.right() - 8.0, from.y + 24.0));
-            let (_, rect) = self.level_by(ui, n, "head-fader", out, |ui, t, id, db, reading| {
-                let mut f = crate::fader::across(ui, t, id, at, db, reading);
-                f.response = f.response.explains("mixer.fader");
-                f
-            });
-            self.head_faders.push((n.id.clone(), rect));
-        } else if header.height() >= 16.0 {
-            let foot = header.shrink2(vec2(6.0, 1.0));
-            let line = Rect::from_min_max(egui::pos2(foot.left(), foot.bottom() - 3.0), foot.max);
-            let reading = self.meters.get(&n.id).copied();
-            crate::fader::lying_meter(ui, &self.theme, line, reading.as_ref());
-        }
-    }
-
     /// What every fader of a strip does, however it's `draw`n: the level
     /// shown, and where it is.
     fn level_by(
@@ -306,8 +278,11 @@ impl App {
         out: &mut Vec<String>,
         draw: impl FnOnce(&mut egui::Ui, &Theme, egui::Id, &mut f64, Option<&Reading>) -> FaderOutput,
     ) -> (f64, Rect) {
-        let t = self.theme.clone();
+        let mut t = self.theme.clone();
         let key = n.id.as_str();
+        if let Some(i) = self.view.nodes.iter().position(|m| m.id == key) {
+            t.own = t.track_colour(i);
+        }
         let id = ui.scope_id().with((salt, key));
         let fader = bl_model::LaneTarget::Fader;
         let stored_db = self.moved_to(n, &fader).unwrap_or(n.fader_db);
@@ -425,6 +400,7 @@ impl App {
             answer: None,
             dragging: Default::default(),
             fader_hits: Vec::new(),
+            arranging: Default::default(),
             head_faders: Vec::new(),
             strip_hits: Vec::new(),
             meters: Default::default(),
@@ -640,6 +616,13 @@ impl App {
                         }
                     );
                     (msg, false)
+                }
+                Ok(bl_commands::WindowChange::Headers(bl_commands::HeadersAsk::Arrange(on))) => {
+                    self.arrange_heads(on)
+                }
+                Ok(bl_commands::WindowChange::Headers(ask)) => self.headers(ask),
+                Ok(bl_commands::WindowChange::FaderCap { cap, colour }) => {
+                    self.fader_cap(cap.as_deref(), colour.as_deref())
                 }
                 Ok(bl_commands::WindowChange::SectionRow(on)) => {
                     let row = &mut self.edit.section_row;
@@ -1244,6 +1227,12 @@ impl App {
                     .map(|(id, h)| format!("height.{id}={h}\n"))
                     .collect::<String>()
             }
+            + &e.heads.prefs()
+            + &format!(
+                "fader_cap={}\nfader_colour={}\n",
+                self.theme.look.cap.name(),
+                self.theme.look.tint.name()
+            )
             + &format!("tall={}\n", e.tall)
             + &e.lane_heights.prefs()
     }
@@ -1353,6 +1342,15 @@ impl App {
                             self.edit.keep_height(id, h);
                         }
                     }
+                }
+                ("header_parts" | "header_width" | "header_fit", _) => {
+                    self.edit.heads.apply(k, v);
+                }
+                ("fader_cap", _) => {
+                    self.theme.look.cap = crate::cap::Cap::parse(v).unwrap_or_default();
+                }
+                ("fader_colour", _) => {
+                    self.theme.look.tint = crate::cap::Tint::parse(v).unwrap_or_default();
                 }
                 ("row_height", _) => {
                     if let Ok(h) = v.trim().parse::<f32>() {
@@ -1737,13 +1735,19 @@ impl App {
         let bottom = area.with_min_y(area.bottom() - master_h - under);
         let (master, under) = bottom.split_top_bottom_at_y(bottom.top() + master_h);
         let area = Rect::from_min_max(area.min, egui::pos2(area.right(), master.top() - 1.0));
+        // Headers give way in a narrow window, so there's always song to see.
+        let header_w = self.edit.heads.width.min(area.width() * 0.5).max(0.0);
+        let high = self.edit.heads.begin(header_w, &view.nodes);
+        if let Some(high) = high.filter(|_| !self.edit.keep_fitting) {
+            // What's arranged stays where it is, or else what's at the top.
+            let on = self.arranging.on.then_some(self.arranging.track.as_str());
+            self.edit.fit_heads(&view, high, on);
+        }
         let shown = self.edit.shown_rows(&view);
         self.edit.window_height = (area.height() - self.edit.ruler).max(0.0);
         if self.edit.keep_fitting || std::mem::take(&mut self.edit.fit_now) {
             self.edit.fit_rows(&view, &shown);
         }
-        // Headers give way in a narrow window, so there's always song to see.
-        let header_w = edit::HEADER.min(area.width() * 0.5).max(0.0);
         let lanes_left = area.left() + header_w;
         let over = ui.rect_contains_pointer(area);
         let pointer = ui.input(|i| i.pointer.hover_pos());
@@ -1805,7 +1809,7 @@ impl App {
         // tracks there are where there's room to say so.
         let corner = Rect::from_min_max(
             area.min,
-            egui::pos2(lanes_left - 4.0, area.top() + self.edit.ruler),
+            egui::pos2(lanes_left - 12.0, area.top() + self.edit.ruler),
         );
         let mut left = corner.with_max_x(corner.right() - crate::zoom::WIDE - 4.0);
         if view.nodes.iter().any(|n| n.away) {
@@ -1826,6 +1830,7 @@ impl App {
             g.galley(at, w, t.muted);
         }
         crate::zoom::corner(ui, &t, &view, &mut self.edit, corner);
+        self.arranged_track(&rows, &view, body);
         for &(i, row) in &rows {
             let n = &view.nodes[i];
             let header = Rect::from_min_max(row.min, egui::pos2(lanes_left - 1.0, row.bottom()));
@@ -1905,187 +1910,22 @@ impl App {
                                 crate::auto_lanes::settings_menu(ui, &mut self.edit.auto, n, out);
                             });
                         }
+                        ui.separator();
+                        self.heads_menu(ui, out);
+                        self.caps_menu(ui, out);
                     });
-                }
-                // Frozen or hidden: a word, not colour alone (BL-ENC-01).
-                let word = match (n.frozen, n.away) {
-                    (1, _) => "FROZEN",
-                    (2.., _) => "FROZEN · EDITED",
-                    (0, true) => "HIDDEN",
-                    (0, false) => "",
-                };
-                if !word.is_empty() {
-                    ui.painter().text(
-                        egui::pos2(header.right() - 8.0, header.bottom() - 4.0),
-                        Align2::RIGHT_BOTTOM,
-                        word,
-                        FontId::monospace(t.size(0) - 2.0),
-                        if n.frozen == 1 { t.accent } else { t.muted },
-                    );
                 }
                 if r.clicked() {
                     self.edit.selected_track = Some(n.id.clone());
                 }
                 r.explains_when_asked("edit.order");
-                let inner = header.shrink2(vec2(6.0, 0.0));
-                let indent = 4.0 + n.depth as f32 * 12.0;
-                // Stacks fold like Logic's: the triangle folds this one,
-                // Alt-click folds or opens every stack.
-                let stack = n.kind.ends_with("_stack");
-                if stack {
-                    let folded = self.edit.folded.contains(&n.id);
-                    let tri = Rect::from_center_size(
-                        egui::pos2(
-                            inner.left() + indent + 4.0,
-                            header.top() + 20.0_f32.min(header.height() / 2.0),
-                        ),
-                        vec2(14.0, 14.0),
-                    );
-                    let tr = ui
-                        .interact(tri, ui.scope_id().with(("fold", &n.id)), Sense::click())
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text("Fold or open this stack; Alt-click for every stack")
-                        .explains("mixer.stack");
-                    ui.painter().text(
-                        tri.center(),
-                        Align2::CENTER_CENTER,
-                        if folded { "▸" } else { "▾" },
-                        FontId::proportional(t.size(0)),
-                        if tr.hovered() { t.text } else { t.muted },
-                    );
-                    if tr.clicked() {
-                        let alt = ui.input(|i| i.modifiers.alt);
-                        if alt {
-                            let stacks = view
-                                .nodes
-                                .iter()
-                                .filter(|m| m.kind.ends_with("_stack"))
-                                .map(|m| m.id.clone());
-                            if folded {
-                                self.edit.folded.clear();
-                            } else {
-                                self.edit.folded.extend(stacks);
-                            }
-                        } else if folded {
-                            self.edit.folded.remove(&n.id);
-                        } else {
-                            self.edit.folded.insert(n.id.clone());
-                        }
-                    }
-                }
-                let indent = if stack { indent + 14.0 } else { indent };
-                let inner = Rect::from_min_max(inner.min + vec2(indent, 0.0), inner.max);
-                // A summing stack is a bus: its children mix into its strip.
-                // Not where it would run into the name.
-                let tight = header.height() < 40.0;
-                if n.kind == "summing_stack" && !tight {
-                    ui.painter().text(
-                        egui::pos2(inner.left(), header.bottom() - 4.0),
-                        Align2::LEFT_BOTTOM,
-                        "BUS",
-                        FontId::monospace(t.size(0) - 2.0),
-                        t.muted,
-                    );
-                }
-                // How many takes it has: opens and folds their lanes.
-                let mut under = inner.left();
-                let short = header.height() <= 34.0;
-                let counts =
-                    !n.takes.is_empty() || !n.lanes.is_empty() || self.edit.auto.is_open(n);
-                if counts && !short {
-                    let line = Rect::from_min_max(
-                        egui::pos2(inner.left(), header.bottom() - 20.0),
-                        egui::pos2(inner.right(), header.bottom() - 2.0),
-                    );
-                    let made = ui.scope_builder(egui::UiBuilder::new().max_rect(line), |ui| {
-                        ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 8.0;
-                            crate::take_lanes::count(
-                                ui,
-                                &t,
-                                &view,
-                                &mut self.edit.take_lanes,
-                                n,
-                                false,
-                            );
-                            crate::auto_lanes::count(ui, &t, &view, &mut self.edit.auto, n);
-                        });
-                    });
-                    under = made.response.rect.right() + 8.0;
-                }
-                // An instrument track: what plays its notes (UX fix 7);
-                // its record button records MIDI.
-                if n.kind == "instrument_track" && !tight {
-                    let what = n
-                        .instrument
-                        .as_ref()
-                        .map_or("no instrument", |i| i.name.as_str());
-                    let mut room = header;
-                    room.set_right(header.right() - 8.0 - SWITCHES);
-                    ui.painter()
-                        .with_clip_rect(room.intersect(ui.clip_rect()))
-                        .text(
-                            egui::pos2(under, header.bottom() - 4.0),
-                            Align2::LEFT_BOTTOM,
-                            format!("INST {}", what.chars().take(24).collect::<String>()),
-                            FontId::monospace(t.size(0) - 2.0),
-                            t.muted,
-                        );
-                }
-                self.header_level(ui, n, header, out);
-                ui.scope_builder(
-                    egui::UiBuilder::new().max_rect(Rect::from_center_size(
-                        egui::pos2(
-                            inner.center().x,
-                            header.top() + 20.0_f32.min(header.height() / 2.0),
-                        ),
-                        vec2(inner.width(), 24.0),
-                    )),
-                    |ui| {
-                        ui.horizontal(|ui| {
-                            let name = RichText::new(&n.name).color(if !n.on {
-                                t.muted.gamma_multiply(0.5) // off: dimmed (§2m)
-                            } else if selected {
-                                t.text
-                            } else {
-                                t.muted
-                            });
-                            // The buttons first, so a long name is cut short
-                            // rather than running under them.
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                let below = header.height() >= 54.0;
-                                self.header_switches(ui, n, below, out);
-                                if short {
-                                    crate::auto_lanes::count(ui, &t, &view, &mut self.edit.auto, n);
-                                    crate::take_lanes::count(
-                                        ui,
-                                        &t,
-                                        &view,
-                                        &mut self.edit.take_lanes,
-                                        n,
-                                        true,
-                                    );
-                                }
-                                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                                    // Not selectable: a selectable label takes the
-                                    // click, and the header wouldn't select (UX fix 8).
-                                    ui.add(
-                                        egui::Label::new(if is_stack(n) {
-                                            name.strong()
-                                        } else {
-                                            name
-                                        })
-                                        .truncate()
-                                        .selectable(false),
-                                    )
-                                    .on_hover_text(&n.path);
-                                });
-                            });
-                        });
-                    },
-                );
+                self.head_parts(ui, n, header, out, |me, ui, room, out| {
+                    me.head_name(ui, &view, n, selected, room, out);
+                });
             });
         }
+        self.heads_edge(ui, area, lanes_left);
+        self.arrange(ui, area, lanes_left, out);
         let ends = rows.iter().skip(1).map(|r| r.1.top());
         let held: Vec<crate::order::Row> = rows
             .iter()
@@ -2200,7 +2040,14 @@ impl App {
     }
 
     /// A pan knob for a track: drawn by its pan mode (right-click to change).
-    fn pan_knob(&mut self, ui: &mut egui::Ui, n: &NodeView, size: f32, out: &mut Vec<String>) {
+    fn pan_knob(
+        &mut self,
+        ui: &mut egui::Ui,
+        n: &NodeView,
+        size: f32,
+        says: bool,
+        out: &mut Vec<String>,
+    ) {
         let t = self.theme.clone();
         let mode = self.pan_modes.get(&n.id).copied().unwrap_or_default();
         let target = bl_model::LaneTarget::Pan;
@@ -2215,7 +2062,7 @@ impl App {
             text: None,
         };
         let id = ui.scope_id().with(("pan", &n.id));
-        let mut k = knob(ui, &t, id, &mut v, &spec, size);
+        let mut k = knob_with(ui, &t, id, &mut v, &spec, size, says);
         k.response = k.response.explains("mixer.pan");
         if k.response.dragged() {
             self.turning.insert(n.id.clone(), (id, v));
@@ -2268,6 +2115,11 @@ impl App {
     fn output_picker(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
         let t = self.theme.clone();
         ui.label(RichText::new("OUTPUT").size(t.size(0) - 1.0).color(t.muted));
+        self.output_button(ui, n, out);
+    }
+
+    fn output_button(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
+        let t = self.theme.clone();
         let busses = self.busses_for(n);
         let new_bus = self.new_bus_name();
         ui.menu_button(
@@ -2414,7 +2266,7 @@ impl App {
                     self.monitor_row(ui, n, out);
                     ui.add_space(t.gap(1));
                     ui.label(RichText::new("PAN").size(t.size(0) - 1.0).color(t.muted));
-                    self.pan_knob(ui, n, 44.0, out);
+                    self.pan_knob(ui, n, 44.0, true, out);
                     self.mono_switch(ui, n, out);
                 });
             });
@@ -2789,7 +2641,7 @@ impl App {
                 if sec.io {
                     self.output_picker(ui, n, out);
                 }
-                self.pan_knob(ui, n, 40.0, out);
+                self.pan_knob(ui, n, 40.0, true, out);
                 self.mono_switch(ui, n, out);
                 self.strip_switches(ui, n, out);
             },
@@ -3048,24 +2900,6 @@ impl App {
         });
     }
 
-    /// The same in a track's header, where the name needs the room: its
-    /// monitor switch is there while it matters, armed or switched off, and
-    /// under the others if the row is tall enough (`below`).
-    fn header_switches(&self, ui: &mut egui::Ui, n: &NodeView, below: bool, out: &mut Vec<String>) {
-        self.rms(ui, n, out);
-        if (n.armed || !n.monitor) && has_monitor(n) {
-            let own = [monitor_of(n)];
-            if !below {
-                return self.switches(ui, n, &own, out);
-            }
-            // Under the last of them, which belongs to it.
-            let last = ui.min_rect().left_center();
-            let at = Rect::from_min_size(last + vec2(0.0, 12.0), vec2(22.0, 22.0));
-            let mut under = ui.new_child(egui::UiBuilder::new().max_rect(at));
-            self.switches(&mut under, n, &own, out);
-        }
-    }
-
     fn switches(&self, ui: &mut egui::Ui, n: &NodeView, kinds: &[Kind], out: &mut Vec<String>) {
         let p = quote(&n.path);
         for &kind in kinds {
@@ -3135,8 +2969,6 @@ fn section(_ui: &egui::Ui, t: &Theme, title: &str) -> egui::CollapsingHeader<'st
 /// The key the master's fader and meter go by (no node id looks like it).
 pub(crate) use bl_web::MASTER;
 
-/// What the switches in a header take.
-const SWITCHES: f32 = 112.0;
 /// The left pane's width.
 const LEFT: f32 = 236.0;
 /// Tracks remembered as selected lately.

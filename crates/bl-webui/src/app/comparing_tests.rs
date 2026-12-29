@@ -15,7 +15,8 @@ impl Hand {
     /// Three tracks of clips, kept as the Version "before".
     fn new() -> Hand {
         let song = Session::empty().unwrap();
-        let app = App::new(&song);
+        let mut app = App::new(&song);
+        app.low_tracks(crate::heights::ROW);
         let ctx = egui::Context::default();
         let mut h = Hand { song, app, ctx };
         for l in [

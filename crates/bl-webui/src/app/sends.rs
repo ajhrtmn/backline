@@ -183,48 +183,144 @@ impl App {
     }
 
     /// One click to send to any bus, or to a new one.
-    fn add_send(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
+    /// One in a track's header: whether it's on, where to, how loud. All it
+    /// can do is a tap away.
+    pub(super) fn head_send(
+        &mut self,
+        ui: &mut egui::Ui,
+        n: &NodeView,
+        i: usize,
+        size: egui::Vec2,
+        out: &mut Vec<String>,
+    ) {
+        let Some(s) = n.sends.get(i) else { return };
         let t = self.theme.clone();
+        let (r, whole) = ui.allocate_exact_size(size, Sense::click());
+        let g = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+        let edge = if whole.hovered() { t.muted } else { t.line };
+        g.rect(
+            r,
+            egui::CornerRadius::same(2),
+            t.bg,
+            Stroke::new(1.0, edge),
+            egui::StrokeKind::Inside,
+        );
+        let dot = r.left_center() + vec2(9.0, 0.0);
+        if s.on {
+            g.circle_filled(dot, 3.5, t.accent);
+        } else {
+            g.circle_stroke(dot, 3.5, Stroke::new(1.0, t.muted));
+        }
+        let target = s.to.parse().ok().map(LaneTarget::Send);
+        let stands = target.and_then(|to| self.moved_to(n, &to));
+        let stands = stands.unwrap_or(s.level_db);
+        let font = egui::FontId::monospace(t.size(0));
+        let level = g.layout_no_wrap(format!("{stands:.1}"), font, t.muted);
+        let end = r.right() - 5.0 - level.size().x;
+        g.galley(
+            egui::pos2(end, r.center().y - level.size().y / 2.0),
+            level,
+            t.muted,
+        );
+        let colour = if s.on { t.text } else { t.muted };
+        let mut job = egui::text::LayoutJob::simple(
+            s.name.clone(),
+            egui::FontId::proportional(t.size(1)),
+            colour,
+            (end - 4.0 - r.left() - 17.0).max(1.0),
+        );
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        let name = g.layout_job(job);
+        let at = egui::pos2(r.left() + 17.0, r.center().y - name.size().y / 2.0);
+        g.galley(at, name, colour);
+        let on = egui::Rect::from_min_max(r.min, egui::pos2(r.left() + 16.0, r.bottom()));
+        let on = ui.interact(on, whole.id.with("on"), Sense::click());
+        if on.clicked() {
+            out.push(switch(&quote(&n.path), s));
+        }
+        on.explains("mixer.sendon");
+        let whole = whole.on_hover_text(what_it_says(s)).explains("mixer.sends");
+        egui::Popup::menu(&whole)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                ui.set_width(200.0);
+                self.send(ui, n, s, true, out);
+            });
+    }
+
+    pub(super) fn add_send(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
+        if n.sends.len() < bl_model::MAX_SENDS {
+            let word = RichText::new("+ Send").color(self.theme.muted);
+            ui.menu_button(word, |ui| self.add_send_menu(ui, n, out));
+        }
+    }
+
+    /// The same as a row in a track's header.
+    pub(super) fn head_add_send(
+        &mut self,
+        ui: &mut egui::Ui,
+        n: &NodeView,
+        size: egui::Vec2,
+        out: &mut Vec<String>,
+    ) {
         if n.sends.len() >= bl_model::MAX_SENDS {
             return;
         }
+        let t = self.theme.clone();
+        let (r, resp) = ui.allocate_exact_size(size, Sense::click());
+        let g = ui.painter();
+        let fill = if resp.hovered() {
+            t.bg
+        } else {
+            egui::Color32::TRANSPARENT
+        };
+        let edge = Stroke::new(1.0, t.line);
+        let round = egui::CornerRadius::same(2);
+        g.rect(r, round, fill, edge, egui::StrokeKind::Inside);
+        let font = egui::FontId::proportional(t.size(1));
+        let at = r.left_center() + vec2(16.0, 0.0);
+        g.text(at, egui::Align2::LEFT_CENTER, "+ Send", font, t.muted);
+        let resp = resp.explains("mixer.sends");
+        egui::Popup::menu(&resp).show(|ui| self.add_send_menu(ui, n, out));
+    }
+
+    fn add_send_menu(&self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
         let busses = self.busses_for(n);
         let new_bus = self.new_bus_name();
-        ui.menu_button(RichText::new("+ Send").color(t.muted), |ui| {
-            for (id, name, path) in &busses {
-                let taken = n.sends.iter().any(|s| &s.to == id);
-                if ui.add_enabled(!taken, egui::Button::new(name)).clicked() {
-                    out.push(format!("send.set {} {} -12", quote(&n.path), quote(path)));
-                    ui.close();
-                }
-            }
-            if !busses.is_empty() {
-                ui.separator();
-            }
-            if ui.button(format!("+ New bus ({new_bus})")).clicked() {
-                out.push(format!("track.add aux {}", quote(&new_bus)));
-                out.push(format!(
-                    "send.set {} {} -12",
-                    quote(&n.path),
-                    quote(&new_bus)
-                ));
+        for (id, name, path) in &busses {
+            let taken = n.sends.iter().any(|s| &s.to == id);
+            if ui.add_enabled(!taken, egui::Button::new(name)).clicked() {
+                out.push(format!("send.set {} {} -12", quote(&n.path), quote(path)));
                 ui.close();
             }
-            // Ready-made returns: a wet reverb or a tempo-timed delay on a
-            // new aux track, this track sending to it.
+        }
+        if !busses.is_empty() {
             ui.separator();
-            for (preset, label) in [
-                ("plate", "+ Plate reverb return"),
-                ("room", "+ Room reverb return"),
-                ("delay", "+ Quarter-note delay return"),
-                ("space", "+ Plate and delay returns"),
-            ] {
-                if ui.button(label).clicked() {
-                    out.push(format!("sends.add {preset} --from {}", quote(&n.path)));
-                    ui.close();
-                }
+        }
+        if ui.button(format!("+ New bus ({new_bus})")).clicked() {
+            out.push(format!("track.add aux {}", quote(&new_bus)));
+            out.push(format!(
+                "send.set {} {} -12",
+                quote(&n.path),
+                quote(&new_bus)
+            ));
+            ui.close();
+        }
+        // Ready-made returns: a wet reverb or a tempo-timed delay on a
+        // new aux track, this track sending to it.
+        ui.separator();
+        for (preset, label) in [
+            ("plate", "+ Plate reverb return"),
+            ("room", "+ Room reverb return"),
+            ("delay", "+ Quarter-note delay return"),
+            ("space", "+ Plate and delay returns"),
+        ] {
+            if ui.button(label).clicked() {
+                out.push(format!("sends.add {preset} --from {}", quote(&n.path)));
+                ui.close();
             }
-        });
+        }
     }
 }
 

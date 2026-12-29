@@ -191,3 +191,52 @@ maybe its responsive, so it can go out wide horizontal, but collapses when shrun
 - **One layout for all tracks of a height,** so parts line up down the page.
 - **Sets to start from:** Clean, Mix as you go, Studio. Tapping parts makes your own. A new song
   starts with Mix as you go (AJ: "probably").
+
+**Inserts copy with Option** (AJ, Dec 29: "I also like the option click and drag to copy and
+duplicate inserts to other slots"): Option-drag (Alt on Windows and Linux) copies an insert
+with its settings, blend, matching and modulators to the slot it's dropped on, on its own
+track or another; without the key it moves, as it does today. By touch: "Copy to…" in the
+slot's menu. In the mixer, the inspector and the track headers alike.
+
+## Wanted: customizing is something you see and grab (AJ, Dec 29, 2026)
+
+"Make customizing GUI stuff as "wizard" as possible, in like that it should be like drag and
+dropish... like a visual way of customizing stuff - idc and idk really how it should look and
+work, i mean obvi i care a bit, but I dont want to dictate something dumb - it should just be
+easy to use, easy on the eyes, and intuitive... good UX"
+
+- **For every setting of the window that has a look:** you change it on the thing itself, or
+  on a picture of it, and see it happen everywhere at once. Menus and commands do the same,
+  for those who want them; nobody needs them.
+- **Arrange, for track headers:** the parts of a real header lift. Drag one where you want
+  it, drag it off to take it away, pull another in from a small tray. All tracks follow while
+  you drag. Undo takes back a step, Done ends it. A tap does what a drag does.
+- **Fader caps are picked from pictures,** in the same tray; the ready-made sets are one tap.
+- **Later the same way:** the mixer's strips, the bar at the top, the panes (plan §2r).
+- **And everything you organize or make your own** (AJ: "Same type of wizard mentality for
+  like doing the custom controls for plugins and for organizing files and plugins and
+  everything"): quick controls (§2w) are made by dragging the knobs you care about off the
+  plugin onto a panel of your own and arranging them there; plugins (§2x) and sounds (§2g)
+  are sorted by dragging them into folders, favourites and groups you can see. A tap or a
+  menu does the same, every step can be undone, and nothing on disk moves unless you say so.
+
+## Wanted: colours, themes, and controls in the track's colour (AJ, Dec 29, 2026)
+
+"I like the idea of choosing colors and themes, and having controls tinted the track color as
+well."
+
+- **Controls in the track's colour:** as the fader caps can be already, also its knobs, level,
+  sends and buttons that are on, in the header, the strip and the inspector. A switch, off to
+  begin with, picked beside the caps.
+- **Themes are picked from pictures** that change the whole window as you tap. Each is a set
+  of tokens and no code (plan §2r). Every one is checked by a test: text at 7:1, what you grab
+  lighter than what it moves along (BL-ACC-02), and record, mute, solo and overload told apart
+  in all of them, for colour-blind eyes too (BL-ENC-05).
+- **Easy to pass on** (AJ: "Should be easy to import/export these themes and such to share
+  them as well..."): a theme, a header layout and a fader choice are saved as one small file,
+  by name; dropping it on the window shows it at once, with "Keep" and "Put it back". On a
+  phone, the share sheet. The file holds looks only (colours, parts, sizes, a cap), nothing
+  that runs. It comes from outside, so it's read as hostile: a size limit, known fields,
+  numbers in range, colours that pass the readability test or are said to fail it, and what
+  a newer Backline added is skipped and said.
+- **A piece by itself,** after the headers and Arrange. Pictures first, for AJ to choose from.

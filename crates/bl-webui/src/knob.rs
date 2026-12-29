@@ -151,13 +151,28 @@ pub fn knob(
     spec: &Spec,
     size: f32,
 ) -> KnobOutput {
+    knob_with(ui, t, id, value, spec, size, true)
+}
+
+/// One without its readout underneath (`says` false), where there's no room:
+/// it's in the tooltip, and beside the knob while it's turned.
+pub fn knob_with(
+    ui: &mut Ui,
+    t: &Theme,
+    id: egui::Id,
+    value: &mut f64,
+    spec: &Spec,
+    size: f32,
+    says: bool,
+) -> KnobOutput {
     let span = (spec.max - spec.min).max(f64::EPSILON);
     if !value.is_finite() {
         *value = spec.default;
     }
     *value = value.clamp(spec.min, spec.max);
     // Known by its own id, as a fader is.
-    let (_, rect) = ui.allocate_space(vec2(size, size + 14.0));
+    let under = if says { 14.0 } else { 0.0 };
+    let (_, rect) = ui.allocate_space(vec2(size, size + under));
     let response = ui.interact(rect, id, Sense::click_and_drag());
     let response = response.on_hover_text(format!(
         "{}: drag, Shift for fine, double-click to reset",
@@ -302,13 +317,21 @@ pub fn knob(
             _ if span <= 2.0 => format!("{v:.2}"),
             _ => format!("{v:.1}"),
         };
-        g.text(
-            pos2(c.x, rect.bottom()),
-            Align2::CENTER_BOTTOM,
-            text,
-            FontId::monospace(t.size(0)),
-            if focused { t.accent_bright } else { t.accent },
-        );
+        let ink = if focused { t.accent_bright } else { t.accent };
+        let font = FontId::monospace(t.size(0));
+        if says {
+            let at = pos2(c.x, rect.bottom());
+            g.text(at, Align2::CENTER_BOTTOM, text, font, ink);
+        } else if response.dragged() {
+            // Over the hand, for as long as it's turned.
+            let layer = egui::LayerId::new(egui::Order::Tooltip, id);
+            let g = ui.ctx().layer_painter(layer);
+            let word = g.layout_no_wrap(text, font, ink);
+            let size = word.size() + vec2(10.0, 6.0);
+            let r = egui::Rect::from_center_size(pos2(c.x, rect.top() - 14.0), size);
+            g.rect_filled(r, egui::CornerRadius::same(4), t.raise);
+            g.galley(r.min + vec2(5.0, 3.0), word, ink);
+        }
     }
     let _ = Color32::TRANSPARENT;
     KnobOutput {

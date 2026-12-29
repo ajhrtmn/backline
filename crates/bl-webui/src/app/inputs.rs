@@ -76,8 +76,14 @@ fn has(channels: &[String], shown: &str) -> bool {
 impl App {
     /// Logic-style input: one click, a list of inputs and pairs.
     pub(super) fn input_picker(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
-        let t = self.theme.clone();
+        let t = &self.theme;
         ui.label(RichText::new("INPUT").size(t.size(0) - 1.0).color(t.muted));
+        self.input_button(ui, n, out);
+    }
+
+    /// Its button by itself, for a track's header.
+    pub(super) fn input_button(&mut self, ui: &mut egui::Ui, n: &NodeView, out: &mut Vec<String>) {
+        let t = self.theme.clone();
         if is_stack(n) || n.input.is_empty() {
             ui.label(RichText::new("—").monospace().color(t.muted));
             return;

@@ -600,6 +600,7 @@ fn command() -> impl Strategy<Value = String> {
         3 => (name(), prop::sample::select(vec!["compressor", "Limiter", "tone", "noise", "utility", "gate", "fuzzbox", ""]), prop::sample::select(vec!["", " 1", " 3", " 13", " 0", " x"])).prop_map(|(n, k, at)| format!("insert.add {} {}{at}", quote(&n), quote(k))),
         1 => (name(), prop::sample::select(vec!["1", "2", "12", "0", "x"])).prop_map(|(n, i)| format!("insert.remove {} {i}", quote(&n))),
         1 => (name(), prop::sample::select(vec!["1 2", "2 1", "1 12", "5 0"])).prop_map(|(n, m)| format!("insert.move {} {m}", quote(&n))),
+        1 => (name(), name(), prop::sample::select(vec!["1", "2 1", "1 12", "5 0"])).prop_map(|(n, to, m)| format!("insert.copy {} {m} --to {}", quote(&n), quote(&to))),
         1 => (name(), prop::sample::select(vec!["1", "1 on", "2 off", "9 maybe"])).prop_map(|(n, b)| format!("insert.bypass {} {b}", quote(&n))),
         2 => (name(), prop::sample::select(vec!["1 ratio 8", "1 threshold -999", "1 colour pink", "1 on off", "2 level nan", "1 nope 1", "1 shape sweep", "1 ceiling 1e30"])).prop_map(|(n, x)| format!("insert.set {} {x}", quote(&n))),
         4 => (prop::sample::select(vec!["Kick 1", "Vox 1", "Bass 2", "master 1", "Keys instrument", "Keys inst", "Vox instrument", "Kick 13", "Kick x", ""]), prop::sample::select(vec![

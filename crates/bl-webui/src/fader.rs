@@ -52,7 +52,7 @@ pub fn fader_with(
         ui.data_mut(|d| d.insert_temp(start_key, *db));
         if let Some(p) = response.interact_pointer_pos() {
             let cap_y = y_of(db_to_pos(*db));
-            if (p.y - cap_y).abs() > cap_h / 2.0 {
+            if (p.y - cap_y).abs() > GRAB {
                 // Clicked the rail away from the cap: jump there.
                 *db = round_db(pos_to_db(((bottom - p.y) / travel) as f64));
             }
@@ -139,58 +139,14 @@ pub fn fader_with(
             );
         }
 
-        // Cap: shadow, body, grip lines, centre line, outline. Lightest on the strip.
-        let cap = Rect::from_center_size(pos2(rail_x, y), vec2(cap_w, cap_h));
-        let corners = CornerRadius {
-            nw: 4,
-            ne: 4,
-            sw: 4,
-            se: 4,
-        };
-        g.rect_filled(
-            cap.translate(vec2(0.0, 3.0)).expand(1.0),
-            corners,
-            egui::Color32::from_black_alpha(150),
-        );
-        let body = if hot {
-            theme
-                .accent_bright
-                .lerp_to_gamma(egui::Color32::WHITE, 0.35)
-        } else {
-            theme.accent_bright
-        };
-        g.rect_filled(cap, corners, body);
-        let lower = Rect::from_min_max(pos2(cap.left(), cap.center().y), cap.right_bottom());
-        g.rect_filled(
-            lower,
-            CornerRadius {
-                nw: 0,
-                ne: 0,
-                sw: 4,
-                se: 4,
-            },
-            theme.accent.lerp_to_gamma(body, 0.35),
-        );
-        for dy in [-7.0, -4.0, 4.0, 7.0] {
-            let gy = (y + dy).round() + 0.5;
-            g.line_segment(
-                [pos2(cap.left() + 5.0, gy), pos2(cap.right() - 5.0, gy)],
-                Stroke::new(1.0, theme.accent_dim.gamma_multiply(0.8)),
-            );
+        // The scale again on the meter's side, so the level is read on both.
+        for m in MARKS {
+            let y = y_of(db_to_pos(m)).round() + 0.5;
+            let colour = if m == 0.0 { theme.text } else { theme.line };
+            let ends = [pos2(rail_x + 11.0, y), pos2(rail_x + 18.0, y)];
+            g.line_segment(ends, Stroke::new(1.0, colour));
         }
-        g.line_segment(
-            [pos2(cap.left() + 3.0, y), pos2(cap.right() - 3.0, y)],
-            Stroke::new(2.0, theme.accent_deep),
-        );
-        let outline = if focused {
-            Stroke::new(2.5, egui::Color32::WHITE)
-        } else {
-            Stroke::new(
-                1.0,
-                theme.accent_bright.lerp_to_gamma(egui::Color32::WHITE, 0.5),
-            )
-        };
-        g.rect_stroke(cap, corners, outline, StrokeKind::Inside);
+        crate::cap::draw(g, theme, pos2(rail_x, y), false, hot, focused);
         if focused {
             g.rect_stroke(
                 rect.expand(2.0),
@@ -255,8 +211,10 @@ fn settled(ui: &Ui, response: &egui::Response, start_key: egui::Id, db: &mut f64
     committed
 }
 
-/// The cap of [`across`], in points.
-const SMALL_CAP: egui::Vec2 = vec2(8.0, 16.0);
+/// How far above and below its level a cap is taken hold of, and doesn't jump.
+const GRAB: f32 = 22.0;
+/// The room at each end of [`across`]'s rail for its cap.
+const SMALL_CAP: f32 = 6.0;
 
 /// Where on a small fader or meter a level is.
 fn x_of(rail: Rect, db: f64) -> f32 {
@@ -306,7 +264,7 @@ pub fn across(
     let response = ui
         .interact(rect, id, Sense::click_and_drag())
         .on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
-    let room = vec2(SMALL_CAP.x / 2.0, (rect.height() - 6.0) / 2.0);
+    let room = vec2(SMALL_CAP, (rect.height() - 6.0) / 2.0);
     let rail = rect.shrink2(room);
     let start_key = id.with("start");
     if response.drag_started() {
@@ -348,22 +306,8 @@ pub fn across(
             Stroke::new(1.0, theme.muted),
         );
         let hot = response.dragged() || response.hovered();
-        let cap = Rect::from_center_size(pos2(x_of(rail, *db), rail.center().y), SMALL_CAP);
-        let round = CornerRadius::same(2);
-        g.rect_filled(
-            cap,
-            round,
-            if hot {
-                theme.accent_bright
-            } else {
-                theme.accent
-            },
-        );
-        let mark = [
-            cap.center_top() + vec2(0.0, 3.0),
-            cap.center_bottom() - vec2(0.0, 3.0),
-        ];
-        g.line_segment(mark, Stroke::new(1.0, theme.accent_deep));
+        let at = pos2(x_of(rail, *db), rail.center().y);
+        crate::cap::draw(g, theme, at, true, hot, false);
         if response.has_focus() {
             let ring = Stroke::new(2.0, theme.accent_bright);
             g.rect_stroke(rect, CornerRadius::same(2), ring, StrokeKind::Inside);

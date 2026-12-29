@@ -29,8 +29,14 @@ pub struct Theme {
     pub sizes: Vec<f32>,
     pub space: Vec<f32>,
     pub radius: u8,
-    /// Fader cap width and height.
+    /// Where a fader's cap is grabbed: width and height, whatever cap it is.
     pub cap: [f32; 2],
+    /// Which cap, and its colour; those it has beside the accent's.
+    pub look: crate::cap::Look,
+    pub silver: crate::cap::Colours,
+    pub cream_cap: crate::cap::Colours,
+    /// The colour of the track that's drawn, for a cap in it.
+    pub own: Color32,
     /// Fader rail (slot) width.
     pub slot: f32,
 }
@@ -61,7 +67,19 @@ impl Theme {
             .as_object()
             .map(|m| m.values().filter_map(|v| v.as_str()).map(hex).collect())
             .unwrap_or_else(|| vec![c("accent")]);
+        let cap = |k: &str| {
+            let c = |i: usize| hex(t["faderCap"][k][i].as_str().unwrap_or("#ff00ff"));
+            crate::cap::Colours {
+                body: c(0),
+                shade: c(1),
+                line: c(2),
+            }
+        };
         Theme {
+            look: Default::default(),
+            silver: cap("silver"),
+            cream_cap: cap("cream"),
+            own: c("accent"),
             bg: c("bg"),
             panel: c("panel"),
             raise: c("raise"),

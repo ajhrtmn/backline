@@ -371,6 +371,58 @@ impl Project {
         })
     }
 
+    /// Copy an insert, with all that's set on it, to another slot or another
+    /// strip (both 0-based; past the end means last). What's in that slot
+    /// moves down. The copy is an insert of its own: a lane that moves the
+    /// first doesn't move it. It listens to the same key where it can. Gives
+    /// where it went, and whether it had to let go of its key.
+    pub fn copy_insert(
+        &mut self,
+        from: impl Into<Strip>,
+        index: usize,
+        to: impl Into<Strip>,
+        at: usize,
+    ) -> Result<(usize, bool)> {
+        let (from, to) = (from.into(), to.into());
+        let song = self.snapshot();
+        let rack = |strip| -> Result<&[Insert]> {
+            match strip {
+                Strip::Master => Ok(&song.master_inserts[..]),
+                Strip::Node(id) => {
+                    let n = song.find(id).ok_or_else(|| bad("there's no such track"))?;
+                    Ok(&n.inserts[..])
+                }
+            }
+        };
+        rack(to)?;
+        let one = rack(from)?
+            .get(index)
+            .ok_or_else(|| bad(format!("there's no insert in slot {}", index + 1)))?;
+        let hears = |source: NodeId| match to {
+            Strip::Master => false,
+            Strip::Node(id) => {
+                source != id
+                    && song.find(source).is_some()
+                    && !crate::routing::reaches(&song, id, source)
+            }
+        };
+        let key = one.sidechain.filter(|s| hears(*s));
+        let copy = Insert {
+            uid: String::new(),
+            sidechain: key,
+            ..one.clone()
+        };
+        let let_go = one.sidechain.is_some() && key.is_none();
+        self.edit_inserts(to, |list| {
+            if list.len() >= MAX_INSERTS {
+                return Err(bad(format!("a track has at most {MAX_INSERTS} inserts")));
+            }
+            let at = at.min(list.len());
+            list.insert(at, copy);
+            Ok((at, let_go))
+        })
+    }
+
     /// Key a track's insert from another track (a sidechain), or stop
     /// (`None`). Refused if the source would hear this track's own sound
     /// back (a loop), is the track itself, or is missing; the master's

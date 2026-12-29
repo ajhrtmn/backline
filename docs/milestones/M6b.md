@@ -1,6 +1,7 @@
 # M6b — Backline Web: a free studio in the browser
 
-Status: **planned** (Dec 27, 2026); AJ answered all seven questions below the same day. The look
+Status: **waiting for the desktop alpha** (AJ, Dec 29, 2026; plan §4), pieces 1 to 3 done and
+piece 4 begun; no date, so decision 4's January 22 is off. Planned Dec 27, 2026; AJ answered all seven questions below the same day. The look
 behind it: `docs/milestones/M6b-ux.md`. Why and for whom: plan §2z. The engine:
 ADR-0018.
 

@@ -386,3 +386,10 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   old code after an update. `build.sh` gives each build's files their own
   address (`page.js?81c98d82`).
 - GitHub Pages addresses mind capitals: `/Backline/` isn't there.
+
+## Headers and heights in the window
+
+- **Tests of what's on the lanes** use `App::low_tracks` (low rows, a narrow header); without it tracks are as high as their headers need and the demo song runs out of the window.
+- **`EditState::row_height` follows the headers** while `heads.fits` is on (`fit_heads`, once a frame): to set it, turn that off (`header.fit off`), as a dragged edge and "fit to the window" do by themselves.
+- **Trying the page by script:** eframe listens to `mousemove`, not `pointermove`, and to `pointerdown` and `pointerup`. A press, a move and a release within one frame are a click to it, not a drag.
+- **An `egui::Area` remembers its size,** so a list that grows in one gets a scroll bar: give its `ScrollArea` a `min_scrolled_height`.

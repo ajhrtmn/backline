@@ -16,6 +16,19 @@ pub enum HistoryTo {
     Mark(String),
 }
 
+/// What's asked of the tracks' headers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeadersAsk {
+    /// These parts in this order, or a ready-made set, as typed.
+    Parts(Vec<String>),
+    /// In points.
+    Width(u32),
+    /// Tracks are as high as their headers need, or not, or the other way.
+    Fit(Option<bool>),
+    /// Arrange them by hand, or stop.
+    Arrange(Option<bool>),
+}
+
 /// A change to the window that ran the command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowChange {
@@ -38,6 +51,13 @@ pub enum WindowChange {
     PianoRoll(Option<bool>),
     /// The ruler's tempo and meter row shown, hidden or flipped.
     TempoRow(Option<bool>),
+    /// What every fader looks like: its cap and that one's colour, as typed.
+    FaderCap {
+        cap: Option<String>,
+        colour: Option<String>,
+    },
+    /// What tracks' headers have on them, and how big they are.
+    Headers(HeadersAsk),
     /// Show or hide the row of sections; `None` is the other way from now.
     SectionRow(Option<bool>),
     /// Write what's done in the window's corner, for whoever watches.
@@ -485,6 +505,30 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
             "tempo.row" => Ok(WindowChange::TempoRow(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
+            "fader.cap" => {
+                let colour = a.flag("colour").or(a.flag("color")).map(str::to_owned);
+                let cap = a.get(0).map(str::to_owned);
+                if cap.is_none() && colour.is_none() {
+                    return Err(a.wrong("name a cap, or a colour with --colour"));
+                }
+                Ok(WindowChange::FaderCap { cap, colour })
+            }
+            "header.parts" => {
+                let parts = (0..a.count()).map(|i| a.at(i).to_owned()).collect();
+                Ok(WindowChange::Headers(HeadersAsk::Parts(parts)))
+            }
+            "header.width" => {
+                let w = a.number(0, "the width")?;
+                Ok(WindowChange::Headers(HeadersAsk::Width(
+                    w.clamp(0.0, 1e4) as u32
+                )))
+            }
+            "header.arrange" => Ok(WindowChange::Headers(HeadersAsk::Arrange(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            ))),
+            "header.fit" => Ok(WindowChange::Headers(HeadersAsk::Fit(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            ))),
             "section.row" => Ok(WindowChange::SectionRow(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
@@ -905,6 +949,51 @@ CommandSpec {
     aliases: &[],
     usage: "tempo.row [on|off]",
     summary: "Show or hide the tempo and meter row on the ruler. With one tempo and one meter it isn't there.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "fader.cap",
+    aliases: &[],
+    usage: "fader.cap [pointer|needle|window|grip|line|console|round] [--colour orchid|silver|cream|track]",
+    summary: "Choose the cap every fader has, and its colour.",
+    positional: (0, 1),
+    flags: &[("colour", true), ("color", true)],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "header.parts",
+    aliases: &["headers"],
+    usage: "header.parts <clean|mix|studio> | header.parts <part> [<part> ...]",
+    summary: "What tracks' headers have on them, in this order: name, switches, level, pan, inserts, sends, io; or a ready-made set.",
+    positional: (1, 7),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "header.width",
+    aliases: &[],
+    usage: "header.width <points>",
+    summary: "How wide tracks' headers are. Narrower ones stack their parts, and their tracks grow taller.",
+    positional: (1, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "header.arrange",
+    aliases: &[],
+    usage: "header.arrange [on|off]",
+    summary: "Arrange what's on tracks' headers by hand: drag their parts into place.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "header.fit",
+    aliases: &[],
+    usage: "header.fit [on|off]",
+    summary: "Tracks are as high as their headers need, or keep the height you give them.",
     positional: (0, 1),
     flags: &[],
     run: |_, _, _| Err(no_window()),

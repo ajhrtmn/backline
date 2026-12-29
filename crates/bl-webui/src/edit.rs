@@ -171,6 +171,8 @@ pub struct EditState {
     /// The height of every track without a height of its own, before the
     /// zoom (`tall`).
     pub row_height: f32,
+    /// What tracks' headers have on them, and how big they are.
+    pub heads: crate::app::Heads,
     /// Heights set by hand, by track id (kept between sessions), the same.
     pub heights: std::collections::HashMap<String, f32>,
     /// And those of take and automation lanes.
@@ -257,6 +259,7 @@ impl Default for EditState {
             division: Division::Quarter,
             keymap: Keymap::default(),
             row_height: crate::heights::ROW,
+            heads: Default::default(),
             heights: Default::default(),
             lane_heights: Default::default(),
             tall: 1.0,

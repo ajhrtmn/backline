@@ -610,6 +610,7 @@ fn clicking_a_track_name_selects_the_track() {
     // UX fix 8: the name label used to take the click.
     let mut song = Session::demo().unwrap();
     let mut app = App::new(&song);
+    app.low_tracks(crate::heights::ROW);
     let ctx = egui::Context::default();
     for name in ["Gtr L", "Bass Synth", "Snare Top"] {
         let at = drawn_at(&mut app, &mut song, &ctx, name)
@@ -811,7 +812,7 @@ fn dragging_clips_moves_and_trims_them() {
         right: false,
         command: true,
     };
-    app.edit.row_height = 44.0;
+    app.low_tracks(44.0);
     frame(&mut app, &mut song, &ctx, vec![]);
     frame(&mut app, &mut song, &ctx, vec![]);
     let hit = app
@@ -901,7 +902,7 @@ pub(super) fn edit_window(row: f32) -> (Session, App, egui::Context) {
         right: false,
         command: true,
     };
-    app.edit.row_height = row;
+    app.low_tracks(row);
     for _ in 0..2 {
         frame(&mut app, &mut song, &ctx, vec![]);
     }
@@ -1235,7 +1236,7 @@ fn panes_fold_and_preferences_survive_damage() {
         right: false,
         command: false,
     };
-    app.edit.row_height = 120.0;
+    app.low_tracks(120.0);
     app.edit.keymap.preset = bl_edit::Preset::ArrangerFirst;
     frame(&mut app, &mut song, &ctx, vec![]);
     let saved = app.prefs();
@@ -1472,18 +1473,26 @@ fn a_track_has_its_monitor_switch_where_there_is_room_for_it() {
     click(&mut app, &mut song, &ctx, beside);
     assert!(!app.view.nodes[0].monitor, "beside its name");
     app.run(&mut song, "monitor Vox on", 0);
-    let arm = in_header(&mut app, &mut song, "R");
-    let mute = in_header(&mut app, &mut song, "M");
-    // Under its R, or left of it in a low row.
-    for (height, place) in [(40.0, arm + (arm - mute)), (56.0, arm + vec2(0.0, 24.0))] {
-        app.edit.row_height = height;
+    // At the end of the name's line, whatever the track's height.
+    let place = |app: &mut App, song: &mut Session| {
+        let name = in_header(app, song, "Vox");
+        let row = app.edit.rows[0].1;
+        let l = app.edit.heads.layout(row.height());
+        let folded = if l.folded.is_empty() { 0.0 } else { 32.0 };
+        let end = row.left() + crate::header::LEFT + l.columns[0].width - folded;
+        egui::pos2(end - 11.0, name.y)
+    };
+    for height in [40.0, 56.0, 100.0] {
+        app.low_tracks(height);
         app.run(&mut song, "monitor Vox on", 0);
         app.run(&mut song, "arm Vox on", 0);
+        frame(&mut app, &mut song, &ctx, vec![]);
         assert!(app.view.nodes[0].armed);
-        click(&mut app, &mut song, &ctx, place);
+        let at = place(&mut app, &mut song);
+        click(&mut app, &mut song, &ctx, at);
         assert!(!app.view.nodes[0].monitor, "{height}");
     }
-    let place = arm + vec2(0.0, 24.0);
+    let place = place(&mut app, &mut song);
     // Off, it stays in sight whether it's armed or not.
     app.run(&mut song, "arm Vox off", 0);
     click(&mut app, &mut song, &ctx, place);

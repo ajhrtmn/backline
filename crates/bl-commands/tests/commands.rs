@@ -1287,3 +1287,75 @@ fn the_monitor_switch_says_what_it_means_for_what_you_hear() {
     err(&mut p, "monitor Vox maybe");
     err(&mut p, "monitor Nobody");
 }
+
+#[test]
+fn an_insert_is_copied_with_all_that_is_set_on_it() {
+    let mut p = Project::new(Some(1)).unwrap();
+    for l in [
+        "track.add audio Vox",
+        "track.add audio Kick",
+        "track.add aux Room",
+        "insert.add Vox compressor",
+        "insert.add Vox gate",
+        "insert.set Vox 1 threshold -31",
+        "insert.mix Vox 1 40",
+        "insert.match Vox 1 on",
+        "insert.bypass Vox 1 on",
+        "mod.add Vox 1 lfo ratio 0.3",
+        "insert.sidechain Vox 1 Kick",
+        "auto.draw Vox 1.threshold 0s=-40,1s=-10",
+    ] {
+        ok(&mut p, l);
+    }
+    let was = p.snapshot();
+    let first = was.roots[0].inserts[0].clone();
+    // Right after it; another track's end; before what's in a slot there.
+    ok(&mut p, "insert.copy Vox 1");
+    ok(&mut p, "insert.copy Vox 1 --to Room");
+    ok(&mut p, "insert.copy Vox 3 1 --to Room");
+    let s = p.snapshot();
+    let kinds =
+        |k: usize| -> Vec<&str> { s.roots[k].inserts.iter().map(|i| i.kind.as_str()).collect() };
+    assert_eq!(kinds(0), ["compressor", "compressor", "gate"]);
+    assert_eq!(kinds(2), ["gate", "compressor"]);
+    for copy in [&s.roots[0].inserts[1], &s.roots[2].inserts[1]] {
+        assert!(
+            !copy.uid.is_empty() && copy.uid != first.uid,
+            "one of its own"
+        );
+        let same = bl_model::Insert {
+            uid: first.uid.clone(),
+            ..copy.clone()
+        };
+        assert_eq!(same, first);
+    }
+    assert_eq!(s.roots[0].inserts[0], first);
+    assert_eq!(
+        s.roots[0].lanes, was.roots[0].lanes,
+        "the lane moves only the first"
+    );
+    // Where its key would hear itself, or can't be, it goes without.
+    let said = ok(&mut p, "insert.copy Vox 1 --to Kick");
+    assert!(said.contains("without its sidechain"), "{said}");
+    let said = ok(&mut p, "insert.copy Vox 1 1 --to master");
+    assert!(said.contains("without its sidechain"), "{said}");
+    assert_eq!(p.master_inserts()[0].kind, "compressor");
+    // One step each.
+    ok(&mut p, "undo");
+    ok(&mut p, "undo");
+    assert_eq!(p.snapshot(), s);
+    for bad in [
+        "insert.copy Vox 9",
+        "insert.copy Vox 0",
+        "insert.copy Vox 1 --to Nobody",
+        "insert.copy Nobody 1",
+    ] {
+        err(&mut p, bad);
+        assert_eq!(p.snapshot(), s, "{bad}");
+    }
+    // A full rack says so.
+    while p.snapshot().roots[2].inserts.len() < bl_model::MAX_INSERTS {
+        ok(&mut p, "insert.copy Room 1");
+    }
+    err(&mut p, "insert.copy Vox 1 --to Room");
+}
