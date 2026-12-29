@@ -538,7 +538,7 @@ void EditBinder::addTrack (size_t row, int parentRow, int afterRow)
     // away: a stack is one only while it has a plugin.
     if (auto* list = pluginListFor (*track); list != nullptr && ! isPlainFolder (n.kind))
     {
-        rows[row].fader = newPlugin<GainPlugin> (edit);
+        rows[row].fader = makeFader();
         list->insertPlugin (rows[row].fader, 0, nullptr);
         for (int k = list->size(); --k >= 0;)
             if (dynamic_cast<te::VolumeAndPanPlugin*> ((*list)[k]) != nullptr)
@@ -669,7 +669,7 @@ static void arrange (te::PluginList& list, const std::vector<te::Plugin::Ptr>& h
 
 std::vector<te::Plugin::Ptr> EditBinder::pluginsOf (const Row& r)
 {
-    std::vector<te::Plugin::Ptr> all { r.seam, r.returns, r.midiFx, r.instrument.plugin, r.mono, r.meter, r.fader, r.preview };
+    std::vector<te::Plugin::Ptr> all { r.seam, r.returns, r.midiFx, r.instrument.plugin, r.mono, r.guard, r.meter, r.fader, r.preview };
     for (const auto& s : r.inserts)
         all.insert (all.end(), { s.tap, s.plugin, s.trim });
     for (const auto& s : r.rides)
@@ -844,6 +844,17 @@ void EditBinder::arrangeTrack (size_t row, const BridgeStep& step, const BridgeN
     for (const auto& s : r.inserts)
         addInserts (want, { s.tap, s.plugin, s.trim });
     want.push_back (r.mono);
+    bool early = false;
+    for (size_t s = 0; s < r.sends.size(); ++s)
+        early = early || (n.sends[s].pre && r.sends[s] != nullptr);
+    keepIf (r.guard, early, [&]
+    {
+        auto p = newPlugin<GuardPlugin> (edit);
+        if (auto* g = dynamic_cast<GuardPlugin*> (p.get()))
+            g->setGuard (ears->strip());
+        return p;
+    });
+    want.push_back (r.guard);
     for (size_t s = 0; s < r.sends.size(); ++s)
         if (n.sends[s].pre)
             addInserts (want, { r.rides[s].on, r.sends[s], r.rides[s].off });
@@ -870,7 +881,7 @@ void EditBinder::arrangeMaster (const BridgeStep& step, const EngineSong& had)
     auto old = pluginsOf (master);
     makeInserts (master, s.master_inserts, step.keep, &had.settings().master_inserts, "master", -1);
     if (master.fader == nullptr)
-        master.fader = newPlugin<GainPlugin> (edit);
+        master.fader = makeFader();
     if (! s.master_mono)
         master.mono = nullptr;
     else if (master.mono == nullptr)
@@ -893,6 +904,31 @@ void EditBinder::arrangeMaster (const BridgeStep& step, const EngineSong& had)
         addInserts (want, { slot.tap, slot.plugin, slot.trim });
     addInserts (want, { master.fader, master.mono, master.meter, master.preview });
     arrange (edit.getMasterPluginList(), old, std::move (want));
+}
+
+te::Plugin::Ptr EditBinder::makeFader()
+{
+    auto p = newPlugin<GainPlugin> (edit);
+    if (auto* g = dynamic_cast<GainPlugin*> (p.get()))
+        g->setGuard (ears->strip());
+    return p;
+}
+
+bool EditBinder::isShut (int index, te::EditItemID sick) const
+{
+    if (index >= (int) rows.size())
+        return false;
+    const auto& r = index < 0 ? master : rows[(size_t) index];
+    if (sick.isValid())
+    {
+        const auto* list = index < 0 ? &edit.getMasterPluginList() : r.track != nullptr ? pluginListFor (*r.track) : nullptr;
+        for (int i = list != nullptr ? list->size() : 0; --i >= 0;)
+            if ((*list)[i]->itemID == sick)
+                return true;
+    }
+    const auto* early = dynamic_cast<GuardPlugin*> (r.guard.get());
+    const auto* fader = dynamic_cast<GainPlugin*> (r.fader.get());
+    return (early != nullptr && early->isShut()) || (fader != nullptr && fader->isShut());
 }
 
 void EditBinder::setMasterFader()

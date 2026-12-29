@@ -18,14 +18,6 @@ fn songs(usual: u64) -> impl Iterator<Item = (u64, Any)> {
         .map(|seed| (seed, Any(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)))
 }
 
-/// Some song: the band, and what chance did to it.
-fn some_song(a: &mut Any, edits: usize) -> (bl_model::Project, CommandLog) {
-    let (mut p, mut log) = (song(BAND), CommandLog::default());
-    let lines: Vec<String> = (0..edits).map(|_| edit(a)).collect();
-    run(&mut p, &mut log, &lines);
-    (p, log)
-}
-
 #[test]
 fn a_song_whose_routes_change_at_every_block_plays_on_and_ends_as_a_fresh_one_does() {
     let (mut changes, mut sounding) = (0, 0);

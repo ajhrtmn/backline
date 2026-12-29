@@ -11,6 +11,7 @@
 #include "EditBinder.h"
 #include "Folders.h"
 #include "MidiInputs.h"
+#include "DeviceEnd.h"
 #include "Recorder.h"
 #include "RealtimeGuard.h"
 #include "SessionState.h"
@@ -97,9 +98,12 @@ public:
         // long, and loses that block of the input too. A late block is heard
         // as a click at worst; a take with a hole in it is lost.
         engine->getDeviceManager().setCpuLimitBeforeMuting (std::numeric_limits<double>::max());
+        deviceWatch.changed = [this] { deviceChanged(); };
+        engine->getDeviceManager().deviceManager.addChangeListener (&deviceWatch);
 
         edit = createBindableEdit (*engine);
         binder = std::make_unique<EditBinder> (*edit);
+        guardDevice (*engine, binder->getEars());
         binder->onTouched = [this] (const juce::String& node, int slot, const juce::String& setting, float value)
         {
             if (canvasWindow == nullptr)
@@ -142,6 +146,9 @@ public:
         // folder was passed on the command line (or by the OS) or --fresh.
         auto session = SessionState::load (sessionFile());
         auto arg = commandLine.unquoted().trim();
+        // What's this computer's own, whichever song opens now, or none.
+        if (canvasWindow != nullptr && session.canvasState.isNotEmpty() && ! commandLine.contains ("--fresh"))
+            canvasWindow->view->gui().apply_prefs_elsewhere (toRust (session.canvasState));
         if (arg.isNotEmpty() && ! arg.startsWith ("-") && juce::File::isAbsolutePath (arg))
             openProjectAt (juce::File (arg));
         else if (! commandLine.contains ("--fresh"))
@@ -179,6 +186,7 @@ public:
         transport = nullptr;
         recorder = nullptr; // stops listening to the transport before the edit goes
         midiInputs = nullptr; // stops listening to the engine's devices
+        engine->getDeviceManager().deviceManager.removeChangeListener (&deviceWatch);
         loadReader = nullptr;
         memoryWatch.watch (false);
         binder = nullptr;
@@ -369,6 +377,13 @@ private:
     // The Settings window's audio page (§2s): what was last sent; check
     // again soon; the last change's error.
     bool audioDirty = true;
+    struct DeviceWatch : juce::ChangeListener
+    {
+        std::function<void()> changed;
+        void changeListenerCallback (juce::ChangeBroadcaster*) override { if (changed) changed(); }
+    };
+    DeviceWatch deviceWatch;
+    bool howls = false, hushed = false; // the speakers and a microphone in one room
     int audioCheck = 0;
     juce::String audioSig, audioError;
     bool scanChild = false; // this process only scans plugins for the main one
@@ -388,6 +403,7 @@ private:
         v.onShellKey = [this] (const juce::KeyPress& k) { return shellKey (k); };
         canvasWindow->useMenus (this);
         previewOnCanvas();
+        v.gui().use_ears (binder->getEars());
         lostShown = true; // a new window knows of none
         showLostSettings();
     }
@@ -656,6 +672,7 @@ private:
         followExport();
         followPrints();
         followHearing (now);
+        followEars();
         if (now == transportState)
             return;
         const bool changed = now.playing != transportState.playing || now.recording != transportState.recording;
@@ -670,6 +687,42 @@ private:
             if (std::exchange (rebindWanted, false))
                 rebind();
         }
+    }
+
+    /** A track that screams, or makes something that isn't sound, is muted
+        and named; the guard has silenced it by then (DeviceEnd.h). With
+        nothing wrong, a few numbers read. */
+    void followEars()
+    {
+        const auto blame = followGuard (*project, *binder, nowMs());
+        if (blame.muted)
+            rebind();
+        if (! blame.said.empty())
+        {
+            log_warn ("the guard for the ears shut");
+            say (toJuce (blame.said), true);
+        }
+    }
+
+    /** Another device, by whoever's hand: how loud it may be, and whether
+        its microphone would howl, can't wait for the next look. */
+    void deviceChanged()
+    {
+        audioDirty = true;
+        if (canvasWindow == nullptr)
+            return;
+        feedAudioSetup (canvasWindow->view->gui());
+        canvasWindow->view->requestFrame();
+    }
+
+    /** An open microphone isn't heard through the speakers beside it. */
+    void followHush()
+    {
+        const bool hush = howls && ! canvasWindow->view->gui().hears_on_speakers();
+        if (std::exchange (hushed, hush) == hush || recorder == nullptr)
+            return;
+        recorder->hushInputs (hush);
+        recorder->followMonitors (*project);
     }
 
     /** The bars for the processor and the memory (plan §2q): a frame only
@@ -789,7 +842,13 @@ private:
         if (why.isEmpty())
             why = transport->record (*project, to.nodes);
         if (why.isEmpty() && recorder->isRecording())
-            say (toJuce (to.said));
+        {
+            const auto on = project->monitored (to.nodes);
+            const bool quiet = hushed && std::find (on.begin(), on.end(), true) != on.end();
+            say (toJuce (to.said) + (quiet ? " You don't hear yourself, because the microphone would howl with the computer's own speakers. "
+                                             "Use headphones, or switch it on in Settings."
+                                           : ""));
+        }
         return why;
     }
 
@@ -1461,6 +1520,8 @@ private:
             return;
         audioSig = sig;
         c.set_audio_setup (s);
+        howls = wouldHowl (*engine);
+        followHush();
     }
 
     /** Apply the Settings window's audio changes, in order. */
@@ -1477,7 +1538,7 @@ private:
             juce::String err;
             if (what == "tone")
             {
-                dm.playTestSound();
+                binder->getEars().play_tone(); // the listening level is for it too
                 continue;
             }
             if (what == "driver")
@@ -1555,6 +1616,7 @@ private:
         followTransport (f);
         followStartPage (f.song_requests);
         applyAudio (f.audio_requests);
+        followHush();
         if (f.choose_folder)
             chooseLibraryFolder();
         if (f.stop_printing)

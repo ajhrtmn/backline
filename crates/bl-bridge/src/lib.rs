@@ -272,6 +272,13 @@ mod ffi {
         gain_line_origin: i64,
     }
 
+    /// What the guard has to say, and whether it muted something.
+    #[derive(Debug, Clone)]
+    struct BridgeBlame {
+        said: String,
+        muted: bool,
+    }
+
     /// One kind of change in the engine (steps.rs). `row` is the new song's
     /// row, or -1 for the master, except where it says otherwise.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1204,6 +1211,11 @@ mod ffi {
         /// keep; `apply_prefs` takes them back (damage is skipped).
         fn prefs(self: &Canvas) -> String;
         fn apply_prefs(self: &mut Canvas, text: &str);
+        /// The same, but not where the window was in the song.
+        fn apply_prefs_elsewhere(self: &mut Canvas, text: &str);
+        /// The listening level goes to the device's end from now on.
+        fn use_ears(self: &mut Canvas, ears: &Ears);
+        fn hears_on_speakers(self: &Canvas) -> bool;
         /// This computer's MIDI inputs (names) and which are on.
         fn set_midi_inputs(self: &mut Canvas, names: &[String], on: &[bool]);
         /// Plugins the scan found on this computer.
@@ -1376,6 +1388,45 @@ mod ffi {
         /// Whether this plugin listens to a sidechain.
         fn keyed(self: &Dsp) -> bool;
 
+        // The guard for ears and speakers, and the listening level (guard.rs).
+        type Ears;
+        fn ears_new() -> Box<Ears>;
+        fn share(self: &Ears) -> Box<Ears>;
+        /// The listening level as a linear gain, 0 to 1.
+        fn set_level(self: &Ears, gain: f32);
+        fn level(self: &Ears) -> f32;
+        fn play_tone(self: &Ears);
+        fn is_shut(self: &Ears) -> bool;
+        /// Something was shut out, and it's time to ask `who_was_it`.
+        fn wants_a_look(self: &Ears, now_ms: i64, sick: bool) -> bool;
+        /// The device's audio thread, last of all: the addresses of its
+        /// channels (0 for one that's off).
+        unsafe fn rt_hear(self: &Ears, channels: &[usize], frames: u32, rate: f64);
+        /// A guard for one strip, before its sends.
+        type StripGuard;
+        fn strip(self: &Ears) -> Box<StripGuard>;
+        fn is_shut(self: &StripGuard) -> bool;
+        /// Audio thread. `right` may be null (mono).
+        unsafe fn rt_check(
+            self: &StripGuard,
+            left: *mut f32,
+            right: *mut f32,
+            frames: u32,
+            rate: f64,
+        );
+        /// Which tracks did it; they're muted. By row: how loud each was
+        /// (dB), and whether its guard is shut (the master's is last).
+        fn who_was_it(
+            self: &mut Project,
+            ears: &Ears,
+            song: &EngineSong,
+            peaks: &[f64],
+            shut: &[bool],
+            now_ms: i64,
+        ) -> BridgeBlame;
+        /// Whether an open microphone would howl through these speakers.
+        fn would_howl(output: &str, input: &str) -> bool;
+
         // Smart meters: one slot per track and one for the master.
         type MeterBank;
         fn meter_bank_new(slots: u32) -> Box<MeterBank>;
@@ -1434,6 +1485,7 @@ mod clock;
 mod apart;
 mod dsp;
 mod export;
+mod guard;
 mod hands;
 mod hearing;
 mod instrument;
@@ -1459,6 +1511,7 @@ use clock::{song_clock_new, SongClock};
 use dsp::{dsp_new, Dsp};
 use export::{finish_export, Export};
 use ffi::{BridgeClip, BridgeNode, BridgeSettings, BridgeVersion, MetricsSnapshot};
+use guard::{ears_new, would_howl, Ears, StripGuard};
 use hands::{hand_stamper_new, HandStamper};
 use hearing::{hearing_new, loudness_of, HearJob, Hearing};
 use instrument::{instrument_new, midi_fx_new, Instr};

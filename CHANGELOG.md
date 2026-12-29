@@ -335,3 +335,9 @@
 - A look, which is a theme with your headers and fader caps, is kept under a name of your own (`look.save`), passed on as one small file (`look.share`), and opened by dropping that file on the window: you see it at once, and keep it or put yours back. The file holds looks only, a damaged one changes nothing, and what a newer Backline put in is left out and said. In the page too; on a phone it goes through the share sheet.
 - Fixed: in the page, a setting changed by typing a command (`fader.cap`, `header.width`) was only kept once something else changed too.
 - Quiet words, and the colours for signal, clip, solo and frozen in Orchid are a little clearer than they were.
+- **A guard for your ears,** always on and never in an export: when a plugin suddenly screams or makes something that isn't sound, it's silent within 3 ms, its track is muted and named, and the rest plays on. Undo brings the track back.
+- **A listening level** in the bar, LISTEN: how loud you hear everything, while the mix, its meters and exports stay as they are. Four levels of your own (click to go there, hold to keep the one you hear now), Alt+1 to Alt+4, Alt+D back and forth, a fader behind the number, and `listening`. It belongs to this computer and is there after a restart.
+- A sound output that's new starts 20 dB down. On the computer's own speakers beside its microphone you don't hear yourself while you record, unless you switch it on in Settings.
+- The test tone in Settings goes through the listening level too.
+- Fixed: opening a song from outside Backline, or when the last one was gone, forgot the theme, the headers and everything else that's this computer's.
+- Fixed: the bar counted its gaps twice, so things moved into More a little too early.

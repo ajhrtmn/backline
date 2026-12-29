@@ -39,6 +39,8 @@ pub struct Canvas(
     u64,
     /// Where Compare plays, once the shell has handed it over.
     Option<Box<crate::Hearing>>,
+    /// What the listening level is for, once the shell has handed it over.
+    Option<Box<crate::Ears>>,
 );
 /// The painter, and how much of the window it painted last.
 pub struct CanvasPainter(bl_canvas::Painter, f32);
@@ -230,7 +232,7 @@ fn save_look(app: &mut bl_canvas::App, path: &str, text: &str, replace: bool) {
 pub fn canvas_new(project: &Project) -> Box<Canvas> {
     let mut c = bl_canvas::Canvas::new(project);
     c.app_mut().saved.desktop = true;
-    Box::new(Canvas(c, None, 0, 0, None))
+    Box::new(Canvas(c, None, 0, 0, None, None))
 }
 
 /// The bridge's plain event as a canvas input.
@@ -270,6 +272,23 @@ impl Canvas {
 
     pub fn use_hearing(&mut self, deck: &crate::Hearing) {
         self.4 = Some(deck.share());
+    }
+
+    pub fn use_ears(&mut self, ears: &crate::Ears) {
+        self.5 = Some(ears.share());
+        self.listen();
+    }
+
+    /// The listening level the window says, at the device.
+    fn listen(&self) {
+        if let Some(ears) = &self.5 {
+            ears.set_level(self.0.app().listening.gain());
+        }
+    }
+
+    /// Whether to hear yourself through the computer's own speakers too.
+    pub fn hears_on_speakers(&self) -> bool {
+        self.0.app().listening.on_speakers
     }
 
     pub fn refresh(&mut self, project: &Project) {
@@ -325,6 +344,8 @@ impl Canvas {
             held_by: s.held_by,
             error: s.error,
         });
+        // An output that's new here is turned down now, not at the next frame.
+        self.listen();
     }
 
     pub fn open_settings(&mut self) {
@@ -465,6 +486,14 @@ impl Canvas {
 
     pub fn apply_prefs(&mut self, text: &str) {
         self.0.app_mut().apply_prefs(text);
+        self.listen();
+    }
+
+    /// The same for another song than they were written in: not where the
+    /// window was in it.
+    pub fn apply_prefs_elsewhere(&mut self, text: &str) {
+        self.0.app_mut().apply_prefs_elsewhere(text);
+        self.listen();
     }
 
     pub fn clear_meters(&mut self) {
@@ -544,6 +573,7 @@ impl Canvas {
         let ran = catch_unwind(AssertUnwindSafe(|| {
             self.0.run(project, width_px, height_px, scale, now_ms)
         }));
+        self.listen();
         let waves_to_come = self.ask_waves(project);
         let looks = look_files(self.0.app_mut());
         // A look that was read is on the next frame.

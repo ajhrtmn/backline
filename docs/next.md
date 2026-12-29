@@ -1,24 +1,24 @@
-# Next: the desktop alpha, piece 2 (a guard for your ears, and a listening level)
+# Next: the desktop alpha, piece 3 (a damaged song opens and is mended)
 
-**What it's for:** the alpha is a whole DAW that other people can install and make a song with. After this piece no plugin can scream in your headphones: the sound fades within a hundredth of a second, the track that did it is named and muted, and the rest plays on. You also get a listening level: buttons and keys that turn down what you hear, without touching the mix, the meters or an export. After it comes the song that's damaged and still opens.
+**What it's for:** the alpha is a whole DAW that other people can install and make a song with. After this piece a damaged song still opens: whatever can be read is there, and what can't is listed in plain words with a way to mend it beside it. Nobody who tests Backline loses their work to a bad disk or a power cut. After it comes "Why can't I hear this?", which finds the reason for a silent track and fixes it with a tap.
 
 **Model and effort:** Opus 5.6, high.
 
-**First:** main's CI, after the push of piece 1.
+**First:** main's CI, after the push of piece 2.
 
-**State:** piece 1 is done: eight themes picked from pictures, controls in the track's colour (a switch, off to begin with), looks kept, shared and opened as a file, on the desktop and in the page. AJ's other wishes of Dec 29 are in the plan as pieces 8a to 8h.
+**State:** pieces 1 and 2 are done. A plugin that screams is silent within 3 ms, named and muted; LISTEN in the bar turns down what you hear and nothing else. On AJ's computer one frame budget was over before and after piece 2 (1,000 joined clips, 4.3 to 4.6 ms, budget 4): look at what CI says of it.
 
 **Read**
 ```gw
 section docs/milestones/alpha.md Decided here
-section docs/milestones/alpha.md 2. A guard
-section docs/design/backline-rules.md Making it your own
+section docs/milestones/alpha.md 3. A song
+section docs/milestones/alpha-risks.md 1. Losing work
 ```
 
-**Where:** the engine's side goes beside `engine/src/MeterPlugin`, its rule in `bl-dsp` as a pure core with its tests. The level's buttons go in the top bar, `bl-webui/src/app/bar.rs` (what doesn't fit folds, `fold.rs`); its commands are window commands (`bl-commands/src/window.rs`), its value belongs to the computer (`App::prefs`), never to the song. Piece 8c will let people move the bar's parts, so make it a group of its own.
+**Where:** `bl-project` has the autosaves, the recovery after a crash and `doctor`. Finding out what's wrong and planning the repair are pure rules; the files are handed in. The list with its fixes is a window of its own, and every fix is a command.
 
-**Watch out for:** an export and every meter come before the listening level; test that bit for bit. Nothing may be asked for, locked or logged on the audio thread. Never run anything beside the app check: its recording tests are in real time.
+**Watch out for:** songs here are made by seed, never AJ's own. The original folder isn't touched until the person says so, not even its lock or its cache. A repair is a step that Undo takes back. Every byte in a song's folder is hostile: sizes and names too. Never run anything beside the app check: its recording tests are in real time.
 
-**Ask AJ:** how the themes, the headers and Arrange feel in use. Did the Windows app take the typing delay away, and does its window resize? From January 3: is the song still on their iPhone ("Song", "Here before")? Into ADR-0019.
+**Ask AJ:** how LISTEN feels, and whether four levels are the right ones. How the themes, the headers and Arrange feel in use. Did the Windows app take the typing delay away, and does its window resize? From January 3: is the song still on their iPhone ("Song", "Here before")? Into ADR-0019.
 
-**Done when:** piece 2's two exit tests in `alpha.md`. The report says how fast the guard is, in ms, and what it costs.
+**Done when:** piece 3's exit test in `alpha.md`. The report says how many damaged songs were tried, and what of them came back.

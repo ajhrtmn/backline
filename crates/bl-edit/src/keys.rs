@@ -61,6 +61,10 @@ pub enum Action {
     MuteClip,
     /// Low latency mode on or off.
     LowLatency,
+    /// Listen at the level on a button of the bar, counted from 0.
+    ListenAt(u8),
+    /// The listening level before this one.
+    ListenBack,
     /// The Settings window.
     Settings,
     GridFiner,
@@ -125,6 +129,8 @@ impl Action {
             Action::Mute => "Mute selected tracks".into(),
             Action::MuteClip => "Mute / unmute the selected clip".into(),
             Action::LowLatency => "Low latency mode".into(),
+            Action::ListenAt(n) => format!("Listening level {}", n + 1),
+            Action::ListenBack => "The listening level before".into(),
             Action::Settings => "Settings".into(),
             Action::GridFiner => "Finer grid".into(),
             Action::GridCoarser => "Coarser grid".into(),
@@ -291,6 +297,11 @@ const COMMON: &[(Chord, Action)] = &[
     (Chord::shift("W"), Action::Snapshot),
     (Chord::cmd("M"), Action::MuteClip),
     (Chord::alt("L"), Action::LowLatency),
+    (Chord::alt("1"), Action::ListenAt(0)),
+    (Chord::alt("2"), Action::ListenAt(1)),
+    (Chord::alt("3"), Action::ListenAt(2)),
+    (Chord::alt("4"), Action::ListenAt(3)),
+    (Chord::alt("D"), Action::ListenBack),
     (Chord::cmd("Comma"), Action::Settings),
     (Chord::cmd_shift("Z"), Action::Redo),
     (Chord::key("Delete"), Action::Delete),

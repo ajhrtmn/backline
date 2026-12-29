@@ -349,6 +349,28 @@ bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
 
             if (lastSampleFadeLength > 0)")
 
+# What a plugin makes that isn't a number is turned to silence right after it,
+# and nobody could tell which one it was. Now the guard for the ears can
+# (engine/src/DeviceEnd.cpp): the last one that did it is kept.
+bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
+    "playback/graph/tracktion_PluginNode.cpp"
+    "    sanitise (outputAudioView);
+}
+"
+    "    bool wasNotANumber = false; // Backline
+    choc::buffer::setAllSamples (outputAudioView, [&] (float s) { const bool is = std::isnan (s); wasNotANumber |= is; return is ? 0.0f : s; });
+
+    if (wasNotANumber && ! isRendering)
+        blNotANumber.store (plugin->itemID.getRawID(), std::memory_order_relaxed);
+}
+")
+bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
+    "playback/graph/tracktion_PluginNode.cpp"
+    "void PluginNode::process (ProcessContext& pc)"
+    "std::atomic<uint64_t> blNotANumber { 0 }; // Backline
+
+void PluginNode::process (ProcessContext& pc)")
+
 # A plugin keyed from a stack heard nothing: only tracks were led to what
 # listens to them. A stack is now too, from the same place in its chain.
 bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp

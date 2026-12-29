@@ -401,3 +401,9 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - **What `prefs()` says is made twice a frame.** Anything long in it is made when it changes (`Looks::own_lines`).
 - **Pictures of a theme:** a line `say theme tide` in a tour for `scripts/showcase.sh`.
 - **In the page** egui's dropped file is a handle, not bytes: `web_file()`, then read a slice.
+
+## The guard and the listening level
+
+- **Not a number never leaves a Tracktion plugin:** it's made 0 right after each one, so a check further on finds nothing. Which plugin it was is in `blNotANumber` (`cmake/TracktionFixes.cmake`).
+- **C++ tests that compare two playings to the bit fail by chance:** the disk isn't ready at the same block. Play once and put that sound through both ways (`musicIsLeftAlone` in `Guarding.cpp`).
+- **`listen` is `take.listen`;** the level's commands are `listening*`.

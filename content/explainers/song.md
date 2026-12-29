@@ -237,6 +237,16 @@ How much of what this computer can play live the song needs. Near the limit, sou
 
 Try: Freeze the heaviest tracks first.
 
+## listening: Listening level
+
+How loud you hear everything, on this computer. The mix, its meters and every export stay exactly as they are, so turn it down whenever your ears want a rest.
+
+Click the number for a fader. The four buttons are levels of your own: click one to go there, hold it to keep the level you hear now on it. Alt+1 to Alt+4 do the same, and Alt+D goes back and forth between the last two. A sound output you use for the first time starts 20 dB down.
+
+If a plugin suddenly screams, or makes something that isn't sound, Backline silences it within a few thousandths of a second, mutes its track and says which one it was. The computer's own speakers next to an open microphone would howl, so there you don't hear yourself while you record: use headphones, or switch it on in Settings.
+
+Try: Mix quietly for a while, then press Alt+D to check it loud.
+
 ## usage: Processor and memory
 
 How hard the computer is working on the song. CPU is the share of the time there is that playing takes; the bright line is its highest in the last ten seconds. MEM is Backline's memory, out of what the computer has.

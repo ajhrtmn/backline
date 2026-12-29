@@ -15,6 +15,10 @@ add_library(backline_engine STATIC
     src/EditBinder.cpp
     src/MonoPlugin.h
     src/MonoPlugin.cpp
+    src/GuardPlugin.h
+    src/GuardPlugin.cpp
+    src/DeviceEnd.h
+    src/DeviceEnd.cpp
     src/GainPlugin.h
     src/GainPlugin.cpp
     src/SeamPlugin.h

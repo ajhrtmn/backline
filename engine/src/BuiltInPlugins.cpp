@@ -3,6 +3,7 @@
 #include "ClipGainPlugin.h"
 #include "DspPlugin.h"
 #include "GainPlugin.h"
+#include "GuardPlugin.h"
 #include "InstrumentPlugin.h"
 #include "MatchPlugin.h"
 #include "MeterPlugin.h"
@@ -17,6 +18,7 @@ void registerBuiltInPlugins (tracktion::Engine& engine)
 {
     engine.getPluginManager().createBuiltInType<MonoPlugin>();
     engine.getPluginManager().createBuiltInType<GainPlugin>();
+    engine.getPluginManager().createBuiltInType<GuardPlugin>();
     engine.getPluginManager().createBuiltInType<SeamPlugin>();
     engine.getPluginManager().createBuiltInType<MeterPlugin>();
     engine.getPluginManager().createBuiltInType<PreviewPlugin>();

@@ -275,8 +275,10 @@ juce::String Recorder::openInput (const Who& who, size_t i)
     return {};
 }
 
-static std::vector<bool> monitoredOf (const Project& project, const std::vector<juce::String>& nodes)
+std::vector<bool> Recorder::monitoredOf (const Project& project, const std::vector<juce::String>& nodes) const
 {
+    if (hushed)
+        return std::vector<bool> (nodes.size(), false);
     rust::Vec<rust::String> ids;
     for (const auto& n : nodes)
         ids.push_back (rust::String (n.toStdString()));

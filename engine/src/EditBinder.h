@@ -4,6 +4,7 @@
 
 #include "BacklineEngine.h"
 #include "Cycle.h"
+#include "GuardPlugin.h"
 #include "MatchPlugin.h"
 #include "MeterPlugin.h"
 #include "PreviewPlugin.h"
@@ -124,6 +125,12 @@ public:
     const Preview& getPreview() const { return *preview->deck; }
     /** Compare by ear's deck, heard there too in place of the song. */
     const Hearing& getHearing() const { return *preview->hearing; }
+    /** What all of it goes through at the device (DeviceEnd.h), and what the
+        strips' guards are told apart by. */
+    const Ears& getEars() const { return *ears; }
+    /** Whether the guard of row `index` (-1 the master) keeps out something
+        that isn't sound, or has the plugin `sick`. */
+    bool isShut (int index, tracktion::EditItemID sick = {}) const;
     /** Forget peaks, holds and integrated loudness on every meter. */
     void resetMeters();
 
@@ -237,6 +244,8 @@ private:
         std::vector<Slot> inserts;
         Slot instrument;
         tracktion::Plugin::Ptr seam, returns, midiFx, mono, meter;
+        /** Before the first send that leaves ahead of the fader, if any. */
+        tracktion::Plugin::Ptr guard;
         std::vector<tracktion::Plugin::Ptr> sends;
         /** Beside each send, what puts its level on when automation rides it. */
         struct Ride { tracktion::Plugin::Ptr on, off; };
@@ -283,6 +292,8 @@ private:
     Row master;
     /** One for as long as the app runs: a rebuild doesn't stop a preview. */
     std::shared_ptr<PreviewDeck> preview { std::make_shared<PreviewDeck>() };
+    /** The guards and the listening level: for as long as the app runs too. */
+    rust::Box<Ears> ears { ears_new() };
     bool lowLatency = false, lowLatencyChanged = false, settleWaits = false;
     LowLatencyReport lowLatencyReport;
     int typesSeen = 0;
@@ -311,6 +322,8 @@ private:
     void arrangeTrack (size_t row, const BridgeStep&, const BridgeNode* had);
     void arrangeMaster (const BridgeStep&, const EngineSong& had);
     void setMasterFader();
+    /** Our fader, with a guard of its own. */
+    tracktion::Plugin::Ptr makeFader();
     void setInsert (Slot&, const BridgeInsert&, int row, int slot, bool lanes);
     /** The lanes the song has for what's in this slot (-1 the instrument)
         of this row (-1 the master). */

@@ -26,6 +26,7 @@ mod files;
 pub(crate) mod hands;
 mod inputs;
 mod inserts;
+mod listening;
 mod looks;
 mod lost;
 mod menus;
@@ -186,6 +187,8 @@ pub struct App {
     recent_tracks: Vec<String>,
     /// Which panes are open (every pane folds away; kept between sessions).
     pub panes: Panes,
+    /// How loud you hear it, on this computer.
+    pub listening: listening::Listening,
     /// Set when a window preference changed and should be saved.
     pub prefs_dirty: bool,
     /// How each track's pan knob pans and looks (by node id).
@@ -478,6 +481,7 @@ impl App {
             pane_over: None,
             transport: Transport::default(),
             panes: Panes::default(),
+            listening: Default::default(),
             prefs_dirty: false,
             pan_modes: Default::default(),
             turning: Default::default(),
@@ -708,6 +712,7 @@ impl App {
                         false,
                     )
                 }
+                Ok(bl_commands::WindowChange::Listening(ask)) => self.listening.ask(ask),
                 Ok(bl_commands::WindowChange::PreviewFollow { key, tempo }) => {
                     let f = &mut self.browser.follow;
                     f.key = key.unwrap_or(f.key);
@@ -1251,6 +1256,7 @@ impl App {
             }
             + &e.heads.prefs()
             + &self.look_prefs()
+            + &self.listening.prefs()
             + &format!("tall={}\n", e.tall)
             + &e.lane_heights.prefs()
     }
@@ -1297,6 +1303,17 @@ impl App {
             ("cursor", Some(n)) => e.cursor = n.clamp(0.0, 1e15) as i64,
             _ => {}
         }
+    }
+
+    /// The same, but for where the window was in its song: another opens.
+    pub fn apply_prefs_elsewhere(&mut self, text: &str) {
+        let place = ["tab", "origin", "zoom", "scroll", "cursor"];
+        let is_place = |l: &&str| {
+            l.split_once('=')
+                .is_some_and(|(k, _)| place.contains(&k.trim()))
+        };
+        let rest: Vec<&str> = text.lines().filter(|l| !is_place(l)).collect();
+        self.apply_prefs(&rest.join("\n"));
     }
 
     /// Apply saved preferences; anything unknown or damaged is skipped.
@@ -1364,6 +1381,7 @@ impl App {
                 ("theme" | "theme_colours" | "theme_tracks" | "own_look", _) => {
                     self.apply_look_pref(k.trim(), v);
                 }
+                (k, _) if k.starts_with("listen") => self.listening.apply(k, v),
                 ("header_parts" | "header_width" | "header_fit", _) => {
                     self.edit.heads.apply(k, v);
                 }

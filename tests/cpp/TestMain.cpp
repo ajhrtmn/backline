@@ -26,6 +26,7 @@ void sectionTests();
 void keptStateTests();
 void alternateTests();
 void hearingTests();
+void guardingTests();
 
 int main (int argc, char** argv)
 {
@@ -2149,6 +2150,7 @@ int main (int argc, char** argv)
     keptStateTests();
     alternateTests();
     hearingTests();
+    guardingTests();
     compingTests();
     automatingTests();
     writingTests();

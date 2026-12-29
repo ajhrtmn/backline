@@ -258,3 +258,11 @@ pub fn tracks(many: usize, to_a_stack: Option<usize>, plugins: &[&str], starts: 
     }
     p
 }
+
+/// Some song: the band, and what chance did to it.
+pub fn some_song(a: &mut Any, edits: usize) -> (Project, CommandLog) {
+    let (mut p, mut log) = (song(BAND), CommandLog::default());
+    let lines: Vec<String> = (0..edits).map(|_| edit(a)).collect();
+    run(&mut p, &mut log, &lines);
+    (p, log)
+}

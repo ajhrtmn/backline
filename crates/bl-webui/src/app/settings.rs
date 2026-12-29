@@ -4,6 +4,7 @@
 //! the shell applies.
 
 use super::{quote, App};
+use crate::explain::Explains;
 use egui::RichText;
 
 /// The audio device as the shell reports it.
@@ -150,6 +151,15 @@ impl App {
     /// The shell's report of the audio device.
     pub fn set_audio_setup(&mut self, a: AudioSetup) {
         self.audio = a.sanitised();
+        let (driver, output) = (&self.audio.driver, &self.audio.output);
+        let kept = self.listening.prefs();
+        let said = self.listening.plays_on(driver, output);
+        // The window compares what it keeps only within a frame.
+        self.prefs_dirty |= kept != self.listening.prefs();
+        if let Some(said) = said {
+            self.answer = Some((said.clone(), false));
+            self.note = Some(said);
+        }
     }
 
     /// Open (or close) the Settings window, as the shell's menu asks.
@@ -319,6 +329,16 @@ impl App {
                 }
                 if ui.button("Test tone").on_hover_text("A short tone on the outputs").clicked() {
                     out.push("audio --tone".into());
+                }
+                let on = self.listening.on_speakers;
+                let words = "Hear yourself through the computer's own speakers";
+                if ui
+                    .selectable_label(on, words)
+                    .on_hover_text("While you record. The microphone hears the speakers too, and it howls: headphones are better")
+                    .explains("song.listening")
+                    .clicked()
+                {
+                    out.push(format!("listening.speakers {}", if on { "off" } else { "on" }));
                 }
                 if !a.error.is_empty() {
                     ui.label(RichText::new(&a.error).color(t.accent_bright));

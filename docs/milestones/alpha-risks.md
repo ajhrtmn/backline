@@ -39,7 +39,7 @@ Each row that's built gets a test that causes the trouble.
 | Played, but wasn't recording | Capture: the last minute is there to take | For MIDI. For sound: consider, with the memory it takes shown |
 | Too loud: it clips | The meter holds the mark; a take that clipped carries it; where the device allows it, 32-bit float so nothing is lost | Meters hold clips. Not found: the mark on the take |
 | The interface is unplugged, or another program takes it | What there was is kept, the song stands still and says so; plugged in again it's found and goes on as it was | Tested: `the input device stopping in the middle keeps what there was`. Coming back: to check on real devices |
-| A Bluetooth headset, or the laptop's own microphone picks up the speakers | Named as what makes it late, or as a howl waiting to happen, before the first take | Delay is shown and named. Not found: the warning about a howl |
+| A Bluetooth headset, or the laptop's own microphone picks up the speakers | Named as what makes it late, or as a howl waiting to happen, before the first take | Delay is shown and named; a howl is kept from starting, with a word on headphones |
 | Takes land late or early | Placed by the device's own delay; a loop-back test measures it | Tested without a device; real interfaces need people |
 | Dropouts while recording | The take's file is written apart from the sound; a gap is marked where it is, not hidden | A dropout is counted and marked. Not found: marked on the take |
 | No permission for the microphone (Mac, Windows) | Asked for when you first arm, with why; if it was refused, the right settings page opens | To check on Macs; it has happened to us |
@@ -48,9 +48,9 @@ Each row that's built gets a test that causes the trouble.
 
 | What | How it's kept from happening, and the way out | Today |
 |---|---|---|
-| A plugin or a loop suddenly screams | A guard behind the master, always there and never exported: past a level no music has, or a sound that isn't a number, it fades out in a few ms, says which track it was and mutes that | Numbers that aren't are stopped in our engine. Not found on the desktop: the guard. **Build this before anyone else tests** |
-| Feedback from monitoring | Monitoring through the computer's own speakers starts muted, with a word on headphones | Not found |
-| Headphones on, a new device begins at full level | A device used for the first time starts 20 dB down | Not found |
+| A plugin or a loop suddenly screams | A guard behind the master, always there and never exported: past a level no music has, or a sound that isn't a number, it fades out in a few ms, says which track it was and mutes that | Tested: `a plugin that screams is gone in 10 ms, named and muted, and the rest plays on` and `ears.rs` (3 ms) |
+| Feedback from monitoring | Monitoring through the computer's own speakers starts muted, with a word on headphones | Built, by the devices' names. To try on real laptops |
+| Headphones on, a new device begins at full level | A device used for the first time starts 20 dB down | Tested: `a_new_output_starts_quiet_once_and_says_so` |
 
 ## 4. Plugins
 

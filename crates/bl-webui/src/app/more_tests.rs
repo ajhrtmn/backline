@@ -15,14 +15,22 @@ fn narrow(taps: &[&str]) -> (Session, App, egui::Context) {
     (song, app, ctx)
 }
 
+/// Its list shows, below the bar.
+fn is_open(all: &[(String, egui::Rect)]) -> bool {
+    all.iter().any(|w| w.0 == "KEY" && w.1.top() > 44.0)
+}
+
 #[test]
 fn the_key_is_chosen_from_more() {
+    let (mut song, mut app, ctx) = narrow(&["More ▾"]);
+    let all = words_at(&mut app, &mut song, &ctx, vec2(420.0, 800.0), vec![]);
+    assert!(is_open(&all));
     let now = Session::demo().unwrap().view().key;
     let now = if now.is_empty() { "—" } else { &now };
     let (mut song, mut app, ctx) = narrow(&["More ▾", now, "F minor"]);
     assert_eq!(song.view().key, "F minor");
     let all = words_at(&mut app, &mut song, &ctx, vec2(420.0, 800.0), vec![]);
-    assert!(!all.iter().any(|w| w.0 == "TEMPO"), "More is still open");
+    assert!(!is_open(&all), "More is still open");
 }
 
 #[test]
@@ -51,7 +59,7 @@ fn choosing_a_view_in_more_puts_it_away() {
     let (mut song, mut app, ctx) = narrow(&["More ▾", "Mixer"]);
     assert!(app.tab == View::Mixer);
     let all = words_at(&mut app, &mut song, &ctx, vec2(420.0, 800.0), vec![]);
-    assert!(!all.iter().any(|w| w.0 == "TEMPO"), "More is still open");
+    assert!(!is_open(&all), "More is still open");
 }
 
 /// How late the sound is: shown when it's felt, with who holds it, and never

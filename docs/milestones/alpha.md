@@ -74,6 +74,18 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
     stream's own bus (plan §2i) will have a choice.
   - **Exit test:** an export and every meter, bit for bit the same at any listening level; no
     click between two of them; kept after a restart.
+- **Done (Dec 29, 2026).** Noise and a jump of 60 dB are silent 3.0 ms after they begin, and
+  never past the ceiling before that, in blocks of 32, 256 and 1024; what's infinite or not a
+  number is never heard at all, and the other tracks play on without a gap. The right track is
+  named and muted each time (`tests/cpp/Guarding.cpp`). 300 random songs, up to 12 dB over full
+  scale, and a mastered one come out the same to the bit (`crates/bl-engine/tests/ears.rs`).
+  With 64 tracks the guards and the level take 1.2 to 1.4 µs of a block of 128: about 0.05% of a core.
+  - *Decided:* the guard comes before the listening level, not after it: what it does is then
+    the same however quietly you listen.
+  - *Its ceilings:* +18 dBFS at the device, +60 dB in a strip. A plugin that gets loud but
+    stays below that, or jumps from very quiet to as loud as music, can't be told from music.
+  - *Speakers beside a microphone* are known by their devices' names, and what isn't known isn't
+    guessed at. It needs trying on real laptops: the hand list of piece 5.
 
 ### 3. A song that's damaged opens and is mended
 - **Delivers:** all that can be read opens. What can't is listed piece by piece in plain words

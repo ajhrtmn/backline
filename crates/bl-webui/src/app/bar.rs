@@ -31,6 +31,9 @@ const GROUPS: &[(Group, u8)] = &[
     (Group::Setup, 0),
     (Group::Usage, 1),
     (Group::Delay, 2),
+    (Group::Listening, 5),
+    // Behind LISTEN when there's no room, not in More.
+    (Group::Levels, 0),
     (Group::Panes, 9),
     (Group::StreamSafe, 10),
     (Group::Stretching, 8),
@@ -57,6 +60,8 @@ enum Group {
     Setup,
     Usage,
     Delay,
+    Listening,
+    Levels,
     Panes,
     StreamSafe,
     Stretching,
@@ -78,19 +83,38 @@ impl App {
         let t = self.theme.clone();
         let space = ui.available_width();
         let gap = t.gap(1);
-        ui.spacing_mut().item_spacing.x = 4.0;
+        // Between the groups only the gaps put there: one that has nothing to
+        // show takes no room. Inside a group, and in More, things are 4 apart.
+        let inside = |ui: &mut egui::Ui| ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().item_spacing.x = 0.0;
         // Widths measured the last time each was drawn with these words in it.
         let id = ui.scope_id().with(("bar-widths", self.bar_words()));
         let known: Option<Vec<f32>> = ui.data(|d| d.get_temp(id));
         let shown = match &known {
             Some(w) => {
+                let place = |g: Group| GROUPS.iter().position(|x| x.0 == g);
+                let (levels, number) = (place(Group::Levels), place(Group::Listening));
+                let mut w = w.clone();
+                let buttons = levels.map_or(0.0, |i| std::mem::take(&mut w[i]));
                 let p: Vec<u8> = GROUPS.iter().map(|g| g.1).collect();
                 let dropout = !self.usage.hidden && self.usage.missed() > 0;
-                let more = if dropout { MORE_DROPOUT } else { MORE };
-                fitting(w, &p, gap, more, space)
+                let wide = dropout || self.listening.turned_down().is_some();
+                let more = if wide { MORE_DROPOUT } else { MORE };
+                // Each width has its gap in it.
+                let mut shown = fitting(&w, &p, 0.0, more, space);
+                if let (Some(l), Some(n)) = (levels, number) {
+                    shown[l] = true;
+                    let folded = shown.contains(&false);
+                    let taken: f32 = w.iter().zip(&shown).filter(|x| *x.1).map(|x| x.0).sum();
+                    let taken = taken + if folded { more } else { 0.0 };
+                    shown[l] = shown[n] && taken + buttons <= space;
+                }
+                shown
             }
             None => vec![true; GROUPS.len()],
         };
+        let folds = |g: Group| GROUPS.iter().zip(&shown).any(|(x, s)| x.0 == g && !s);
+        self.listening.buttons_inside = folds(Group::Levels) && !folds(Group::Listening);
         let mut widths = Vec::with_capacity(GROUPS.len());
         ui.horizontal_centered(|ui| {
             for (&(g, _), &show) in GROUPS.iter().zip(&shown) {
@@ -104,17 +128,22 @@ impl App {
                 let size = vec2(ui.available_width(), ui.available_height());
                 let row = egui::Layout::left_to_right(egui::Align::Center);
                 let w = ui
-                    .allocate_ui_with_layout(size, row, |ui| self.group(ui, &t, g, out))
+                    .allocate_ui_with_layout(size, row, |ui| {
+                        inside(ui);
+                        self.group(ui, &t, g, out);
+                    })
                     .response
                     .rect
                     .width();
                 let drew = w > 1.0;
                 if drew {
-                    ui.add_space((gap - ui.spacing().item_spacing.x).max(0.0));
+                    ui.add_space(gap);
                 }
                 widths.push(if drew { ui.cursor().left() - from } else { 0.0 });
             }
-            if shown.contains(&false) {
+            let folded = |(g, s): (&(Group, u8), &bool)| !s && g.0 != Group::Levels;
+            if GROUPS.iter().zip(&shown).any(folded) {
+                inside(ui);
                 self.more(ui, &t, &shown, out);
             }
         });
@@ -163,6 +192,7 @@ impl App {
         (self.usage.hidden, self.audio.delay()).hash(&mut h);
         (v.sections.is_empty(), self.edit.section_row.shown).hash(&mut h);
         self.low_latency_now().hash(&mut h);
+        self.listening.bar_words().hash(&mut h);
         format!(
             "{:.1}{:.1}",
             self.low_latency_report.0, self.low_latency_report.1
@@ -193,8 +223,14 @@ impl App {
         let hidden = |g: Group| GROUPS.iter().zip(shown).any(|(x, s)| x.0 == g && !s);
         let usage = !self.usage.hidden && hidden(Group::Usage);
         let lost = usage && self.usage.missed() > 0;
+        let turned_down = self
+            .listening
+            .turned_down()
+            .filter(|_| hidden(Group::Listening) && self.transport.state().is_some());
         let on = if lost {
             Some("Dropout")
+        } else if turned_down.is_some() {
+            turned_down.as_deref()
         } else if !hidden(Group::Setup) {
             None
         } else if self.view.master_mono {
@@ -222,7 +258,8 @@ impl App {
             };
             let before = now(self, out);
             for (&(g, _), show) in GROUPS.iter().zip(shown) {
-                if !show && !matches!(g, Group::Brand) {
+                let behind = g == Group::Levels && self.listening.buttons_inside;
+                if !show && g != Group::Brand && !behind {
                     ui.horizontal(|ui| self.group(ui, t, g, out));
                 }
             }
@@ -276,6 +313,8 @@ impl App {
                 }
             }
             Group::Delay => self.delay_readout(ui, t),
+            Group::Listening => self.listening_group(ui, t, out),
+            Group::Levels => self.listening_buttons(ui, t, out),
             Group::Panes => self.pane_switches(ui),
             Group::StreamSafe => {
                 if self.view.stream_safe {
@@ -784,7 +823,7 @@ fn icon_button(ui: &mut egui::Ui, t: &Theme, icon: Icon, on: bool, name: &str) -
 }
 
 /// One of the song's numbers with its caption; `value` draws and answers for it.
-fn readout_box(
+pub(super) fn readout_box(
     ui: &mut egui::Ui,
     t: &Theme,
     caption: &str,

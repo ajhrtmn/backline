@@ -48,6 +48,8 @@ void GainPlugin::applyToBuffer (const te::PluginRenderContext& fc)
             dry->sound.copyFrom (c, 0, b, c, fc.bufferStartSample, frames);
         dry->frames = frames;
     }
+    if (guard)
+        checkStrip (**guard, fc, rate);
     (*fader)->rt_fade (b.getWritePointer (0, fc.bufferStartSample),
                        channels > 1 ? b.getWritePointer (1, fc.bufferStartSample) : nullptr,
                        (uint32_t) frames,

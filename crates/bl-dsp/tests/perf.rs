@@ -307,3 +307,41 @@ fn the_compare_deck_takes_under_two_microseconds_a_block_and_nothing_unused() {
         assert!(us < budget * slack(), "{what}: {us:.3} us");
     }
 }
+
+/// The guard and the listening level at the device, and the guards on the
+/// strips of a big song: together under 0.1% of a core.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn the_guards_and_the_listening_level_take_under_a_thousandth_of_a_core() {
+    use bl_dsp::guard::{Guard, Listening, DEVICE_CEILING, STRIP_CEILING};
+    const BLOCKS: usize = 20_000;
+    let timed = |ceiling: f32, level: f32, bad: bool| {
+        let mut g = Guard::new(48_000.0, ceiling);
+        let mut turned = Listening::new(48_000.0, level);
+        let ms = best_of_three(|| {
+            let start = Instant::now();
+            for k in 0..BLOCKS {
+                let (mut l, mut r) = ([0.3f32; 128], [-0.2f32; 128]);
+                if bad && k % 8 == 0 {
+                    l[5] = f32::NAN;
+                }
+                std::hint::black_box((&mut l, &mut r));
+                g.process(&mut [&mut l, &mut r]);
+                turned.process(&mut [&mut l, &mut r]);
+                std::hint::black_box((&mut l, &mut r));
+            }
+            start.elapsed().as_secs_f64() * 1e3
+        });
+        assert_eq!(g.is_shut(), bad);
+        ms * 1e3 / BLOCKS as f64
+    };
+    // A block of 128 is 2,667 us long.
+    let device = timed(DEVICE_CEILING, 0.1, false);
+    let strip = timed(STRIP_CEILING, 1.0, false);
+    let all = device + 64.0 * strip;
+    println!("the device's end {device:.3} us, a strip's guard {strip:.4} us, with 64 tracks {all:.2} us a block of 128: {:.4}% of a core", all / 26.67);
+    assert!(all < 2.667 * slack(), "{all:.2} us");
+    let shut = timed(DEVICE_CEILING, 0.1, true);
+    println!("while it keeps a scream out: {shut:.3} us");
+    assert!(shut < 2.667 * slack(), "{shut:.2} us");
+}

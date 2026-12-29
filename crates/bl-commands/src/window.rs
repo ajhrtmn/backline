@@ -48,6 +48,58 @@ pub enum LookAsk {
     Back,
 }
 
+/// How loud you hear it: tenths of a dB, 0 or under; `None` is off.
+pub type ListeningLevel = Option<i32>;
+
+/// What's asked of the listening level, which is this computer's and changes
+/// nothing in the song.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListenAsk {
+    /// Say where it is.
+    Where,
+    To(ListeningLevel),
+    /// Back to the level before this one.
+    Back,
+    /// The level on one of the buttons, counted from 0.
+    Button(usize),
+    /// Put a level on a button (`None`: the one that's heard now).
+    Save(usize, Option<ListeningLevel>),
+    /// Whether you hear yourself through the computer's own speakers.
+    OnSpeakers(Option<bool>),
+}
+
+/// How many levels have a button and a key.
+pub const LISTENING_BUTTONS: usize = 4;
+
+/// "-10", "0 dB" or "off".
+fn listening_level(a: &Args, i: usize) -> Result<ListeningLevel> {
+    let word = a.at(i).trim();
+    if word.eq_ignore_ascii_case("off") {
+        return Ok(None);
+    }
+    let number = word.to_ascii_lowercase();
+    let db = number.trim_end_matches("db").trim().parse::<f64>().ok();
+    match db.filter(|db| (-60.0..=0.0).contains(db)) {
+        Some(db) => Ok(Some((db * 10.0).round() as i32)),
+        None => Err(a.wrong(format!(
+            "a listening level is -60 to 0 dB, or off, not \"{word}\": it only turns down"
+        ))),
+    }
+}
+
+/// A button, 1 to 4 as typed.
+fn listening_button(a: &Args) -> Result<usize> {
+    let n = a.at(0).trim().parse::<usize>().ok();
+    n.filter(|n| (1..=LISTENING_BUTTONS).contains(n))
+        .map(|n| n - 1)
+        .ok_or_else(|| {
+            a.wrong(format!(
+                "the buttons are 1 to {LISTENING_BUTTONS}, not \"{}\"",
+                a.at(0)
+            ))
+        })
+}
+
 /// A change to the window that ran the command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowChange {
@@ -190,6 +242,7 @@ pub enum WindowChange {
     PreviewStop,
     /// The preview's own level, tenths of a dB.
     PreviewLevel(i32),
+    Listening(ListenAsk),
     /// What previews and dropped sounds follow (`None` leaves it be).
     PreviewFollow {
         key: Option<bool>,
@@ -315,6 +368,21 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 }
                 Ok(WindowChange::PreviewLevel((db * 10.0).round() as i32))
             }
+            "listening" => Ok(WindowChange::Listening(match a.get(0) {
+                None => ListenAsk::Where,
+                Some(w) if w.trim().eq_ignore_ascii_case("back") => ListenAsk::Back,
+                Some(_) => ListenAsk::To(listening_level(&a, 0)?),
+            })),
+            "listening.button" => Ok(WindowChange::Listening(ListenAsk::Button(
+                listening_button(&a)?,
+            ))),
+            "listening.save" => Ok(WindowChange::Listening(ListenAsk::Save(
+                listening_button(&a)?,
+                a.get(1).map(|_| listening_level(&a, 1)).transpose()?,
+            ))),
+            "listening.speakers" => Ok(WindowChange::Listening(ListenAsk::OnSpeakers(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            ))),
             "loop.follow" => {
                 let on = Some(on_off(spec, a.at(1))?);
                 match a.at(0).to_ascii_lowercase().as_str() {
@@ -638,6 +706,10 @@ fn no_export() -> CommandError {
     CommandError::Failed("exporting renders in the Backline app".into())
 }
 
+fn no_listening() -> CommandError {
+    CommandError::Failed("the listening level is a Backline window's".into())
+}
+
 fn no_preview() -> CommandError {
     CommandError::Failed("previews play in a Backline window".into())
 }
@@ -942,6 +1014,42 @@ CommandSpec {
     positional: (1, 1),
     flags: &[],
     run: |_, _, _| Err(no_preview()),
+},
+CommandSpec {
+    name: "listening",
+    aliases: &["listening.level"],
+    usage: "listening [<dB>|off|back]",
+    summary: "How loud you hear everything, -60 to 0 dB or off: this computer's, not the song's. The mix, the meters and exports stay as they are. back goes to the level before (Alt+D).",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_listening()),
+},
+CommandSpec {
+    name: "listening.button",
+    aliases: &[],
+    usage: "listening.button <1-4>",
+    summary: "Listen at the level on this button of the bar (Alt+1 to Alt+4).",
+    positional: (1, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_listening()),
+},
+CommandSpec {
+    name: "listening.save",
+    aliases: &[],
+    usage: "listening.save <1-4> [<dB>|off]",
+    summary: "Keep a listening level on a button: the one you hear now, or this one. Holding the button does the same.",
+    positional: (1, 2),
+    flags: &[],
+    run: |_, _, _| Err(no_listening()),
+},
+CommandSpec {
+    name: "listening.speakers",
+    aliases: &["monitor.speakers"],
+    usage: "listening.speakers [on|off]",
+    summary: "Whether you hear yourself through the computer's own speakers while you record. Off to begin with: the microphone hears them, and it howls.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_listening()),
 },
 CommandSpec {
     name: "loop.follow",
@@ -1478,6 +1586,43 @@ mod tests {
             WindowChange::PreviewPlay("/a b/c.wav".into())
         );
         assert_eq!(ok("loop.stop"), WindowChange::PreviewStop);
+        let listen = |line: &str| match ok(line) {
+            WindowChange::Listening(ask) => ask,
+            other => panic!("{line}: {other:?}"),
+        };
+        assert_eq!(listen("listening"), ListenAsk::Where);
+        assert_eq!(listen("listening -14.5"), ListenAsk::To(Some(-145)));
+        assert_eq!(listen("listening \"-10 dB\""), ListenAsk::To(Some(-100)));
+        assert_eq!(listen("listening 0"), ListenAsk::To(Some(0)));
+        assert_eq!(listen("listening OFF"), ListenAsk::To(None));
+        assert_eq!(listen("listening back"), ListenAsk::Back);
+        assert_eq!(listen("listening.button 4"), ListenAsk::Button(3));
+        assert_eq!(listen("listening.save 1"), ListenAsk::Save(0, None));
+        assert_eq!(
+            listen("listening.save 2 off"),
+            ListenAsk::Save(1, Some(None))
+        );
+        assert_eq!(
+            listen("listening.speakers on"),
+            ListenAsk::OnSpeakers(Some(true))
+        );
+        for bad in [
+            "listening 1",
+            "listening -61",
+            "listening nan",
+            "listening inf",
+            "listening loud",
+            "listening \"\"",
+            "listening.button",
+            "listening.button 0",
+            "listening.button 5",
+            "listening.button -1",
+            "listening.save 9",
+            "listening.save 1 3",
+            "listening.speakers maybe",
+        ] {
+            assert!(window_command(bad).unwrap().is_err(), "{bad}");
+        }
         assert_eq!(ok("loop.level -12.5"), WindowChange::PreviewLevel(-125));
         let follow = |key, tempo| WindowChange::PreviewFollow { key, tempo };
         assert_eq!(ok("loop.follow KEY off"), follow(Some(false), None));

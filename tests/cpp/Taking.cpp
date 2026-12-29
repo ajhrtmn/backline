@@ -1220,6 +1220,14 @@ static void monitored()
             std::cout << "  " << line << ": " << now << "\n";
             CHECK (std::abs (now - heard) < 0.001f && s.rec->isRecording());
         }
+        // The computer's own speakers beside the microphone: nobody, until
+        // there are headphones; and none of it is in the take.
+        for (const bool hush : { true, false })
+        {
+            s.rec->hushInputs (hush);
+            s.rec->followMonitors (*s.song);
+            CHECK (std::abs (level() - (hush ? 0.0f : 0.5f)) < 0.001f && s.rec->isRecording());
+        }
         s.stop();
         for (const char* track : { "Vox1", "Vox2" })
         {

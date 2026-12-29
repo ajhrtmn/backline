@@ -655,6 +655,8 @@ impl EditState {
             }
             Action::CheatSheet => self.cheat_sheet = !self.cheat_sheet,
             Action::LowLatency => out.push("lowlatency".into()),
+            Action::ListenAt(n) => out.push(format!("listening.button {}", n + 1)),
+            Action::ListenBack => out.push("listening back".into()),
             Action::Settings => out.push("settings".into()),
             Action::ToggleSingleKey => {
                 self.keymap.single_key = !self.keymap.single_key;

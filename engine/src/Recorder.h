@@ -69,6 +69,10 @@ public:
 
     std::function<void (rust::Box<Capture>)> onRecorded;
 
+    /** Nobody hears themselves while this is on, whatever their track says:
+        an open microphone beside the speakers. */
+    void hushInputs (bool on)   { hushed = on; }
+
     /** Why recording can't start right now (empty if it can). Changes nothing. */
     juce::String whyNot (const Project&, const rust::Vec<rust::String>& nodes) const;
 
@@ -86,6 +90,7 @@ private:
     tracktion::Edit& edit;
     EditBinder& binder;
     State state = State::idle;
+    bool hushed = false;
     std::unique_ptr<Ear> ear;                 // the one that's listening
     void handOver (size_t ended);
     std::vector<std::unique_ptr<Ear>> ending; // stopped, and not all on the disk yet
@@ -98,6 +103,7 @@ private:
     /** An input is heard through the tracks it's given. It's given them only
         while they're recorded, and only those whose monitor is on. */
     void hearInputs();
+    std::vector<bool> monitoredOf (const Project&, const std::vector<juce::String>& nodes) const;
     juce::String openInputs (const Project&, const Who&);
     juce::String openInput (const Who&, size_t which);
     int64_t lateness() const;

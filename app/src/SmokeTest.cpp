@@ -471,6 +471,21 @@ void SmokeTest::addCanvasSteps()
         expect (! app.project->previous_session_unclean(), "warm restart reported an unclean session");
     }, {});
 
+    // The listening level: from the window to the device's end, and kept.
+    type ("listening -20");
+    step ("everything is heard 20 dB down", {}, [this] { return std::abs (app.binder->getEars().level() - 0.1f) < 1.0e-6f; });
+    step ("and still is after a restart, whichever song opens", [this]
+    {
+        const auto kept = app.captureSession();
+        auto& gui = app.canvasWindow->view->gui();
+        gui.apply_prefs ("listen=0\n");
+        expect (app.binder->getEars().level() == 1.0f, "0 dB isn't as it is");
+        gui.apply_prefs_elsewhere (toRust (kept.canvasState));
+        expect (std::abs (app.binder->getEars().level() - 0.1f) < 1.0e-6f, "the listening level was lost");
+    }, {});
+    type ("listening back");
+    step ("one key back", {}, [this] { return app.binder->getEars().level() == 1.0f; });
+
     // Versions, a note for dev, and every menu.
     step ("Versions, notes and menus", [this]
     {

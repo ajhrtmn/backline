@@ -5,7 +5,7 @@
 // with the song, so it's the same at any buffer size.
 #pragma once
 
-#include "BacklineEngine.h"
+#include "GuardPlugin.h"
 
 namespace bl
 {
@@ -29,6 +29,10 @@ public:
     void setRide (Role r, std::shared_ptr<Dry> d) { role = r; dry = std::move (d); }
     Role getRole() const noexcept { return role; }
 
+    /** What isn't sound stops here (message thread, before it joins a track). */
+    void setGuard (rust::Box<StripGuard> g) { guard.emplace (std::move (g)); }
+    bool isShut() const { return guard && (*guard)->is_shut(); }
+
     /** What it does; new settings and lanes go in here while it plays. */
     Gains& getGains() noexcept { return *gains; }
     const Gains& getGains() const noexcept { return *gains; }
@@ -48,6 +52,7 @@ private:
     Role role = Role::fader;
     rust::Box<Gains> gains { gains_new() };
     std::optional<rust::Box<Fader>> fader;
+    std::optional<rust::Box<StripGuard>> guard;
     std::shared_ptr<Dry> dry;
     double rate = 0;
 };

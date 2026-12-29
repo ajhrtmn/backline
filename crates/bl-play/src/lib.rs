@@ -10,6 +10,7 @@
 //! port ([`copies::Copies`]). The desktop's engine hears of all this through
 //! `bl-bridge`, which only puts it in C++'s words.
 
+mod blame;
 mod clips;
 pub mod copies;
 mod dress;
