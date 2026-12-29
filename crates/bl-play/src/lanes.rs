@@ -236,13 +236,7 @@ pub fn same_lanes<T: PartialEq>(a: &[(T, Arc<Curve>)], b: &[(T, Arc<Curve>)]) ->
     a.len() == b.len() && both.all(|(a, b)| a.0 == b.0 && same_curve(Some(&a.1), Some(&b.1)))
 }
 
-/// A MIDI FX's setting as one number.
-pub fn fx_setting(fx: usize, setting: usize) -> usize {
-    fx << 16 | setting
-}
-pub fn fx_and_setting(n: usize) -> (usize, usize) {
-    (n >> 16, n & 0xffff)
-}
+pub use bl_dsp::note_slot::{fx_and_setting, fx_setting};
 
 /// The lanes of a plugin Tracktion automates, as the straight lines it
 /// knows, in seconds.

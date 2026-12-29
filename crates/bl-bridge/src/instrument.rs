@@ -1,153 +1,117 @@
-//! Instruments (bl-dsp) for the engine: one per instrument track's slot,
-//! made when the engine prepares the track's audio and run on the audio
-//! thread by the engine's instrument plugin (engine/src/InstrumentPlugin).
+//! Instruments for the engine: one per instrument track's slot, made when the
+//! engine prepares the track's audio and run on the audio thread by the
+//! engine's instrument plugin (engine/src/InstrumentPlugin). What plays is
+//! bl-dsp's [`NoteSlot`], the instrument with the MIDI FX before it, the same
+//! one our own engine runs; here is what other threads say to it.
 //!
-//! Settings and the "all notes off" and "silence" requests come from other
-//! threads through atomics; the audio thread picks them up at its next
-//! block. Note events arrive as a slice the engine fills from a fixed
-//! array, so nothing here allocates once made. A flood of events past
-//! [`bl_dsp::MAX_EVENTS`] drops the extra note-ons (counted); if note-offs
-//! had to be dropped too, every note is released at the end of the block,
-//! so a flood can never leave a note stuck.
+//! Settings and the "all notes off" and "silence" requests come through
+//! atomics; the audio thread picks them up at its next block. Note events
+//! arrive as a slice the engine fills from a fixed array, so nothing here
+//! allocates once made.
 //!
 //! Live notes (musical typing, a MIDI keyboard through the GUI) go in
 //! through [`Instr::play_live`], a lock-free queue the audio thread drains
 //! at the start of its next block: key-to-sound is at most one block plus
 //! the device's own latency.
-//!
-//! An instrument track's MIDI FX run here too, before the instrument, as a
-//! bl-dsp [`MidiChain`] made with the instrument (off the audio thread);
-//! their settings and the song's tempo arrive through atomics like the
-//! instrument's. All notes off and silence reach them first.
-//!
-//! Automation lanes hold settings of both in steps of 32 frames lined up
-//! with the song, as they do for effects (dsp.rs).
 
 use crate::clock::SongClock;
 use crate::ffi::{BridgeModulator, BridgeNoteEvent};
-use crate::lanes::{Follower, SettingLanes};
-use crate::modulation::Modulation;
-use bl_dsp::{Instrument, MidiChain, NoteEvent, MAX_BLOCK, MAX_EVENTS};
-use bl_play::{fx_and_setting, fx_setting};
+use crate::lanes::SettingLanes;
+use crate::modulation::{targets_of, Shown};
+use crate::publish::Published;
+use bl_dsp::automation::LaneSet;
+use bl_dsp::note_slot::{NoteSet, NoteSlot};
+use bl_dsp::NoteEvent;
 use std::cell::UnsafeCell;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Live notes waiting for the audio thread.
 const LIVE_QUEUE: usize = 256;
 
+/// Settings any thread turns and the audio thread reads.
+type Knobs = Box<[AtomicU32]>;
+
 pub struct Instr {
     rate: f64,
-    /// Touched only by the audio thread (rt_render), after creation.
-    inst: UnsafeCell<Box<dyn Instrument>>,
-    /// Audio thread only, like `inst`: this block's events, sorted.
-    scratch: UnsafeCell<Box<[NoteEvent]>>,
-    values: Box<[AtomicU32]>,
+    /// Touched only by the audio thread, after creation; the versions of the
+    /// lanes it saw last beside it.
+    slot: UnsafeCell<(NoteSlot, [u64; 2])>,
+    values: Knobs,
     dirty: AtomicBool,
+    fx_values: Vec<Knobs>,
+    fx_dirty: AtomicBool,
     notes_off: AtomicBool,
     silence: AtomicBool,
     sounding: AtomicU32,
     held: AtomicU32,
+    /// Live notes that found the queue full, and those left out of a block.
+    refused: AtomicU32,
     dropped: AtomicU32,
     /// Live notes in: the sending side (GUI thread; the lock is never
     /// taken on the audio thread) and the audio thread's side.
     live_in: Mutex<rtrb::Producer<(u8, u8)>>,
     live_out: UnsafeCell<rtrb::Consumer<(u8, u8)>>,
-    /// MIDI FX before the instrument; audio thread only, like `inst`.
-    chain: UnsafeCell<MidiChain>,
-    fx_values: Vec<Box<[AtomicU32]>>,
-    fx_dirty: AtomicBool,
     /// Where the song is, or stands, in frames; whether it moves on with
-    /// the block; and the tempo the MIDI FX were last given (f32 bits).
-    /// Audio thread.
+    /// the block. Audio thread.
     at: AtomicI64,
     rolls: AtomicBool,
-    tempo: AtomicU32,
-    /// The lanes that hold its settings and the MIDI FX's, and room for the
-    /// notes of a block the MIDI FX play in steps. Audio thread only once
-    /// it plays, like `inst`.
-    follower: UnsafeCell<Follower>,
-    fx_follower: UnsafeCell<Follower>,
-    stepped: UnsafeCell<Box<[NoteEvent]>>,
-    /// What moves the instrument's settings by itself.
-    modulation: Modulation,
+    /// The lanes that hold its settings and the MIDI FX's.
+    lanes: Arc<Published<LaneSet>>,
+    fx_lanes: Arc<Published<LaneSet>>,
+    clock: SongClock,
+    shown: Shown,
 }
 
-// SAFETY: `inst` and `scratch` are only used from rt_render (the audio
-// thread, one call at a time, as the engine guarantees for a plugin);
+// SAFETY: `slot` and `live_out` are only used from rt_render and rt_midi (the
+// audio thread, one call at a time, as the engine guarantees for a plugin);
 // everything other threads touch is atomic.
 unsafe impl Sync for Instr {}
 unsafe impl Send for Instr {}
 
-/// No sound: for MIDI FX in front of an instrument Backline doesn't run
-/// (an installed plugin). Counts held notes, for tests.
-struct Through {
-    held: [bool; 128],
-}
-
-impl Instrument for Through {
-    fn set(&mut self, _: usize, _: f32) {}
-    fn render(&mut self, events: &[NoteEvent], _: &mut [&mut [f32]]) {
-        for e in events {
-            self.held[e.pitch.min(127) as usize] = e.is_on();
-        }
-    }
-    fn all_notes_off(&mut self) {
-        self.held = [false; 128];
-    }
-    fn silence(&mut self) {
-        self.held = [false; 128];
-    }
-    fn sounding(&self) -> usize {
-        0
-    }
-    fn held(&self) -> usize {
-        self.held.iter().filter(|h| **h).count()
-    }
-}
-
 /// MIDI FX alone, for an installed instrument: add them with
 /// [`Instr::add_midi_fx`] and run [`Instr::rt_midi`] each block.
 pub fn midi_fx_new(rate: f64) -> Box<Instr> {
-    make(Box::new(Through { held: [false; 128] }), &[], rate)
+    make(NoteSlot::fx_only(rate), rate)
 }
 
 pub fn instrument_new(kind: &str, rate: f64) -> Result<Box<Instr>, String> {
-    let spec = bl_dsp::instrument_spec(kind).ok_or_else(|| format!("no instrument \"{kind}\""))?;
-    let inst =
-        bl_dsp::make_instrument(kind, rate).ok_or_else(|| format!("couldn't make \"{kind}\""))?;
-    Ok(make(inst, spec.params, rate))
+    let slot = NoteSlot::new(kind, rate).ok_or_else(|| format!("no instrument \"{kind}\""))?;
+    Ok(make(slot, rate))
 }
 
-fn make(inst: Box<dyn Instrument>, params: &'static [bl_dsp::ParamSpec], rate: f64) -> Box<Instr> {
+fn make(slot: NoteSlot, rate: f64) -> Box<Instr> {
     let (live_in, live_out) = rtrb::RingBuffer::new(LIVE_QUEUE);
+    let none = crate::lanes::setting_lanes_new();
+    let params = slot.params().iter();
     Box::new(Instr {
         rate,
-        modulation: Modulation::new(params, rate),
-        live_in: Mutex::new(live_in),
-        live_out: UnsafeCell::new(live_out),
-        inst: UnsafeCell::new(inst),
-        scratch: UnsafeCell::new(vec![NoteEvent::off(0, 0); MAX_EVENTS].into_boxed_slice()),
         values: params
-            .iter()
             .map(|p| AtomicU32::new(p.default.to_bits()))
             .collect(),
+        shown: Shown::new(slot.params().len()),
+        slot: UnsafeCell::new((slot, [0; 2])),
         dirty: AtomicBool::new(true),
+        fx_values: Vec::new(),
+        fx_dirty: AtomicBool::new(false),
         notes_off: AtomicBool::new(false),
         silence: AtomicBool::new(false),
         sounding: AtomicU32::new(0),
         held: AtomicU32::new(0),
+        refused: AtomicU32::new(0),
         dropped: AtomicU32::new(0),
-        chain: UnsafeCell::new(MidiChain::default()),
-        fx_values: Vec::new(),
-        fx_dirty: AtomicBool::new(false),
+        live_in: Mutex::new(live_in),
+        live_out: UnsafeCell::new(live_out),
         at: AtomicI64::new(0),
         rolls: AtomicBool::new(false),
-        tempo: AtomicU32::new(0),
-        follower: UnsafeCell::new(Follower::new(rate)),
-        fx_follower: UnsafeCell::new(Follower::new(rate)),
-        stepped: UnsafeCell::new(vec![NoteEvent::off(0, 0); MAX_EVENTS].into_boxed_slice()),
+        lanes: none.own,
+        fx_lanes: none.fx,
+        clock: *crate::clock::song_clock_new(),
     })
+}
+
+fn turned(knob: Option<&AtomicU32>) -> f32 {
+    knob.map_or(0.0, |v| f32::from_bits(v.load(Ordering::Relaxed)))
 }
 
 impl Instr {
@@ -155,37 +119,37 @@ impl Instr {
     /// ones already added, with its settings in catalogue order.
     pub fn add_midi_fx(&mut self, kind: &str, values: &[f32]) -> Result<(), String> {
         let spec = bl_dsp::midi_fx_spec(kind).ok_or_else(|| format!("no MIDI FX \"{kind}\""))?;
-        let rate = self.rate;
-        let fx =
-            bl_dsp::make_midi_fx(kind, rate).ok_or_else(|| format!("couldn't make \"{kind}\""))?;
-        if !self.chain.get_mut().push(fx) {
+        if !self.slot.get_mut().0.add_midi_fx(kind) {
             return Err(format!("at most {} MIDI FX", bl_dsp::MAX_MIDI_FX));
         }
-        self.fx_values.push(
-            spec.params
-                .iter()
-                .enumerate()
-                .map(|(i, p)| AtomicU32::new(values.get(i).copied().unwrap_or(p.default).to_bits()))
-                .collect(),
-        );
+        let own = |(i, p): (usize, &bl_dsp::ParamSpec)| {
+            AtomicU32::new(values.get(i).copied().unwrap_or(p.default).to_bits())
+        };
+        self.fx_values
+            .push(spec.params.iter().enumerate().map(own).collect());
         self.fx_dirty.store(true, Ordering::Release);
         Ok(())
     }
 
     /// Before it plays: add a modulator.
-    pub fn add_modulator(&mut self, modulator: &BridgeModulator) -> Result<(), String> {
-        self.modulation.add(modulator)
+    pub fn add_modulator(&mut self, m: &BridgeModulator) -> Result<(), String> {
+        let slot = &mut self.slot.get_mut().0;
+        if slot.add_modulator(&m.kind, &m.values, &targets_of(m)) {
+            Ok(())
+        } else {
+            Err(format!("no modulator \"{}\"", m.kind))
+        }
     }
 
     /// Before it plays: the song's time, for what keeps time with it.
     pub fn set_clock(&mut self, clock: &SongClock) {
-        self.modulation.set_clock(clock);
+        self.clock = *clock.share();
     }
 
     /// Before it plays: the lanes it and its MIDI FX follow.
     pub fn set_lanes(&mut self, lanes: &SettingLanes) {
-        self.follower.get_mut().lanes = lanes.own.clone();
-        self.fx_follower.get_mut().lanes = lanes.fx.clone();
+        self.lanes = lanes.own.clone();
+        self.fx_lanes = lanes.fx.clone();
     }
 
     /// Audio thread, before a block: where the song is. Stopped, only the
@@ -194,23 +158,16 @@ impl Instr {
         self.at
             .store(sample.clamp(-(1 << 52), 1 << 52), Ordering::Relaxed);
         self.rolls.store(playing, Ordering::Relaxed);
-        if playing {
-            // SAFETY: audio thread, between blocks (see the type's note).
-            unsafe { self.modulation.rt_rack() }.place(sample);
-        }
     }
 
     pub fn modulated(&self, index: u32) -> f32 {
-        self.modulation.position(index)
+        self.shown.position(index)
     }
 
     /// Any thread: set a MIDI FX's setting, picked up at the next block.
     pub fn set_fx_param(&self, slot: u32, index: u32, value: f32) {
-        if let Some(v) = self
-            .fx_values
-            .get(slot as usize)
-            .and_then(|f| f.get(index as usize))
-        {
+        let knobs = self.fx_values.get(slot as usize);
+        if let Some(v) = knobs.and_then(|f| f.get(index as usize)) {
             v.store(value.to_bits(), Ordering::Relaxed);
             self.fx_dirty.store(true, Ordering::Release);
         }
@@ -239,11 +196,11 @@ impl Instr {
     /// is full (the note is dropped and counted).
     pub fn play_live(&self, pitch: u8, velocity: u8) -> bool {
         let mut q = self.live_in.lock().unwrap_or_else(|e| e.into_inner());
-        if q.push((pitch.min(127), velocity.min(127))).is_err() {
-            self.dropped.fetch_add(1, Ordering::Relaxed);
-            return false;
+        let fits = q.push((pitch.min(127), velocity.min(127))).is_ok();
+        if !fits {
+            self.refused.fetch_add(1, Ordering::Relaxed);
         }
-        true
+        fits
     }
 
     /// Voices sounding after the last block (for tests and the meter).
@@ -258,168 +215,71 @@ impl Instr {
 
     /// Note-ons dropped because a block carried too many events.
     pub fn dropped_events(&self) -> u32 {
-        self.dropped.load(Ordering::Relaxed)
+        let refused = self.refused.load(Ordering::Relaxed);
+        self.dropped.load(Ordering::Relaxed).saturating_add(refused)
     }
 
-    /// Audio thread: settings, requests, this block's events (live first,
-    /// capped, sorted) and the MIDI FX; the notes to play end up in
-    /// `scratch[..n]`. Returns `n`, whether every note was released before
-    /// them, and whether note-offs were lost (release all after them).
+    /// Audio thread: the block's notes, live ones first, and how all of it
+    /// is set, for `play`.
     ///
     /// # Safety
-    /// As [`Instr::rt_render`].
-    unsafe fn rt_prepare(&self, events: &[BridgeNoteEvent], frames: u32) -> (usize, bool, bool) {
+    /// Audio thread only, never two at once.
+    unsafe fn rt_block<R>(
+        &self,
+        events: &[BridgeNoteEvent],
+        play: impl FnOnce(&mut NoteSlot, &NoteSet) -> R,
+    ) -> R {
         // SAFETY: only the audio thread gets here (see the type's note).
-        let inst = unsafe { &mut *self.inst.get() };
-        // SAFETY: as `inst`.
-        let scratch = unsafe { &mut *self.scratch.get() };
-        // SAFETY: as `inst`.
-        let chain = unsafe { &mut *self.chain.get() };
-        if !self.fx_values.is_empty() {
-            let at = self.at.load(Ordering::Relaxed) as f64 / self.rate;
-            let bpm = self.modulation.clock.rt_bpm(at) as f32;
-            if self.tempo.swap(bpm.to_bits(), Ordering::Relaxed) != bpm.to_bits() {
-                chain.set_tempo(bpm);
-            }
-        }
-        let mut release_first = false;
-        if self.silence.swap(false, Ordering::Relaxed) {
-            chain.reset();
-            inst.silence();
-            release_first = true;
-        }
-        if self.notes_off.swap(false, Ordering::Relaxed) {
-            chain.all_notes_off();
-            inst.all_notes_off();
-            release_first = true;
-        }
-
-        // This block's events, capped; note-offs that don't fit release all.
-        // Live notes first, at the block's first frame.
-        let mut n = 0;
-        let mut lost_offs = false;
-        // SAFETY: as `inst`.
+        let (slot, seen) = unsafe { &mut *self.slot.get() };
+        // SAFETY: as above.
         let live = unsafe { &mut *self.live_out.get() };
-        let live_events =
-            std::iter::from_fn(|| live.pop().ok()).map(|(pitch, velocity)| BridgeNoteEvent {
+        while let Ok((pitch, velocity)) = live.pop() {
+            slot.hear(NoteEvent {
                 frame: 0,
                 pitch,
                 velocity,
             });
-        let block: &[BridgeNoteEvent] = events;
-        for e in live_events.chain(block.iter().copied()) {
-            let ev = NoteEvent {
-                frame: e.frame.min(frames.saturating_sub(1)),
-                pitch: e.pitch.min(127),
-                velocity: e.velocity.min(127),
-            };
-            if let Some(slot) = scratch.get_mut(n) {
-                *slot = ev;
-                n += 1;
-            } else if ev.is_on() {
-                self.dropped.fetch_add(1, Ordering::Relaxed);
-            } else {
-                lost_offs = true;
-            }
         }
-        {
-            let evs = &mut scratch[..n];
-            if !evs.windows(2).all(|w| w[0].frame <= w[1].frame) {
-                evs.sort_unstable_by_key(|e| e.frame); // in place, no allocation
-            }
-        }
-        if !chain.is_empty() {
-            // The MIDI FX turn this block's notes into the ones to play.
-            // SAFETY: as `inst`.
-            let lost = unsafe { self.rt_fx(chain, scratch, &mut n, frames) };
-            lost_offs |= lost;
-        }
-        (n, release_first, lost_offs)
-    }
-
-    /// Audio thread: `events[..n]` through the MIDI FX, in steps where lanes
-    /// move their settings. Returns whether a note-off was lost.
-    ///
-    /// # Safety
-    /// As [`Instr::rt_render`].
-    unsafe fn rt_fx(
-        &self,
-        chain: &mut MidiChain,
-        events: &mut [NoteEvent],
-        n: &mut usize,
-        frames: u32,
-    ) -> bool {
-        // SAFETY: only the audio thread gets here (see the type's note).
-        let follower = unsafe { &mut *self.fx_follower.get() };
-        // SAFETY: as above.
-        let stepped = unsafe { &mut *self.stepped.get() };
-        let lanes = follower.lanes.clone();
-        lanes.rt_read(|set, version| {
-            let other_lanes = follower.changed(version);
-            if self.fx_dirty.swap(false, Ordering::Acquire) || other_lanes {
-                for (slot, vals) in self.fx_values.iter().enumerate() {
-                    for (i, v) in vals.iter().enumerate() {
-                        if follower.reader.value(set, fx_setting(slot, i)).is_none() {
-                            chain.set(slot, i, f32::from_bits(v.load(Ordering::Relaxed)));
-                        }
-                    }
-                }
-            }
-            let mut at = self.at.load(Ordering::Relaxed);
-            let rolls = self.rolls.load(Ordering::Relaxed);
-            follower.reader.hold(set, at, |k| {
-                let (slot, i) = fx_and_setting(k);
-                let own = self.fx_values.get(slot).and_then(|v| v.get(i));
-                if let Some(v) = own {
-                    chain.set(slot, i, f32::from_bits(v.load(Ordering::Relaxed)));
-                }
+        for e in events {
+            slot.hear(NoteEvent {
+                frame: e.frame,
+                pitch: e.pitch,
+                velocity: e.velocity,
             });
-            let moving = rolls && !set.lanes.is_empty();
-            let (mut lost, mut made, mut next, mut done) = (false, 0, 0, 0);
-            loop {
-                let left = frames - done;
-                follower.reader.step(set, at, |k, v| {
-                    let (slot, i) = fx_and_setting(k);
-                    chain.set(slot, i, v);
-                });
-                let len = if moving && left > 0 {
-                    follower.reader.run(set, at, left as usize) as u32
-                } else {
-                    left
+        }
+        let at = self.at.load(Ordering::Relaxed);
+        let bpm = match slot.has_midi_fx() {
+            true => self.clock.rt_bpm(at as f64 / self.rate) as f32,
+            false => 0.0,
+        };
+        let out = self.fx_lanes.rt_read(|fx_lanes, fx_version| {
+            self.lanes.rt_read(|lanes, version| {
+                let was = std::mem::replace(seen, [version, fx_version]);
+                let set = NoteSet {
+                    knob: &|i| turned(self.values.get(i)),
+                    fx_knob: &|fx, i| turned(self.fx_values.get(fx).and_then(|v| v.get(i))),
+                    moved: self.dirty.swap(false, Ordering::Acquire),
+                    fx_moved: self.fx_dirty.swap(false, Ordering::Acquire),
+                    lanes,
+                    fx_lanes,
+                    other_lanes: was[0] != version,
+                    other_fx_lanes: was[1] != fx_version,
+                    silence: self.silence.swap(false, Ordering::Relaxed),
+                    notes_off: self.notes_off.swap(false, Ordering::Relaxed),
+                    bpm,
+                    at,
+                    rolls: self.rolls.load(Ordering::Relaxed),
+                    beats: &|s| self.clock.rt_beats(s),
                 };
-                let last = done + len >= frames;
-                let first = next;
-                while next < *n && (last || events[next].frame < done + len) {
-                    events[next].frame -= done;
-                    next += 1;
-                }
-                let out = chain.process(&events[first..next], len);
-                lost |= out.lost_off();
-                for e in out.as_slice() {
-                    match stepped.get_mut(made) {
-                        Some(slot) => {
-                            *slot = NoteEvent {
-                                frame: e.frame + done,
-                                ..*e
-                            };
-                            made += 1;
-                        }
-                        None if e.is_on() => {
-                            self.dropped.fetch_add(1, Ordering::Relaxed);
-                        }
-                        None => lost = true,
-                    }
-                }
-                done += len;
-                at += i64::from(len);
-                if last {
-                    break;
-                }
-            }
-            *n = made.min(events.len());
-            events[..*n].copy_from_slice(&stepped[..*n]);
-            lost
-        })
+                play(slot, &set)
+            })
+        });
+        self.shown.rt_show(slot.positions());
+        self.sounding
+            .store(slot.sounding() as u32, Ordering::Relaxed);
+        self.held.store(slot.held() as u32, Ordering::Relaxed);
+        self.dropped.store(slot.dropped(), Ordering::Relaxed);
+        out
     }
 
     /// Audio thread, for MIDI FX in front of an instrument Backline doesn't
@@ -434,37 +294,33 @@ impl Instr {
         out: &mut [BridgeNoteEvent],
         frames: u32,
     ) -> crate::ffi::BridgeMidiOut {
-        // SAFETY: the caller's promise.
-        let (n, release_first, lost_offs) = unsafe { self.rt_prepare(events, frames) };
-        // SAFETY: as in rt_prepare.
-        let scratch = unsafe { &*self.scratch.get() };
-        let mut count = 0;
-        let mut release_after = lost_offs;
-        for e in &scratch[..n] {
-            match out.get_mut(count) {
-                Some(slot) => {
-                    *slot = BridgeNoteEvent {
-                        frame: e.frame,
-                        pitch: e.pitch,
-                        velocity: e.velocity,
-                    };
-                    count += 1;
+        let run = |slot: &mut NoteSlot, set: &NoteSet| {
+            let (notes, release_first, mut release_after) = slot.through_fx(set, frames as usize);
+            let mut count = 0;
+            let mut left_out = 0;
+            for e in notes {
+                match out.get_mut(count) {
+                    Some(slot) => {
+                        *slot = BridgeNoteEvent {
+                            frame: e.frame,
+                            pitch: e.pitch,
+                            velocity: e.velocity,
+                        };
+                        count += 1;
+                    }
+                    None if e.is_on() => left_out += 1,
+                    None => release_after = true,
                 }
-                None if e.is_on() => {
-                    self.dropped.fetch_add(1, Ordering::Relaxed);
-                }
-                None => release_after = true,
             }
-        }
-        if lost_offs {
-            // SAFETY: as in rt_prepare.
-            unsafe { &mut *self.chain.get() }.all_notes_off();
-        }
-        crate::ffi::BridgeMidiOut {
-            count: count as u32,
-            release_first,
-            release_after,
-        }
+            self.refused.fetch_add(left_out, Ordering::Relaxed);
+            crate::ffi::BridgeMidiOut {
+                count: count as u32,
+                release_first,
+                release_after,
+            }
+        };
+        // SAFETY: the caller's promise.
+        unsafe { self.rt_block(events, run) }
     }
 
     /// # Safety
@@ -477,124 +333,32 @@ impl Instr {
         right: *mut f32,
         frames: u32,
     ) {
-        // SAFETY: only the audio thread gets here (see the type's note).
-        let (n, release_first, lost_offs) = unsafe { self.rt_prepare(events, frames) };
-        // SAFETY: as in rt_prepare.
-        let inst = unsafe { &mut *self.inst.get() };
-        // SAFETY: as `inst`.
-        let scratch = unsafe { &mut *self.scratch.get() };
-        // SAFETY: as `inst`.
-        let chain = unsafe { &mut *self.chain.get() };
-        // SAFETY: as `inst`.
-        let rack = unsafe { self.modulation.rt_rack() };
-        // SAFETY: as `inst`.
-        let follower = unsafe { &mut *self.follower.get() };
-        let lanes = follower.lanes.clone();
-        lanes.rt_read(|set, version| {
-            let knob = |i: usize| f32::from_bits(self.values[i].load(Ordering::Relaxed));
-            let other_lanes = follower.changed(version);
-            if self.dirty.swap(false, Ordering::Acquire) || other_lanes {
-                for i in 0..self.values.len() {
-                    if follower.reader.value(set, i).is_none() {
-                        inst.set(i, knob(i));
-                    }
-                }
-            }
-            let rolls = self.rolls.load(Ordering::Relaxed);
-            let mut at = self.at.load(Ordering::Relaxed);
-            follower.reader.hold(set, at, |i| inst.set(i, knob(i)));
-            let held = follower.reader.follows(set);
-            if release_first {
-                rack.notes_off(); // already applied to the instrument
-            }
-            let evs = &mut scratch[..n];
-
-            let total = frames as usize;
-            if left.is_null() || total == 0 {
+        let n = frames as usize;
+        let run = |slot: &mut NoteSlot, set: &NoteSet| {
+            if left.is_null() || n == 0 {
                 // No audio to write: the notes still count.
-                inst.render(evs, &mut []);
-            } else {
-                let mut done = 0;
-                let mut next = 0;
-                while done < total {
-                    let mut len = if rack.is_empty() {
-                        (total - done).min(MAX_BLOCK)
-                    } else {
-                        rack.step_len(total - done)
-                    };
-                    if held {
-                        follower.reader.step(set, at, |i, v| {
-                            if !rack.moves(i) {
-                                inst.set(i, v);
-                            }
-                        });
-                        if rolls {
-                            len = follower.reader.run(set, at, len);
-                        }
-                    }
-                    let first = next;
-                    while next < evs.len() && (evs[next].frame as usize) < done + len {
-                        evs[next].frame -= done as u32;
-                        next += 1;
-                    }
-                    let chunk = &evs[first..next];
-                    if !rack.is_empty() {
-                        for e in chunk {
-                            rack.note(e.is_on());
-                        }
-                        let base = |i: usize| {
-                            let lane = follower.reader.value(set, i).filter(|_| held);
-                            lane.unwrap_or_else(|| knob(i))
-                        };
-                        rack.step(
-                            len,
-                            |s| self.modulation.clock.rt_beats(s),
-                            base,
-                            |i, v| inst.set(i, v),
-                        );
-                    }
-                    // What it plays is what its modulators hear, a step later.
-                    let mut hear = |ch: &[&mut [f32]]| {
-                        if !rack.is_empty() {
-                            rack.hear(bl_dsp::peak_of(ch), len);
-                        }
-                    };
-                    // SAFETY: the caller promises `frames` samples behind each pointer.
-                    unsafe {
-                        let l = std::slice::from_raw_parts_mut(left.add(done), len);
-                        if right.is_null() || right == left {
-                            let mut ch = [l];
-                            inst.render(chunk, &mut ch);
-                            hear(&ch);
-                        } else {
-                            let r = std::slice::from_raw_parts_mut(right.add(done), len);
-                            let mut ch = [l, r];
-                            inst.render(chunk, &mut ch);
-                            hear(&ch);
-                        }
-                    }
-                    done += len;
-                    if rolls {
-                        at += len as i64;
-                    }
+                return slot.process(set, n, &mut []);
+            }
+            // SAFETY: the caller promises `frames` samples behind each pointer.
+            unsafe {
+                let l = std::slice::from_raw_parts_mut(left, n);
+                if right.is_null() || right == left {
+                    slot.process(set, n, &mut [l]);
+                } else {
+                    let r = std::slice::from_raw_parts_mut(right, n);
+                    slot.process(set, n, &mut [l, r]);
                 }
             }
-        });
-        if lost_offs {
-            chain.all_notes_off();
-            inst.all_notes_off();
-            rack.notes_off();
-        }
-        self.modulation.rt_show(rack);
-        self.sounding
-            .store(inst.sounding() as u32, Ordering::Relaxed);
-        self.held.store(inst.held() as u32, Ordering::Relaxed);
+        };
+        // SAFETY: the caller's promise.
+        unsafe { self.rt_block(events, run) }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bl_dsp::MAX_EVENTS;
 
     fn ev(frame: u32, pitch: u8, velocity: u8) -> BridgeNoteEvent {
         BridgeNoteEvent {

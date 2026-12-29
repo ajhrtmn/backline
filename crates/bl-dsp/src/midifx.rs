@@ -75,7 +75,7 @@ impl Events {
 }
 
 /// Stable and allocation-free (std's stable sort allocates).
-fn insertion_sort_by_frame(s: &mut [NoteEvent]) {
+pub(crate) fn insertion_sort_by_frame(s: &mut [NoteEvent]) {
     for i in 1..s.len() {
         let mut j = i;
         while j > 0 && s[j - 1].frame > s[j].frame {
