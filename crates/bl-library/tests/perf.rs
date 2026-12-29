@@ -27,6 +27,26 @@ fn steady(ms: &mut [f64]) -> (f64, f64) {
     (ms[ms.len() - 3], ms[ms.len() - 1])
 }
 
+/// The quickest of three rounds with a wait between them, if each was over
+/// the limit.
+fn slow_each_time(
+    limit: f64,
+    mut round: impl FnMut() -> f64,
+    mut wait: impl FnMut(),
+) -> Option<f64> {
+    let mut best = f64::INFINITY;
+    for n in 0..3 {
+        if n > 0 {
+            wait();
+        }
+        best = best.min(round());
+        if best < limit {
+            return None;
+        }
+    }
+    Some(best)
+}
+
 #[test]
 fn a_lone_stall_passes_and_a_slow_search_does_not() {
     let mut stall = [10.0; 20];
@@ -36,6 +56,16 @@ fn a_lone_stall_passes_and_a_slow_search_does_not() {
     let mut often = [10.0; 20];
     often[..3].fill(150.0);
     assert_eq!(steady(&mut often).0, 150.0);
+
+    // A machine that stalls for seconds, and a search that is that slow.
+    let rounds = |ms: &[f64]| {
+        let (mut ms, mut waits) = (ms.iter().copied(), 0);
+        let slow = slow_each_time(200.0, || ms.next().unwrap(), || waits += 1);
+        (slow, waits)
+    };
+    assert_eq!(rounds(&[25.3]), (None, 0), "nobody waits for a quick one");
+    assert_eq!(rounds(&[374.6, 25.3]), (None, 1));
+    assert_eq!(rounds(&[374.6, 210.0, 380.0]), (Some(210.0), 2));
 }
 
 #[test]
@@ -138,18 +168,28 @@ fn twenty_thousand_files_are_searched_as_you_type() {
         // Twenty of the same. A machine doing something else stalls one now
         // and then (123.8 ms on a CI Mac, 13.2 ms on its next run), so the
         // two slowest are let go; a search that's slow each time, or even
-        // one time in six, still fails.
+        // one time in six, still fails. One that stalls for seconds slows all
+        // twenty (374.6 ms on an Intel CI Mac, 25.3 ms by the same program the
+        // run before), so slow is only what's slow again after a while.
         let mut total = 0;
-        let mut ms: Vec<f64> = (0..20)
-            .map(|_| {
-                let t = Instant::now();
-                total = l.search(&q).unwrap().total;
-                t.elapsed().as_secs_f64() * 1e3
-            })
-            .collect();
-        let (steady, worst) = steady(&mut ms);
-        println!("{what}: {total} found, {steady:.1} ms but for two, {worst:.1} ms at worst (limit {limit:.0} ms)");
-        assert!(steady < limit, "{what} took {steady:.1} ms");
+        let mut round = || {
+            let mut ms: Vec<f64> = (0..20)
+                .map(|_| {
+                    let t = Instant::now();
+                    total = l.search(&q).unwrap().total;
+                    t.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            let (steady, worst) = steady(&mut ms);
+            println!(
+                "{what}: {steady:.1} ms but for two, {worst:.1} ms at worst (limit {limit:.0} ms)"
+            );
+            steady
+        };
+        let again = || std::thread::sleep(Duration::from_secs(5));
+        let ms = slow_each_time(limit, &mut round, again);
+        assert!(ms.is_none(), "{what} took {ms:.1?} ms, three times over");
+        println!("{what}: {total} found");
         // A search that finds nothing by mistake is quick too.
         assert_eq!(
             total == 0,

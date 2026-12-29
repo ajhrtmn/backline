@@ -151,6 +151,7 @@ void CanvasComponent::renderOpenGL()
     {
         const auto whole = readBack();
         differing = shown.isValid() && shown.getBounds() == whole.getBounds() ? 0 : 1;
+        furthest = differing > 0 ? 255 : 0;
         for (int y = 0; y < shown.getHeight() && y < whole.getHeight(); ++y)
             for (int x = 0; x < shown.getWidth() && x < whole.getWidth(); ++x)
                 if (const auto a = shown.getPixelAt (x, y), b = whole.getPixelAt (x, y); a != b)

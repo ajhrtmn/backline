@@ -371,7 +371,8 @@ impl Line<'_> {
     }
 
     /// A span's points without those that say nothing: between two of the
-    /// same value, or holding what's held already.
+    /// same value, holding what's held already, or last and where the line
+    /// stays anyway.
     fn lean(&self, spans: &[Span], n: usize) -> Vec<LanePoint> {
         let s = &spans[n];
         let same = |a: &LanePoint, b: &LanePoint| a.value as f32 == b.value as f32;
@@ -383,7 +384,7 @@ impl Line<'_> {
             let follows = s.points.get(n + 1).or(next);
             let says = match (&last, follows) {
                 (Some(l), Some(f)) => !(same(l, p) && (same(p, f) || (hold(l) && hold(p)))),
-                (Some(l), None) => !(same(l, p) && hold(l) && hold(p)),
+                (Some(l), None) => !same(l, p),
                 (None, _) => true,
             };
             if says {

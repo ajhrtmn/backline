@@ -306,6 +306,39 @@ fn a_song_in_another_tempo_comes_on_its_bars() {
 }
 
 #[test]
+fn a_splinter_in_a_faster_song_is_not_brought_over_and_over() {
+    let (_d, mut b) = song();
+    // Over a millisecond into the stretch there, and hardly anything here.
+    let vox = named(&now(&b), "Vox").id;
+    let c = Clip {
+        asset: "b".into(),
+        start: 8 * BAR,
+        length: BAR + 53,
+        ..Clip::default()
+    };
+    b.project_mut().add_clip(vox, &c).unwrap();
+    ok(&mut b, "alt.new Other");
+    ok(&mut b, "alt Edit");
+    ok(&mut b, "song.tempo 999");
+    let was = now(&b);
+    let said = ok(&mut b, "bring Other --from 10.1 --to 12.1 --tracks Vox");
+    assert!(said.contains("already"), "{said}");
+    assert_eq!(now(&b), was);
+}
+
+#[test]
+fn a_level_lane_that_both_have_is_here_already() {
+    let (_d, mut b) = song();
+    ok(&mut b, "auto.draw Vox fader 0.000s=-51.10:fast");
+    ok(&mut b, "alt.new Other");
+    ok(&mut b, "alt Edit");
+    let was = now(&b);
+    let said = ok(&mut b, "bring Other --from 5.466s --to 4.1 --tracks Vox");
+    assert!(said.contains("already"), "{said}");
+    assert_eq!(now(&b), was);
+}
+
+#[test]
 fn from_a_version_too_and_nonsense_is_refused_in_words() {
     let mut p = Project::new(Some(1)).unwrap();
     ok(&mut p, "track.add audio Vox");

@@ -90,6 +90,18 @@ fn a_stretch_taken_out_leaves_a_straight_line_and_one_laid_in_comes_back_after()
 }
 
 #[test]
+fn a_level_lane_laid_into_itself_gets_no_points_that_say_nothing() {
+    let map = steady();
+    for shape in [LineShape::Linear, LineShape::Fast, LineShape::Hold] {
+        // Level to the end of the song: nothing comes after its last point.
+        let lane = [shaped(0.0, -51.1, shape)];
+        let l = whole(&lane, FADER, &map);
+        let spans = patched(&l, &[patch(9.0, 12.0, Some((&l, 9.0, 12.0)))]);
+        assert_eq!(spans, vec![], "{shape:?}");
+    }
+}
+
+#[test]
 fn a_ramp_on_a_switch_or_a_choice_turns_where_it_crosses_over() {
     let map = steady();
     let lane = [at(0.0, f64::NEG_INFINITY.max(-144.0)), at(8.0, 12.0)];

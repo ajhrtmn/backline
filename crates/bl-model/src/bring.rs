@@ -846,7 +846,10 @@ fn coming(c: &Clip, way: &Way, part: Option<Passage>) -> Option<Coming> {
             part.fade_out = joined(way.ours);
         }
     }
-    (part.start >= 0).then_some(Coming { whole, part })
+    // More than a splinter there can be one here, in a faster song. It would
+    // never be seen as here already, and come again each time.
+    let edges = (way.ours.grain_sample(p.at), ends);
+    (part.start >= 0 && is_in(&part, edges, least)).then_some(Coming { whole, part })
 }
 
 /// A clip here in what's before a stretch, in it and after it.
