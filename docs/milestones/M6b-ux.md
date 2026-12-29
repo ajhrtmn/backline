@@ -139,3 +139,27 @@ balanced, well thought out and designed to be clean and obvious."
 - **It's a design decision:** `faderCap` in `design/tokens.json` and the Fader rule change
   with it. Two or three versions as pictures, before and after, for AJ to choose from
   before anything is built. A piece by itself, with the M6b screens (piece 7 at the latest).
+
+## Wanted: it asks to be touched, and feels like home to everyone (AJ, Dec 29, 2026)
+
+"How this whole thing looks and feels to use is wildly important - I dont need like fluffy
+transition animations and such (though if it moves, it should look good while moving) - but
+it needs to entice people and not look cumbersome. Inviting and asking to be touched and
+used. Intuitive for logic, tools, ableton, reason, bitwig, mpc, reaper, studio one/fender
+studio, cuebase, bandlab, and garageband alike. All of them share things, and I like my
+metaphors, but want to be inclusive - this includes a pro tools like way of showing inserts
+and such like pro tools would on the track headers themselves - the header should be quite
+customizable really for what is there and positioning."
+
+- **For every screen from here on:** looked at as somebody would who came from each of
+  those. What they all share comes first and under its usual name; a metaphor of our own
+  helps and never stands in the way. Motion only where it says something, and then well made.
+- **Track headers you arrange yourself,** a design piece by itself: what's on them (meter,
+  fader, pan, M/S/R, input and output, inserts and sends as short lists on the track, as Pro
+  Tools users expect), where, and how big, for all tracks or one. It folds away by itself on
+  a low or narrow track, and what's folded is one tap away (nothing only by hover).
+- **Ready-made sets** to start from, named for how you work and not for a brand, so nobody
+  has to arrange anything before it feels like home. A set is saved, shared and undone like
+  anything else, and each change is a command.
+- **How it starts:** a few header layouts as pictures, low, middle and tall, for AJ to pick
+  from, together with the fader cap above. Our own layouts: no copied faceplates.
