@@ -169,18 +169,25 @@ people select their own. I was thinking more of a stacked view for the track hea
 maybe its responsive, so it can go out wide horizontal, but collapses when shrunk?"
 
 **So** ([the board](https://claude.ai/artifact/5DDVyKYrhqd3stFGQrYSjs), AJ's own, private; its
-`arrange` is the rule in code):
+`arrange` and `flow` are the rule in code):
 
 - **The cap is a setting.** Seven to choose from: Needle, Window, Grip, Line, Console, Round,
   Pointer; and a colour: orchid, silver, cream, or the track's. The same choice lies down in
   the track headers. All are grabbed in the same finger-sized place, unseen, and all have one
-  line at the exact level. AJ says which one a new user gets.
-- **A header stacks when it's narrow and spreads into columns as it's widened** by dragging
-  its edge. Parts go in the order you chose: under each other while the height lasts, then in
-  the next column. The knob and the switches share a line where there's room.
-- **What doesn't fit** first gets shorter lists (four inserts, then "+2 more", then
-  "4 inserts"), then as little as possible is folded away, the least missed first: in and out,
-  pan, sends, inserts, level, switches. The name always stays, with "+3" beside it, which opens
-  the rest.
+  line at the exact level. **A new user gets Pointer** (AJ, Dec 29), in orchid.
+- **Wide lies flat, narrow stacks up and grows taller** (AJ, Dec 29: "the collapse would be
+  more from like horizontal to vertical and the track could get taller"). By default a track
+  is as high as its header needs at that width: with Mix as you go 56 points at 660 wide, 106
+  at 340, 222 at 142, and all of it is there. Wider is never taller.
+- **It fills the room there is,** both ways: the level and the lists take the width, lists
+  show more and taller rows as the height allows.
+- **"More" only when it's too small:** a height set by hand, or a header under about 140. First
+  shorter lists ("+2 more", then "4 inserts"), then as little as possible is folded away, the
+  least missed first: in and out, pan, sends, inserts, level, switches. The name always stays,
+  with "+3" beside it, which opens the rest.
+- Parts go in the order you chose: under each other while the height lasts, then in the next
+  column. The knob and the switches share a line where there's room; a knob never stands
+  alone at the top of a column.
 - **One layout for all tracks of a height,** so parts line up down the page.
-- **Sets to start from:** Clean, Mix as you go, Studio. Tapping parts makes your own.
+- **Sets to start from:** Clean, Mix as you go, Studio. Tapping parts makes your own. A new song
+  starts with Mix as you go (AJ: "probably").

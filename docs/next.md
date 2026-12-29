@@ -4,7 +4,7 @@
 
 **Model and effort:** Opus 5.6, high.
 
-**First:** which cap and which set a new user starts with: ask AJ if `M6b-ux.md` doesn't say. All seven caps are built, as a setting. If CI's Macs are red on "painted right" or the library search, see `c448347`.
+**Decided:** a new user gets the Pointer cap and the set Mix as you go; all seven caps are built, as a setting. If CI's Macs are red on "painted right" or the library search, see `c448347`.
 
 **State:** the three failing checks of Dec 29 are fixed: a stretch brought twice, the Macs' painting check, the Intel Mac's search. Of piece 4 only the first step is there: an instrument with its MIDI FX is one part, `bl_dsp::note_slot`, and the desktop runs it. Our engine doesn't play instruments yet.
 
@@ -24,4 +24,4 @@ section docs/design/backline-rules.md Hands
 
 **Ask AJ:** did the Windows app take the typing delay away? Does its window resize? From January 3: is the song still on their iPhone ("Song", "Here before")? Into ADR-0019.
 
-**Done when:** the caps to choose from and headers that stack and spread by width are in the app, on the desktop and in the page, at every height and by touch, with before and after pictures; every test is green.
+**Done when:** the caps to choose from and headers that go from flat to tall as they narrow are in the app, on the desktop and in the page, at every height and by touch, with before and after pictures; every test is green.
