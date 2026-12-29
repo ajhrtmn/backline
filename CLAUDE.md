@@ -6,7 +6,7 @@ Keep this file under 1,500 tokens. Long documents are read by section: `gw outli
 
 ## Where things are
 - `docs/next.md`: what the next chat does. `docs/notes.md`: traps by subject; read yours before you start.
-- `docs/plan.md`: the product plan and milestones. `docs/milestones/Mx.md`: pieces, exit tests, results. `docs/decisions/`: every non-obvious choice.
+- `docs/plan.md`: the product plan and milestones. `docs/milestones/alpha.md`: the milestone we're in; `Mx.md`: the others, with results. `docs/decisions/`: every non-obvious choice.
 - `docs/architecture.md`: boundaries, threads, data flow. `docs/testing.md`: how each thing is tested.
 - `docs/ways-of-building.md`: design, conventions and the hardening checklist in full.
 - `design/tokens.json`, `design/screens/`, `docs/design/`: the look. No design values in GUI code: use `bl/Tokens.h`, generated from the JSON. `accent` is fuchsia (AJ).

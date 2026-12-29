@@ -2309,39 +2309,11 @@ backline/
 thing that is a full functioning DAW that can be tested by other people easily on desktop,
 then we can do the custom engine and web and collab and beyond..." So:
 
-1. **The look** first (`docs/milestones/M6b-ux.md`, the "Wanted" sections): caps, headers,
-   Arrange, then colours and themes.
-2. **The desktop alpha, on Tracktion:** what M0 to M6 built, made good enough for somebody
-   else's first evening. It opens with a list of what's missing, for AJ to order: installers
-   for Windows, Mac and Linux that open without a fight, a first run that finds the sound and
-   plays, a song kept safe whatever happens, a way to send feedback that sends nothing
-   unasked, the quick basics of M7b that a tester would miss at once, and a page that says
-   what it is. Its exit test: five people who aren't AJ record, arrange, mix and export a
-   song on their own computers without help.
-   **Really good logs** (AJ: "Will need really good logs and such for debugging"). What there is
-   to build on: `bl-metrics` (rotating logs, real-time-safe events), the crash reporter, the
-   command log with replay (ADR-0004), `backline doctor`. What it has to come to: from one
-   file a tester hands over, we can see the computer and its sound devices, every command
-   with its time, dropouts and what was loading then, plugins with their versions, refusals
-   and errors with their cause, and the crash with its stack; and play the same commands
-   again here. "Report a problem" makes that file, shows what's in it in plain words, leaves
-   out song and folder names unless they're ticked, and sends nothing by itself.
-   **When something goes wrong with a song** (AJ: "Session repair/merge reconciliation and stuff
-   for when and if shit hits the fan somehow would be good, even if some part gets borked,
-   the hope is that most things can be fixed easily"). There already are the rolling
-   autosaves, recovery that merges the newest one back in, Versions, and the readable folder.
-   To add: a song that's damaged opens with all that can be read; it says in plain words what
-   it couldn't, piece by piece (a missing or cut-off recording, a plugin that falls over, a
-   part of the document that makes no sense), each with its fix beside it: find the file,
-   take it from an autosave or a Version, leave the plugin out for now, or go on without.
-   Two copies of a song that went their own ways are put together, with what differs shown
-   side by side (Compare, Bring over). The damaged original is kept whole until you say
-   otherwise, and every repair can be undone. `backline doctor` does the same without a
-   window. Its test breaks songs on purpose, by seed: bytes flipped, files cut off, taken
-   away or swapped, power lost at any write. None may crash the app, and none may lose what
-   was still readable.
-   **Everything that can go wrong,** what's there against it and what isn't, in the order it's
-   built: `docs/milestones/alpha-risks.md`.
+1. **The look** (`docs/milestones/M6b-ux.md`, the "Wanted" sections): fader caps, headers and
+   Arrange are built.
+2. **The desktop alpha, on Tracktion:** `docs/milestones/alpha.md`, in eleven pieces from
+   themes to five people who aren't AJ making a song with it. What can go wrong, and what
+   then: `docs/milestones/alpha-risks.md`.
 3. **Then** our own engine (M6b piece 4 on), Backline Web, sharing, and the rest as below.
 
 **Plugins where there are none** (web, phones; also a computer that lacks one). AJ: "we need an
@@ -2387,7 +2359,7 @@ Every milestone opens and closes with a considered UX pass (Dec 20, 2026, AJ): b
 | **M3** | Mixer, smart meters (peak, true peak, RMS, LUFS; §2l), auto gain-match on stock inserts, default strips, default master bus, preset sends, inserts with micro strips, stock effects (§2k: built-in + Airwindows + bundled), Stripline strip slot + default strip, sends, busses, summing/folder stacks, nested scopes, sidechain, PDC, low-latency mode, freeze, render-ahead ADR | Phase-aligned null across mixed-latency paths; summing stack nulls against bus routing |
 | **M4** | Gain-match for third-party plugins (§2l), instrument tracks, piano roll in its own window and in place on tall tracks (§2j), musical typing, scale lock, chord pads, step input, capture recording, quantize/humanize, MIDI FX, hosted synths, stock synths (§2k) | Key-to-sound < 10 ms; no stuck notes in a 1-hour fuzz |
 | **M5** | Browser: library index (SQLite) over Logic's loops where installed plus any folders (§2g), aubio analysis, in-key/in-tempo preview (follows song key, tempo and bar; `song.key`), drag-and-drop, patches, channel-strip presets, track/strip/session templates and the start browser (templates, recent projects, Versions; §2l) | Preview follows project key and tempo; 20k-file library searches in < 200 ms |
-| **= Alpha** | | |
+| **= Alpha, as first planned** | | *What an alpha is now: `docs/milestones/alpha.md`, after M6* |
 | **M6** | *Pieces and decisions: `docs/milestones/M6.md`.* Takes/playlists and comping, cycle, punch, automation modes, arrangement markers, tempo/time-sig tracks, time-stretch, bounce in place, drawing out clicks, **Alternates, History lane, Compare (visual, A/B, null listen), Bring over, Song comping, Sketch** | Comp renders click-free; Compare lists every change in a scripted edit session; bounce nulls < −120 dB; moving a section moves everything |
 | **M6b** | **Backline Web as a free studio** (§2z): sound in the browser, recording, mixing, instruments, the step sequencer, export, a touch layout for phones and tablets, the "Get Backline" menu (§2f); the **song viewer**, local (§2) | On a Chromebook, two takes over a beat, comped, mixed and exported with no account; the song nulls below -90 dB against the desktop; 16 tracks for 10 minutes with no dropout |
 | **M7** | Quick controls with their editor, the mixer as a desk, and plugin views (§2w), the plugin manager (§2x), what's using the processor and memory, and plugin load and delay over the whole song (§2q), macros, scripts, the Mods folder and the process builder (§2r), chord track, Changes, Counterpart, **the backing band** (drums, bass, keys, rhythm guitar; §2u), The Riser, Lyrics pad, **score view** (live notation, PDF/MusicXML; §2t, ADR first) | Each tool's done-when tests from the spec; same seed gives byte-identical MIDI for every band player; a score round-trips through MusicXML with every note |

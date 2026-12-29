@@ -96,10 +96,14 @@ Each row that's built gets a test that causes the trouble.
   fills the disk, takes files and devices away, kills the app and breaks bytes, all by seed.
   Afterwards the song opens and nothing that was saved is missing.
 
-## The order for the alpha
+## Where each is built (`alpha.md`)
 
-1. The guard for ears and speakers (3).
-2. Repair piece by piece, finding files, and a safe start (1, 4, 7).
-3. "No sound" and "Why can't I hear this?" (5, 6).
-4. Disk warnings, silent inputs, microphone permission, devices that come back (1, 2).
-5. The report file and the chaos test (7), which then finds the rest.
+| Group | Pieces |
+|---|---|
+| 1. Losing work | 3; the disk and drives in 5; updates in 9 |
+| 2. Recording goes wrong | 5 |
+| 3. Your ears and speakers | 2 |
+| 4. Plugins | 6 |
+| 5. The computer | "No sound" in 4; sleep, rates and devices in 5; too big a song in 8; signing in 9 |
+| 6. Slips of the hand | 4; exports in 8 |
+| 7. When it happens anyway | safe start in 6, reports in 7, the chaos test in 10 |
