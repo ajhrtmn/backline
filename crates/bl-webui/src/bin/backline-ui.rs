@@ -39,6 +39,10 @@ fn main() -> eframe::Result {
                 .map_or(0, |d| d.as_millis() as i64);
             frame::show(ui, &mut self.app, self.own_frame);
             self.app.ui(ui, now, &mut self.session);
+            if !self.app.take_look_files().is_empty() {
+                self.app
+                    .say("Looks go in and out in the app and on the page", true);
+            }
             if std::mem::take(&mut self.app.prefs_dirty) {
                 let _ = std::fs::write(self.path.with_extension("prefs"), self.app.prefs());
             }

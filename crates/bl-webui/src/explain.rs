@@ -300,7 +300,7 @@ mod tests {
         let mut seen = 0;
         for f in all {
             let text = std::fs::read_to_string(&f).unwrap();
-            for start in ["\"mixer.", "\"edit.", "\"song.", "\"browser."] {
+            for start in ["\"mixer.", "\"edit.", "\"song.", "\"browser.", "\"look."] {
                 for (i, _) in text.match_indices(start) {
                     let topic = text[i + 1..].split('"').next().unwrap();
                     // Not whole topics: prefixes, and commands with words after.

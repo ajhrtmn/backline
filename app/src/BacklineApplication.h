@@ -1537,6 +1537,10 @@ private:
                     alive->newProject (value);
                 else if (what == "export")
                     alive->exportSong (value, version == "replace");
+                else if (what == "look_open")
+                    alive->chooseLook();
+                else if (what == "look_save")
+                    alive->saveLook (value, version);
                 else if (value.isEmpty())
                     alive->openProject();
                 else
@@ -1697,6 +1701,36 @@ private:
     }
 
     /** The browser's "+ Folder": the system's own folder window. */
+    /** `look.open`: which file. Rust reads it, and doubts all of it. */
+    void chooseLook()
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Open a look", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory), "*.backline-look");
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (f == juce::File() || canvasWindow == nullptr)
+                return;
+            canvasWindow->view->gui().open_look_file (toRust (f.getFullPathName()));
+            canvasWindow->view->requestFrame();
+        });
+    }
+
+    /** `look.share`: where to. */
+    void saveLook (const juce::String& name, const juce::String& text)
+    {
+        chooser = std::make_unique<juce::FileChooser> ("Share this look", juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile (name), "*.backline-look");
+        chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                  | juce::FileBrowserComponent::warnAboutOverwriting,
+                              [this, text] (const juce::FileChooser& fc)
+        {
+            const auto f = fc.getResult();
+            if (f == juce::File() || canvasWindow == nullptr)
+                return;
+            canvasWindow->view->gui().save_look_file (toRust (f.getFullPathName()), toRust (text));
+            canvasWindow->view->requestFrame();
+        });
+    }
+
     void chooseLibraryFolder()
     {
         chooser = std::make_unique<juce::FileChooser> ("Add a folder of loops and samples", juce::File::getSpecialLocation (juce::File::userMusicDirectory));

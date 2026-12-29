@@ -58,7 +58,7 @@ pub fn toggle(ui: &mut Ui, theme: &Theme, kind: Kind, on: bool, what: &str) -> e
             theme.muted
         };
         let text = if on {
-            Color32::BLACK
+            crate::sight::ink_on(colour)
         } else if hover {
             theme.text
         } else {

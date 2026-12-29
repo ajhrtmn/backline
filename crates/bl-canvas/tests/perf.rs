@@ -80,7 +80,8 @@ fn bl_webui_panes() -> bl_webui::app::Panes {
 
 /// Headers with everything on them, on every one of 1,024 tracks: while the
 /// song plays, and while their edge is dragged, which lays them all out anew
-/// at every frame.
+/// at every frame; and with every control in its track's colour, and all the
+/// looks a person can keep.
 #[test]
 #[ignore = "timing: run by the budget step"]
 fn a_frame_with_full_headers_on_1024_tracks_is_under_4_ms_also_while_they_are_widened() {
@@ -121,8 +122,16 @@ fn a_frame_with_full_headers_on_1024_tracks_is_under_4_ms_also_while_they_are_wi
         c.app_mut()
             .run(s, &format!("header.width {}", 200 + 3 * k), 0);
     });
-    println!("full headers on 1,024 tracks: {:.2} ms typical while playing ({:.2} at the 90th percentile), {:.2} while they're widened ({:.2})", plays.0, plays.1, widened.0, widened.1);
+    let looks = timed(&|c, s, k| {
+        if k < 24 {
+            c.app_mut().run(s, &format!("look.save Look{k}"), 0);
+        }
+        c.app_mut().run(s, "theme.tracks on", 0);
+        c.app_mut().set_transport(state(k * 800, true));
+    });
+    println!("full headers on 1,024 tracks: {:.2} ms typical while playing ({:.2} at the 90th percentile), {:.2} while they're widened ({:.2}), {:.2} in the tracks' colours ({:.2})", plays.0, plays.1, widened.0, widened.1, looks.0, looks.1);
     assert!(plays.0 < 4.0 * slack() && widened.0 < 4.0 * slack());
+    assert!(looks.0 < 4.0 * slack());
 }
 
 /// 10 tracks of 50 MIDI clips with 8 notes each, all in view.

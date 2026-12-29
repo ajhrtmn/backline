@@ -26,8 +26,9 @@ pub enum Cap {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Hash)]
 pub enum Tint {
+    /// The theme's accent.
     #[default]
-    Orchid,
+    Theme,
     Silver,
     Cream,
     /// The track's own colour.
@@ -71,11 +72,11 @@ impl Cap {
 }
 
 impl Tint {
-    pub const ALL: [Tint; 4] = [Tint::Orchid, Tint::Silver, Tint::Cream, Tint::Track];
+    pub const ALL: [Tint; 4] = [Tint::Theme, Tint::Silver, Tint::Cream, Tint::Track];
 
     pub fn name(self) -> &'static str {
         match self {
-            Tint::Orchid => "Orchid",
+            Tint::Theme => "Theme",
             Tint::Silver => "Silver",
             Tint::Cream => "Cream",
             Tint::Track => "Track",
@@ -83,6 +84,10 @@ impl Tint {
     }
 
     pub fn parse(s: &str) -> Option<Tint> {
+        // Its name while there was one theme.
+        if s.trim().eq_ignore_ascii_case("orchid") {
+            return Some(Tint::Theme);
+        }
         let named = |c: &Tint| c.name().eq_ignore_ascii_case(s.trim());
         Tint::ALL.into_iter().find(named)
     }
@@ -101,7 +106,7 @@ pub const REACH: f32 = 17.0;
 
 fn colours(t: &Theme, hot: bool) -> Colours {
     let mut c = match t.look.tint {
-        Tint::Orchid => Colours {
+        Tint::Theme => Colours {
             body: t.accent_bright,
             shade: t.accent.lerp_to_gamma(t.accent_bright, 0.35),
             line: t.accent_deep,
@@ -109,9 +114,9 @@ fn colours(t: &Theme, hot: bool) -> Colours {
         Tint::Silver => t.silver,
         Tint::Cream => t.cream_cap,
         Tint::Track => Colours {
-            body: t.own.lerp_to_gamma(Color32::WHITE, 0.35),
+            body: t.own.lerp_to_gamma(t.text, 0.35),
             shade: t.own,
-            line: t.own.lerp_to_gamma(Color32::BLACK, 0.8),
+            line: t.own.lerp_to_gamma(t.bg, 0.8),
         },
     };
     if hot {
@@ -213,7 +218,7 @@ pub fn draw(g: &Painter, t: &Theme, at: Pos2, lying: bool, hot: bool, focused: b
         Cap::Window => {
             g.rect_filled(r, corners, t.bg.gamma_multiply(0.35));
             g.rect_stroke(r, corners, Stroke::new(2.0, c.body), StrokeKind::Inside);
-            line(-half + 2.0, half - 2.0, Color32::WHITE);
+            line(-half + 2.0, half - 2.0, t.text);
         }
         Cap::Line => {
             line(-half + 4.0, half - 4.0, c.body);
@@ -240,7 +245,7 @@ pub fn draw(g: &Painter, t: &Theme, at: Pos2, lying: bool, hot: bool, focused: b
         line(-half, half, c.line);
     }
     if focused {
-        let ring = Stroke::new(2.0, Color32::WHITE);
+        let ring = Stroke::new(2.0, t.text);
         g.rect_stroke(
             r.expand(2.0),
             CornerRadius::same(3),
@@ -263,10 +268,11 @@ mod tests {
         for t in Tint::ALL {
             assert_eq!(Tint::parse(&format!(" {} ", t.name())), Some(t));
         }
+        assert_eq!(Tint::parse("orchid"), Some(Tint::Theme), "as saved before");
         assert_eq!((Cap::parse("today"), Tint::parse("")), (None, None));
         assert_eq!(
             (Look::default().cap, Look::default().tint),
-            (Cap::Pointer, Tint::Orchid)
+            (Cap::Pointer, Tint::Theme)
         );
     }
 

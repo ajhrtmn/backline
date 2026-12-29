@@ -25,10 +25,20 @@ impl App {
             let f = f.to_ascii_lowercase();
             [".wav", ".wave", ".bwf"].iter().any(|e| f.ends_with(e))
         };
+        // One look at a time: it changes the whole window.
+        if let Some(l) = files.iter().find(|f| crate::look::is_look(f)) {
+            let read = super::LookFile::Read(Some(l.clone()));
+            if let Err(why) = self.ask_file(read) {
+                self.say(&why, true);
+            }
+            if !files.iter().any(audio) {
+                return;
+            }
+        }
         let mut files: Vec<String> = files.into_iter().filter(audio).collect();
         files.truncate(MOST);
         if files.is_empty() {
-            return self.say("Backline takes WAV files here", true);
+            return self.say("Backline takes WAV files and looks here", true);
         }
         let lanes = self.edit.lanes;
         let on_song = !self.saved.open && self.tab == super::View::Tracks;

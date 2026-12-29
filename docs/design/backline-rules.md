@@ -6,7 +6,8 @@ ids in commits.
 
 ## Accent
 
-Backline's accent is orchid, in four shades from `design/tokens.json`:
+Backline's accent is orchid, in four shades from `design/tokens.json`. Another
+theme has its own four under the same names (see Themes):
 
 | Token | Value | Use for |
 | --- | --- | --- |
@@ -16,7 +17,19 @@ Backline's accent is orchid, in four shades from `design/tokens.json`:
 | `color.accentBright` | #F5B8FF | What you grab: fader caps, focus rings, the wordmark, text on pressed buttons (11.7:1 on `bg`, 9.8:1 on `accentDeep`). |
 
 - **BL-ACC-01** · MUST · Text in an accent shade is `accent` or `accentBright` only, so it stays at 7:1 or better (WCAG AAA).
-- **BL-ACC-02** · MUST · The thing you grab is lighter than what it moves along: cap brighter than fill, fill brighter than rail.
+- **BL-ACC-02** · MUST · The thing you grab stands out most from the ground: cap, then fill, then rail, each nearer the ground. On a dark theme that's lighter, on a light one darker.
+
+## Themes
+
+The colours are data: Orchid's in `design/tokens.json`, the others' in
+`design/themes.json`. `bl-webui/src/palette.rs` checks these rules for all of them.
+Pressed, armed, muted and clipped keep their shape and letter in every theme (BL-ENC-01).
+
+- **BL-THM-01** · MUST · Words are 7:1 or better on every surface they stand on, quiet ones too, and on a pressed button. The accent may be 6.5:1 on the lightest panel. *Dec 29, 2026 (AJ: all eight, Orchid first).*
+- **BL-THM-02** · MUST · Signal, clip, solo, frozen and the accent can be told apart by eyes of every kind (normal sight and the three common colour blindnesses, simulated), and each is 4.5:1 or better on every surface; a track's colour is 2.5:1 on the ground.
+- **BL-THM-03** · MUST · A track's colour on its controls is a switch, off to begin with. Its shades are made from the colour by rule and keep BL-ACC-01 and BL-ACC-02; record, mute, solo and meters keep the theme's.
+- **BL-THM-04** · MUST · A theme or a look is seen on the whole window at once and can be taken back. One that came from somewhere else asks "Keep" or "Put it back" in Orchid's own colours, so it can't hide the question.
+- **BL-THM-05** · MUST · A look's file holds looks only. Colours nobody could read are refused; ones that are only hard to read are said.
 
 ## Say it more than one way
 
@@ -40,7 +53,7 @@ Backline's accent is orchid, in four shades from `design/tokens.json`:
 
 ## Faders
 
-- **BL-FDR-01** · MUST · A fader's cap has one line at the exact level, and hides as little of the scale as it can; the scale is on both its sides. Seven caps and four colours to choose from (`bl-webui/src/cap.rs`); Pointer in orchid is what a new user gets. *Dec 29, 2026 (AJ).*
+- **BL-FDR-01** · MUST · A fader's cap has one line at the exact level, and hides as little of the scale as it can; the scale is on both its sides. Seven caps and four colours to choose from (`bl-webui/src/cap.rs`); Pointer in the theme's accent is what a new user gets. *Dec 29, 2026 (AJ).*
 - **BL-FDR-02** · MUST · Whatever its cap, a fader is taken hold of in the same place, 44 points high, and a cap that's taken hold of doesn't jump. A fader lying down has the same cap.
 
 ## Track headers

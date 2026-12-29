@@ -795,6 +795,7 @@ name = "bl-webui"
 version = "0.0.1"
 dependencies = [
  "base64",
+ "bl-assets",
  "bl-commands",
  "bl-dsp",
  "bl-edit",

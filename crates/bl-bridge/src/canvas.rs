@@ -187,6 +187,46 @@ fn song_requests(
         .collect()
 }
 
+/// Read and write the looks that were asked for with a file's name; the
+/// others are the shell's to ask where.
+fn look_files(app: &mut bl_canvas::App) -> Vec<crate::ffi::BridgeSongRequest> {
+    use bl_canvas::LookFile::*;
+    let mut ask = Vec::new();
+    for f in app.take_look_files() {
+        match f {
+            Read(Some(path)) => open_look(app, &path),
+            Write {
+                text, to: Some(to), ..
+            } => save_look(app, &to, &text, false),
+            Read(None) => ask.push(("look_open", String::new(), String::new())),
+            Write { name, text, .. } => {
+                ask.push(("look_save", bl_canvas::look::file_name(&name), text));
+            }
+        }
+    }
+    ask.into_iter()
+        .map(|(what, value, version)| crate::ffi::BridgeSongRequest {
+            what: what.into(),
+            value,
+            version,
+        })
+        .collect()
+}
+
+fn open_look(app: &mut bl_canvas::App, path: &str) {
+    match crate::looks::read(std::path::Path::new(path)) {
+        Ok(bytes) => app.open_look(&bytes),
+        Err(why) => app.say(&why, true),
+    }
+}
+
+fn save_look(app: &mut bl_canvas::App, path: &str, text: &str, replace: bool) {
+    match crate::looks::write(std::path::Path::new(path), text, replace) {
+        Ok(name) => app.say(&format!("{name} is ready to pass on"), false),
+        Err(why) => app.say(&why, true),
+    }
+}
+
 pub fn canvas_new(project: &Project) -> Box<Canvas> {
     let mut c = bl_canvas::Canvas::new(project);
     c.app_mut().saved.desktop = true;
@@ -398,6 +438,14 @@ impl Canvas {
         self.0.app_mut().drop_files(files.to_vec(), x, y);
     }
 
+    pub fn open_look_file(&mut self, path: &str) {
+        open_look(self.0.app_mut(), path);
+    }
+
+    pub fn save_look_file(&mut self, path: &str, text: &str) {
+        save_look(self.0.app_mut(), path, text, true);
+    }
+
     pub fn say(&mut self, text: &str, refused: bool) {
         self.0.app_mut().say(text, refused);
     }
@@ -497,6 +545,9 @@ impl Canvas {
             self.0.run(project, width_px, height_px, scale, now_ms)
         }));
         let waves_to_come = self.ask_waves(project);
+        let looks = look_files(self.0.app_mut());
+        // A look that was read is on the next frame.
+        let look_came = self.0.app().look_waits();
         let deck = &self.1;
         match ran {
             Ok(f) => CanvasFrame {
@@ -508,7 +559,11 @@ impl Canvas {
                     }
                     f.choose_folder
                 },
-                song_requests: song_requests(f.song_requests, project),
+                song_requests: {
+                    let mut asked = song_requests(f.song_requests, project);
+                    asked.extend(looks);
+                    asked
+                },
                 cursor: f.cursor,
                 has_copied: f.copied.is_some(),
                 copied: f.copied.unwrap_or_default(),
@@ -516,6 +571,7 @@ impl Canvas {
                     .repaint_after_ms
                     .into_iter()
                     .chain(waves_to_come.then_some(WAVES_AGAIN_MS))
+                    .chain(look_came.then_some(0))
                     .min()
                     .map_or(-1, |ms| ms.min(i32::MAX as u32) as i32),
                 cpu_ms: f.cpu_ms,

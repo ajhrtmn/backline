@@ -29,6 +29,25 @@ pub enum HeadersAsk {
     Arrange(Option<bool>),
 }
 
+/// What's asked of looks: colours, headers and caps, kept and passed on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LookAsk {
+    /// Keep how the window looks now, under this name.
+    Save(String),
+    Delete(String),
+    /// Write one to a file (`None`: how it looks now), there or where asked.
+    Share {
+        name: Option<String>,
+        to: Option<String>,
+    },
+    /// Show the look in a file (`None`: ask which).
+    Open(Option<String>),
+    /// Keep the look that's being shown.
+    Keep,
+    /// Put back what was there before it, or before the last change.
+    Back,
+}
+
 /// A change to the window that ran the command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WindowChange {
@@ -56,6 +75,11 @@ pub enum WindowChange {
         cap: Option<String>,
         colour: Option<String>,
     },
+    /// Wear a theme, or show the pictures to choose from.
+    Theme(Option<String>),
+    /// Controls in their track's colour.
+    TrackColours(Option<bool>),
+    Look(LookAsk),
     /// What tracks' headers have on them, and how big they are.
     Headers(HeadersAsk),
     /// Show or hide the row of sections; `None` is the other way from now.
@@ -513,6 +537,21 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 }
                 Ok(WindowChange::FaderCap { cap, colour })
             }
+            "theme" => Ok(WindowChange::Theme(a.get(0).map(str::to_owned))),
+            "theme.tracks" => Ok(WindowChange::TrackColours(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
+            "look.save" => Ok(WindowChange::Look(LookAsk::Save(a.at(0).to_owned()))),
+            "look.delete" => Ok(WindowChange::Look(LookAsk::Delete(a.at(0).to_owned()))),
+            "look.share" => Ok(WindowChange::Look(LookAsk::Share {
+                name: a.get(0).map(str::to_owned),
+                to: a.flag("to").map(str::to_owned),
+            })),
+            "look.open" => Ok(WindowChange::Look(LookAsk::Open(
+                a.get(0).map(str::to_owned),
+            ))),
+            "look.keep" => Ok(WindowChange::Look(LookAsk::Keep)),
+            "look.back" => Ok(WindowChange::Look(LookAsk::Back)),
             "header.parts" => {
                 let parts = (0..a.count()).map(|i| a.at(i).to_owned()).collect();
                 Ok(WindowChange::Headers(HeadersAsk::Parts(parts)))
@@ -956,10 +995,82 @@ CommandSpec {
 CommandSpec {
     name: "fader.cap",
     aliases: &[],
-    usage: "fader.cap [pointer|needle|window|grip|line|console|round] [--colour orchid|silver|cream|track]",
+    usage: "fader.cap [pointer|needle|window|grip|line|console|round] [--colour theme|silver|cream|track]",
     summary: "Choose the cap every fader has, and its colour.",
     positional: (0, 1),
     flags: &[("colour", true), ("color", true)],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "theme",
+    aliases: &["themes"],
+    usage: "theme [<name>]",
+    summary: "Wear a theme: orchid, blackout, ember, tide, velvet, dusk, slate, paper, or a look of your own. Without a name, pictures to choose from.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "theme.tracks",
+    aliases: &[],
+    usage: "theme.tracks [on|off]",
+    summary: "Controls in their track's colour, on headers, strips and the inspector.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "look.save",
+    aliases: &[],
+    usage: "look.save <name>",
+    summary: "Keep how the window looks now: its colours, headers and fader caps.",
+    positional: (1, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "look.delete",
+    aliases: &[],
+    usage: "look.delete <name>",
+    summary: "Take a look of yours away. look.back undoes it.",
+    positional: (1, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "look.share",
+    aliases: &[],
+    usage: "look.share [<name>] [--to <file>]",
+    summary: "Write a look to a small file to pass on: one of yours, or how the window looks now.",
+    positional: (0, 1),
+    flags: &[("to", true)],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "look.open",
+    aliases: &[],
+    usage: "look.open [<file>]",
+    summary: "Show the look in a file, to keep or put back.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "look.keep",
+    aliases: &[],
+    usage: "look.keep",
+    summary: "Keep the look that is being shown.",
+    positional: (0, 0),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "look.back",
+    aliases: &[],
+    usage: "look.back",
+    summary: "Put back how the window looked: before a look was shown, or a step ago.",
+    positional: (0, 0),
+    flags: &[],
     run: |_, _, _| Err(no_window()),
 },
 CommandSpec {
@@ -1429,6 +1540,31 @@ mod tests {
                     .is_err(),
                 "{bad}"
             );
+        }
+    }
+
+    #[test]
+    fn looks_are_asked_for_by_name() {
+        let of = |l: &str| window_command(l).unwrap();
+        let named = |s: &str| Some(s.to_owned());
+        assert_eq!(
+            of("theme Tide").unwrap(),
+            WindowChange::Theme(named("Tide"))
+        );
+        assert_eq!(of("themes").unwrap(), WindowChange::Theme(None));
+        let share = LookAsk::Share {
+            name: named("Late nights"),
+            to: named("/a b/c"),
+        };
+        let line = "look.share \"Late nights\" --to \"/a b/c\"";
+        assert_eq!(of(line).unwrap(), WindowChange::Look(share));
+        for bad in [
+            "theme.tracks maybe",
+            "look.save",
+            "look.keep it",
+            "theme a b",
+        ] {
+            assert!(of(bad).is_err(), "{bad}");
         }
     }
 

@@ -308,7 +308,7 @@ pub(crate) fn mode_button(
             Align2::CENTER_CENTER,
             letter,
             FontId::monospace(t.size(1)),
-            if now { Color32::BLACK } else { ink },
+            if now { crate::sight::ink_on(ink) } else { ink },
         );
         if r.has_focus() {
             g.rect_stroke(

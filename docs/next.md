@@ -1,27 +1,24 @@
-# Next: the desktop alpha, piece 1 (colours and themes)
+# Next: the desktop alpha, piece 2 (a guard for your ears, and a listening level)
 
-**What it's for:** the alpha is a whole DAW that other people can install and make a song with. Its plan has eleven pieces: the look, a guard for your ears, songs that mend themselves, help when there's no sound, good logs, installers, then five testers. This piece finishes the look: you pick a theme from pictures that change the whole window as you tap, tint each track's controls in its colour, and pass a look on as a file. After it comes the guard that stops a plugin from screaming in your headphones.
+**What it's for:** the alpha is a whole DAW that other people can install and make a song with. After this piece no plugin can scream in your headphones: the sound fades within a hundredth of a second, the track that did it is named and muted, and the rest plays on. You also get a listening level: buttons and keys that turn down what you hear, without touching the mix, the meters or an export. After it comes the song that's damaged and still opens.
 
 **Model and effort:** Opus 5.6, high.
 
-**First:** pictures of a few themes for AJ to choose from; build after that. Ask what they think of the headers and Arrange, now that they've used them. Remind AJ of `alpha.md`'s question 2: asking SignPath takes time, so now is good.
+**First:** main's CI, after the push of piece 1.
 
-**State:** built on Dec 29 and on main: seven fader caps, headers that go from flat to tall as they narrow, Arrange by hand, Option-drag to copy plugins. The three checks that failed on CI are mended; if a Mac is red on "painted right" or the library search, see `c448347`. Our own engine and the web wait until after the alpha.
+**State:** piece 1 is done: eight themes picked from pictures, controls in the track's colour (a switch, off to begin with), looks kept, shared and opened as a file, on the desktop and in the page. AJ's other wishes of Dec 29 are in the plan as pieces 8a to 8h.
 
 **Read**
 ```gw
 section docs/milestones/alpha.md Decided here
-section docs/milestones/alpha.md 1. Colours
-section docs/milestones/M6b-ux.md Wanted: colours, themes
-section docs/milestones/M6b-ux.md Wanted: customizing
-section docs/design/backline-rules.md Accent
+section docs/milestones/alpha.md 2. A guard
 section docs/design/backline-rules.md Making it your own
 ```
 
-**Where:** `bl-webui/src/theme.rs` reads `design/tokens.json`; `Theme::own` is the track's colour while its strip is drawn (`level_by`), so far only for the caps. The tray to put this in: `app/arranging.rs`. What's kept between sessions: `App::prefs`.
+**Where:** the engine's side goes beside `engine/src/MeterPlugin`, its rule in `bl-dsp` as a pure core with its tests. The level's buttons go in the top bar, `bl-webui/src/app/bar.rs` (what doesn't fit folds, `fold.rs`); its commands are window commands (`bl-commands/src/window.rs`), its value belongs to the computer (`App::prefs`), never to the song. Piece 8c will let people move the bar's parts, so make it a group of its own.
 
-**Watch out for:** `Theme` is cloned for every strip that's drawn: keep it small. JUCE's own windows take their colours from the generated `bl/Tokens.h`. Never run anything beside the app check: its recording tests are in real time.
+**Watch out for:** an export and every meter come before the listening level; test that bit for bit. Nothing may be asked for, locked or logged on the audio thread. Never run anything beside the app check: its recording tests are in real time.
 
-**Ask AJ:** did the Windows app take the typing delay away? Does its window resize? From January 3: is the song still on their iPhone ("Song", "Here before")? Into ADR-0019.
+**Ask AJ:** how the themes, the headers and Arrange feel in use. Did the Windows app take the typing delay away, and does its window resize? Whether to ask SignPath now for the free Windows signing (`alpha.md`, question 2). From January 3: is the song still on their iPhone ("Song", "Here before")? Into ADR-0019.
 
-**Done when:** piece 1's exit test in `alpha.md`, on the desktop and in the page, and AJ has chosen the themes.
+**Done when:** piece 2's two exit tests in `alpha.md`. The report says how fast the guard is, in ms, and what it costs.

@@ -1,7 +1,9 @@
-//! The look, from design/tokens.json (never literal values in view code),
-//! applied to egui: colours, type, spacing, corner radii and the three
-//! typefaces.
+//! The look, from design/tokens.json and the palette that's worn (never
+//! literal values in view code), applied to egui: colours, type, spacing,
+//! corner radii and the three typefaces.
 
+use crate::palette::{Palette, KEYS, TRACKS};
+use crate::sight::contrast;
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke};
 use std::sync::Arc;
 
@@ -25,9 +27,11 @@ pub struct Theme {
     pub accent: Color32,
     pub accent_bright: Color32,
     /// Track colours (the design system's band colours).
-    pub tracks: Vec<Color32>,
-    pub sizes: Vec<f32>,
-    pub space: Vec<f32>,
+    pub tracks: [Color32; TRACKS],
+    /// The accent's shades in each of those.
+    pub tints: [Tints; TRACKS],
+    pub sizes: [f32; 7],
+    pub space: [f32; 6],
     pub radius: u8,
     /// Where a fader's cap is grabbed: width and height, whatever cap it is.
     pub cap: [f32; 2],
@@ -48,25 +52,60 @@ fn hex(s: &str) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
+/// The accent's four shades made from a track's colour, for its controls.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tints {
+    pub own: Color32,
+    pub deep: Color32,
+    pub dim: Color32,
+    pub accent: Color32,
+    pub bright: Color32,
+}
+
+impl Tints {
+    /// From the ground towards the words, so it works on a light theme too:
+    /// the rail is nearest the ground, and what's grabbed stands out most.
+    fn of(own: Color32, p: &Palette) -> Tints {
+        let [ground, panel, raise, text] = ["bg", "panel", "raise", "text"].map(|k| p.get(k));
+        let on_all = |c: Color32| {
+            [ground, panel, raise]
+                .iter()
+                .all(|g| contrast(c, *g) >= 7.0)
+        };
+        let deep = own.lerp_to_gamma(ground, 0.74);
+        // As much of the colour as can still be read.
+        let first = |ok: &dyn Fn(Color32) -> bool| {
+            let steps = (0..=20).map(|k| own.lerp_to_gamma(text, k as f32 / 20.0));
+            steps.into_iter().find(|c| ok(*c)).unwrap_or(text)
+        };
+        let accent = first(&on_all);
+        let far = own.lerp_to_gamma(text, 0.55);
+        let bright = if on_all(far) && contrast(far, deep) >= 7.0 {
+            far
+        } else {
+            first(&|c| on_all(c) && contrast(c, deep) >= 7.0)
+        };
+        // The filled part of a rail, and still the cap stands out on it.
+        let dims = (0..=16).map(|k| own.lerp_to_gamma(ground, 0.42 + 0.02 * k as f32));
+        let dim = dims.into_iter().find(|c| contrast(bright, *c) >= 3.0);
+        Tints {
+            own,
+            deep,
+            dim: dim.unwrap_or(deep),
+            accent,
+            bright,
+        }
+    }
+}
+
 impl Theme {
     pub fn from_tokens() -> Self {
         let t: serde_json::Value =
             serde_json::from_str(TOKENS).expect("design/tokens.json is valid JSON");
-        let c = |k: &str| hex(t["color"][k].as_str().unwrap_or("#ff00ff"));
-        let nums = |k: &str| -> Vec<f32> {
-            t[k].as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|v| v.as_f64())
-                        .map(|v| v as f32)
-                        .collect()
-                })
-                .unwrap_or_default()
-        };
-        let tracks = t["band"]
-            .as_object()
-            .map(|m| m.values().filter_map(|v| v.as_str()).map(hex).collect())
-            .unwrap_or_else(|| vec![c("accent")]);
+        fn nums<const N: usize>(v: &serde_json::Value, or: f32) -> [f32; N] {
+            std::array::from_fn(|i| v[i].as_f64().map_or(or, |v| v as f32))
+        }
+        let p = &crate::palette::stock()[0].palette;
         let cap = |k: &str| {
             let c = |i: usize| hex(t["faderCap"][k][i].as_str().unwrap_or("#ff00ff"));
             crate::cap::Colours {
@@ -75,44 +114,84 @@ impl Theme {
                 line: c(2),
             }
         };
-        Theme {
+        let none = Color32::PLACEHOLDER; // `wear` has them all
+        let mut theme = Theme {
             look: Default::default(),
             silver: cap("silver"),
             cream_cap: cap("cream"),
-            own: c("accent"),
-            bg: c("bg"),
-            panel: c("panel"),
-            raise: c("raise"),
-            line: c("line"),
-            text: c("text"),
-            muted: c("muted"),
-            signal: c("signal"),
-            clip: c("clip"),
-            solo: c("solo"),
-            frozen: c("frozen"),
-            modulation: c("mod"),
-            accent_deep: c("accentDeep"),
-            accent_dim: c("accentDim"),
-            accent: c("accent"),
-            accent_bright: c("accentBright"),
-            tracks,
-            sizes: t["type"]["sizes"]
-                .as_array()
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|v| v.as_f64())
-                        .map(|v| v as f32)
-                        .collect()
-                })
-                .unwrap_or_default(),
+            own: none,
+            bg: none,
+            panel: none,
+            raise: none,
+            line: none,
+            text: none,
+            muted: none,
+            signal: none,
+            clip: none,
+            solo: none,
+            frozen: none,
+            modulation: none,
+            accent_deep: none,
+            accent_dim: none,
+            accent: none,
+            accent_bright: none,
+            tracks: [none; TRACKS],
+            tints: [Tints::of(none, p); TRACKS],
+            sizes: nums(&t["type"]["sizes"], 13.0),
             cap: [
                 t["size"]["faderCap"][0].as_f64().unwrap_or(36.0) as f32,
                 t["size"]["faderCap"][1].as_f64().unwrap_or(22.0) as f32,
             ],
             slot: t["stroke"]["faderSlot"].as_f64().unwrap_or(4.0) as f32,
-            space: nums("space"),
+            space: nums(&t["space"], 8.0),
             radius: t["radius"]["control"].as_u64().unwrap_or(6) as u8,
+        };
+        theme.wear(p);
+        theme
+    }
+
+    /// These colours from here on; sizes, faces and the cap stay.
+    pub fn wear(&mut self, p: &Palette) {
+        let places: [&mut Color32; KEYS.len()] = [
+            &mut self.bg,
+            &mut self.panel,
+            &mut self.raise,
+            &mut self.line,
+            &mut self.text,
+            &mut self.muted,
+            &mut self.signal,
+            &mut self.clip,
+            &mut self.solo,
+            &mut self.frozen,
+            &mut self.modulation,
+            &mut self.accent_deep,
+            &mut self.accent_dim,
+            &mut self.accent,
+            &mut self.accent_bright,
+        ];
+        for (place, c) in places.into_iter().zip(p.colours) {
+            *place = c;
         }
+        self.own = self.accent;
+        self.tracks = p.tracks;
+        self.tints = p.tracks.map(|own| Tints::of(own, p));
+    }
+
+    /// The accent in these shades; gives the ones it had, to put back.
+    pub fn tint(&mut self, to: Tints) -> Tints {
+        let was = Tints {
+            own: self.own,
+            deep: self.accent_deep,
+            dim: self.accent_dim,
+            accent: self.accent,
+            bright: self.accent_bright,
+        };
+        self.own = to.own;
+        self.accent_deep = to.deep;
+        self.accent_dim = to.dim;
+        self.accent = to.accent;
+        self.accent_bright = to.bright;
+        was
     }
 
     /// Type size by token index (0 = smallest).
@@ -125,13 +204,26 @@ impl Theme {
     }
 
     pub fn track_colour(&self, index: usize) -> Color32 {
-        self.tracks[index % self.tracks.len().max(1)]
+        self.tracks[index % TRACKS]
     }
 
-    /// Apply colours, spacing and fonts to egui.
+    pub fn track_tints(&self, index: usize) -> Tints {
+        self.tints[index % TRACKS]
+    }
+
+    /// The typefaces, once; and the rest.
     pub fn install(&self, ctx: &egui::Context) {
         ctx.set_fonts(fonts());
-        let mut v = egui::Visuals::dark();
+        self.dress(ctx);
+    }
+
+    /// What egui draws by itself, in these colours.
+    pub fn visuals(&self) -> egui::Visuals {
+        let mut v = if crate::sight::light(self.bg) > 0.4 {
+            egui::Visuals::light()
+        } else {
+            egui::Visuals::dark()
+        };
         v.panel_fill = self.panel;
         v.window_fill = self.panel;
         v.extreme_bg_color = self.bg;
@@ -158,7 +250,12 @@ impl Theme {
         v.widgets.inactive.fg_stroke = Stroke::new(1.0, self.text);
         v.widgets.hovered.fg_stroke = Stroke::new(1.0, self.text);
         v.widgets.active.fg_stroke = Stroke::new(1.0, self.accent_bright);
-        ctx.set_visuals(v);
+        v
+    }
+
+    /// Colours and spacing, whenever they change.
+    pub fn dress(&self, ctx: &egui::Context) {
+        ctx.all_styles_mut(|s| s.visuals = self.visuals());
         // Ctrl/Cmd with + and - zoom the song; egui would make every word
         // and button in the window larger with it.
         ctx.options_mut(|o| o.zoom_with_keyboard = false);
@@ -232,6 +329,61 @@ fn fonts() -> FontDefinitions {
         vec!["cinzel".into(), "inter".into(), "symbols".into()],
     );
     f
+}
+
+#[cfg(test)]
+mod colour_tests {
+    use super::*;
+    use crate::palette::stock;
+    use crate::sight::light;
+
+    /// BL-ACC-01 and BL-ACC-02 hold for a track's own shades, in all themes.
+    #[test]
+    fn controls_in_a_tracks_colour_can_be_read_and_stand_out() {
+        for s in stock() {
+            let mut t = Theme::from_tokens();
+            t.wear(&s.palette);
+            for i in 0..TRACKS {
+                let c = t.track_tints(i);
+                let who = format!("{} {i} {c:?}", s.name);
+                for ground in [t.bg, t.panel, t.raise] {
+                    assert!(contrast(c.accent, ground) >= 7.0, "{who}");
+                    assert!(contrast(c.bright, ground) >= 7.0, "{who}");
+                }
+                assert!(contrast(c.bright, c.deep) >= 7.0, "{who}");
+                assert!(contrast(c.bright, c.dim) >= 3.0, "{who}");
+                let steps = [c.deep, c.dim, c.bright].map(light);
+                let one_way = steps.is_sorted() || steps.is_sorted_by(|a, b| a >= b);
+                assert!(one_way, "{who}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tint_is_put_back_and_a_palette_wears_whole() {
+        let mut t = Theme::from_tokens();
+        let was = t.clone();
+        let kept = t.tint(t.track_tints(3));
+        assert_eq!(t.own, t.tracks[3]);
+        assert_ne!(t.accent, was.accent);
+        t.tint(kept);
+        assert_eq!(format!("{t:?}"), format!("{was:?}"));
+        for s in stock().iter().rev() {
+            t.wear(&s.palette);
+            assert_eq!(
+                (t.bg, t.accent_bright),
+                (s.palette.colours[0], s.palette.colours[14])
+            );
+        }
+        assert_eq!(format!("{t:?}"), format!("{was:?}"), "Orchid came last");
+    }
+
+    /// It's cloned for every strip that's drawn.
+    #[test]
+    fn a_theme_is_small() {
+        assert!(std::mem::size_of::<Theme>() <= 512);
+        assert!(!std::mem::needs_drop::<Theme>());
+    }
 }
 
 #[cfg(test)]

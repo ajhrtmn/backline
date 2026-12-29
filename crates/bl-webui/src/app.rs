@@ -26,6 +26,7 @@ mod files;
 pub(crate) mod hands;
 mod inputs;
 mod inserts;
+mod looks;
 mod lost;
 mod menus;
 pub use menus::MenuItem;
@@ -44,6 +45,7 @@ mod sends;
 mod settings;
 mod shown;
 use egui::{vec2, Align, Align2, Color32, CornerRadius, FontId, Layout, RichText, Sense, Stroke};
+pub use looks::LookFile;
 pub use saved::{Saved, SongRequest};
 pub use settings::{AudioRequest, AudioSetup};
 
@@ -78,6 +80,8 @@ pub struct App {
     pub(crate) fader_hits: Vec<(String, egui::Rect)>,
     /// Arranging the headers by hand.
     arranging: arranging::Arranging,
+    /// Themes, looks, and controls in their track's colour.
+    pub(crate) looks: looks::Looks,
     /// The same for those in the tracks' headers.
     pub(crate) head_faders: Vec<(String, egui::Rect)>,
     /// The same for the mixer's strips.
@@ -268,6 +272,20 @@ impl App {
         db
     }
 
+    /// Draw what belongs to a track, in its colour if that's switched on.
+    fn in_colour<R>(&mut self, id: &str, draw: impl FnOnce(&mut Self) -> R) -> R {
+        if !self.looks.tint {
+            return draw(self);
+        }
+        let Some(i) = self.view.nodes.iter().position(|m| m.id == id) else {
+            return draw(self);
+        };
+        let was = self.theme.tint(self.theme.track_tints(i));
+        let r = draw(self);
+        self.theme.tint(was);
+        r
+    }
+
     /// What every fader of a strip does, however it's `draw`n: the level
     /// shown, and where it is.
     fn level_by(
@@ -401,6 +419,7 @@ impl App {
             dragging: Default::default(),
             fader_hits: Vec::new(),
             arranging: Default::default(),
+            looks: Default::default(),
             head_faders: Vec::new(),
             strip_hits: Vec::new(),
             meters: Default::default(),
@@ -620,10 +639,13 @@ impl App {
                 Ok(bl_commands::WindowChange::Headers(bl_commands::HeadersAsk::Arrange(on))) => {
                     self.arrange_heads(on)
                 }
-                Ok(bl_commands::WindowChange::Headers(ask)) => self.headers(ask),
-                Ok(bl_commands::WindowChange::FaderCap { cap, colour }) => {
-                    self.fader_cap(cap.as_deref(), colour.as_deref())
-                }
+                Ok(
+                    c @ (bl_commands::WindowChange::Headers(_)
+                    | bl_commands::WindowChange::FaderCap { .. }
+                    | bl_commands::WindowChange::Theme(_)
+                    | bl_commands::WindowChange::TrackColours(_)
+                    | bl_commands::WindowChange::Look(_)),
+                ) => self.change_look(c),
                 Ok(bl_commands::WindowChange::SectionRow(on)) => {
                     let row = &mut self.edit.section_row;
                     row.shown = on.unwrap_or(!row.shown);
@@ -1228,11 +1250,7 @@ impl App {
                     .collect::<String>()
             }
             + &e.heads.prefs()
-            + &format!(
-                "fader_cap={}\nfader_colour={}\n",
-                self.theme.look.cap.name(),
-                self.theme.look.tint.name()
-            )
+            + &self.look_prefs()
             + &format!("tall={}\n", e.tall)
             + &e.lane_heights.prefs()
     }
@@ -1283,7 +1301,7 @@ impl App {
 
     /// Apply saved preferences; anything unknown or damaged is skipped.
     pub fn apply_prefs(&mut self, text: &str) {
-        for line in text.lines().take(64 + 2 * edit::MAX_HEIGHTS) {
+        for line in text.lines().take(128 + 2 * edit::MAX_HEIGHTS) {
             let Some((k, v)) = line.split_once('=') else {
                 continue;
             };
@@ -1342,6 +1360,9 @@ impl App {
                             self.edit.keep_height(id, h);
                         }
                     }
+                }
+                ("theme" | "theme_colours" | "theme_tracks" | "own_look", _) => {
+                    self.apply_look_pref(k.trim(), v);
                 }
                 ("header_parts" | "header_width" | "header_fit", _) => {
                     self.edit.heads.apply(k, v);
@@ -1414,7 +1435,9 @@ impl App {
         if !self.installed {
             self.theme.install(ctx);
             self.installed = true;
+            self.looks.undressed = false;
         }
+        self.dress(ctx);
         crate::knob::watch_wheel(ctx);
         self.note_selected();
         self.see_hands(song);
@@ -1530,6 +1553,8 @@ impl App {
         let t = self.theme.clone();
         self.edit.cheat_sheet_window(ctx, &t);
         self.naming_window(ctx, &mut commands);
+        self.look_tray(ctx, middle, start, &mut commands);
+        self.shown_look(ctx, &mut commands);
         if self.tab == View::Tracks && !start {
             let (browser, rows) = (&mut self.browser, &self.edit.rows);
             browser.drag(ctx, &t, &self.view, &self.edit, rows, &mut commands);
@@ -1543,9 +1568,6 @@ impl App {
         if let Some(topic) = self.explaining.take() {
             let hear = self.hear_line(&topic);
             self.explaining = explain::window(ctx, &t, &topic, hear, &mut commands);
-        }
-        if self.prefs() != before {
-            self.prefs_dirty = true;
         }
         // Let go where there's nowhere to put it.
         if !ctx.input(|i| i.pointer.any_down()) {
@@ -1578,6 +1600,14 @@ impl App {
         self.bring_in(song, now_ms);
         self.say_what_is_new(ctx, song);
         self.follow_history(ctx, song);
+        // By hand or by a command.
+        if self.prefs() != before {
+            self.prefs_dirty = true;
+        }
+        // A command gave the window other colours: they're on the next frame.
+        if self.looks.undressed {
+            ctx.request_repaint();
+        }
         // Last, so what this frame did is in it.
         self.shown.show(ctx, &t, middle);
     }
@@ -1919,8 +1949,10 @@ impl App {
                     self.edit.selected_track = Some(n.id.clone());
                 }
                 r.explains_when_asked("edit.order");
-                self.head_parts(ui, n, header, out, |me, ui, room, out| {
-                    me.head_name(ui, &view, n, selected, room, out);
+                self.in_colour(&n.id, |me| {
+                    me.head_parts(ui, n, header, out, |me, ui, room, out| {
+                        me.head_name(ui, &view, n, selected, room, out);
+                    })
                 });
             });
         }
@@ -2208,7 +2240,9 @@ impl App {
                         mouse_wheel: held.is_none(),
                         ..Default::default()
                     })
-                    .show(ui, |ui| self.inspector(ui, &n, room, out));
+                    .show(ui, |ui| {
+                        self.in_colour(&n.id, |me| me.inspector(ui, &n, room, out))
+                    });
                 hands::let_go_unseen(ui.ctx(), r.inner_rect, r.inner);
             }
             Left::Plugins => self.plugins_tab(ui, out),
@@ -2484,17 +2518,19 @@ impl App {
                                     .show(ui, |ui| {
                                         ui.set_width(width(k) - pad);
                                         ui.vertical_centered(|ui| {
-                                            self.strip(
-                                                ui,
-                                                n,
-                                                &sec,
-                                                top,
-                                                controls,
-                                                height,
-                                                k == 0,
-                                                colour,
-                                                out,
-                                            );
+                                            self.in_colour(&n.id, |me| {
+                                                me.strip(
+                                                    ui,
+                                                    n,
+                                                    &sec,
+                                                    top,
+                                                    controls,
+                                                    height,
+                                                    k == 0,
+                                                    colour,
+                                                    out,
+                                                )
+                                            });
                                         });
                                     })
                             })

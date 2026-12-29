@@ -101,15 +101,9 @@ impl Heads {
         l
     }
 
-    /// As kept between sessions.
+    /// As kept between sessions; what's on them is kept with the look.
     pub(crate) fn prefs(&self) -> String {
-        let parts: Vec<_> = self.parts.iter().map(|p| p.as_str()).collect();
-        format!(
-            "header_parts={}\nheader_width={}\nheader_fit={}\n",
-            parts.join(","),
-            self.width,
-            self.fits
-        )
+        format!("header_fit={}\n", self.fits)
     }
 
     /// One of those lines; a damaged one is skipped.

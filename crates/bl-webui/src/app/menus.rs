@@ -123,6 +123,12 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Fit Tracks to the Window", Do::Key(Action::FitTracks))),
         Some(("Standard Track Heights", Do::Key(Action::StandardTracks))),
         None,
+        Some(("Themes…", Do::Line("theme"))),
+        Some(("Controls in the Track's Colour", Do::Line("theme.tracks"))),
+        Some(("Open a Look…", Do::Line("look.open"))),
+        Some(("Share This Look…", Do::Line("look.share"))),
+        Some(("Undo the Last Change of Look", Do::Line("look.back"))),
+        None,
         Some(("Arrange Track Headers", Do::Line("header.arrange"))),
         Some(("Headers: Clean", Do::Line("header.parts clean"))),
         Some(("Headers: Mix as You Go", Do::Line("header.parts mix"))),
@@ -285,6 +291,7 @@ impl App {
             Do::Line("keys.musical") => self.live.on(),
             Do::Line("pads") => self.live.pads().is_some(),
             Do::Line("actions.show") => self.shown.on,
+            Do::Line("theme.tracks") => self.looks.tint,
             Do::Line("history") => self.life.open,
             Do::Line("history.comp") => self.life.open && self.life.comping,
             Do::Line("tracks.hidden") => self.edit.show_hidden,
@@ -331,6 +338,9 @@ impl App {
             && (self.view.alternates.len() < 2 || self.view.sections.is_empty())
         {
             return Some("Make sections and an Alternate first");
+        }
+        if what == Do::Line("look.back") && !self.can_look_back() {
+            return Some("The look hasn't been changed");
         }
         if what == Do::Line("punch") && self.view.punch.is_none() {
             return Some("Set the punch range first");

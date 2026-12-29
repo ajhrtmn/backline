@@ -21,15 +21,16 @@ pub use input::{Input, Mods};
 pub use painter::{Painted, Painter};
 
 use bl_web::Song;
-pub use bl_webui::app::{AudioSetup, PrintAsk, Printing, SongRequest};
+pub use bl_webui::app::{AudioSetup, LookFile, PrintAsk, Printing, SongRequest};
 pub use bl_webui::app::{HearAsk, HearStatus, Missing};
 pub use bl_webui::browser::{
     PreviewAsk, PreviewRequest, PreviewStatus, LEVEL_MAX as PREVIEW_LEVEL_MAX,
     LEVEL_MIN as PREVIEW_LEVEL_MIN,
 };
+pub use bl_webui::look;
 pub use bl_webui::meter::Reading as MeterReading;
 pub use bl_webui::transport::{Aim, Request as TransportRequest, State as TransportState};
-use bl_webui::App;
+pub use bl_webui::App;
 use egui::{CursorIcon, Pos2, Rect, Vec2, ViewportId};
 use painter::{Handoff, Job};
 use std::time::Instant;

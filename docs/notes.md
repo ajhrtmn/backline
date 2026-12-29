@@ -393,3 +393,11 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - **`EditState::row_height` follows the headers** while `heads.fits` is on (`fit_heads`, once a frame): to set it, turn that off (`header.fit off`), as a dragged edge and "fit to the window" do by themselves.
 - **Trying the page by script:** eframe listens to `mousemove`, not `pointermove`, and to `pointerdown` and `pointerup`. A press, a move and a release within one frame are a click to it, not a drag.
 - **An `egui::Area` remembers its size,** so a list that grows in one gets a scroll bar: give its `ScrollArea` a `min_scrolled_height`.
+
+## Themes and looks
+
+- **A new colour** goes through `Palette::faults` (`cargo test -p bl-webui palette`): change it in `design/themes.json` and read what the test says. Two hues that look far apart can be one to colour-blind eyes; change their lightness, not only the hue.
+- **Never `Color32::BLACK` or `WHITE` in the window:** a light theme turns them round. `sight::ink_on(colour)` for words on a colour, `t.text` and `t.bg` for the rest.
+- **What `prefs()` says is made twice a frame.** Anything long in it is made when it changes (`Looks::own_lines`).
+- **Pictures of a theme:** a line `say theme tide` in a tour for `scripts/showcase.sh`.
+- **In the page** egui's dropped file is a handle, not bytes: `web_file()`, then read a slice.

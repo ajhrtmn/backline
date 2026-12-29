@@ -75,6 +75,20 @@ impl Hand {
         self.step(vec![]);
     }
 
+    /// Is anything in the last frame in just this colour?
+    pub fn paints(&self, c: egui::Color32) -> bool {
+        let prims = self.ctx.tessellate(self.shapes.clone(), 1.0);
+        prims.iter().any(|p| match &p.primitive {
+            egui::epaint::Primitive::Mesh(m) => m.vertices.iter().any(|v| v.color == c),
+            _ => false,
+        })
+    }
+
+    /// What egui itself takes for a pane's colour.
+    pub fn pane_colour(&self) -> egui::Color32 {
+        self.ctx.global_style().visuals.panel_fill
+    }
+
     pub fn to(&mut self, p: Pos2) {
         self.step(vec![Event::PointerMoved(p)]);
     }

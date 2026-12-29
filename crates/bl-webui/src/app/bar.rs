@@ -283,7 +283,7 @@ impl App {
                         RichText::new("STREAM SAFE")
                             .monospace()
                             .strong()
-                            .color(Color32::BLACK)
+                            .color(crate::sight::ink_on(t.solo))
                             .background_color(t.solo),
                     );
                 }
@@ -704,7 +704,7 @@ fn icon_button(ui: &mut egui::Ui, t: &Theme, icon: Icon, on: bool, name: &str) -
     let lit = if setting { t.accent_deep } else { lit };
     let ink = match (on, r.hovered()) {
         (true, _) if setting => t.text,
-        (true, _) => Color32::BLACK,
+        (true, _) => crate::sight::ink_on(lit),
         (false, true) => t.text,
         (false, false) if icon == Icon::Record => t.clip,
         (false, false) => t.muted,

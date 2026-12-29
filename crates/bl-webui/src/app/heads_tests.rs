@@ -356,9 +356,11 @@ mod arranging {
         h.click(at);
         h.rest();
         assert_eq!(parts(&h), crate::header::SETS[0].2);
-        let at = word(&mut h, "Round");
-        h.click(at);
-        h.rest();
+        for s in ["Look", "Round"] {
+            let at = word(&mut h, s);
+            h.click(at);
+            h.rest();
+        }
         assert_eq!(h.app.theme.look.cap, Cap::Round);
         for _ in 0..2 {
             let undo = word(&mut h, "Undo");

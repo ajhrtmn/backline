@@ -76,7 +76,9 @@ pub use taking::{
     plan_recording, playable_cycle, punch_window, record_onto, ruler_range, RecordPlan,
 };
 pub use time::{format_position, song_place};
-pub use window::{window_command, AudioChange, HeadersAsk, HistoryTo, TransportAsk, WindowChange};
+pub use window::{
+    window_command, AudioChange, HeadersAsk, HistoryTo, LookAsk, TransportAsk, WindowChange,
+};
 
 /// A new song as Backline starts one: the master preset on the master
 /// (its limiter off until you want it). Not an undo step.

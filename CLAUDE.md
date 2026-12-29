@@ -9,7 +9,7 @@ Keep this file under 1,500 tokens. Long documents are read by section: `gw outli
 - `docs/plan.md`: the product plan and milestones. `docs/milestones/alpha.md`: the milestone we're in; `Mx.md`: the others, with results. `docs/decisions/`: every non-obvious choice.
 - `docs/architecture.md`: boundaries, threads, data flow. `docs/testing.md`: how each thing is tested.
 - `docs/ways-of-building.md`: design, conventions and the hardening checklist in full.
-- `design/tokens.json`, `design/screens/`, `docs/design/`: the look. No design values in GUI code: use `bl/Tokens.h`, generated from the JSON. `accent` is fuchsia (AJ).
+- `design/tokens.json`, `design/themes.json` (the other themes), `design/screens/`, `docs/design/`: the look. No design values in GUI code: use `bl/Tokens.h`, generated from the JSON. `accent` is fuchsia (AJ).
 
 ## Hard rules
 - **Safety, security and privacy first** (plan §0). Nothing goes online without the user saying so, sharing sends the least that does the job, nothing from outside is trusted, no home-made cryptography.

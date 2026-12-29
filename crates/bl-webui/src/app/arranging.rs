@@ -4,24 +4,23 @@
 //! tray beside it, where the ready-made sets and the fader caps are pictures
 //! to tap. Every track follows while you drag. What's let go of is a command
 //! like any other (`header.parts`), and the tray's Undo takes back a step.
+//! The tray's other side is how the whole window looks ([`super::looks`]).
 
 use super::*;
 use crate::cap::{Cap, Tint};
 use crate::header::{self, Part};
 use egui::Pos2;
 
-/// The most steps Undo goes back.
-const STEPS: usize = 64;
 const TRAY: f32 = 324.0;
 
 #[derive(Default)]
 pub struct Arranging {
     pub(crate) on: bool,
+    /// The tray shows themes and caps, and the headers are left alone.
+    pub(crate) look: bool,
     /// What's held, how it was before, and where the parts were then: they
     /// say where it goes, so nothing slips away under the hand.
     held: Option<Held>,
-    /// How it was, step by step: the parts and the faders' look.
-    steps: Vec<(Vec<Part>, crate::cap::Look)>,
     /// Where the parts are on the header that's arranged, as it was drawn.
     pub(crate) places: Vec<(Part, Rect)>,
     /// That header's track.
@@ -35,19 +34,30 @@ struct Held {
     places: Vec<(Part, Rect)>,
 }
 
+impl Arranging {
+    /// Open the tray on its themes.
+    pub(super) fn show_looks(&mut self) {
+        self.on = true;
+        self.look = true;
+        self.held = None;
+        self.places.clear();
+    }
+}
+
 impl App {
     /// `header.arrange`: what it says, and whether that's a refusal.
     pub(super) fn arrange_heads(&mut self, on: Option<bool>) -> (String, bool) {
         let a = &mut self.arranging;
-        a.on = on.unwrap_or(!a.on);
+        let look = std::mem::take(&mut a.look);
+        a.on = on.unwrap_or(!a.on || look);
         a.held = None;
-        a.steps.clear();
         let said = if a.on {
             self.edit.heads.fits = true;
             self.edit.keep_fitting = false;
             "drag the parts of a track's header to where you want them; Done when you're happy"
         } else {
-            "the headers are as you arranged them"
+            a.places.clear();
+            "the window is as you left it"
         };
         (said.into(), false)
     }
@@ -56,8 +66,12 @@ impl App {
     /// sight, else the first that has everything.
     pub(super) fn arranged_track(&mut self, rows: &[(usize, Rect)], view: &SongView, body: Rect) {
         self.arranging.places.clear();
+        if !self.arranging.on || self.arranging.look {
+            self.arranging.track.clear();
+            return;
+        }
         // While something's held it stays the one.
-        if !self.arranging.on || self.arranging.held.is_some() {
+        if self.arranging.held.is_some() {
             return;
         }
         let whole = |r: &Rect| r.top() >= body.top() - 0.5 && r.bottom() <= body.bottom() + 0.5;
@@ -79,7 +93,7 @@ impl App {
         edge: f32,
         out: &mut Vec<String>,
     ) {
-        if !self.arranging.on {
+        if !self.arranging.on || self.arranging.look {
             return;
         }
         if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -117,7 +131,16 @@ impl App {
             e.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, part.name()));
             self.lifted(&e, *part, &places);
         }
-        self.tray(ui, area, edge, &places, &t, out);
+        let wide = TRAY.min(area.width() - 24.0).max(120.0);
+        let left = (edge + 16.0)
+            .min(area.right() - wide - 12.0)
+            .max(area.left() + 8.0);
+        let top = area.top() + self.edit.ruler + 12.0;
+        let room = Rect::from_min_max(
+            egui::pos2(left, top),
+            egui::pos2(left + wide, area.bottom() - 12.0),
+        );
+        self.tray(ui.ctx(), room, &places, &t, out);
         self.carry_part(ui, heads, &t, out);
         self.arranging.places = places;
         self.edit.heads.still = self.arranging.held.is_some();
@@ -167,59 +190,103 @@ impl App {
         self.arranging.held = None;
         self.edit.heads.show_parts(&was);
         if now != was {
-            self.step_with(was);
             out.push(say(&now));
         }
     }
 
-    fn step_with(&mut self, parts: Vec<Part>) {
-        let steps = &mut self.arranging.steps;
-        if steps.len() >= STEPS {
-            steps.remove(0);
+    /// The tray with the themes, over any view: at the right, or the lower
+    /// half of a narrow window, so what changes is seen.
+    pub(super) fn look_tray(
+        &mut self,
+        ctx: &egui::Context,
+        area: Rect,
+        start: bool,
+        out: &mut Vec<String>,
+    ) {
+        let a = &self.arranging;
+        if !a.on || !(a.look || (self.tab == View::Mixer && !start)) {
+            return;
         }
-        steps.push((parts, self.theme.look));
+        if ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
+            out.push("header.arrange off".into());
+        }
+        self.arranging.look = true;
+        // What's in the middle can be wider than a narrow window.
+        let area = area.intersect(ctx.content_rect());
+        let room = if area.width() < 2.0 * TRAY {
+            Rect::from_min_max(egui::pos2(area.left(), area.center().y), area.max)
+        } else {
+            let wide = area.right() - TRAY - 12.0;
+            Rect::from_min_max(
+                egui::pos2(wide, area.top() + 12.0),
+                area.max - vec2(12.0, 12.0),
+            )
+        };
+        let t = self.theme.clone();
+        self.tray(ctx, room, &[], &t, out);
     }
 
-    /// Beside the headers: what else there is, sets, and caps.
     fn tray(
         &mut self,
-        ui: &mut egui::Ui,
-        area: Rect,
-        edge: f32,
+        ctx: &egui::Context,
+        room: Rect,
         places: &[(Part, Rect)],
         t: &Theme,
         out: &mut Vec<String>,
     ) {
-        let wide = TRAY.min(area.width() - 24.0).max(120.0);
-        let left = (edge + 16.0)
-            .min(area.right() - wide - 12.0)
-            .max(area.left() + 8.0);
-        let at = egui::pos2(left, area.top() + self.edit.ruler + 12.0);
-        let most = (area.bottom() - at.y - 12.0).max(80.0);
-        let id = ui.scope_id().with("arrange tray");
+        let look = self.arranging.look;
+        let size = vec2(
+            room.width().clamp(80.0, 2.0 * TRAY),
+            room.height().max(80.0),
+        );
+        // One for each side: an area keeps the size it had.
+        let id = egui::Id::unique(("arrange tray", look));
         egui::Area::new(id)
             .order(egui::Order::Foreground)
-            .fixed_pos(at)
-            .default_size(vec2(wide, most))
-            .show(ui.ctx(), |ui| {
+            .fixed_pos(room.min)
+            .default_size(size)
+            .show(ctx, |ui| {
                 let frame = egui::Frame::new()
                     .fill(t.raise)
                     .stroke(Stroke::new(1.0, t.accent_dim))
                     .corner_radius(CornerRadius::same(10))
                     .inner_margin(egui::Margin::same(14));
                 frame.show(ui, |ui| {
-                    ui.set_width(wide - 28.0);
+                    ui.set_width(size.x - 28.0);
+                    self.tray_sides(ui, t, out);
+                    // Undo and Done stay in sight under what scrolls.
+                    let most = (size.y - 28.0 - 44.0 - 52.0).max(24.0);
                     egui::ScrollArea::vertical()
-                        .max_height(most - 28.0)
-                        .min_scrolled_height(most - 28.0)
+                        .max_height(most)
+                        .min_scrolled_height(most)
                         .show(ui, |ui| {
                             ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
-                            self.tray_parts(ui, places, t, out);
-                            self.tray_caps(ui, t, out);
-                            self.tray_end(ui, out);
+                            if look {
+                                self.tray_look(ui, t, out);
+                            } else {
+                                self.tray_parts(ui, places, t, out);
+                            }
                         });
+                    self.tray_end(ui, out);
                 });
             });
+    }
+
+    /// The tray's two sides.
+    fn tray_sides(&mut self, ui: &mut egui::Ui, t: &Theme, out: &mut Vec<String>) {
+        let look = self.arranging.look;
+        ui.horizontal(|ui| {
+            if chip(ui, t, "Look", look).explains("look").clicked() && !look {
+                out.push("theme".into());
+            }
+            if chip(ui, t, "Headers", !look).clicked() && look {
+                // They're on the tracks.
+                self.tab = View::Tracks;
+                self.saved.open = false;
+                out.push("header.arrange on".into());
+            }
+        });
+        ui.add_space(4.0);
     }
 
     fn tray_parts(
@@ -256,7 +323,6 @@ impl App {
                 let e = chip(ui, t, &format!("+ {}", p.name()), false);
                 self.lifted(&e, p, places);
                 if e.clicked() {
-                    self.step_with(now.clone());
                     out.push(say(&header::moved(&now, p, Some(now.len()))));
                 }
             }
@@ -266,18 +332,16 @@ impl App {
             for (id, name, parts) in header::SETS {
                 let on = now[..] == *parts;
                 if chip(ui, t, name, on).clicked() && !on {
-                    self.step_with(now.clone());
                     out.push(format!("header.parts {id}"));
                 }
             }
         });
     }
 
-    fn tray_caps(&mut self, ui: &mut egui::Ui, t: &Theme, out: &mut Vec<String>) {
+    pub(super) fn tray_caps(&mut self, ui: &mut egui::Ui, t: &Theme, out: &mut Vec<String>) {
         ui.add_space(4.0);
         ui.label(RichText::new("FADERS").size(t.size(0)).color(t.muted));
         let now = t.look;
-        let parts = self.edit.heads.parts.clone();
         let mut picked = None;
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
@@ -303,7 +367,6 @@ impl App {
             }
         });
         if let Some(line) = picked {
-            self.step_with(parts);
             out.push(line);
         }
     }
@@ -311,15 +374,10 @@ impl App {
     fn tray_end(&mut self, ui: &mut egui::Ui, out: &mut Vec<String>) {
         ui.add_space(6.0);
         ui.horizontal(|ui| {
-            let can = !self.arranging.steps.is_empty();
+            let can = self.can_look_back();
             let undo = egui::Button::new("Undo").min_size(vec2(84.0, 36.0));
             if ui.add_enabled(can, undo).clicked() {
-                if let Some((parts, look)) = self.arranging.steps.pop() {
-                    out.push(say(&parts));
-                    let (cap, tint) = (look.cap.name(), look.tint.name());
-                    let line = format!("fader.cap {cap} --colour {tint}");
-                    out.push(line.to_lowercase());
-                }
+                out.push("look.back".into());
             }
             ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
                 let done = RichText::new("Done")
@@ -391,7 +449,7 @@ fn ghost(ui: &egui::Ui, t: &Theme, at: Pos2, name: &str, gone: bool) {
 }
 
 /// Something to tap or drag, big enough for a finger.
-fn chip(ui: &mut egui::Ui, t: &Theme, name: &str, on: bool) -> egui::Response {
+pub(super) fn chip(ui: &mut egui::Ui, t: &Theme, name: &str, on: bool) -> egui::Response {
     let ink = if on { t.accent_bright } else { t.text };
     let word = ui
         .painter()

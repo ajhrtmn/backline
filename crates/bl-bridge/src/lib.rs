@@ -504,8 +504,10 @@ mod ffi {
     /// or empty), open (`value`: the folder, or empty to choose one;
     /// `version`: a Version's id or name, or empty), keep_plugins (read
     /// installed plugins' settings into the song now), export (`value`: the
-    /// file, or empty to choose one; `version`: "replace" to write over it)
-    /// or stop_export.
+    /// file, or empty to choose one; `version`: "replace" to write over it),
+    /// stop_export, look_open (choose a look's file, for `open_look_file`)
+    /// or look_save (`value`: the name to begin with, `version`: what goes in
+    /// it, for `save_look_file`).
     #[derive(Debug, Clone)]
     struct BridgeSongRequest {
         what: String,
@@ -1180,7 +1182,11 @@ mod ffi {
         /// that list (true when it was Close).
         fn menu_items(self: &Canvas, mac: bool) -> Vec<BridgeMenuItem>;
         fn choose_item(self: &mut Canvas, index: usize) -> bool;
-        /// Audio files let go over the canvas, at a point of it.
+        /// Show the look in this file, to keep or put back.
+        fn open_look_file(self: &mut Canvas, path: &str);
+        /// Write a look where a person chose, over what's there if they said so.
+        fn save_look_file(self: &mut Canvas, path: &str, text: &str);
+        /// Audio files or a look let go over the canvas, at a point of it.
         fn drop_files(self: &mut Canvas, files: &[String], x: f32, y: f32);
         /// How much of the export is done, in percent; -1 when there's none.
         fn set_exporting(self: &mut Canvas, percent: i32);
@@ -1432,6 +1438,7 @@ mod hands;
 mod hearing;
 mod instrument;
 mod lanes;
+mod looks;
 mod matcher;
 mod meters;
 mod modulation;

@@ -1,0 +1,73 @@
+[
+  { "name": "Orchid", "about": "Near black, with orchid" },
+  {
+    "name": "Blackout",
+    "about": "True black and ice blue, for dark rooms",
+    "color": {
+      "bg": "#000000", "panel": "#070808", "raise": "#111314", "line": "#2A2E30", "text": "#F4F6F5",
+      "muted": "#A9B0AE", "signal": "#30D97E", "clip": "#F05D60", "solo": "#F9F277", "frozen": "#82A6E0",
+      "mod": "#D09BF2", "accentDeep": "#10304A", "accentDim": "#2A6C9C", "accent": "#B0D0FC", "accentBright": "#DDF1FF"
+    },
+    "tracks": ["#FFB347", "#69B8F5", "#F0E666", "#5CE39A", "#D09BF2", "#FF7070"]
+  },
+  {
+    "name": "Ember",
+    "about": "Warm brown and amber",
+    "color": {
+      "bg": "#15110E", "panel": "#1A1512", "raise": "#221C18", "line": "#332A24", "text": "#F1E8DE",
+      "muted": "#B8AA9C", "signal": "#48DBB3", "clip": "#F0646C", "solo": "#F1E57A", "frozen": "#74ACDC",
+      "mod": "#C79AE6", "accentDeep": "#43200A", "accentDim": "#97491A", "accent": "#FF9D5C", "accentBright": "#FFD0AC"
+    },
+    "tracks": ["#F0A24A", "#74ACDC", "#E0D070", "#6CCB9A", "#C79AE6", "#F0696F"]
+  },
+  {
+    "name": "Tide",
+    "about": "Deep sea blue and cyan",
+    "color": {
+      "bg": "#0C141B", "panel": "#101A22", "raise": "#16222C", "line": "#22323F", "text": "#E3ECF2",
+      "muted": "#9FB0BC", "signal": "#48CB8D", "clip": "#E85D51", "solo": "#EDE27A", "frozen": "#A0A9DF",
+      "mod": "#BE97EE", "accentDeep": "#083848", "accentDim": "#15758C", "accent": "#62E1FC", "accentBright": "#C2F4FD"
+    },
+    "tracks": ["#EFA94E", "#68AEEA", "#E3D868", "#5FD68A", "#BE97EE", "#F07272"]
+  },
+  {
+    "name": "Velvet",
+    "about": "Green and brass",
+    "color": {
+      "bg": "#0E1712", "panel": "#122019", "raise": "#182A21", "line": "#264034", "text": "#F0EADA",
+      "muted": "#ADB7A8", "signal": "#04E2B9", "clip": "#F0736C", "solo": "#ECF79C", "frozen": "#6CB4E2",
+      "mod": "#CB9FE8", "accentDeep": "#3E2C0C", "accentDim": "#86672A", "accent": "#FCBF66", "accentBright": "#FCEBC8"
+    },
+    "tracks": ["#E8A650", "#79B5E6", "#E4DC7E", "#5FD39A", "#CB9FE8", "#F07A72"]
+  },
+  {
+    "name": "Dusk",
+    "about": "Indigo and lavender",
+    "color": {
+      "bg": "#15131F", "panel": "#1A1827", "raise": "#232033", "line": "#353050", "text": "#ECE9F6",
+      "muted": "#B0ABC6", "signal": "#48D6AF", "clip": "#F5706A", "solo": "#F8EC7A", "frozen": "#7D9ACC",
+      "mod": "#D79AEE", "accentDeep": "#2A2268", "accentDim": "#5A4CC0", "accent": "#B0B2FF", "accentBright": "#DDD9FF"
+    },
+    "tracks": ["#F2AC5E", "#76B2F2", "#E2D86E", "#62D6A0", "#D79AEE", "#F5828A"]
+  },
+  {
+    "name": "Slate",
+    "about": "Mid grey and sky blue",
+    "color": {
+      "bg": "#24272B", "panel": "#2A2E32", "raise": "#32363B", "line": "#454A50", "text": "#F6F7F8",
+      "muted": "#C3C8CD", "signal": "#A5D159", "clip": "#F68B9F", "solo": "#F5ED83", "frozen": "#77C4F9",
+      "mod": "#DDB2F5", "accentDeep": "#16375E", "accentDim": "#3476BC", "accent": "#A6E5FF", "accentBright": "#DCECFF"
+    },
+    "tracks": ["#F2B055", "#7FBDF0", "#E6DC74", "#64D69A", "#D2A2EE", "#F58A88"]
+  },
+  {
+    "name": "Paper",
+    "about": "The light one, for daylight",
+    "color": {
+      "bg": "#F4F2EC", "panel": "#EBE8E0", "raise": "#FCFBF8", "line": "#CBC6BA", "text": "#1C1D1E",
+      "muted": "#474B4A", "signal": "#0F7267", "clip": "#910227", "solo": "#8A5D05", "frozen": "#6D4FA0",
+      "mod": "#7A3FA6", "accentDeep": "#F1D9F5", "accentDim": "#C77BD3", "accent": "#6D0A83", "accentBright": "#520E5F"
+    },
+    "tracks": ["#C47A10", "#2C7FC4", "#9C8A10", "#25925C", "#9354C2", "#CF4848"]
+  }
+]
