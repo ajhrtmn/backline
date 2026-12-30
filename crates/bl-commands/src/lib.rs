@@ -59,6 +59,7 @@ mod time;
 mod timing;
 mod tracks;
 mod versions;
+pub mod why;
 mod window;
 
 pub use args::Args;
@@ -79,7 +80,7 @@ pub use taking::{
 pub use time::{format_position, song_place};
 pub use window::{
     window_command, AudioChange, HeadersAsk, HistoryTo, ListenAsk, ListeningLevel, LookAsk,
-    TransportAsk, WindowChange, LISTENING_BUTTONS,
+    SoundAsk, TransportAsk, WindowChange, LISTENING_BUTTONS,
 };
 
 /// A new song as Backline starts one: the master preset on the master

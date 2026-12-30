@@ -86,6 +86,7 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Bounce Track in Place", Do::OnTrack("track.bounce"))),
         Some(("Freeze Track", Do::OnTrack("track.freeze"))),
         Some(("Hide Track", Do::OnTrack("track.hide"))),
+        Some(("Why Can't I Hear It?", Do::OnTrack("track.why"))),
         Some(("Delete Track", Do::DeleteTrack)),
     ]),
     ("Transport", &[
@@ -102,6 +103,9 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Tempo and Meter Row", Do::Line("tempo.row"))),
         Some(("Follow the Playhead", Do::Line("transport.follow"))),
         Some(("Low Latency Mode", Do::Key(Action::LowLatency))),
+        None,
+        Some(("All Solos Off", Do::Line("solo.off"))),
+        Some(("No Sound?", Do::Line("sound.check"))),
     ]),
     ("View", &[
         Some(("Tracks", Do::Show("tracks"))),
@@ -126,6 +130,9 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         Some(("Shorter Tracks", Do::Key(Action::ShorterTracks))),
         Some(("Fit Tracks to the Window", Do::Key(Action::FitTracks))),
         Some(("Standard Track Heights", Do::Key(Action::StandardTracks))),
+        None,
+        Some(("Standard View", Do::Line("view.standard"))),
+        Some(("Back from the Standard View", Do::Line("view.standard back"))),
         None,
         Some(("Themes…", Do::Line("theme"))),
         Some(("Controls in the Track's Colour", Do::Line("theme.tracks"))),

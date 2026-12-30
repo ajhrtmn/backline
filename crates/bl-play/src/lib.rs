@@ -20,6 +20,7 @@ mod loops;
 mod modulation;
 mod patching;
 mod plugins;
+pub mod silence;
 mod song;
 mod steps;
 mod take;

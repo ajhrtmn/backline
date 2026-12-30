@@ -108,7 +108,7 @@ enum Do {
     Open,
 }
 
-fn button(ui: &mut egui::Ui, t: &Theme, label: &str, first: bool) -> bool {
+pub(super) fn button(ui: &mut egui::Ui, t: &Theme, label: &str, first: bool) -> bool {
     let mut b = egui::Button::new(label).min_size(vec2(0.0, TALL));
     if first {
         b = b.fill(t.accent_dim);

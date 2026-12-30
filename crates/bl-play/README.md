@@ -20,6 +20,7 @@ let plan = bl_play::plan(&last, &song); // the steps from the one to the other
 | `src/lanes.rs`, `modulation.rs`, `plugins.rs` | What moves which setting, and who runs a plugin |
 | `src/tree.rs` | Folders, stacks and busses as Tracktion can have them |
 | `src/ways.rs` | Where each row leads, whether it's heard there, and what a mute silences: what our own engine mixes by |
+| `src/silence.rs` | Why a track can't be heard at a place: every reason, from its clips to the master |
 | `src/time.rs` | A time in the song as beats and bars, for what keeps time with it |
 | `src/steps.rs`, `take.rs` | From one song to the next (ADR-0010), and what waits while recording |
 | `src/copies.rs`, `dress.rs` | Stretched sounds (ADR-0012): their names, the port they come through, and what plays until they're there |

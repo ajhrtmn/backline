@@ -63,3 +63,53 @@ fn an_edit_among_1024_tracks_is_worked_out_in_time() {
 
 /// Half as much again as it took with the rules inside the bridge.
 const BUDGET_MS: f64 = 16.0;
+
+/// Alpha piece 4: asked by a tap, so an answer within a frame or two; the
+/// whole song, where nothing at all is heard, as fast as a window opens.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn why_a_track_is_silent_among_1024_is_answered_in_time() {
+    use bl_model::{Clip, NodeKind};
+    use bl_play::silence::{song, why, Moment};
+    let mut p = Project::new(Some(1)).unwrap();
+    let mut stack = None;
+    for t in 0..1_024 {
+        if t % 16 == 0 {
+            let made = p.add_node(None, NodeKind::SummingStack, &format!("S{t}"));
+            stack = Some(made.unwrap());
+        }
+        let id = p
+            .add_node(stack, NodeKind::AudioTrack, &format!("T{t}"))
+            .unwrap();
+        for c in 0..10 {
+            let (start, asset) = (c * 240_000, "quiet".to_owned());
+            let clip = Clip {
+                asset,
+                start,
+                length: 192_000,
+                ..Default::default()
+            };
+            p.add_clip(id, &clip).unwrap();
+        }
+        p.set_mute(id, true).unwrap();
+    }
+    let s = p.snapshot();
+    let stack = stack.unwrap();
+    let m = Moment {
+        at: 0,
+        gone: &|_| false,
+    };
+    let best = |f: &dyn Fn()| {
+        let took = (0..5).map(|_| {
+            let since = Instant::now();
+            f();
+            since.elapsed().as_secs_f64() * 1e3
+        });
+        took.fold(f64::MAX, f64::min)
+    };
+    let one = best(&|| assert_eq!(why(&s, stack, &m).len(), 1));
+    let all = best(&|| assert_eq!(song(&s, &m).unwrap().1.len(), 1));
+    println!("why a stack is silent {one:.1} ms, a whole silent song {all:.1} ms");
+    assert!(one < 30.0 * slack(), "one took {one:.1} ms");
+    assert!(all < 150.0 * slack(), "the song took {all:.1} ms");
+}

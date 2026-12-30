@@ -176,6 +176,12 @@ pub(super) fn menu(
         "edit.order",
         format!("track.duplicate {id}"),
     );
+    item(
+        ui,
+        "Why can't I hear this?",
+        "mixer.silence",
+        format!("track.why {id}"),
+    );
     let holds = matches!(n.kind, "audio_track" | "instrument_track");
     if holds || n.kind.ends_with("_stack") {
         item(

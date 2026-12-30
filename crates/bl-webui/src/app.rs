@@ -31,6 +31,8 @@ mod looks;
 mod lost;
 mod mending;
 mod menus;
+mod sounding;
+mod standard;
 pub use menus::MenuItem;
 mod heads;
 mod hearing;
@@ -128,6 +130,9 @@ pub struct App {
     /// it, and changes asked of it, oldest first.
     pub settings_open: bool,
     mending: mending::Mending,
+    sounding: sounding::Sounding,
+    /// How the window was before each standard view, to go back to.
+    before_standard: Vec<String>,
     /// The explainer card that's open (`compressor.ratio`; empty for the
     /// list of everything explained).
     explaining: Option<String>,
@@ -446,6 +451,8 @@ impl App {
             big_song_seen: false,
             settings_open: false,
             mending: Default::default(),
+            sounding: Default::default(),
+            before_standard: Vec::new(),
             explaining: None,
             audio: AudioSetup::default(),
             audio_requests: Vec::new(),
@@ -511,6 +518,7 @@ impl App {
         let (said, added) = (self.to_show(line), self.shown_so_far());
         self.run_it(song, line, now_ms);
         self.mending.changed();
+        self.sounding.changed();
         self.has_run(line, said, added);
     }
 
@@ -574,6 +582,8 @@ impl App {
                 Ok(bl_commands::WindowChange::HiddenTracks(on)) => self.show_hidden(on),
                 Ok(bl_commands::WindowChange::Mending(on)) => self.show_mending(song, on),
                 Ok(bl_commands::WindowChange::Cleaning(on)) => self.show_cleaning(song, on),
+                Ok(bl_commands::WindowChange::SoundCheck(ask)) => self.sound_check(ask),
+                Ok(bl_commands::WindowChange::Standard(on)) => self.standard_view(on),
                 Ok(bl_commands::WindowChange::History(on)) => self.show_history(song, on),
                 Ok(bl_commands::WindowChange::HistoryAt(to)) => self.history_at(song, &to),
                 Ok(bl_commands::WindowChange::HistoryComp(on)) => self.comp_sections(song, on),
@@ -790,6 +800,10 @@ impl App {
             return;
         }
         // Here it's shown, not listed.
+        if let Some(track) = bl_commands::why::asked(line) {
+            self.answer = Some(self.show_why(song, &track));
+            return;
+        }
         if let Some(sides) = bl_commands::compare::asked(line) {
             self.answer = Some(match sides {
                 Ok([a, b]) => self.compare(song, [&a, &b]),
@@ -1467,6 +1481,7 @@ impl App {
         self.see(song);
         self.edit.waves.song_changed();
         self.mending.changed();
+        self.sounding.changed();
     }
 
     /// Draw one frame of `song`. `now_ms` stamps any command the frame runs.
@@ -1596,6 +1611,7 @@ impl App {
         self.edit.cheat_sheet_window(ctx, &t);
         self.naming_window(ctx, &mut commands);
         self.mending_windows(ctx, song, now_ms);
+        self.sounding_windows(ctx, song, &mut commands);
         self.look_tray(ctx, middle, start, &mut commands);
         self.shown_look(ctx, &mut commands);
         if self.tab == View::Tracks && !start {

@@ -150,6 +150,10 @@ impl bl_web::Song for Project {
         bl_commands::history::past(&self.session, alternate).map_err(|e| e.to_string())
     }
 
+    fn is_lost(&self, sound: &str) -> bool {
+        bl_commands::why::gone(self.bundle().ok(), sound)
+    }
+
     fn mending(&self, now_ms: i64) -> Option<bl_commands::mend::Sheet> {
         let b = self.bundle().ok()?;
         Some(bl_commands::mend::sheet(b, now_ms))

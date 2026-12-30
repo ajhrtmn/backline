@@ -69,21 +69,38 @@ impl EngineSong {
     /// that plays into a muted bus isn't silent itself, so what it sends
     /// elsewhere is heard.
     fn is_silent(&self, row: usize) -> bool {
-        let mut at = row;
-        // No song goes in circles, but two merged ones might.
-        for _ in 0..=self.nodes.len() {
-            let n = &self.nodes[at];
-            if n.mute || !n.active || n.silenced {
-                return true;
+        self.above(row).any(|n| match n {
+            Some(n) => {
+                let n = &self.nodes[n];
+                n.mute || !n.active || n.silenced
             }
+            // In circles: nothing gets out.
+            None => true,
+        })
+    }
+
+    /// The rows whose switches count for this one, itself first: all it's in,
+    /// then the bus that plays into. No song goes in circles, but two merged
+    /// ones might: those end with a none.
+    pub(crate) fn above(&self, row: usize) -> impl Iterator<Item = Option<usize>> + '_ {
+        let next = move |at: usize| {
+            let n = &self.nodes[at];
             let bus = || (!is_folder(n.kind)).then(|| self.output_row(at));
             let next = usize::try_from(self.parents[at]).ok();
-            match next.or_else(|| usize::try_from(bus()?).ok()) {
-                Some(next) => at = next,
-                None => return false,
+            next.or_else(|| usize::try_from(bus()?).ok())
+        };
+        let mut at = Some(row);
+        let mut left = self.nodes.len() + 1;
+        std::iter::from_fn(move || {
+            let now = at?;
+            if left == 0 {
+                at = None;
+                return Some(None);
             }
-        }
-        true
+            left -= 1;
+            at = next(now);
+            Some(Some(now))
+        })
     }
 }
 

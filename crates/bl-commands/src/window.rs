@@ -51,6 +51,15 @@ pub enum LookAsk {
 /// How loud you hear it: tenths of a dB, 0 or under; `None` is off.
 pub type ListeningLevel = Option<i32>;
 
+/// What's asked of the "No sound" window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SoundAsk {
+    /// Open or close it.
+    Show(Option<bool>),
+    /// Whether the test tone was heard.
+    Heard(bool),
+}
+
 /// What's asked of the listening level, which is this computer's and changes
 /// nothing in the song.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +116,10 @@ pub enum WindowChange {
     Mending(Option<bool>),
     /// The same for what Clean up found, and the bin.
     Cleaning(Option<bool>),
+    /// The "No sound" window: what the way from the song to your ears is like.
+    SoundCheck(SoundAsk),
+    /// Put the window back as it's made (false: as it was before that).
+    Standard(bool),
     /// The History lane shown, hidden or flipped.
     History(Option<bool>),
     /// See and hear the song as it was at a mark.
@@ -353,6 +366,22 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
             "clean.window" => Ok(WindowChange::Cleaning(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
+            "sound.check" => Ok(WindowChange::SoundCheck(
+                match a.get(0).map(str::to_ascii_lowercase).as_deref() {
+                    Some("heard") => SoundAsk::Heard(true),
+                    Some("silent") => SoundAsk::Heard(false),
+                    Some(w) => SoundAsk::Show(Some(on_off(spec, w)?)),
+                    None => SoundAsk::Show(None),
+                },
+            )),
+            "view.standard" => match a.get(0).map(str::to_ascii_lowercase).as_deref() {
+                None => Ok(WindowChange::Standard(true)),
+                Some("back") => Ok(WindowChange::Standard(false)),
+                Some(w) => Err(CommandError::Usage {
+                    message: format!("say back, or nothing, not \"{w}\""),
+                    usage: spec.usage.into(),
+                }),
+            },
             "start" => Ok(WindowChange::Start(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
@@ -886,6 +915,24 @@ CommandSpec {
     aliases: &[],
     usage: "clean.window [on|off]",
     summary: "Open or close the window with the sounds nothing uses, and the song's bin.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "sound.check",
+    aliases: &["no.sound", "nosound"],
+    usage: "sound.check [on|off|heard|silent]",
+    summary: "Open or close \"No sound\", which walks from the device to the song and mends what's in the way; heard and silent answer for its test tone.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "view.standard",
+    aliases: &["standard.view"],
+    usage: "view.standard [back]",
+    summary: "Put the window back as it's made: panes, zoom, track heights, folds, rows. The song, your theme and your headers' parts stay. With back, as it was before.",
     positional: (0, 1),
     flags: &[],
     run: |_, _, _| Err(no_window()),

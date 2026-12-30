@@ -263,6 +263,30 @@ pub(crate) const SPECS: &[CommandSpec] = &[
             )))
         },
     },
+    CommandSpec {
+        name: "solo.off",
+        aliases: &["solo.clear", "unsolo"],
+        usage: "solo.off",
+        summary: "Turn every solo off, in one step.",
+        positional: (0, 0),
+        flags: &[],
+        run: |ws, _, _| {
+            let s = ws.project().snapshot();
+            let on: Vec<_> = (s.walk().iter())
+                .filter(|(_, n)| n.solo)
+                .map(|(_, n)| n.id)
+                .collect();
+            if on.is_empty() {
+                return Ok(Outcome::said("nothing is soloed"));
+            }
+            ws.project_mut()
+                .together(|p| on.iter().try_for_each(|id| p.set_solo(*id, false)))?;
+            Ok(Outcome::changed(match on.len() {
+                1 => "1 solo off".to_owned(),
+                n => format!("{n} solos off"),
+            }))
+        },
+    },
 ];
 
 #[cfg(test)]

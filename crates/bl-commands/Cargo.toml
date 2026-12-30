@@ -12,6 +12,7 @@ bl-loops.workspace = true
 bl-dsp.workspace = true
 bl-edit.workspace = true
 bl-explain.workspace = true
+bl-play.workspace = true
 bl-project.workspace = true
 bl-record.workspace = true
 bl-assets.workspace = true

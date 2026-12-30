@@ -103,6 +103,12 @@
 > solo Bass off
   Bass: no longer soloed
   = mix on Bass
+> solo Bass on
+  Bass: soloed
+  = mix on Bass
+> solo.off
+  Bass: no longer soloed
+  = mix on Bass
 > mono Bass on
   Bass: mono
   = mix on Bass

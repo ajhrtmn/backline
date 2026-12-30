@@ -56,6 +56,14 @@ to CI.
   `mend/step.rs`; what nobody plans for (a full disk, names of every kind,
   links, a clock that jumps, a cloud's second copy) in `mend/tests.rs`. The
   windows are pressed with a pointer in `bl-webui/src/app/mending_tests.rs`.
+- **"Why can't I hear this?" against the ear** (`crates/bl-engine/tests/silence.rs`):
+  random songs with mutes, solos, faders, lanes, sends and clips set against
+  each other. The referee knows no rules: it plays a second of the song with
+  the track and without it. Told reasons must mean it's silent; mending them
+  all must make it heard; mending all but one must not. 300 songs at every
+  push, 900 new ones every night; one again, step by step, with
+  `BL_SEED=<it> BL_SONGS=1 BL_TELL=1`. Instruments and live inputs can't be
+  played there: those rules are settled in `bl-commands/tests/why.rs`.
 - **Performance budgets** (`crates/bl-project/tests/perf.rs`): a 1,024-track,
   10,240-clip session built, snapshotted, saved and loaded; edits and undo on
   it; importing and converting a 2-minute take; stamping a 5-minute recording;

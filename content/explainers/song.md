@@ -247,6 +247,14 @@ If a plugin suddenly screams, or makes something that isn't sound, Backline sile
 
 Try: Mix quietly for a while, then press Alt+D to check it loud.
 
+## nosound: No sound?
+
+The whole way from your speakers to the song, one step at a time: the sound output, the LISTEN level, a test tone, the song at the playhead, and whether it plays. What's fine says OK; what's in the way has a button that mends it.
+
+Only you can tell whether the test tone is heard. If it isn't, the trouble is after Backline: the computer's own volume, a cable, the speakers' switch, or another output than the one you're listening to.
+
+Try: Play the tone with your headphones on, then choose another output.
+
 ## usage: Processor and memory
 
 How hard the computer is working on the song. CPU is the share of the time there is that playing takes; the bright line is its highest in the last ten seconds. MEM is Backline's memory, out of what the computer has.

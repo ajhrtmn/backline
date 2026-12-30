@@ -147,6 +147,12 @@ jobs:
       # In a debug build, which traps the audio path asking for memory.
       - name: Our engine lives through anything
         run: BL_SEED=$(( GITHUB_RUN_NUMBER * 1000 )) BL_SONGS=200 cargo test -p bl-engine --test hostile
+      # "Why can't I hear this?" against the ear, in songs it hasn't seen.
+      # BL_SEED=<the song's number> BL_SONGS=1 plays one again, and BL_TELL=1
+      # says each step.
+      - name: Why a track is silent, in new songs
+        if: always()
+        run: BL_SEED=$(( GITHUB_RUN_NUMBER * 1000 )) BL_SONGS=900 cargo test -p bl-engine --test silence
 
   advisories:
     name: Dependency advisories

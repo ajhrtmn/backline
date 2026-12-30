@@ -246,7 +246,7 @@ pub struct EditState {
     pulled: Option<Gesture>,
     /// The shapes of a fade, open to choose from.
     pub(crate) shape_menu: Option<crate::fades::ShapeMenu>,
-    fitted: bool,
+    pub(crate) fitted: bool,
 }
 
 impl Default for EditState {

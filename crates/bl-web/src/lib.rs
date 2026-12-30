@@ -107,6 +107,11 @@ pub trait Song {
     fn past(&mut self, _alternate: &str) -> Result<bl_project::history::Life, String> {
         Err("there's no history here".into())
     }
+    /// Whether a sound of the song isn't where it should be. `false` where
+    /// that can't be known.
+    fn is_lost(&self, _sound: &str) -> bool {
+        false
+    }
     /// How the song's files are, at a glance. `None` where it has none.
     fn mending(&self, _now_ms: i64) -> Option<bl_commands::mend::Sheet> {
         None

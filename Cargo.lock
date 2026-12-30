@@ -593,6 +593,7 @@ dependencies = [
  "bl-explain",
  "bl-loops",
  "bl-model",
+ "bl-play",
  "bl-privacy",
  "bl-project",
  "bl-record",

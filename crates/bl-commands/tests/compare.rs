@@ -52,6 +52,7 @@ const CHANGES_NO_SONG: &[(&str, &[&str])] = &[
             "midifx.list",
             "plugins",
             "compare",
+            "track.why",
             "mend",
             "clean",
             "bin",

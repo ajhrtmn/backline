@@ -352,3 +352,7 @@
 - Fixed: sending a track to two places, then moving one send onto the other's bus, left the engine playing both.
 - **Cmd/Ctrl+D duplicates the track,** in every key set: another one right below it with its instrument, plugins, sends and settings, and no clips. A stack is copied with the tracks in it. Also in the Track menu, a right-click on a header, and `track.duplicate`. Clips are duplicated with their own key (D, or Cmd/Ctrl+R in the other sets).
 - Fixed: copying an installed plugin could copy the settings it had when the song was last saved, not those it has now.
+- **"Why can't I hear this?"** on every track (right-click its header, or the Track menu): every reason in the song that it's silent where the playhead is, each with a button that puts it right: a mute, a solo elsewhere, a fader, a send, automation, something switched off, a muted clip, a missing sound, no input. Typed: `track.why`.
+- **"No sound?"** (Transport menu) walks from the device to the song: the output, LISTEN, a test tone, the song at the playhead. What's in the way has its fix beside it. Typed: `sound.check`.
+- **Standard View** (View menu) puts the window back as it's made; your theme, keys and headers stay, the song isn't touched, and "Back from the Standard View" undoes it. Typed: `view.standard`.
+- All Solos Off (Transport menu, `solo.off`), in one step.
