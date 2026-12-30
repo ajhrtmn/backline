@@ -143,7 +143,12 @@ pub fn needs_plugins(line: &str) -> bool {
             .is_some_and(|c| {
                 matches!(
                     c.name,
-                    "strip.save" | "patch.save" | "template.save" | "version.save"
+                    "strip.save"
+                        | "patch.save"
+                        | "template.save"
+                        | "version.save"
+                        | "track.duplicate"
+                        | "insert.copy"
                 )
             })
 }

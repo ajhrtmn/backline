@@ -631,6 +631,7 @@ fn command() -> impl Strategy<Value = String> {
                 s
             }),
         1 => name().prop_map(|n| format!("track.delete {}", quote(&n))),
+        1 => name().prop_map(|n| format!("track.duplicate {}", quote(&n))),
         2 => (name(), prop::sample::select(vec!["", " on", " off", " maybe"])).prop_map(|(n, w)| format!("track.hide {}{w}", quote(&n))),
         1 => name().prop_map(|n| format!("track.unfreeze {}", quote(&n))),
         4 => print_command(),

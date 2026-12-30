@@ -2,6 +2,7 @@
 //! checked edits, each function is one undo step, and a failure half way
 //! leaves the song as it was.
 
+use crate::capture;
 use crate::format::{Plugin, Ref, Template, Track};
 use bl_model::{
     Input, Insert, ModelError, Modulator, NodeId, NodeKind, NodeSnapshot, Output, Project,
@@ -134,6 +135,90 @@ pub fn add(p: &mut Project, t: &Template, parent: Option<NodeId>) -> Result<Adde
             missing: find.missing,
         })
     })
+}
+
+/// The name for a copy: "Vox" makes "Vox 2", and "Audio 1" makes "Audio 2".
+fn next_name(s: &ProjectSnapshot, name: &str) -> String {
+    let taken: HashSet<String> = s
+        .walk()
+        .iter()
+        .map(|(_, n)| n.name.to_lowercase())
+        .collect();
+    let numbered = name
+        .rsplit_once(' ')
+        .and_then(|(base, n)| Some((base, n.parse::<u32>().ok()?)));
+    let (base, from) = numbered.map_or((name, 2), |(b, n)| (b, u64::from(n) + 1));
+    (from..)
+        .map(|k| format!("{base} {k}"))
+        .find(|n| !taken.contains(&n.to_lowercase()))
+        .unwrap_or_default()
+}
+
+/// Another track like this one, right below it: its instrument, MIDI FX,
+/// inserts, sends, routes and settings, but no clips, takes or lanes, and not
+/// armed. A stack is copied with everything in it.
+pub fn duplicate(p: &mut Project, id: NodeId) -> Result<NodeId> {
+    let s = p.snapshot();
+    let node = s.find(id).ok_or_else(|| bad("there's no such track"))?;
+    let (parent, at) = place(&s.roots, None, id).ok_or_else(|| bad("there's no such track"))?;
+    let (t, numbers) = capture::again(node, &s);
+    let mut inside = Vec::new();
+    all_in(node, &mut inside);
+    let own: HashSet<NodeId> = inside.iter().map(|n| n.id).collect();
+    p.together(|p| {
+        let mut find = Finder::new(&s);
+        find.here = numbers
+            .iter()
+            .filter(|(id, _)| !own.contains(id))
+            .map(|(id, n)| (*n, *id))
+            .collect();
+        let mut made = Vec::new();
+        let copy = make(
+            p,
+            &t,
+            &next_name(&s, &node.name),
+            parent,
+            &mut find,
+            &mut made,
+        )?;
+        p.move_node(copy, parent, Some(at + 1))?;
+        // Both lists go down the stack in the same order.
+        for (&(one, new), was) in made.iter().zip(&inside) {
+            wire(p, one, new, &mut find)?;
+            if was.solo {
+                p.set_solo(new, true)?;
+            }
+            if !was.monitor && (was.kind == NodeKind::AudioTrack || was.kind.is_scope()) {
+                p.set_monitor(new, false)?;
+            }
+            // One you can't see would be copied unseen: only what's in it.
+            if was.hidden && was.id != id {
+                p.set_hidden(new, true)?;
+            }
+        }
+        Ok(copy)
+    })
+}
+
+/// What a track is in, and its place there.
+fn place(
+    beside: &[NodeSnapshot],
+    parent: Option<NodeId>,
+    id: NodeId,
+) -> Option<(Option<NodeId>, usize)> {
+    if let Some(at) = beside.iter().position(|n| n.id == id) {
+        return Some((parent, at));
+    }
+    beside
+        .iter()
+        .find_map(|n| place(&n.children, Some(n.id), id))
+}
+
+fn all_in<'a>(n: &'a NodeSnapshot, all: &mut Vec<&'a NodeSnapshot>) {
+    all.push(n);
+    for c in &n.children {
+        all_in(c, all);
+    }
 }
 
 fn make<'t>(

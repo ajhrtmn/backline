@@ -24,6 +24,8 @@ pub enum Action {
     Split,
     Join,
     Duplicate,
+    /// Another track like the selected one, without its clips.
+    DuplicateTrack,
     Delete,
     /// A stretch of an automation lane, to and from the clipboard.
     Copy,
@@ -99,6 +101,7 @@ impl Action {
             Action::Split => "Split at the playhead".into(),
             Action::Join => "Join clips".into(),
             Action::Duplicate => "Duplicate selection to the right".into(),
+            Action::DuplicateTrack => "Duplicate the track, without its clips".into(),
             Action::Delete => "Delete selection".into(),
             Action::Copy => "Copy a stretch of automation".into(),
             Action::Cut => "Cut a stretch of automation".into(),
@@ -302,6 +305,7 @@ const COMMON: &[(Chord, Action)] = &[
     (Chord::alt("3"), Action::ListenAt(2)),
     (Chord::alt("4"), Action::ListenAt(3)),
     (Chord::alt("D"), Action::ListenBack),
+    (Chord::cmd("D"), Action::DuplicateTrack),
     (Chord::cmd("Comma"), Action::Settings),
     (Chord::cmd_shift("Z"), Action::Redo),
     (Chord::key("Delete"), Action::Delete),
@@ -370,7 +374,7 @@ const EDITOR_FIRST: &[(Chord, Action)] = &[
     (Chord::key("R"), Action::ZoomOut),
     (Chord::key("Minus"), Action::NudgeLeft),
     (Chord::key("Plus"), Action::NudgeRight),
-    (Chord::cmd("D"), Action::Duplicate),
+    (Chord::cmd("R"), Action::Duplicate),
     (Chord::cmd("E"), Action::Split),
     (Chord::shift("M"), Action::Mute),
     (Chord::shift("S"), Action::Solo),
@@ -488,6 +492,21 @@ mod tests {
         assert_eq!(k.action(Chord::shift("Z")), Some(Action::ZoomToFit));
         assert_eq!(k.action(Chord::cmd_shift("Z")), Some(Action::Redo));
         assert_eq!(k.action(Chord::key("Y")), None);
+    }
+
+    #[test]
+    fn cmd_d_duplicates_the_track_in_every_preset_and_clips_have_a_key_too() {
+        for preset in Preset::ALL {
+            for single_key in [true, false] {
+                let k = Keymap { preset, single_key };
+                assert_eq!(k.action(Chord::cmd("D")), Some(Action::DuplicateTrack));
+            }
+            let k = Keymap {
+                preset,
+                single_key: true,
+            };
+            assert!(k.label_for(Action::Duplicate, false).is_some());
+        }
     }
 
     #[test]

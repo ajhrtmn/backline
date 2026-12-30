@@ -122,6 +122,25 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
     CommandSpec {
+        name: "track.duplicate",
+        aliases: &["track.copy"],
+        usage: "track.duplicate <track>",
+        summary: "Another track like this one, right below it: its instrument, plugins, sends and settings, but no clips. A stack is copied with the tracks in it.",
+        positional: (1, 1),
+        flags: &[],
+        run: |ws, a, _| {
+            let s = ws.project().snapshot();
+            let n = node(&s, a.at(0))?;
+            let copy = bl_templates::apply::duplicate(ws.project_mut(), n.id)?;
+            let from = path_of(&s, n.id);
+            let s = ws.project().snapshot();
+            Ok(Outcome::changed(format!(
+                "duplicated \"{from}\" as \"{}\", without clips",
+                path_of(&s, copy)
+            )))
+        },
+    },
+    CommandSpec {
         name: "track.move",
         aliases: &["move"],
         usage: "track.move <track> [--in <stack> | --top] [--at <position>]",

@@ -643,6 +643,14 @@ impl EditState {
             Action::ShorterTracks => self.zoom_height(view, 1.0 / crate::heights::STEP),
             Action::FitTracks => self.fit_now = true,
             Action::StandardTracks => self.reset_heights(),
+            // Whatever else is selected: clips have a key of their own.
+            Action::DuplicateTrack => match self.selected_track.as_deref() {
+                None => return Some("select a track first".into()),
+                Some(id) if id == bl_web::MASTER => {
+                    return Some("a song has one master: select a track first".into())
+                }
+                Some(id) => out.push(format!("track.duplicate {}", quote(id))),
+            },
             Action::MoveTrackUp | Action::MoveTrackDown => {
                 let down = action == Action::MoveTrackDown;
                 match crate::order::step(view, self.seen(), self.selected_track.as_deref(), down) {

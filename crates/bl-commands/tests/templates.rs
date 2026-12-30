@@ -328,3 +328,18 @@ mod fuzz {
         }
     }
 }
+
+/// What an installed plugin is set to now is asked of it first, or a copy
+/// would start with what it was set to when the song was last saved.
+#[test]
+fn copies_ask_the_plugins_for_their_settings_first() {
+    use bl_commands::templates::needs_plugins;
+    for line in [
+        "track.duplicate Vox",
+        "insert.copy Vox 1",
+        "insert.duplicate Vox 1",
+    ] {
+        assert!(needs_plugins(line), "{line}");
+    }
+    assert!(!needs_plugins("track.rename Vox Lead"));
+}

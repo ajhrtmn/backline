@@ -46,6 +46,16 @@ pub fn patch(name: &str, node: &NodeSnapshot, song: &ProjectSnapshot) -> Templat
     t
 }
 
+/// One track or stack to be put in the same song again: every track of the
+/// song has a number, so what it points at is found whatever it's called.
+pub(crate) fn again(node: &NodeSnapshot, song: &ProjectSnapshot) -> (Track, HashMap<NodeId, u32>) {
+    let names = Names {
+        here: numbers(&song.roots),
+        song,
+    };
+    (track(node, &names), names.here)
+}
+
 /// A whole song's tracks, master and settings.
 pub fn song(name: &str, p: &Project) -> Template {
     let s = p.snapshot();

@@ -170,6 +170,12 @@ pub(super) fn menu(
             ui.close();
         }
     };
+    item(
+        ui,
+        "Duplicate, without clips",
+        "edit.order",
+        format!("track.duplicate {id}"),
+    );
     let holds = matches!(n.kind, "audio_track" | "instrument_track");
     if holds || n.kind.ends_with("_stack") {
         item(

@@ -288,6 +288,12 @@
 > scale.lock off
   Song: scale lock off
   = settings
+> track.duplicate Vox
+  Vox 2: added: an audio track
+  = added Vox 2
+> track.delete "Vox 2"
+  Vox 2: removed: an audio track
+  = removed Vox 2
 > insert.copy Vox 1
   Vox: Compressor added in slot 2
   = Compressor on Vox

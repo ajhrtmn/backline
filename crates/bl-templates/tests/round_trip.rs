@@ -229,3 +229,118 @@ fn a_file_reads_like_a_description() {
         assert!(!text.contains(quiet), "{quiet} says nothing here:\n{text}");
     }
 }
+
+#[test]
+fn a_copy_is_set_up_the_same_right_below_and_has_no_clips() {
+    let mut p = band();
+    let bass = p.snapshot().roots[2].id;
+    p.set_solo(bass, true).unwrap();
+    p.set_monitor(bass, false).unwrap();
+    p.set_armed(bass, true).unwrap();
+    let clip = bl_model::Clip {
+        asset: "a".into(),
+        length: 48_000,
+        ..Default::default()
+    };
+    p.add_clip(bass, &clip).unwrap();
+    let before = p.snapshot();
+    let copy = apply::duplicate(&mut p, bass).unwrap();
+    let s = p.snapshot();
+    let (one, two) = (&s.roots[2], &s.roots[3]);
+    assert_eq!((one.id, two.id), (bass, copy));
+    assert_eq!(two.name, "Bass 2");
+    assert_eq!((one.clips.len(), two.clips.len()), (1, 0));
+    assert!(!two.armed, "it would record the same thing twice");
+    assert_eq!(
+        (two.fader_db, two.pan, two.solo, two.monitor, two.input),
+        (one.fader_db, one.pan, one.solo, one.monitor, one.input)
+    );
+    assert_eq!((&two.sends, two.output), (&one.sends, one.output));
+    let (a, b) = (&one.inserts[0], &two.inserts[0]);
+    assert_eq!(
+        (&a.params, &a.state, a.mix, a.sidechain),
+        (&b.params, &b.state, b.mix, b.sidechain)
+    );
+    assert_ne!(a.uid, b.uid, "a lane that moves one doesn't move the other");
+    assert!(p.undo().unwrap());
+    assert_eq!(p.snapshot(), before, "one step to undo");
+}
+
+/// Names can be there twice: the copy goes where the first one goes.
+#[test]
+fn a_copy_goes_to_the_same_buses_whatever_they_are_called() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let _first = p.add_node(None, NodeKind::AuxTrack, "Verb").unwrap();
+    let second = p.add_node(None, NodeKind::AuxTrack, "Verb").unwrap();
+    let vox = p.add_node(None, NodeKind::AudioTrack, "Vox").unwrap();
+    p.set_send(vox, second, -9.0, false).unwrap();
+    p.set_output(vox, Output::Bus(second)).unwrap();
+    let copy = apply::duplicate(&mut p, vox).unwrap();
+    let s = p.snapshot();
+    let copy = s.find(copy).unwrap();
+    assert_eq!(copy.sends[0].to, second);
+    assert_eq!(copy.output, Output::Bus(second));
+}
+
+#[test]
+fn a_copied_stack_brings_what_is_in_it_and_is_wired_to_itself() {
+    let mut p = band();
+    let drums = p.snapshot().roots[1].id;
+    let kick = p.snapshot().roots[1].children[0].id;
+    let snare = p
+        .add_node(Some(drums), NodeKind::AudioTrack, "Snare")
+        .unwrap();
+    let mut gate = Insert::new("gate", vec![]);
+    gate.sidechain = Some(kick);
+    p.set_inserts(snare, &[gate]).unwrap();
+    let copy = apply::duplicate(&mut p, drums).unwrap();
+    let s = p.snapshot();
+    assert_eq!(s.roots[2].id, copy);
+    assert_eq!(s.roots[2].name, "Drums 2");
+    let inside = &s.roots[2].children;
+    assert_eq!(inside.len(), 2);
+    assert_eq!(inside[0].name, "Kick");
+    assert_eq!(inside[1].inserts[0].sidechain, Some(inside[0].id));
+    // One inside a stack is copied inside it.
+    let copy = apply::duplicate(&mut p, kick).unwrap();
+    let s = p.snapshot();
+    let names: Vec<_> = s.roots[1].children.iter().map(|n| &n.name[..]).collect();
+    assert_eq!(names, ["Kick", "Kick 2", "Snare"]);
+    assert_eq!(s.roots[1].children[1].id, copy);
+}
+
+#[test]
+fn copies_count_on_from_the_number_they_have() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let mut id = p.add_node(None, NodeKind::AudioTrack, "Audio 1").unwrap();
+    for want in ["Audio 2", "Audio 3"] {
+        id = apply::duplicate(&mut p, id).unwrap();
+        assert_eq!(p.snapshot().find(id).unwrap().name, want);
+    }
+    for (name, want) in [
+        ("808", "808 2"),
+        (
+            "Take 99999999999999999999999",
+            "Take 99999999999999999999999 2",
+        ),
+        ("", " 2"),
+        ("Gtr 007", "Gtr 8"),
+    ] {
+        let id = p.add_node(None, NodeKind::AudioTrack, name).unwrap();
+        let id = apply::duplicate(&mut p, id).unwrap();
+        assert_eq!(p.snapshot().find(id).unwrap().name.trim(), want.trim());
+    }
+}
+
+#[test]
+fn a_copy_there_is_no_room_for_leaves_the_song_as_it_was() {
+    let mut p = Project::new(Some(1)).unwrap();
+    let stack = p.add_node(None, NodeKind::FolderStack, "All").unwrap();
+    while p.add_node(Some(stack), NodeKind::AudioTrack, "One").is_ok() {}
+    let before = p.snapshot();
+    let why = apply::duplicate(&mut p, stack).unwrap_err().to_string();
+    assert!(why.contains("at most"), "{why}");
+    assert_eq!(p.snapshot(), before);
+    p.delete_node(stack).unwrap();
+    assert!(apply::duplicate(&mut p, stack).is_err(), "it's gone");
+}

@@ -350,3 +350,5 @@
 - `backline doctor <song>` says what mends each thing; `--fix` does what needs no choice, `--undo` takes the last repair back.
 - Fixed: a leftover or planted `.tmp` file could make a save fail, or write somewhere outside the song.
 - Fixed: sending a track to two places, then moving one send onto the other's bus, left the engine playing both.
+- **Cmd/Ctrl+D duplicates the track,** in every key set: another one right below it with its instrument, plugins, sends and settings, and no clips. A stack is copied with the tracks in it. Also in the Track menu, a right-click on a header, and `track.duplicate`. Clips are duplicated with their own key (D, or Cmd/Ctrl+R in the other sets).
+- Fixed: copying an installed plugin could copy the settings it had when the song was last saved, not those it has now.

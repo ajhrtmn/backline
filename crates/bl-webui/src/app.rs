@@ -797,6 +797,14 @@ impl App {
             });
             return;
         }
+        let copies = bl_commands::tokenize(line)
+            .ok()
+            .and_then(|w| bl_commands::find_command(w.first()?))
+            .is_some_and(|c| c.name == "track.duplicate");
+        let had: std::collections::HashSet<String> = match copies {
+            true => self.view.nodes.iter().map(|n| n.id.clone()).collect(),
+            false => Default::default(),
+        };
         match song.run(line, now_ms) {
             // The library isn't part of the song: nothing to save or rebind.
             Ok(msg) if bl_commands::library::is_library_command(line) => {
@@ -810,6 +818,14 @@ impl App {
             Ok(msg) => {
                 self.answer = Some((msg, false));
                 self.see(song);
+                if copies {
+                    // The copy is selected, so doing it again copies that.
+                    let new = self.view.nodes.iter().find(|n| !had.contains(&n.id));
+                    if let Some(id) = new.map(|n| n.id.clone()) {
+                        self.edit.selected_track = Some(id.clone());
+                        self.edit.show_track = Some(id);
+                    }
+                }
                 self.note_moved(line);
                 self.edit.waves.song_changed();
                 self.dirty = true;

@@ -264,11 +264,10 @@ in place... change colors and other valuable things like that..."
 - **A clip's menu:** what it has, and cut, copy, paste, split at the cursor, rename, loop, select
   all after it or on its track, a new track from these. Grouped the same in both: what's done
   most is on top, its key beside it. Order and words our own.
-- **Cmd/Ctrl+D duplicates the selected tracks** (AJ: "cmd/ctrl D to duplicate tracks like
-  logic"): a new one below each, with its instrument, plugins, sends and settings, and no
-  clips. What was clicked last decides: with a clip or a stretch of time selected it duplicates
-  that. There's no `track.duplicate` command yet, and
-  Cmd/Ctrl+D is Duplicate in one of the key sets only (`bl-edit/src/keys.rs`): all of them get it.
+- **Cmd/Ctrl+D duplicates the selected tracks: done for one track** (Dec 30, 2026,
+  `track.duplicate`): a new one below, with its instrument, plugins, sends and settings, and no
+  clips. AJ: "I dont want the clips to duplicate, just the track like logic", so it's always the
+  track, whatever else is selected; clips have D, or Cmd/Ctrl+R. Several at once comes with 8a.
 - **Colour** is a grid of swatches, for tracks and clips; it's kept in the song.
 
 ## Wanted: a tuner, and recording that's set up at a glance (AJ, Dec 29, 2026)

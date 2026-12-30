@@ -79,6 +79,7 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         None,
         Some(("Solo", Do::Key(Action::Solo))),
         Some(("Mute", Do::Key(Action::Mute))),
+        Some(("Duplicate Track", Do::Key(Action::DuplicateTrack))),
         Some(("Move Up", Do::Key(Action::MoveTrackUp))),
         Some(("Move Down", Do::Key(Action::MoveTrackDown))),
         None,
@@ -348,7 +349,10 @@ impl App {
         if what == Do::Line("punch") && self.view.punch.is_none() {
             return Some("Set the punch range first");
         }
-        let moves = matches!(what, Do::Key(Action::MoveTrackUp | Action::MoveTrackDown));
+        let moves = matches!(
+            what,
+            Do::Key(Action::MoveTrackUp | Action::MoveTrackDown | Action::DuplicateTrack)
+        );
         let on_track = what == Do::DeleteTrack || matches!(what, Do::OnTrack(_));
         if (moves || on_track) && self.selected_path().is_none() {
             return Some("Select a track first");
@@ -523,6 +527,57 @@ mod tests {
         app.choose(Do::Key(Action::Undo));
         frame(&mut app, &mut song, &ctx, vec![]);
         assert_eq!(app.view.nodes.len(), before + 1);
+    }
+
+    #[test]
+    fn cmd_d_makes_another_track_below_without_its_clips_in_every_key_set() {
+        for preset in bl_edit::Preset::ALL {
+            let mut song = Session::demo().unwrap();
+            let mut app = App::new(&song);
+            let ctx = egui::Context::default();
+            frame(&mut app, &mut song, &ctx, vec![]);
+            app.edit.keymap.preset = preset;
+            let press = |app: &mut App, song: &mut Session| {
+                let e = |pressed| egui::Event::Key {
+                    key: egui::Key::D,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: egui::Modifiers::COMMAND,
+                };
+                frame(app, song, &ctx, vec![e(true), e(false)]);
+                frame(app, song, &ctx, vec![]);
+            };
+            let before = app.view.nodes.len();
+            press(&mut app, &mut song);
+            assert_eq!(app.view.nodes.len(), before, "nothing is selected");
+            // A clip was clicked last: it's the track all the same.
+            let at = app.view.nodes.iter().position(|n| !n.clips.is_empty());
+            let at = at.unwrap();
+            let (id, clips) = (
+                app.view.nodes[at].id.clone(),
+                app.view.nodes[at].clips.len(),
+            );
+            app.edit.selected_track = Some(id.clone());
+            app.edit.selected_clip = Some(app.view.nodes[at].clips[0].id.clone());
+            press(&mut app, &mut song);
+            let said = format!("{}: {:?} {:?}", preset.as_str(), app.answer, app.note);
+            assert_eq!(app.view.nodes.len(), before + 1, "{said}");
+            assert_eq!(app.view.nodes[at].clips.len(), clips);
+            let copy = &app.view.nodes[at + 1];
+            assert!(copy.clips.is_empty());
+            assert_eq!(copy.kind, app.view.nodes[at].kind);
+            assert_eq!(app.edit.selected_track.as_ref(), Some(&copy.id));
+            // Again copies the copy, and each is one step to undo.
+            press(&mut app, &mut song);
+            assert_eq!(app.view.nodes.len(), before + 2);
+            app.run(&mut song, "undo", 0);
+            app.run(&mut song, "undo", 0);
+            assert_eq!(app.view.nodes.len(), before);
+            app.edit.selected_track = Some(bl_web::MASTER.into());
+            press(&mut app, &mut song);
+            assert_eq!(app.view.nodes.len(), before, "there's one master");
+        }
     }
 
     #[test]
