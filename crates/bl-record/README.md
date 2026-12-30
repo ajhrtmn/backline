@@ -12,6 +12,7 @@ which part of each goes where.
 - `wav.rs`: a WAV that is right at any moment it's cut off, and turns into
   RF64 past 4 GiB.
 - `journal.rs`: what a crash leaves behind, and `Left`, which puts it right.
+- `held.rs`: which recordings somebody has in hand (being made, put right or taken into the song). Those are no leftovers, and nobody else may delete them.
 
 Punches and stops are kept in *frames heard*, not song positions, so a key
 means the sound of that moment, wherever the song was. `latency` is how much
