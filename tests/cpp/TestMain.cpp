@@ -34,13 +34,19 @@ int main (int argc, char** argv)
     {
         if (juce::String (argv[i]) == "--update-golden")
             updateGolden = true;
-        if (juce::String (argv[i]) == "--only" && i + 1 < argc)
+        else if (juce::String (argv[i]) == "--only" && i + 1 < argc)
             only = argv[++i];
-        if (juce::String (argv[i]) == "--part" && i + 1 < argc)
+        else if (juce::String (argv[i]) == "--part" && i + 1 < argc)
         {
             const juce::String which (argv[++i]);
             parts = juce::jmax (1, which.fromFirstOccurrenceOf ("/", false, false).getIntValue());
             part = juce::jlimit (1, parts, which.getIntValue());
+        }
+        else
+        {
+            // Not to run them all when something else was meant.
+            std::cerr << "unknown: " << argv[i] << "\nBacklineTests [--only <words>] [--part <n>/<of>] [--update-golden]\n";
+            return 2;
         }
     }
 

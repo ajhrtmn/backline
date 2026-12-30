@@ -114,7 +114,7 @@ impl App {
                     });
                 if r.clicked() {
                     if let Some(n) = &target {
-                        let path = if n.kind == "master" { "master".into() } else { quote(&n.path) };
+                        let path = if n.kind == "master" { "master".into() } else { quote(&n.called) };
                         out.push(match role {
                             Role::Instrument => format!("instrument.set {path} {}", quote(kind)),
                             Role::MidiFx => format!("midifx.add {path} {}", quote(kind)),
@@ -184,7 +184,7 @@ impl App {
             return;
         }
         let t = self.theme.clone();
-        let path = quote(&n.path);
+        let path = quote(&n.called);
         section(ui, &t, "MIDI FX").show(ui, |ui| {
             // Drag a row, or use its arrows, to reorder: notes go through
             // them top to bottom.
@@ -339,29 +339,7 @@ impl App {
         let node = if track.eq_ignore_ascii_case("master") {
             self.master_node()
         } else {
-            let found: Vec<&NodeView> = self
-                .view
-                .nodes
-                .iter()
-                .filter(|n| n.path == track || n.id == track)
-                .chain(
-                    self.view
-                        .nodes
-                        .iter()
-                        .filter(|n| n.name.eq_ignore_ascii_case(track)),
-                )
-                .collect();
-            match found.first() {
-                Some(n) if found.iter().all(|m| m.id == n.id) || found[0].path == track => {
-                    (*n).clone()
-                }
-                Some(_) => {
-                    return Err(format!(
-                        "more than one track is called \"{track}\": use its path"
-                    ))
-                }
-                None => return Err(format!("there's no track called \"{track}\"")),
-            }
+            self.track_called(track)?.clone()
         };
         let (ins, index) = match slot {
             None => match &node.instrument {
@@ -481,7 +459,7 @@ impl App {
             .as_ref()
             .and_then(|id| self.view.nodes.iter().find(|n| &n.id == id))
             .filter(|n| n.kind != "stack")
-            .map(|n| crate::app::quote(&n.path));
+            .map(|n| crate::app::quote(&n.called));
         let (label, words) = if near && !self.budget_dismissed {
             (
                 "Near this computer's limit",

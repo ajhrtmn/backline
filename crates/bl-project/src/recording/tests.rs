@@ -39,6 +39,7 @@ fn recorded(b: &ProjectBundle, tracks: &[NodeId], rate: u32, passes: Vec<Pass>) 
         lost: 0,
         problem: None,
         journal,
+        held: None,
     }
 }
 

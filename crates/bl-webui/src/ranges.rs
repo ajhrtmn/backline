@@ -7,7 +7,7 @@ use crate::explain::Explains;
 use crate::tempo_row::{named, place};
 use crate::theme::Theme;
 use bl_edit::{Grid, Timeline};
-use bl_web::SongView;
+use bl_web::{NodeView, SongView, MASTER};
 use egui::{pos2, CornerRadius, CursorIcon, Pos2, Rect, Stroke};
 
 /// How near an end (points) the pointer is on it.
@@ -43,6 +43,118 @@ struct Drag {
 #[derive(Debug, Clone, Default)]
 pub struct Ranges {
     drag: Option<Drag>,
+}
+
+/// `range.*`, `cycle.set` and `punch.set` typed or pressed without
+/// `--from` and `--to`: the time selection's, if there is one.
+/// `hidden`: hidden tracks show.
+pub(crate) fn fill(
+    view: &SongView,
+    range: Option<&TimeRange>,
+    hidden: bool,
+    line: &str,
+) -> Option<String> {
+    let words = bl_commands::tokenize(line).ok()?;
+    let name = bl_commands::find_command(words.first()?)?.name;
+    let said = |f: &str| words.iter().any(|w| w == f);
+    let place_only = matches!(name, "cycle.set" | "punch.set");
+    let stretch = matches!(
+        name,
+        "auto.cut" | "auto.copy" | "auto.move" | "auto.duplicate" | "auto.fill"
+    );
+    // Unless it says what else to bring.
+    let brings = name == "bring" && !said("--section") && !said("--track");
+    let fills =
+        place_only || stretch || brings || name == "comp.promote" || name.starts_with("range.");
+    if !fills || said("--from") || said("--to") {
+        return None;
+    }
+    let r = range?;
+    if stretch {
+        let map = &view.tempo;
+        let (from, to) = (map.grain_at(r.from), map.grain_at(r.to));
+        return Some(format!("{line} --from {from}g --to {to}g"));
+    }
+    if r.first == MASTER && !place_only {
+        return None; // a stretch of its automation: no track to edit
+    }
+    if name == "comp.promote" {
+        // Only a selection on that very track.
+        let on = &view.nodes[view.find(words.get(1)?).ok()?];
+        if r.first != on.id || r.last != on.id {
+            return None;
+        }
+    }
+    let mut full = format!("{line} --from {} --to {}", r.from, r.to);
+    if name == "comp.promote" {
+        return Some(full);
+    }
+    if !place_only && !said("--tracks") {
+        let nodes = &view.nodes;
+        let place = |id: &str| nodes.iter().position(|n| n.id == id);
+        let across = place(&r.first).zip(place(&r.last));
+        let across = across.and_then(|(a, b)| nodes.get(a..=b)).unwrap_or(&[]);
+        // Hidden ones that show are selected as well: by name.
+        full += &if hidden && across.iter().any(|n| n.away) {
+            let ids: Vec<&str> = across.iter().map(|n| n.id.as_str()).collect();
+            format!(" --tracks {}", ids.join(","))
+        } else {
+            format!(" --tracks {}..{}", r.first, r.last)
+        };
+    }
+    Some(full)
+}
+
+/// `select.range`: places and tracks as typed.
+pub(crate) fn chosen(
+    view: &SongView,
+    grid: &Grid,
+    hidden: bool,
+    ends: [&str; 2],
+    tracks: Option<&str>,
+) -> Result<(TimeRange, String), String> {
+    let [from, to] = ends;
+    let place = |p: &str| {
+        bl_commands::song_place(p, grid)
+            .ok_or_else(|| format!("there's no {p} in this song's meter"))
+    };
+    let (from, to) = (place(from)?, place(to)?);
+    if to <= from {
+        return Err("a time selection ends after it starts".into());
+    }
+    let nodes = &view.nodes;
+    // From the first to the last that shows: a hidden one is only chosen
+    // by name.
+    let shows = |n: &NodeView| !n.away || hidden;
+    let ends = (
+        nodes.iter().position(shows).unwrap_or(0),
+        nodes.iter().rposition(shows).unwrap_or(0),
+    );
+    let (a, b) = match tracks {
+        _ if nodes.is_empty() => return Err("there are no tracks to select across".into()),
+        None => ends,
+        Some(t) => match (view.find(t), t.split_once("..")) {
+            (Ok(i), _) => (i, i),
+            (Err(_), Some((x, y))) => (view.find(x)?, view.find(y)?),
+            (Err(_), None) if t.eq_ignore_ascii_case("all") => ends,
+            (Err(e), None) => return Err(e),
+        },
+    };
+    let (a, b) = (a.min(b), a.max(b));
+    let said = format!(
+        "selected {} to {}, {} to {}",
+        grid.bar_beat(from),
+        grid.bar_beat(to),
+        nodes[a].path,
+        nodes[b].path
+    );
+    let range = TimeRange {
+        from,
+        to,
+        first: nodes[a].id.clone(),
+        last: nodes[b].id.clone(),
+    };
+    Ok((range, said))
 }
 
 type Seen = Option<(i64, i64, bool)>;

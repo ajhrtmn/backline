@@ -266,6 +266,7 @@ fn a_hundred_takes_are_placed_at_once() {
             lost: 0,
             problem: None,
             journal,
+            held: None,
         };
         let waited = bl_assets::time_writing();
         let t = Instant::now();

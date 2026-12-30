@@ -61,8 +61,7 @@ public:
     float getModulated (size_t index) const { return instr ? (*instr)->modulated ((uint32_t) index) : -1.0f; }
     juce::String getKind() const { return kind; }
 
-    /** Voices sounding and notes held after the last block (tests, meters). */
-    uint32_t getSounding() const { return instr ? (*instr)->sounding() : 0; }
+    /** Notes held after the last block (tests). */
     uint32_t getHeld() const     { return instr ? (*instr)->held() : 0; }
     /** Not the audio thread: play (velocity > 0) or release a note at the
         start of the next block. False if there's no instrument or its

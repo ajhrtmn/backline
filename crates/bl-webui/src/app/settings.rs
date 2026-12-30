@@ -162,11 +162,6 @@ impl App {
         }
     }
 
-    /// Open (or close) the Settings window, as the shell's menu asks.
-    pub fn open_settings(&mut self, open: bool) {
-        self.settings_open = open;
-    }
-
     pub fn take_audio_requests(&mut self) -> Vec<AudioRequest> {
         std::mem::take(&mut self.audio_requests)
     }

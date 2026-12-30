@@ -12,9 +12,6 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed, Ord
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
-/// Tracks with per-track CPU slots. More tracks than this still play; they
-/// just share the last slot in the diagnostics panel.
-pub const MAX_TRACKS: usize = 1024;
 const RING_CAPACITY: usize = 4096;
 const RECENT_LINES: usize = 500;
 
@@ -23,7 +20,6 @@ const RECENT_LINES: usize = 500;
 pub enum RtEvent {
     Xrun { at_sample: u64 },
     Overload { load: f32 },
-    PluginLatencyChanged { track: u32, samples: u32 },
     DeviceStopped,
 }
 
@@ -36,12 +32,6 @@ impl std::fmt::Display for RtEvent {
                 "audio thread overload: {:.0}% of the buffer",
                 load * 100.0
             ),
-            RtEvent::PluginLatencyChanged { track, samples } => {
-                write!(
-                    f,
-                    "plugin latency on track {track} changed to {samples} samples"
-                )
-            }
             RtEvent::DeviceStopped => write!(f, "audio device stopped"),
         }
     }
@@ -55,7 +45,6 @@ pub struct Metrics {
     ui_frame_ms_bits: AtomicU32,
     full_rebuilds: AtomicU64,
     last_rebuild: Mutex<String>,
-    track_ns: Box<[AtomicU32]>,
     producer_busy: AtomicBool,
     producer: std::cell::UnsafeCell<rtrb::Producer<RtEvent>>,
     consumer: Mutex<rtrb::Consumer<RtEvent>>,
@@ -79,7 +68,6 @@ pub fn metrics() -> &'static Metrics {
             ui_frame_ms_bits: AtomicU32::new(0),
             full_rebuilds: AtomicU64::new(0),
             last_rebuild: Mutex::new(String::new()),
-            track_ns: (0..MAX_TRACKS).map(|_| AtomicU32::new(0)).collect(),
             producer_busy: AtomicBool::new(false),
             producer: std::cell::UnsafeCell::new(p),
             consumer: Mutex::new(c),
@@ -127,13 +115,6 @@ pub fn rt_audio_load(load: f32) {
     if load > peak {
         m.audio_load_peak_bits.store(load.to_bits(), Relaxed);
     }
-}
-
-/// Time spent processing one track in the last block.
-pub fn rt_track_time(track: usize, nanos: u32) {
-    let m = metrics();
-    let i = track.min(MAX_TRACKS - 1);
-    m.track_ns[i].store(nanos, Relaxed);
 }
 
 // ------------------------------------------------------------ other threads
@@ -186,14 +167,6 @@ pub fn snapshot() -> Snapshot {
 /// Reset the peak load (the diagnostics panel's "reset" button).
 pub fn reset_peak() {
     metrics().audio_load_peak_bits.store(0, Relaxed);
-}
-
-pub fn track_times_ns(count: usize) -> Vec<u32> {
-    let m = metrics();
-    m.track_ns[..count.min(MAX_TRACKS)]
-        .iter()
-        .map(|a| a.load(Relaxed))
-        .collect()
 }
 
 /// Move pending audio-thread events into the log and the recent-lines buffer.
@@ -288,12 +261,8 @@ mod tests {
         warm_up();
         let before = snapshot().xruns;
         rt_xrun(48_000);
-        rt_event(RtEvent::PluginLatencyChanged {
-            track: 3,
-            samples: 64,
-        });
+        rt_event(RtEvent::Overload { load: 0.97 });
         rt_audio_load(0.42);
-        rt_track_time(2, 12_345);
         assert_eq!(snapshot().xruns, before + 1);
         assert!((snapshot().audio_load - 0.42).abs() < 1e-6);
         assert!(drain() >= 2);
@@ -301,8 +270,7 @@ mod tests {
         assert!(lines
             .iter()
             .any(|l| l.contains("dropout (xrun) at sample 48000")));
-        assert!(lines.iter().any(|l| l.contains("track 3 changed to 64")));
-        assert_eq!(track_times_ns(3)[2], 12_345);
+        assert!(lines.iter().any(|l| l.contains("overload: 97%")));
 
         // A full ring drops events and counts them instead of blocking.
         let dropped = snapshot().dropped_events;

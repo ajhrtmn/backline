@@ -431,7 +431,7 @@ impl Browser {
             .as_ref()
             .and_then(|id| view.nodes.iter().find(|n| n.id == *id))
             .filter(|n| n.kind == "audio_track")
-            .map(|n| n.path.as_str());
+            .map(|n| n.called.as_str());
         import_line(s, how, track, edit.cursor)
     }
 
@@ -992,7 +992,7 @@ impl Browser {
                         StrokeKind::Inside,
                     );
                     label = format!("{} → {}", s.name, n.name);
-                    line = Some(import_line(&s, how, Some(&n.path), at));
+                    line = Some(import_line(&s, how, Some(&n.called), at));
                 }
                 (Some(_), _) => label = "Audio goes on audio tracks".into(),
                 _ => {

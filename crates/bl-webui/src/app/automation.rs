@@ -23,6 +23,7 @@ impl App {
         };
         let (was, is) = (open(&self.view), open(&view));
         self.view = Arc::new(view);
+        self.edit.make_room(&self.view);
         // A song that's first saved to a folder is the same song.
         let left = was.filter(|w| is.as_ref().is_some_and(|i| i != w));
         if left.is_some() {

@@ -109,7 +109,7 @@ fn settings_show_the_audio_device_and_ask_the_shell_for_changes() {
     app.run(&mut song, "settings off", 0);
     app.run(&mut song, "audio", 0);
     assert!(app.settings_open);
-    app.open_settings(false);
+    app.run(&mut song, "settings off", 0);
     assert!(!app.settings_open);
     assert_eq!(
         app.edit.keymap.action(bl_edit::Chord::cmd("Comma")),

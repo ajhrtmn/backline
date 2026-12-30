@@ -107,7 +107,7 @@ impl App {
             let show = |ui: &mut egui::Ui| {
                 ui.set_width(270.0);
                 // A menu stops at 400 points unless it's told not to.
-                let room = ui.ctx().content_rect().height() - 80.0;
+                let room = (ui.ctx().content_rect().height() - 80.0).max(80.0);
                 ui.set_max_height(room);
                 egui::ScrollArea::vertical()
                     .max_height(room)

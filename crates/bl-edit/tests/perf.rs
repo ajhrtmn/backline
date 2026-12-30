@@ -54,7 +54,7 @@ fn zoom_frames_stay_under_4_ms() {
                 let t = Instant::now();
                 drawn = 0;
                 for _ in 0..tracks {
-                    if view.shows_samples() {
+                    if view.samples_per_px <= 0.25 {
                         // Single samples: one point per sample on screen.
                         let first = view.sample_index_at(0.0);
                         let last = view.sample_index_at(width as f64);

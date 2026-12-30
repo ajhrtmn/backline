@@ -52,8 +52,6 @@ public:
     void setLeftOut (bool b) { leftOut = b; }
     bool isLeftOut() const { return leftOut; }
     bool isDisabled() override { return leftOut; }
-    /** The gain-match trim now, dB. */
-    float getMatchTrimDb() const { return dsp ? (*dsp)->match_trim_db() : 0.0f; }
     juce::String getKind() const { return kind; }
     /** Gain reduction now (dB, 0 or below), for a GR meter. */
     float getReductionDb() const { return dsp ? (*dsp)->reduction_db() : 0.0f; }

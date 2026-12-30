@@ -125,6 +125,19 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 - **Exit test:** for every reason a track can be silent in 300 random songs, it names the right
   one, and its fix makes it heard.
 - **Where it starts:** `bl-play/src/ways.rs` knows who is heard and what a mute silences.
+- **Done (Dec 30, 2026).** 18 reasons. In the 300 random songs every one of the 2,226 silent tracks
+  was named right and heard again once mended, and no reason was given for the 774 that could be
+  heard; in 300 others 2,189 and 811. The judge plays the song with and without the track and
+  knows none of the rules (`crates/bl-engine/tests/silence.rs`; 900 new songs every night). In a
+  song of 1,024 tracks one track is answered in 8 ms, a whole silent song in 87 ms.
+  - *Not judged by ear:* instruments, live inputs and installed plugins, which that engine
+    doesn't play. Their reasons are tested as rules; a plugin is only ever "maybe".
+  - *Came with it* (AJ, Dec 30, 2026): Cmd/Ctrl+D duplicates the track without its clips, and a hunt
+    that runs by itself every night: hands doing anything in the window, memory never given
+    back, code nothing uses (`docs/testing.md`).
+  - *It found, and they're fixed:* tracks with the same name couldn't be moved by their own
+    faders; `recording.discard` typed while recording deleted that very take; an unfinished
+    recording was asked about for ever; a very low window broke the song's menu.
 
 ### 5. Told before it's too late
 - **Delivers:** minutes of recording left on the disk; "nothing is coming in" after two

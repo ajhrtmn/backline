@@ -12,6 +12,9 @@ before it's done. This page says how to run each layer and what it covers.
 | What's held in memory | `cargo test -p bl-project --test memory -- --nocapture` | every push, with everything in Rust |
 | Random brings between Alternates | `PROPTEST_CASES=2000 cargo test -p bl-commands --test sequences random_brings` | 64 every push, 20,000 nightly |
 | Deep fuzz | `PROPTEST_CASES=20000 cargo test --release --workspace --no-fail-fast` | nightly, three OSes (Windows in two jobs: `bl-project`, and everything else) |
+| The hunt: hands that run, press, click and drag anything in the window | `BL_SEED=1 BL_HANDS=100 cargo test -p bl-webui --lib hand_finds`; it prints how to play a fall again, and `BL_TELL=1` says each step | 12 hands every push, 3,000 new ones nightly |
+| Memory never given back | `scripts/leaks.sh` (`rust`: bytes counted in the window; `cpp`: every C++ test under the compiler's leak finder) | nightly, Linux |
+| Code nothing uses | `scripts/dead-code.py` (a second); what's meant to be there goes in `scripts/dead-code.allow`, with why | nightly |
 | Lint and format | `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` | every push |
 | Licenses, bans, sources | `cargo deny check licenses bans sources` | every push |
 | Security advisories | `cargo deny check advisories` | nightly |
@@ -279,7 +282,11 @@ to CI.
 proptest prints the smallest failing input and saves it under
 `crates/<crate>/proptest-regressions/`. Commit that file: the case then runs
 on every push. Better still, add it as a named regular test next to the fix.
-The nightly job uploads those files as an artifact and opens an issue.
+The nightly job uploads those files as an artifact and opens an issue, which
+says what fell and how to play it again. Copy the new `cc` lines from the
+artifact into the repo's files: until then only the nightly knows them. When
+code moves to another crate, its `proptest-regressions` file moves with it.
+
 
 ## Known gaps
 

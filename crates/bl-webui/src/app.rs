@@ -341,7 +341,7 @@ impl App {
             };
             out.push(match key {
                 MASTER => format!("master.fader {v}"),
-                _ => format!("fader.set {} {v}", quote(&n.path)),
+                _ => format!("fader.set {} {v}", quote(&n.called)),
             });
         }
         if n.takes_lanes() {
@@ -525,7 +525,12 @@ impl App {
     fn run_it(&mut self, song: &mut dyn Song, line: &str, now_ms: i64) {
         self.note = None; // about what was done before this
                           // A range command with no range means the time selection.
-        let filled = self.fill_range(line);
+        let filled = crate::ranges::fill(
+            &self.view,
+            self.edit.range.as_ref(),
+            self.edit.show_hidden,
+            line,
+        );
         let line = filled.as_deref().unwrap_or(line);
         let along = self.with_lanes(line);
         let line = along.as_deref().unwrap_or(line);
@@ -758,7 +763,7 @@ impl App {
                     (said, refused)
                 }
                 Ok(bl_commands::WindowChange::SelectTime { from, to, tracks }) => {
-                    match self.select_time(&from, &to, tracks.as_deref()) {
+                    match self.select_time([&from, &to], tracks.as_deref()) {
                         Ok(m) => (m, false),
                         Err(e) => (e, true),
                     }
@@ -902,10 +907,15 @@ impl App {
     }
 
     fn track_called(&self, what: &str) -> Result<&NodeView, String> {
-        let nodes = &self.view.nodes;
-        let known = |n: &&NodeView| n.id == what || n.path == what || n.name == what;
-        let n = nodes.iter().find(known);
-        n.ok_or_else(|| format!("there's no track \"{what}\""))
+        Ok(&self.view.nodes[self.view.find(what)?])
+    }
+
+    fn select_time(&mut self, ends: [&str; 2], tracks: Option<&str>) -> Result<String, String> {
+        let hidden = self.edit.show_hidden;
+        let (range, said) = crate::ranges::chosen(&self.view, &self.grid(), hidden, ends, tracks)?;
+        self.edit.range = Some(range);
+        self.edit.selected_clip = None;
+        Ok(said)
     }
 
     /// What Record goes onto: the track or stack typed, else the stack
@@ -913,11 +923,7 @@ impl App {
     fn aim(&self, ask: &bl_commands::TransportAsk) -> Result<crate::transport::Aim, String> {
         let nodes = &self.view.nodes;
         let on = match ask {
-            bl_commands::TransportAsk::Record(Some(what)) => {
-                let known = |n: &&NodeView| n.id == *what || n.path == *what || n.name == *what;
-                let n = nodes.iter().find(known);
-                Some(n.ok_or_else(|| format!("there's no track \"{what}\""))?)
-            }
+            bl_commands::TransportAsk::Record(Some(what)) => Some(self.track_called(what)?),
             _ => {
                 let id = self.edit.selected_track.as_deref();
                 let stack = |n: &&NodeView| Some(n.id.as_str()) == id && is_stack(n);
@@ -941,119 +947,6 @@ impl App {
             self.recent_tracks.insert(0, id);
             self.recent_tracks.truncate(RECENT_TRACKS);
         }
-    }
-
-    /// `range.*`, `cycle.set` and `punch.set` typed or pressed without
-    /// `--from` and `--to`: the time selection's, if there is one.
-    fn fill_range(&self, line: &str) -> Option<String> {
-        let words = bl_commands::tokenize(line).ok()?;
-        let name = bl_commands::find_command(words.first()?)?.name;
-        let said = |f: &str| words.iter().any(|w| w == f);
-        let place_only = matches!(name, "cycle.set" | "punch.set");
-        let stretch = matches!(
-            name,
-            "auto.cut" | "auto.copy" | "auto.move" | "auto.duplicate" | "auto.fill"
-        );
-        // Unless it says what else to bring.
-        let brings = name == "bring" && !said("--section") && !said("--track");
-        let fills =
-            place_only || stretch || brings || name == "comp.promote" || name.starts_with("range.");
-        if !fills || said("--from") || said("--to") {
-            return None;
-        }
-        let r = self.edit.range.as_ref()?;
-        if stretch {
-            let map = &self.view.tempo;
-            let (from, to) = (map.grain_at(r.from), map.grain_at(r.to));
-            return Some(format!("{line} --from {from}g --to {to}g"));
-        }
-        if r.first == MASTER && !place_only {
-            return None; // a stretch of its automation: no track to edit
-        }
-        if name == "comp.promote" {
-            // Only a selection on that very track.
-            let on = self.track_called(words.get(1)?).ok()?;
-            if r.first != on.id || r.last != on.id {
-                return None;
-            }
-        }
-        let mut full = format!("{line} --from {} --to {}", r.from, r.to);
-        if name == "comp.promote" {
-            return Some(full);
-        }
-        if !place_only && !said("--tracks") {
-            let nodes = &self.view.nodes;
-            let place = |id: &str| nodes.iter().position(|n| n.id == id);
-            let across = place(&r.first).zip(place(&r.last));
-            let across = across.and_then(|(a, b)| nodes.get(a..=b)).unwrap_or(&[]);
-            // Hidden ones that show are selected as well: by name.
-            full += &if self.edit.show_hidden && across.iter().any(|n| n.away) {
-                let ids: Vec<&str> = across.iter().map(|n| n.id.as_str()).collect();
-                format!(" --tracks {}", ids.join(","))
-            } else {
-                format!(" --tracks {}..{}", r.first, r.last)
-            };
-        }
-        Some(full)
-    }
-
-    /// `select.range`: places and tracks as typed.
-    fn select_time(
-        &mut self,
-        from: &str,
-        to: &str,
-        tracks: Option<&str>,
-    ) -> Result<String, String> {
-        let grid = self.grid();
-        let place = |p: &str| {
-            bl_commands::song_place(p, &grid)
-                .ok_or_else(|| format!("there's no {p} in this song's meter"))
-        };
-        let (from, to) = (place(from)?, place(to)?);
-        if to <= from {
-            return Err("a time selection ends after it starts".into());
-        }
-        let nodes = &self.view.nodes;
-        let find = |what: &str| {
-            let what = what.trim();
-            nodes
-                .iter()
-                .position(|n| n.id == what || n.path == what || n.name == what)
-                .ok_or_else(|| format!("there's no track \"{what}\""))
-        };
-        // From the first to the last that shows: a hidden one is only chosen
-        // by name.
-        let shows = |n: &NodeView| !n.away || self.edit.show_hidden;
-        let ends = (
-            nodes.iter().position(shows).unwrap_or(0),
-            nodes.iter().rposition(shows).unwrap_or(0),
-        );
-        let (a, b) = match tracks {
-            _ if nodes.is_empty() => return Err("there are no tracks to select across".into()),
-            None => ends,
-            Some(t) => match (find(t), t.split_once("..")) {
-                (Ok(i), _) => (i, i),
-                (Err(_), Some((x, y))) => (find(x)?, find(y)?),
-                (Err(_), None) if t.eq_ignore_ascii_case("all") => ends,
-                (Err(e), None) => return Err(e),
-            },
-        };
-        let (a, b) = (a.min(b), a.max(b));
-        let said = format!(
-            "selected {} to {}, {} to {}",
-            grid.bar_beat(from),
-            grid.bar_beat(to),
-            nodes[a].path,
-            nodes[b].path
-        );
-        self.edit.range = Some(edit::TimeRange {
-            from,
-            to,
-            first: nodes[a].id.clone(),
-            last: nodes[b].id.clone(),
-        });
-        self.edit.selected_clip = None;
-        Ok(said)
     }
 
     /// What the engine is doing now, from the shell before each frame;
@@ -1981,7 +1874,7 @@ impl App {
                     self.edit.heights.remove(&n.id);
                 }
                 {
-                    let p = quote(&n.path);
+                    let p = quote(&n.called);
                     r.context_menu(|ui| {
                         printing::menu(ui, &view, n, out);
                         if ui
@@ -2162,7 +2055,7 @@ impl App {
             self.turning.remove(&n.id);
         }
         if k.committed {
-            out.push(format!("pan.set {} {:.2}", quote(&n.path), v));
+            out.push(format!("pan.set {} {:.2}", quote(&n.called), v));
         }
         k.response.context_menu(|ui| {
             if n.takes_lanes() {
@@ -2190,7 +2083,7 @@ impl App {
             .nodes
             .iter()
             .filter(|b| b.is_bus && b.id != n.id)
-            .map(|b| (b.id.clone(), b.name.clone(), b.path.clone()))
+            .map(|b| (b.id.clone(), b.name.clone(), b.called.clone()))
             .collect()
     }
 
@@ -2217,7 +2110,7 @@ impl App {
             RichText::new(&n.output_name).monospace().color(t.accent),
             |ui| {
                 if ui.selectable_label(n.output.is_none(), "Main").clicked() {
-                    out.push(format!("track.output {} main", quote(&n.path)));
+                    out.push(format!("track.output {} main", quote(&n.called)));
                     ui.close();
                 }
                 ui.separator();
@@ -2226,7 +2119,7 @@ impl App {
                         .selectable_label(n.output.as_deref() == Some(id.as_str()), name)
                         .clicked()
                     {
-                        out.push(format!("track.output {} {}", quote(&n.path), quote(path)));
+                        out.push(format!("track.output {} {}", quote(&n.called), quote(path)));
                         ui.close();
                     }
                 }
@@ -2234,7 +2127,7 @@ impl App {
                     out.push(format!("track.add aux {}", quote(&new_bus)));
                     out.push(format!(
                         "track.output {} {}",
-                        quote(&n.path),
+                        quote(&n.called),
                         quote(&new_bus)
                     ));
                     ui.close();
@@ -2256,7 +2149,7 @@ impl App {
         {
             out.push(format!(
                 "mono {} {}",
-                quote(&n.path),
+                quote(&n.called),
                 if n.mono { "off" } else { "on" }
             ));
         }
@@ -2950,7 +2843,7 @@ impl App {
         if r.clicked() {
             out.push(format!(
                 "track.meter {} {}",
-                quote(&n.path),
+                quote(&n.called),
                 if n.meter_pre { "post" } else { "pre" }
             ));
         }
@@ -2996,7 +2889,7 @@ impl App {
     }
 
     fn switches(&self, ui: &mut egui::Ui, n: &NodeView, kinds: &[Kind], out: &mut Vec<String>) {
-        let p = quote(&n.path);
+        let p = quote(&n.called);
         for &kind in kinds {
             let (on, command) = match kind {
                 Kind::Power => (n.active, "track.active"),
@@ -3207,6 +3100,8 @@ mod cut_tests;
 mod fade_tests;
 #[cfg(test)]
 mod head_tests;
+#[cfg(test)]
+mod hunt_tests;
 #[cfg(test)]
 mod inspector_tests;
 #[cfg(test)]

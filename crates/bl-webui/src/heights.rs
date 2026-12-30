@@ -9,7 +9,7 @@ use crate::edit::{visible_rows, EditState, MAX_HEIGHTS, ROW_MAX, ROW_MIN};
 use crate::explain::Explains;
 use bl_web::{NodeView, SongView, MASTER};
 use egui::{pos2, Rect, Sense};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// The shared track height to begin with.
 pub const ROW: f32 = 56.0;
@@ -156,6 +156,28 @@ impl EditState {
             Some(p) if !self.keep_fitting && p.touches(id) => h.max(crate::compared::TALL),
             _ => h,
         }
+    }
+
+    /// What's remembered by a track's id is kept for every song there was.
+    /// Before that's full, what isn't about this one goes: the song that's
+    /// open always has room.
+    pub(crate) fn make_room(&mut self, view: &SongView) {
+        let most = MAX_HEIGHTS / 2;
+        let opened = [&self.folded, &self.take_lanes.open, &self.auto.open];
+        if self.heights.len() <= most
+            && self.lane_heights.count <= most
+            && opened.iter().all(|s| s.len() <= most)
+        {
+            return;
+        }
+        let ids: HashSet<&str> = view.nodes.iter().map(|n| n.id.as_str()).collect();
+        let here = |id: &str| id == MASTER || ids.contains(id);
+        self.heights.retain(|id, _| here(id));
+        self.lane_heights.of.retain(|id, _| here(id));
+        self.lane_heights.count = self.lane_heights.of.values().map(HashMap::len).sum();
+        self.folded.retain(|id| here(id));
+        self.take_lanes.open.retain(|id| here(id));
+        self.auto.open.retain(|id| here(id));
     }
 
     /// The height a track is being dragged to.

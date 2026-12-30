@@ -142,7 +142,7 @@ impl App {
             ));
         }
         if let Some(arg) = chosen {
-            out.push(format!("track.input {} {arg}", quote(&n.path)));
+            out.push(format!("track.input {} {arg}", quote(&n.called)));
         }
     }
 }

@@ -1,0 +1,2 @@
+# Leaks that are not ours to mend, one a line as LeakSanitizer reads it:
+# leak:<part of a function or library name>, with why above it.

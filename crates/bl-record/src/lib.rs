@@ -6,23 +6,27 @@
 //! - [`wav`]: a WAV that can be read at any moment while it's written.
 //! - [`journal`]: what a recording's files are, kept beside them, so one cut
 //!   short by a crash can be offered at the next start.
+//! - `held`: which recordings somebody has in hand; those are no leftovers.
 //! - [`mixdown`]: the whole song's mix, to a file (File > Export as WAV).
 
+mod held;
 pub mod journal;
 pub mod mixdown;
 pub mod passes;
 pub mod tape;
 pub mod wav;
 
+pub use held::Held;
 pub use journal::{left_behind, Left};
 pub use mixdown::{Mixdown, Mixed};
 pub use passes::{Pass, Piece, Punch, Window};
 pub use tape::{For, Heard, Hears, Plan, Tape};
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// A finished recording: its files, and the takes in them.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Recording {
     pub rate: u32,
     /// When it began ("yyyy-mm-dd", "hh:mm:ss").
@@ -39,6 +43,8 @@ pub struct Recording {
     pub problem: Option<String>,
     /// To be removed once the files are in the song.
     pub journal: PathBuf,
+    /// While this is here nobody takes it for a leftover.
+    pub held: Option<Arc<Held>>,
 }
 
 /// One track's file.

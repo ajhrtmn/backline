@@ -197,6 +197,7 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   a file that says where each sample belongs. Use it (`Loop`) for anything
   that records.
 - **Monitoring:** taking an input off one of its tracks changes the graph by itself only if that was its last track; else call `edit.restartPlayback()`. A track with no clips and no input leaves the graph, and its plugins' delay with it, which shifts the whole song: `EditBinder::keepRecorded`.
+- **A take in hand is no leftover:** `bl_record::Held` lives in the writer, then in the `Recording`; `left_behind` skips those. Dropping a `Tape` doesn't wait for its thread, so a test asks until it's there.
 
 ## Export, freeze and bounce
 
@@ -414,3 +415,13 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - **Not a number never leaves a Tracktion plugin:** it's made 0 right after each one, so a check further on finds nothing. Which plugin it was is in `blNotANumber` (`cmake/TracktionFixes.cmake`).
 - **C++ tests that compare two playings to the bit fail by chance:** the disk isn't ready at the same block. Play once and put that sound through both ways (`musicIsLeftAlone` in `Guarding.cpp`).
 - **`listen` is `take.listen`;** the level's commands are `listening*`.
+
+## Naming tracks in commands
+
+- **A command line the window writes calls a track `n.called`,** never `n.path`: the path is for reading, two tracks can have the same one, and stream-safe mode hides parts of it. `bl_commands::lookup::called` makes it: the path when that's sure, else the id.
+- **Which track somebody means** is one rule, `lookup::one`; the window asks it through `SongView::find`.
+
+## Hunting leaks
+
+- **egui keeps the name of every id in debug builds** (up to 10,000 of them), which looks like a leak: count bytes in release.
+- **BacklineTests refuses an option it doesn't know;** it used to run every test.

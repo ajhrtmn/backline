@@ -46,5 +46,12 @@ mod zoom;
 
 pub use app::App;
 
+/// Counts what each test holds, for the leak checks.
+#[cfg(test)]
+mod held;
+#[cfg(test)]
+#[global_allocator]
+static MEMORY: held::Counted = held::Counted;
+
 #[cfg(target_arch = "wasm32")]
 mod web;

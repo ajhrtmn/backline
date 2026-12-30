@@ -106,17 +106,20 @@ impl Engine {
     }
 }
 
+/// What a crash at this moment leaves: the files as they are, in nobody's hand.
+fn killed_now(folder: &Path) -> tempfile::TempDir {
+    let copy = tempfile::tempdir().unwrap();
+    for f in std::fs::read_dir(folder).unwrap() {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), copy.path().join(f.file_name())).unwrap();
+    }
+    copy
+}
+
 /// As a kill leaves it: the files as they are at some moment after the
 /// recorder, on its own thread, has written this many whole passes.
 fn killed_after(passes: usize, folder: &Path) -> tempfile::TempDir {
-    let now = || {
-        let copy = tempfile::tempdir().unwrap();
-        for f in std::fs::read_dir(folder).unwrap() {
-            let f = f.unwrap();
-            std::fs::copy(f.path(), copy.path().join(f.file_name())).unwrap();
-        }
-        copy
-    };
+    let now = || killed_now(folder);
     let there = |copy: &Path| {
         let left = left_behind(copy);
         let r = left.first().map(|l| l.mend());
@@ -378,8 +381,43 @@ fn a_recording_cut_short_by_a_crash_is_found_and_made_whole() {
     assert!(r.passes.iter().filter(|p| !p.cut).count() >= 3);
     assert_lines_up(&r);
     // Not wanted after all.
+    drop(r);
     left_behind(after.path()).remove(0).discard();
     assert_eq!(std::fs::read_dir(after.path()).unwrap().count(), 0);
+}
+
+/// Whoever asks for leftovers may throw them away: a take that's still being
+/// recorded, or that nobody has picked up yet, isn't one.
+#[test]
+fn a_take_that_is_being_recorded_is_not_a_leftover() {
+    let d = tempfile::tempdir().unwrap();
+    let files = || std::fs::read_dir(d.path()).unwrap().count();
+    let mut e = Engine::new(128);
+    e.playing = true;
+    let tape = Tape::start(plan(d.path(), 1, 128)).unwrap();
+    // Only listening so far, then punched in.
+    e.run(&tape, 4_000, 256);
+    assert_eq!(left_behind(d.path()), []);
+    tape.record(Window {
+        from: 0,
+        to: i64::MAX,
+    });
+    e.run(&tape, 30_000, 256);
+    for _ in 0..50 {
+        assert_eq!(left_behind(d.path()), [], "it's being recorded");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let r = e.finish(tape, 256);
+    assert_eq!(left_behind(d.path()), [], "somebody has it in hand");
+    assert_eq!((r.files.len(), files()), (1, 2));
+    // It couldn't be taken into the song: then it is one.
+    drop(r);
+    let left = left_behind(d.path());
+    assert_eq!(left.len(), 1);
+    let mended = left[0].mend();
+    assert_eq!(left_behind(d.path()), [], "it's being put right");
+    drop(mended);
+    assert_eq!(left_behind(d.path()).len(), 1);
 }
 
 /// One input on two tracks, a pair that starts on an even one, a pair and one
@@ -429,6 +467,8 @@ fn a_recording_left_by_an_earlier_version_is_still_made_whole() {
     let then = then.replace(".wav\",\"channels\":6}", ".wav\"}");
     assert!(then.len() < now.len() - 20, "{then}");
     std::fs::write(&r.journal, then).unwrap();
+    // That version is long gone, and nobody has its recording in hand.
+    drop(r);
     let r = left_behind(d.path())[0].mend();
     assert_eq!(r.problem, None);
     assert_heard(&r, &by);
@@ -460,7 +500,7 @@ fn playing_along_without_a_punch_leaves_nothing_to_offer() {
     e.run(&tape, 9_000, 256);
     std::thread::sleep(Duration::from_millis(50));
     assert!(!tape.is_wanted());
-    assert!(!left_behind(d.path())[0].wanted);
+    assert!(!left_behind(killed_now(d.path()).path())[0].wanted);
     let r = e.finish(tape, 256);
     assert!(r.passes.is_empty());
 }

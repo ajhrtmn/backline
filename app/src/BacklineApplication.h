@@ -2019,14 +2019,35 @@ private:
                                                         + ". What was recorded up to then is still there. "
                                                           "Keeping it puts it on its track, as if you had pressed Stop.")
                                           .withButton ("Keep it")
-                                          .withButton ("Ask me next time"),
-                                      [this, song = project->root_path()] (int result)
+                                          .withButton ("Delete it...")
+                                          .withButton ("Ask me next time"), // The last is 0, as Escape is.
+                                      [this, left, song = project->root_path()] (int result)
                                       {
                                           // Another song may be open by now.
-                                          if (result != 1 || ! project->is_on_disk() || project->root_path() != song)
+                                          if (result == 0 || ! project->is_on_disk() || project->root_path() != song)
                                               return;
+                                          if (result == 2)
+                                              return discardRecordings (left);
                                           try { recovering.emplace (project->recover_recordings()); }
                                           catch (const std::exception& e) { showError ("Couldn't recover the recording", e); }
+                                      });
+    }
+
+    /** Nobody wants what was recorded: sure? It can't be brought back. */
+    void discardRecordings (const juce::String& left)
+    {
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                          .withIconType (juce::MessageBoxIconType::WarningIcon)
+                                          .withTitle ("Delete the unfinished recording?")
+                                          .withMessage ("What was recorded of " + left + " is deleted for good. This can't be undone.")
+                                          .withButton ("Delete it")
+                                          .withButton ("Don't delete it"),
+                                      [this, song = project->root_path()] (int result)
+                                      {
+                                          if (result != 1 || ! project->is_on_disk() || project->root_path() != song)
+                                              return;
+                                          try { project->discard_recordings(); }
+                                          catch (const std::exception& e) { showError ("Couldn't delete the recording", e); }
                                       });
     }
 

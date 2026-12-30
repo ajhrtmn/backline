@@ -31,7 +31,7 @@ impl ModPlace {
         ModPlace {
             node: n.id.clone(),
             slot: slot as i32,
-            at: format!("{} {}", quote(&n.path), slot + 1),
+            at: format!("{} {}", quote(&n.called), slot + 1),
         }
     }
 
@@ -39,7 +39,7 @@ impl ModPlace {
         ModPlace {
             node: n.id.clone(),
             slot: -1,
-            at: format!("{} instrument", quote(&n.path)),
+            at: format!("{} instrument", quote(&n.called)),
         }
     }
 }

@@ -382,7 +382,7 @@ impl App {
     }
 
     fn selected_path(&self) -> Option<&str> {
-        self.selected().map(|n| n.path.as_str())
+        self.selected().map(|n| n.called.as_str())
     }
 
     /// Do it, or queue its command for the next frame.

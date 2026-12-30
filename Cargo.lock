@@ -563,7 +563,6 @@ dependencies = [
  "cxx",
  "cxx-build",
  "hound",
- "proptest",
  "rtrb",
  "tempfile",
  "tracing",
@@ -652,7 +651,6 @@ dependencies = [
  "bl-templates",
  "blake3",
  "hound",
- "proptest",
  "rusqlite",
  "serde",
  "serde_json",
@@ -673,9 +671,6 @@ dependencies = [
 [[package]]
 name = "bl-meters"
 version = "0.0.1"
-dependencies = [
- "proptest",
-]
 
 [[package]]
 name = "bl-metrics"

@@ -15,6 +15,7 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -96,6 +97,29 @@ jobs:
           path: crates/*/proptest-regressions
           if-no-files-found: ignore
 
+  hunt:
+    name: Hunt through the window
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # Hands that run any command, press any key or menu item, and click and
+      # drag anywhere. BL_SEED=<it> BL_HANDS=1 BL_TELL=1 plays one again and
+      # says each step. Fast code, with the checks of a debug build.
+      - name: Any hand finds a window that holds
+        env:
+          CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS: "true"
+          CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS: "true"
+        run: BL_SEED=$(( GITHUB_RUN_NUMBER * 10000 )) BL_HANDS=3000 cargo test --release -p bl-webui --lib -- hand_finds
+      - name: Memory that's never given back
+        if: always()
+        run: scripts/leaks.sh rust
+      - name: Code nothing uses
+        if: always()
+        run: scripts/dead-code.py
+
   engine-fuzz:
     name: Deep engine fuzz
     runs-on: ubuntu-24.04
@@ -153,6 +177,9 @@ jobs:
       - name: Why a track is silent, in new songs
         if: always()
         run: BL_SEED=$(( GITHUB_RUN_NUMBER * 1000 )) BL_SONGS=900 cargo test -p bl-engine --test silence
+      - name: Memory the C++ side never gives back
+        if: always()
+        run: scripts/leaks.sh cpp
 
   advisories:
     name: Dependency advisories
@@ -165,7 +192,7 @@ jobs:
 
   report:
     name: Open an issue on failure
-    needs: [fuzz, engine-fuzz, advisories]
+    needs: [fuzz, hunt, engine-fuzz, advisories]
     # Out of time counts as "cancelled", and is a failure too.
     if: (failure() || cancelled()) && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
@@ -173,7 +200,21 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        # What fell and how to play it again, so nobody has to read the logs.
         run: |
+          {
+            echo "The nightly run failed: $RUN_URL"
+            jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=50"
+            gh api "$jobs" --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "cancelled") | "\(.id) \(.name)"' |
+              while read -r id name; do
+                printf '\n**%s**\n```\n' "$name"
+                curl -sSL -H "Authorization: Bearer $GH_TOKEN" \
+                  "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" |
+                  sed 's/\x1b\[[0-9;]*m//g' | cut -c30- |
+                  grep -aE -A2 "panicked at|^replay:|^  FAIL|^\[ FAIL|EXCEPTION|bytes:|: nowhere|: only tests|^error" |
+                  grep -avE "^--$|RUST_BACKTRACE" | cut -c1-300 | head -40
+                echo '```'
+              done
+          } > body.md
           gh issue create -R "$GITHUB_REPOSITORY" \
-            --title "Nightly deep tests failed ($(date -u +%Y-%m-%d))" \
-            --body "The nightly fuzz, performance or advisory run failed: $RUN_URL"
+            --title "Nightly deep tests failed ($(date -u +%Y-%m-%d))" --body-file body.md

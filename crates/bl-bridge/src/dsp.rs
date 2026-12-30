@@ -27,7 +27,6 @@ pub struct Dsp {
     latency: u32,
     gain_match: AtomicBool,
     delta: AtomicBool,
-    trim: AtomicU32,
     bypass: AtomicBool,
     /// The processor listens to a sidechain key.
     keyed: bool,
@@ -76,7 +75,6 @@ pub fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>, String> {
         reduction: AtomicU32::new(0f32.to_bits()),
         gain_match: AtomicBool::new(false),
         delta: AtomicBool::new(false),
-        trim: AtomicU32::new(0f32.to_bits()),
     }))
 }
 
@@ -149,11 +147,6 @@ impl Dsp {
     /// processed one) instead.
     pub fn set_bypass(&self, bypass: bool) {
         self.bypass.store(bypass, Ordering::Relaxed);
-    }
-
-    /// The gain-match trim now, dB.
-    pub fn match_trim_db(&self) -> f32 {
-        f32::from_bits(self.trim.load(Ordering::Relaxed))
     }
 
     /// Forget envelopes and delay lines at the next block (a transport jump).
@@ -233,7 +226,6 @@ impl Dsp {
         self.shown.rt_show(slot.positions());
         self.reduction
             .store(slot.reduction_db().to_bits(), Ordering::Relaxed);
-        self.trim.store(slot.trim_db().to_bits(), Ordering::Relaxed);
     }
 }
 

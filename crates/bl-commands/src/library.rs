@@ -5,7 +5,6 @@
 //! these commands reach the command log or the undo history.
 
 use crate::registry::CommandSpec;
-use crate::time::format_position;
 use crate::{Args, CommandError, Outcome, Result, Workspace};
 use bl_loops::{Facts, Follow, LoopKey, Song};
 use bl_model::Key;
@@ -339,11 +338,6 @@ pub(crate) const SPECS: &[CommandSpec] = &[
         },
     },
 ];
-
-/// How long a sound lasts, the way the ruler writes it.
-pub fn length_text(seconds: f64) -> String {
-    format_position((seconds.clamp(0.0, 360_000.0) * 1_000.0) as i64, 1_000)
-}
 
 #[cfg(test)]
 mod tests {

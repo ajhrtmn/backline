@@ -261,7 +261,7 @@ Try: Bounce a synth line, then cut it up like any recording.
 
 ## silence: Why can't I hear this?
 
-Every reason in the song that this track is silent where the playhead is, each with a button that puts it right: a mute, a solo somewhere else, a fader or a send that's down, automation, something switched off, a clip that's muted, a missing sound, no input. If there are several, all of them are there, and it's heard once the last is gone.
+Says why this track is silent where the playhead is, with a button that puts each reason right. It may be a mute, a solo somewhere else, a fader or a send that's down, automation, something switched off, a clip that's muted, a missing sound or no input. If there are several, all of them are there, and it's heard once the last is gone.
 
 If nothing in the song keeps it quiet, a plugin may: leave them out one at a time. After that it's the speakers, and "No sound?" walks there.
 

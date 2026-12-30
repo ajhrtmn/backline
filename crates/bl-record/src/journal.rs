@@ -3,7 +3,7 @@
 //! whole line. Reading one trusts nothing in it.
 
 use crate::passes::{passes, Mark, Punch};
-use crate::{wav, Recording, Taken};
+use crate::{held, wav, Held, Recording, Taken};
 use bl_assets::bwf::{write_bext, BextInfo};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -89,13 +89,16 @@ impl Story {
 pub(crate) struct Journal {
     file: File,
     pub path: PathBuf,
+    pub held: Held,
 }
 
 impl Journal {
     pub fn start(folder: &Path, stem: &str, head: &Head) -> io::Result<Journal> {
         let path = folder.join(format!("{stem}.{ENDING}"));
+        // Before there's anything to find.
+        let held = Held::of(&path);
         let file = File::options().write(true).create_new(true).open(&path)?;
-        let mut j = Journal { file, path };
+        let mut j = Journal { file, path, held };
         j.say(&[Line::Recording(head.clone())])?;
         Ok(j)
     }
@@ -122,7 +125,8 @@ pub struct Left {
     pub wanted: bool,
 }
 
-/// The recordings left behind in `folder`, oldest first.
+/// The recordings left behind in `folder`, oldest first; none that somebody
+/// here has in hand.
 pub fn left_behind(folder: &Path) -> Vec<Left> {
     let Ok(dir) = fs::read_dir(folder) else {
         return Vec::new();
@@ -130,6 +134,7 @@ pub fn left_behind(folder: &Path) -> Vec<Left> {
     let mut journals: Vec<PathBuf> = dir
         .filter_map(|e| Some(e.ok()?.path()))
         .filter(|p| p.extension().is_some_and(|e| e == ENDING))
+        .filter(|p| !held::is_held(p))
         .collect();
     journals.sort();
     journals.iter().filter_map(|p| read(p)).collect()
@@ -190,6 +195,7 @@ impl Left {
     /// end, so not on the window's thread. A file that's gone or damaged is
     /// left out, and `problem` says so.
     pub fn mend(&self) -> Recording {
+        let held = Held::of(&self.journal);
         let folder = self.journal.parent().unwrap_or(Path::new(""));
         let h = &self.head;
         let mut files = Vec::new();
@@ -228,6 +234,7 @@ impl Left {
             lost: self.story.lost,
             problem,
             journal: self.journal.clone(),
+            held: Some(held.into()),
         }
     }
 

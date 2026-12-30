@@ -3,6 +3,7 @@
 
 use crate::{CommandError, Result};
 use bl_model::{NodeId, NodeSnapshot, ProjectSnapshot};
+use std::collections::HashMap;
 
 /// Every node with its path ("Drums/Kick"), in tree order.
 pub(crate) fn with_paths(snap: &ProjectSnapshot) -> Vec<(String, &NodeSnapshot)> {
@@ -25,8 +26,51 @@ pub(crate) fn with_paths(snap: &ProjectSnapshot) -> Vec<(String, &NodeSnapshot)>
     out
 }
 
+/// Which of these, each by its name and its path, somebody means: by name,
+/// by path, then either in other capitals. The first of those that fits any
+/// decides. `Err` has all it could be; none if there's nothing like it.
+fn pick<'a>(all: impl Iterator<Item = (&'a str, &'a str)>, what: &str) -> Fits {
+    let (mut named, mut placed, mut loose) = (Vec::new(), Vec::new(), Vec::new());
+    for (i, (name, path)) in all.enumerate() {
+        if name == what {
+            named.push(i);
+        }
+        if path == what {
+            placed.push(i);
+        }
+        if name.eq_ignore_ascii_case(what) || path.eq_ignore_ascii_case(what) {
+            loose.push(i);
+        }
+    }
+    let fits = [named, placed, loose].into_iter().find(|f| !f.is_empty());
+    match fits.unwrap_or_default()[..] {
+        [one] => Ok(one),
+        ref many => Err(many.to_vec()),
+    }
+}
+
+type Fits = std::result::Result<usize, Vec<usize>>;
+
+/// The track somebody means, among any that know their name and path; `Err`
+/// says why it's not clear. `called` is what to call the `i`th for certain.
+pub fn one<'a>(
+    all: impl Iterator<Item = (&'a str, &'a str)>,
+    what: &str,
+    called: impl Fn(&[usize]) -> Vec<String>,
+) -> std::result::Result<usize, String> {
+    pick(all, what).map_err(|could| {
+        if could.is_empty() {
+            return format!("there's no track or stack called \"{what}\"");
+        }
+        let some = called(&could[..could.len().min(5)]);
+        let some: Vec<String> = some.iter().map(|c| crate::quote(c)).collect();
+        let (n, some) = (could.len(), some.join(", "));
+        format!("{n} tracks are called \"{what}\"; say which: {some}")
+    })
+}
+
 /// Find one node. Errors say what was looked for and, when a name is shared,
-/// list the paths that would tell them apart.
+/// what would tell them apart.
 pub(crate) fn node<'a>(snap: &'a ProjectSnapshot, what: &str) -> Result<&'a NodeSnapshot> {
     let all = with_paths(snap);
     if let Ok(id) = what.parse::<NodeId>() {
@@ -34,39 +78,46 @@ pub(crate) fn node<'a>(snap: &'a ProjectSnapshot, what: &str) -> Result<&'a Node
             return Ok(n);
         }
     }
-    let pick = |matches: Vec<&(String, &'a NodeSnapshot)>| -> Option<Result<&'a NodeSnapshot>> {
-        match matches.len() {
-            0 => None,
-            1 => Some(Ok(matches[0].1)),
-            n => Some(Err(CommandError::Failed(format!(
-                "{n} tracks are called \"{what}\"; say which with its path: {}",
-                matches
-                    .iter()
-                    .take(5)
-                    .map(|(p, _)| crate::quote(p))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )))),
-        }
+    let words = |could: &[usize]| {
+        let all = called(snap);
+        could.iter().map(|&i| all[i].1.clone()).collect()
     };
-    let exact: Vec<_> = all.iter().filter(|(_, n)| n.name == what).collect();
-    if let Some(r) = pick(exact) {
-        return r;
+    let each = all.iter().map(|(p, n)| (n.name.as_str(), p.as_str()));
+    let found = one(each, what, words).map_err(CommandError::Failed)?;
+    Ok(all[found].1)
+}
+
+/// What a command line can call each node and be understood, in tree order:
+/// its path, or its id when the path could be another's or means something
+/// else to a command. Whatever writes command lines calls tracks this.
+pub fn called(snap: &ProjectSnapshot) -> Vec<(NodeId, String)> {
+    const WORDS: [&str; 7] = ["master", "main", "all", "none", "off", "on", "no"];
+    let all = with_paths(snap);
+    let (mut names, mut paths) = (HashMap::new(), HashMap::new());
+    for (p, n) in &all {
+        *names.entry(n.name.as_str()).or_insert(0) += 1;
+        *paths.entry(p.as_str()).or_insert(0) += 1;
     }
-    let by_path: Vec<_> = all.iter().filter(|(p, _)| p == what).collect();
-    if let Some(r) = pick(by_path) {
-        return r;
-    }
-    let loose: Vec<_> = all
-        .iter()
-        .filter(|(p, n)| n.name.eq_ignore_ascii_case(what) || p.eq_ignore_ascii_case(what))
-        .collect();
-    if let Some(r) = pick(loose) {
-        return r;
-    }
-    Err(CommandError::Failed(format!(
-        "there's no track or stack called \"{what}\""
-    )))
+    let sure = |p: &str, n: &NodeSnapshot| {
+        // As `node` looks: a name first, then a path.
+        let one = match names.get(p) {
+            Some(many) => *many == 1 && n.name == p,
+            None => paths.get(p) == Some(&1),
+        };
+        one && p.trim() == p
+            && !p.is_empty()
+            && !p.starts_with('-')
+            && !p.contains(',')
+            && !p.contains("..")
+            && !p.chars().any(char::is_control)
+            && p.parse::<NodeId>().is_err()
+            && !WORDS.iter().any(|w| p.eq_ignore_ascii_case(w))
+    };
+    let words = all.iter().map(|(p, n)| match sure(p, n) {
+        true => (n.id, p.clone()),
+        false => (n.id, n.id.to_string()),
+    });
+    words.collect()
 }
 
 /// The path of a node, for messages.
@@ -103,5 +154,40 @@ mod tests {
         assert!(node(&s, "Snare").is_err());
         assert!(node(&s, "").is_err());
         assert_eq!(path_of(&s, kick), "Drums/Kick");
+    }
+    /// Same names, nested ones, and names a command reads as something else.
+    #[test]
+    fn whatever_tracks_are_called_a_line_can_name_each_one() {
+        const NAMES: [&str; 14] = [
+            "Vox", "Vox", "vox", "master", "main", "off", "--to", "a,b", "a..b", "", " ", "x\"y",
+            "3@1", "Vox/Vox",
+        ];
+        let mut p = Project::new(Some(1)).unwrap();
+        for _ in 0..2 {
+            for name in NAMES {
+                let stack = p.add_node(None, NodeKind::SummingStack, "Vox").unwrap();
+                p.rename(stack, name).ok();
+                let inside = p.add_node(Some(stack), NodeKind::AudioTrack, "Vox");
+                p.rename(inside.unwrap(), name).ok();
+            }
+        }
+        let s = p.snapshot();
+        let called = called(&s);
+        assert_eq!(called.len(), 56);
+        for (id, what) in called {
+            let line = format!("mute {} on", crate::quote(&what));
+            let words = crate::tokenize(&line).unwrap();
+            assert_eq!(words.len(), 3, "{line}");
+            assert_eq!(node(&s, &words[1]).unwrap().id, id, "{line}");
+        }
+    }
+
+    #[test]
+    fn a_name_two_have_says_words_that_tell_them_apart() {
+        let mut p = Project::new(Some(1)).unwrap();
+        let ids = [0, 1].map(|_| p.add_node(None, NodeKind::AudioTrack, "Vox").unwrap());
+        let s = p.snapshot();
+        let e = node(&s, "Vox").unwrap_err().to_string();
+        assert!(ids.iter().all(|id| e.contains(&id.to_string())), "{e}");
     }
 }

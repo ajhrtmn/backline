@@ -31,7 +31,7 @@ mod inserts;
 mod instruments;
 pub mod library;
 mod log;
-mod lookup;
+pub mod lookup;
 mod media;
 pub mod mend;
 mod midifx;

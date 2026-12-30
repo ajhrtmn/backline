@@ -146,6 +146,7 @@ fi
 
 if [ "$mode" != web ]; then
   cargo fmt --all --check
+  scripts/dead-code.py
   cargo clippy --workspace --all-targets -- -D warnings
   run_tests --workspace
 fi

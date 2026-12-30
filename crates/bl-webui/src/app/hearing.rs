@@ -250,7 +250,7 @@ impl App {
         let path = if n.kind == "master" {
             "master".into()
         } else {
-            quote(&n.path)
+            quote(&n.called)
         };
         let line = format!("compare.without {path} {} {setting}", slot + 1);
         Some(line.trim_end().to_owned())

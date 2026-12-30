@@ -74,14 +74,6 @@ impl MusicalTyping {
         self.velocity
     }
 
-    /// The key that plays `pitch` at the current octave, for drawing key caps.
-    pub fn key_for(&self, pitch: u8) -> Option<&'static str> {
-        let base = (i16::from(self.octave) + 1) * 12;
-        KEYS.iter()
-            .find(|(_, s)| base + s == i16::from(pitch))
-            .map(|(k, _)| *k)
-    }
-
     /// Each key and the pitch it plays at the current octave, lowest first;
     /// not those above what MIDI has.
     pub fn keys(&self) -> impl Iterator<Item = (&'static str, u8)> + '_ {
@@ -168,7 +160,6 @@ mod tests {
             }),
             "lower case too"
         );
-        assert_eq!(m.key_for(61), Some("W"));
     }
 
     #[test]

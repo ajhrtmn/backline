@@ -13,10 +13,6 @@ pub fn meter_bank_new(slots: u32) -> Box<MeterBank> {
 }
 
 impl MeterBank {
-    pub fn slot_count(&self) -> u32 {
-        self.0.len() as u32
-    }
-
     pub fn prepare_slot(&self, slot: u32, rate: f64, channels: u32, true_peak: bool) {
         self.0
             .prepare(slot as usize, rate, channels as usize, true_peak);

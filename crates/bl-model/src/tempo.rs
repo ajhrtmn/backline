@@ -428,11 +428,6 @@ impl TempoMap {
         some.copied().fold(f64::INFINITY, f64::min)
     }
 
-    /// Samples to a quarter note at a place in quarter notes.
-    pub fn frames_per_quarter(&self, quarter: f64) -> f64 {
-        self.per_quarter[self.step_at(quarter)]
-    }
-
     fn meter_index(&self, quarter: f64) -> usize {
         self.meter_from.partition_point(|&f| f <= quarter).max(1) - 1
     }

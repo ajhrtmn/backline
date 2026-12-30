@@ -650,9 +650,6 @@ mod ffi {
         fn save(self: &Project) -> Result<Vec<u8>>;
         fn title(self: &Project) -> String;
         fn sample_rate(self: &Project) -> u32;
-        /// The tempo and meter the song starts in.
-        fn tempo_bpm(self: &Project) -> f64;
-        fn meter_text(self: &Project) -> String;
         /// Where the bars start, in seconds, up to `seconds` (or 10,000 bars).
         fn bar_starts(self: &Project, seconds: f64) -> Vec<f64>;
         fn nodes(self: &Project) -> Vec<BridgeNode>;
@@ -952,7 +949,6 @@ mod ffi {
         fn record(self: &Capture, from: i64, to: i64);
         fn punch_in(self: &Capture, from: i64, to: i64);
         fn punch_out(self: &Capture);
-        fn is_wanted(self: &Capture) -> bool;
         /// Why it can't go on, or "".
         fn problem(self: &Capture) -> String;
         fn stop(self: &Capture);
@@ -1134,7 +1130,6 @@ mod ffi {
         unsafe fn attach_gl(self: &mut CanvasPainter, gl_loader: usize) -> Result<()>;
         /// Free GL resources; call with the context still current.
         fn detach_gl(self: &mut CanvasPainter);
-        fn has_gl(self: &CanvasPainter) -> bool;
         /// The processor does the painting (GL thread, context current).
         fn is_software(self: &CanvasPainter) -> bool;
         /// Paint the newest frame: milliseconds taken, or -1 if none.
@@ -1174,8 +1169,6 @@ mod ffi {
         fn usage_hidden(self: &Canvas) -> bool;
         /// The audio device, for the Settings window (§2s).
         fn set_audio_setup(self: &mut Canvas, setup: &BridgeAudioSetup);
-        /// Open the Settings window (the shell's menu).
-        fn open_settings(self: &mut Canvas);
         /// Another song is open: if something's wrong with its files, a
         /// window says so.
         fn look_over(self: &mut Canvas, project: &Project, now_ms: i64);
@@ -1276,7 +1269,6 @@ mod ffi {
         /// Any thread: release every note / stop every voice, next block.
         fn all_notes_off_soon(self: &Instr);
         fn silence_soon(self: &Instr);
-        fn sounding(self: &Instr) -> u32;
         fn held(self: &Instr) -> u32;
         fn dropped_events(self: &Instr) -> u32;
         /// Not the audio thread: play (velocity > 0) or release a note at
@@ -1343,7 +1335,6 @@ mod ffi {
         fn gains_new() -> Box<Gains>;
         fn follow_strip(self: &Gains, song: &EngineSong, row: i32);
         fn follow_send(self: &Gains, song: &EngineSong, row: u32, send: u32);
-        fn unity(self: &Gains);
         fn level_db(self: &Gains) -> f64;
         fn pan(self: &Gains) -> f64;
         fn describe(self: &Gains) -> String;
@@ -1363,7 +1354,6 @@ mod ffi {
 
         type Dsp;
         fn dsp_new(kind: &str, rate: f64) -> Result<Box<Dsp>>;
-        fn param_count(self: &Dsp) -> u32;
         /// Any thread; the audio thread applies it at its next block.
         fn set_param(self: &Dsp, index: u32, value: f32);
         /// Its modulators, before it plays (these allocate).
@@ -1384,7 +1374,6 @@ mod ffi {
         fn set_mix(self: &Dsp, percent: f32);
         /// Pass the dry sound, exactly as late as the processed one.
         fn set_bypass(self: &Dsp, bypass: bool);
-        fn match_trim_db(self: &Dsp) -> f32;
         /// Audio thread: process in place. `right` may be null (mono).
         unsafe fn rt_process(self: &Dsp, left: *mut f32, right: *mut f32, frames: u32);
         /// As rt_process, with a sidechain key (`key_left` null for none;
@@ -1442,7 +1431,6 @@ mod ffi {
         // Smart meters: one slot per track and one for the master.
         type MeterBank;
         fn meter_bank_new(slots: u32) -> Box<MeterBank>;
-        fn slot_count(self: &MeterBank) -> u32;
         /// Set a slot up (allocates): when the audio for it is prepared.
         fn prepare_slot(self: &MeterBank, slot: u32, rate: f64, channels: u32, true_peak: bool);
         /// Audio thread: measure one block. `right` may be null (mono).
@@ -1477,16 +1465,11 @@ mod ffi {
         fn stream_safe_from_env();
         /// Text for the screen: unchanged unless stream-safe mode is on.
         fn redact_text(text: &str) -> String;
-        /// A path for the screen: `~` for home; two parts in stream-safe mode.
-        fn display_path(path: &str) -> String;
-        fn track_times_ns(count: u32) -> Vec<u32>;
         fn metrics_warm_up();
 
         // Audio thread only: never allocate, lock or block.
         fn rt_xrun(at_sample: u64);
         fn rt_audio_load(load: f32);
-        fn rt_track_time(track: u32, nanos: u32);
-        fn rt_plugin_latency_changed(track: u32, samples: u32);
     }
 }
 
@@ -1730,11 +1713,9 @@ impl Project {
     fn sample_rate(&self) -> u32 {
         self.model().snapshot().sample_rate
     }
+    #[cfg(test)]
     fn tempo_bpm(&self) -> f64 {
         self.model().tempo_map().start_bpm()
-    }
-    fn meter_text(&self) -> String {
-        self.model().tempo_map().start_meter().to_string()
     }
     fn bar_starts(&self, seconds: f64) -> Vec<f64> {
         let map = self.model().tempo_map();
@@ -2347,12 +2328,6 @@ fn stream_safe_from_env() {
 fn redact_text(text: &str) -> String {
     bl_privacy::redact(text)
 }
-fn display_path(path: &str) -> String {
-    bl_privacy::display_path(std::path::Path::new(path))
-}
-fn track_times_ns(count: u32) -> Vec<u32> {
-    bl_metrics::track_times_ns(count as usize)
-}
 fn metrics_warm_up() {
     bl_metrics::warm_up()
 }
@@ -2362,12 +2337,6 @@ fn rt_xrun(at_sample: u64) {
 }
 fn rt_audio_load(load: f32) {
     bl_metrics::rt_audio_load(load)
-}
-fn rt_track_time(track: u32, nanos: u32) {
-    bl_metrics::rt_track_time(track as usize, nanos)
-}
-fn rt_plugin_latency_changed(track: u32, samples: u32) {
-    bl_metrics::rt_event(bl_metrics::RtEvent::PluginLatencyChanged { track, samples })
 }
 
 #[cfg(test)]
@@ -2616,6 +2585,26 @@ mod tests {
         let c = p.recover_recordings().unwrap();
         assert_eq!(p.add_capture(c).unwrap(), "");
         assert_eq!(p.discard_recordings().unwrap(), 0);
+
+        // Backline went away in the middle of one, and nobody wants it.
+        let c = p.start_capture(&onto.nodes, how()).unwrap();
+        c.record(plan.from, plan.to);
+        feed(&c);
+        assert_eq!(
+            p.discard_recordings().unwrap(),
+            0,
+            "not the one that's running"
+        );
+        drop(c);
+        // It's a leftover once its last bytes are on the disk.
+        let began = std::time::Instant::now();
+        while !p.unfinished_recordings().contains("Vox") {
+            assert!(began.elapsed().as_secs() < 20, "nothing is left of it");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert_eq!(p.discard_recordings().unwrap(), 1);
+        assert_eq!(p.unfinished_recordings(), "", "asked about once");
+        assert!(root.join("Audio Files").join("Vox take 01.wav").exists());
         // Not in a folder: said.
         assert!(project_new()
             .unwrap()

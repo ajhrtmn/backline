@@ -55,6 +55,9 @@ pub struct NodeView {
     pub kind: &'static str,
     pub name: String,
     pub path: String,
+    /// What a command line calls it ([`bl_commands::lookup::called`]): the
+    /// path is for reading, and two tracks can have the same.
+    pub called: String,
     pub depth: usize,
     pub fader_db: f64,
     pub pan: f64,
@@ -114,6 +117,7 @@ impl NodeView {
             kind: "master",
             name: "Master".into(),
             path: "master".into(),
+            called: "master".into(),
             depth: 0,
             fader_db: snap.settings.master_fader_db,
             pan: 0.0,
@@ -600,6 +604,22 @@ impl SongView {
         self
     }
 
+    /// The track or stack somebody means, as a command finds it: by id, name
+    /// or path. `Err` says why not, or which it could be.
+    pub fn find(&self, what: &str) -> Result<usize, String> {
+        let what = what.trim();
+        if let Some(i) = self.nodes.iter().position(|n| n.id == what) {
+            return Ok(i);
+        }
+        let each = self.nodes.iter().map(|n| (&*n.name, &*n.path));
+        bl_commands::lookup::one(each, what, |could| {
+            could
+                .iter()
+                .map(|&i| self.nodes[i].called.clone())
+                .collect()
+        })
+    }
+
     pub fn of(p: &Project) -> Self {
         let versions = p.versions().into_iter().map(|v| VersionView {
             id: v.id,
@@ -633,7 +653,14 @@ impl SongView {
         let mut on_at: Vec<bool> = Vec::new();
         let mut heard_at: Vec<bool> = Vec::new();
         let mut away_at: Vec<bool> = Vec::new();
-        for (depth, n) in snap.walk() {
+        // Both go down the tree in order.
+        let called = bl_commands::lookup::called(snap);
+        for ((depth, n), (_, called)) in snap.walk().into_iter().zip(called) {
+            // Never a name that's not to be shown.
+            let called = match bl_privacy::redact(&called) == called {
+                true => called,
+                false => n.id.to_string(),
+            };
             stack.truncate(depth);
             stack.push(n.name.clone());
             on_at.truncate(depth);
@@ -652,6 +679,7 @@ impl SongView {
                 kind: n.kind.as_str(),
                 name: bl_privacy::redact(&n.name),
                 path: bl_privacy::redact(&stack.join("/")),
+                called,
                 depth,
                 fader_db: n.fader_db,
                 pan: n.pan,

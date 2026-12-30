@@ -688,7 +688,7 @@ impl EditState {
                 };
                 out.push(format!(
                     "{word} {} {}",
-                    quote(&track.path),
+                    quote(&track.called),
                     if on { "off" } else { "on" }
                 ));
             }
@@ -1146,7 +1146,7 @@ pub fn lanes(
             let mut hit = ClipHit {
                 clip: c.clone(),
                 track: n.id.clone(),
-                track_path: n.path.clone(),
+                track_path: n.called.clone(),
                 rect: r,
                 group: Vec::new(),
                 midi: n.kind == "instrument_track",
@@ -2076,7 +2076,7 @@ fn folded_lane(
             st.hits.push(ClipHit {
                 clip: c.clone(),
                 track: child.id.clone(),
-                track_path: child.path.clone(),
+                track_path: child.called.clone(),
                 // The whole row's height, so thin rows are easy to grab.
                 rect: Rect::from_x_y_ranges(r.x_range(), y0..=y0 + h.max(4.0)),
                 group,
@@ -2564,7 +2564,7 @@ fn gesture(
             let row = rows.iter().find(|(_, r)| r.y_range().contains(p.y));
             let to = row.and_then(|&(i, r)| {
                 let n = &view.nodes[i];
-                (n.id != d.hit.track && !n.kind.ends_with("stack")).then(|| (n.path.clone(), r))
+                (n.id != d.hit.track && !n.kind.ends_with("stack")).then(|| (n.called.clone(), r))
             });
             Gesture::Move {
                 start: snap(c.start + ds),

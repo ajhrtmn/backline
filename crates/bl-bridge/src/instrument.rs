@@ -203,7 +203,8 @@ impl Instr {
         fits
     }
 
-    /// Voices sounding after the last block (for tests and the meter).
+    /// Voices sounding after the last block.
+    #[cfg(test)]
     pub fn sounding(&self) -> u32 {
         self.sounding.load(Ordering::Relaxed)
     }

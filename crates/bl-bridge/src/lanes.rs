@@ -159,7 +159,8 @@ impl Gains {
         self.put(song.core.send_gains(row as usize, send as usize));
     }
 
-    /// Change nothing (a freeze is made before the fader).
+    /// Change nothing.
+    #[cfg(test)]
     pub fn unity(&self) {
         self.put(StripGains::default());
     }

@@ -375,10 +375,6 @@ impl Canvas {
         self.listen();
     }
 
-    pub fn open_settings(&mut self) {
-        self.0.app_mut().open_settings(true);
-    }
-
     pub fn look_over(&mut self, project: &Project, now_ms: i64) {
         self.0.app_mut().look_over(project, now_ms);
     }
@@ -787,6 +783,7 @@ impl CanvasPainter {
         let _ = catch_unwind(AssertUnwindSafe(|| self.0.detach_gl()));
     }
 
+    #[cfg(test)]
     pub fn has_gl(&self) -> bool {
         self.0.has_gl()
     }

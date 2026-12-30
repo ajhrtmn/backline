@@ -124,11 +124,6 @@ impl Timeline {
     pub fn shows(&self, at: i64, width: f64) -> bool {
         (0.0..width).contains(&self.x_of(at.max(0) as f64))
     }
-
-    /// True when single samples are far enough apart to draw as points.
-    pub fn shows_samples(&self) -> bool {
-        self.samples_per_px <= 0.25
-    }
 }
 
 #[cfg(test)]

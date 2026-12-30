@@ -535,28 +535,6 @@ pub fn plan_delete(snap: &ProjectSnapshot, id: &ClipId, mode: EditMode) -> Resul
     Ok(plan)
 }
 
-/// Split at `at` (snapped in grid mode).
-pub fn plan_split(
-    snap: &ProjectSnapshot,
-    id: &ClipId,
-    at: i64,
-    mode: EditMode,
-    grid: &Grid,
-) -> Result<Plan> {
-    find(snap, id)?;
-    let at = if mode == EditMode::Grid {
-        grid.snap(at)
-    } else {
-        at
-    };
-    Ok(Plan {
-        steps: vec![Step::Split {
-            clip: id.clone(),
-            at,
-        }],
-    })
-}
-
 /// Nudge clips by `steps` grid steps (A / Q). They move together: if one
 /// would go before the song's start, all move only as far as it can.
 pub fn plan_nudge(

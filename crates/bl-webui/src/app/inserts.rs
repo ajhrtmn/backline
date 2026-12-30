@@ -323,7 +323,7 @@ impl App {
             }
         }
 
-        let path = quote(&n.path);
+        let path = quote(&n.called);
         let dropped = resp.dnd_release_payload::<SlotDrag>();
         if let Some(x) = ins {
             let dot = ui.interact(dot_rect(r), resp.id.with("dot"), Sense::click());
@@ -398,7 +398,7 @@ impl App {
                             let all = self.view.nodes.iter().chain([&self.view.master]);
                             for to in all.filter(|to| to.id != n.id && to.kind != "folder_stack") {
                                 if ui.button(&to.name).clicked() {
-                                    let to = quote(&to.path);
+                                    let to = quote(&to.called);
                                     out.push(format!("insert.copy {path} {} --to {to}", i + 1));
                                     ui.close();
                                 }
@@ -432,7 +432,7 @@ impl App {
                 let mut all = self.view.nodes.iter().chain([&self.view.master]);
                 let from = all.find(|m| m.id == p.node);
                 if let Some(from) = from.filter(|m| m.id != n.id || p.from != i) {
-                    let (from, slot) = (quote(&from.path), p.from + 1);
+                    let (from, slot) = (quote(&from.called), p.from + 1);
                     out.push(format!("insert.copy {from} {slot} {} --to {path}", i + 1));
                     self.open_insert = None;
                 }
@@ -466,7 +466,7 @@ impl App {
                 ui.set_width(ui.available_width());
                 self.slot_controls(ui, t, n, i, ins, out);
                 if self.lost.has(n, Some(i)) {
-                    let track = quote(&n.path);
+                    let track = quote(&n.called);
                     let line = |what: &str| format!("insert.settings {track} {} {what}", i + 1);
                     super::lost::ask(ui, t, &ins.name, &line, out);
                 }
@@ -485,7 +485,7 @@ impl App {
                     ui.label(RichText::new("No settings.").size(t.size(0)).color(t.muted));
                     return;
                 }
-                let p = quote(&n.path);
+                let p = quote(&n.called);
                 // Sidechain: listen to another track instead. On a row of its
                 // own: a track can have any name.
                     if ins.keyed && n.id != MASTER {
@@ -504,7 +504,7 @@ impl App {
                                 for x in self.view.nodes.iter().filter(|x| x.id != n.id && x.kind != "folder_stack") {
                                     let on = ins.sidechain.as_deref() == Some(x.id.as_str());
                                     if ui.selectable_label(on, &x.path).clicked() {
-                                        out.push(format!("insert.sidechain {p} {} {}", i + 1, quote(&x.path)));
+                                        out.push(format!("insert.sidechain {p} {} {}", i + 1, quote(&x.called)));
                                     }
                                 }
                             })
@@ -513,7 +513,7 @@ impl App {
                             .explains("mixer.sidechain");
                     }
                 let set = |id: &str, v: String| {
-                    format!("insert.set {} {} {id} {v}", quote(&n.path), i + 1)
+                    format!("insert.set {} {} {id} {v}", quote(&n.called), i + 1)
                 };
                 let place = ModPlace::insert(n, i);
                 self.plugin_settings(ui, t, ins, &place, &set, out);
@@ -531,7 +531,7 @@ impl App {
         ins: &InsertView,
         out: &mut Vec<String>,
     ) {
-        let p = quote(&n.path);
+        let p = quote(&n.called);
         let place = ModPlace::insert(n, i);
         let set = |_: &str, v: String| format!("insert.mix {p} {} {v}", i + 1);
         let at = |q: &ParamView| ring(ins, q, self.modulated(&place, ins.params.len()));
@@ -906,7 +906,7 @@ mod tests {
             .find(|n| n.kind == "audio_track")
             .unwrap()
             .clone();
-        let p = quote(&n.path);
+        let p = quote(&n.called);
         for k in ["compressor", "gate", "limiter", "utility", "tone", "noise"] {
             app.run(&mut song, &format!("insert.add {p} {k}"), 0);
         }
@@ -963,7 +963,7 @@ mod tests {
             .find(|n| n.kind == "audio_track")
             .unwrap()
             .clone();
-        let p = quote(&n.path);
+        let p = quote(&n.called);
         app.edit.selected_track = Some(n.id.clone());
         for spec in bl_dsp::CATALOG {
             app.run(&mut song, &format!("insert.add {p} {}", spec.kind), 0);

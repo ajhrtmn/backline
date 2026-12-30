@@ -246,11 +246,6 @@ impl Saved {
 }
 
 impl App {
-    /// Another song was opened: show it, not the start page.
-    pub fn song_opened(&mut self) {
-        self.saved.show_start(false);
-    }
-
     /// Before anything draws: read the lists, and finish a save that waited
     /// for the shell to read the plugins' settings.
     pub(super) fn saved_frame(&mut self, ctx: &egui::Context, song: &mut dyn Song, now_ms: i64) {
@@ -320,7 +315,7 @@ impl App {
                 line = pick(ui, &self.saved.patches, "Use on this track");
             }
             if let Some(name) = line {
-                out.push(format!("patch.apply {} {}", quote(&n.path), quote(&name)));
+                out.push(format!("patch.apply {} {}", quote(&n.called), quote(&name)));
             }
             if let Some(name) = pick(ui, &self.saved.patches, "Add as a new track") {
                 out.push(format!("patch.add {}", quote(&name)));
@@ -332,7 +327,7 @@ impl App {
                 "Save this track…"
             };
             if ui.button(label).clicked() {
-                self.name_it(What::Patch, &n.path, &n.name);
+                self.name_it(What::Patch, &n.called, &n.name);
                 ui.close();
             }
         })
@@ -347,7 +342,7 @@ impl App {
             ui.set_min_width(180.0);
             for (name, summary) in bl_commands::stock_strips() {
                 if ui.button(name).on_hover_text(summary).clicked() {
-                    out.push(format!("strip.apply {} {}", quote(&n.path), quote(name)));
+                    out.push(format!("strip.apply {} {}", quote(&n.called), quote(name)));
                     ui.close();
                 }
             }
@@ -361,7 +356,7 @@ impl App {
                 .max_height(260.0)
                 .show(ui, |ui| {
                     if let Some(name) = entries(ui, &self.saved.strips) {
-                        out.push(format!("strip.apply {} {}", quote(&n.path), quote(&name)));
+                        out.push(format!("strip.apply {} {}", quote(&n.called), quote(&name)));
                     }
                 });
             ui.separator();
@@ -372,7 +367,7 @@ impl App {
                 )
                 .clicked()
             {
-                self.name_it(What::Strip, &n.path, &n.name);
+                self.name_it(What::Strip, &n.called, &n.name);
                 ui.close();
             }
         })
@@ -933,7 +928,7 @@ mod tests {
             .find(|n| !is_stack(n))
             .unwrap()
             .clone();
-        let path = quote(&track.path);
+        let path = quote(&track.called);
         let inserts = |n: &NodeView| n.inserts.first().cloned();
         app.run(&mut song, &format!("insert.add {path} compressor"), 0);
         let any = app.view.nodes.iter().find_map(inserts).unwrap();

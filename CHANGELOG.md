@@ -356,3 +356,7 @@
 - **"No sound?"** (Transport menu) walks from the device to the song: the output, LISTEN, a test tone, the song at the playhead. What's in the way has its fix beside it. Typed: `sound.check`.
 - **Standard View** (View menu) puts the window back as it's made; your theme, keys and headers stay, the song isn't touched, and "Back from the Standard View" undoes it. Typed: `view.standard`.
 - All Solos Off (Transport menu, `solo.off`), in one step.
+- Fixed: with two tracks of one name ("Vox" in a stack and "Vox" outside it), their faders, inserts, sends, outputs and the mute and solo keys were refused. The same happened in stream-safe mode to a track whose name is hidden there.
+- Fixed: after a crash in the middle of recording, Backline asked about the unfinished recording at every start and there was no way to say no. "Delete it..." does that, after asking once more.
+- Fixed: once a computer had seen some thousands of tracks, a new track's own height was no longer kept.
+- Fixed: `recording.discard`, typed while recording, deleted the take being recorded, and `recording.recover` could do so to one that had just begun. A recording somebody has in hand is no longer taken for a leftover.

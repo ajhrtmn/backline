@@ -784,6 +784,7 @@ impl Writer {
             lost: story.lost,
             problem,
             journal: self.journal.path,
+            held: Some(self.journal.held.into()),
         }
     }
 }

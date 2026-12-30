@@ -1,0 +1,14 @@
+# What scripts/dead-code.py would name and is meant to be there: a name, then
+# why. A line whose name is used after all is reported, so this stays true.
+stamp_time_reference the tests of WAV files stamp one the way other programs do
+time_writing speed tests take the disk's share off with it
+replay the tests run a session's log again with it
+stretch_all the tests of both stretchers stretch whole sounds with it
+is_idle the writer's tests ask whether every hand has let go
+export_updates merging two people's songs (ADR 0016); tested, not in the app yet
+getLastChannels the tests see what an effect was fed
+wasKeyed the tests see whether a sidechain arrived
+isMidiOnly the tests see that an installed instrument gets our MIDI FX
+getHeld the tests find stuck notes with it
+getNumRenders the tests count renders, so none is made twice
+has_gl the painter's tests run without a screen and make sure of it

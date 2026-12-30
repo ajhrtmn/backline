@@ -73,7 +73,7 @@ impl App {
         out: &mut Vec<String>,
     ) {
         let t = &self.theme;
-        let (track, small) = (quote(&n.path), t.size(0));
+        let (track, small) = (quote(&n.called), t.size(0));
         let line = ui.horizontal(|ui| {
             if !wide {
                 ui.set_height(ROW);
@@ -178,7 +178,7 @@ impl App {
             r.context_menu(|ui| Self::automate_menu(ui, n, target, out));
         }
         if let Some(v) = got.value {
-            out.push(set(&quote(&n.path), s, v, s.pre));
+            out.push(set(&quote(&n.called), s, v, s.pre));
         }
     }
 
@@ -237,7 +237,7 @@ impl App {
         let on = egui::Rect::from_min_max(r.min, egui::pos2(r.left() + 16.0, r.bottom()));
         let on = ui.interact(on, whole.id.with("on"), Sense::click());
         if on.clicked() {
-            out.push(switch(&quote(&n.path), s));
+            out.push(switch(&quote(&n.called), s));
         }
         on.explains("mixer.sendon");
         let whole = whole.on_hover_text(what_it_says(s)).explains("mixer.sends");
@@ -291,7 +291,7 @@ impl App {
         for (id, name, path) in &busses {
             let taken = n.sends.iter().any(|s| &s.to == id);
             if ui.add_enabled(!taken, egui::Button::new(name)).clicked() {
-                out.push(format!("send.set {} {} -12", quote(&n.path), quote(path)));
+                out.push(format!("send.set {} {} -12", quote(&n.called), quote(path)));
                 ui.close();
             }
         }
@@ -302,7 +302,7 @@ impl App {
             out.push(format!("track.add aux {}", quote(&new_bus)));
             out.push(format!(
                 "send.set {} {} -12",
-                quote(&n.path),
+                quote(&n.called),
                 quote(&new_bus)
             ));
             ui.close();
@@ -317,7 +317,7 @@ impl App {
             ("space", "+ Plate and delay returns"),
         ] {
             if ui.button(label).clicked() {
-                out.push(format!("sends.add {preset} --from {}", quote(&n.path)));
+                out.push(format!("sends.add {preset} --from {}", quote(&n.called)));
                 ui.close();
             }
         }
