@@ -8,13 +8,15 @@ cd "$(dirname "$0")/.."
 name=${1:?which test, by a part of its name}
 songs=${2:-60} first=${3:-1} parts=${4:-6}
 test=${BL_BUILD:-build-release}/tests/cpp/BacklineTests
-out=$(mktemp -d)
+mkdir -p target/tmp
+out=$(mktemp -d "$PWD/target/tmp/any-song.XXXXXX")
+trap 'rm -r -- "${out:?}"/home* "${out:?}"/tmp*' EXIT # the logs stay
 pids=()
 for i in $(seq 0 $((parts - 1))); do
   # The first ones get what doesn't divide evenly.
   from=$((first + songs * i / parts)) to=$((first + songs * (i + 1) / parts))
-  mkdir "$out/home$i"
-  HOME="$out/home$i" BL_SEED=$from BL_SONGS=$((to - from)) "$test" --only "$name" > "$out/$i.log" 2>&1 &
+  mkdir "$out/home$i" "$out/tmp$i"
+  HOME="$out/home$i" TMPDIR="$out/tmp$i" BL_SEED=$from BL_SONGS=$((to - from)) "$test" --only "$name" > "$out/$i.log" 2>&1 &
   pids+=($!)
 done
 bad=0

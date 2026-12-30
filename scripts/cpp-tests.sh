@@ -12,14 +12,24 @@ all=${BL_ALL:-${CI:-}}
 # The parts share the machine, so a speed limit only means something ten times
 # over here, as on CI. Real numbers: one budget by itself, optimised.
 export BL_PERF_SLACK=${BL_PERF_SLACK:-10}
-out=$(mktemp -d)
+# All they write is in one folder on the disk (/tmp may be in memory), and gone
+# when they end, whatever way: of a failure only the logs stay.
+mkdir -p target/tmp
+out=$(mktemp -d "$PWD/target/tmp/cpp-tests.XXXXXX")
 pids=()
+tidy() {
+  local rc=$?
+  kill "${pids[@]}" 2>/dev/null
+  wait
+  if [ "$rc" -eq 0 ]; then rm -r -- "${out:?}"; else rm -r -- "${out:?}"/home* "${out:?}"/tmp*; fi
+}
+trap tidy EXIT
 for i in $(seq "$parts"); do
-  mkdir "$out/home$i"
-  HOME="$out/home$i" "$test" --part "$i/$parts" > "$out/$i.log" 2>&1 &
+  mkdir "$out/home$i" "$out/tmp$i"
+  HOME="$out/home$i" TMPDIR="$out/tmp$i" "$test" --part "$i/$parts" > "$out/$i.log" 2>&1 &
   pids+=($!)
 done
-trap 'kill "${pids[@]}" 2>/dev/null' INT TERM
+trap 'exit 130' INT TERM
 
 shown=0
 show_new() { # failures nobody has seen yet

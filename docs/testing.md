@@ -136,6 +136,13 @@ to CI.
   freeze that refuses quick copies. That last file plays in real time and
   makes real copies, so it takes about a minute.
 
+- **Plugins that misbehave (alpha piece 6):** `tests/cpp/Misbehaving.cpp` starts a copy of the test
+  program (`--misbehave <how> <moment> <folder>`) in which an installed plugin crashes, aborts or hangs as it
+  loads, gets its settings, gets ready, plays, is asked for its settings, opens its window or is closed; then
+  the test is the restart. Also: a crash on a thread of its own, in a library of its own
+  (`CrashesByItself.c`), so the stack has to say whose; Backline ended by force; lies about delay, tail and
+  sound. The hang watch runs ten times faster there. Which plugin is blamed, for every cut and every changed
+  byte of a run's file: `crates/bl-library/src/blame_tests.rs`. The windows: `app/src/SmokePlugins.cpp`.
 - **Recording troubles (alpha piece 5):** `tests/cpp/Troubles.cpp` causes each one on purpose with
   made-up interfaces (`MadeUp.h`): unplugged in a take and under a playing song, with and without
   word from the system, plugged in again, taken by another program, set to another rate, stuck,
@@ -278,7 +285,7 @@ to CI.
   plays. `render()` in `Harness.h` ignores mutes, so it can't be the measure.
   Its speed budget is for an optimised build: a debug one takes 29 s of the
   20, so set `BL_PERF_SLACK=10` there, as CI does.
-- **The C++ tests in parts:** `scripts/cpp-tests.sh` runs four at once, each
+- **The C++ tests in parts:** `scripts/cpp-tests.sh` runs four at once (and removes all they wrote but a failure's logs, `target/tmp`), each
   with an empty HOME. `--part 2/4` runs one of them, `--only` some by name.
   A failure is printed as it happens and the other parts stop; `BL_ALL=1` runs
   them all, as CI does.
