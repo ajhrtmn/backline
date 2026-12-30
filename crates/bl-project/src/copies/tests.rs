@@ -327,6 +327,57 @@ fn a_full_disk_is_given_room_from_copies_the_song_no_longer_plays() {
     assert!(!unused.exists() && printing.exists());
 }
 
+/// Each time it's begun it waits for its turn.
+struct Turns {
+    begun: AtomicUsize,
+    may: AtomicUsize,
+}
+
+impl Stretcher for Turns {
+    fn name(&self) -> &'static str {
+        "turns1"
+    }
+    fn stretch(
+        &self,
+        job: &Stretch,
+        read: &mut Read,
+        write: &mut Write,
+        go: &dyn Fn() -> bool,
+    ) -> Result<(), Failed> {
+        let turn = self.begun.fetch_add(1, Ordering::SeqCst) + 1;
+        while self.may.load(Ordering::SeqCst) < turn {
+            if !go() {
+                return Err(Failed::Stopped);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        Light.stretch(job, read, write, go)
+    }
+}
+
+#[test]
+fn a_copy_whose_cache_is_cleared_again_and_again_is_still_made() {
+    let turns = Arc::new(Turns {
+        begun: AtomicUsize::new(0),
+        may: AtomicUsize::new(0),
+    });
+    let (_d, b, ids) = song(&[9_600], with(turns.clone()));
+    let w = want(&ids[0], even(1.5), 0, 6_400);
+    b.want_copies(vec![w.clone()]);
+    for k in 1..=TRIES_AND_MORE {
+        until("another try", || turns.begun.load(Ordering::SeqCst) >= k);
+        b.clear_cache().unwrap();
+        turns.may.store(k, Ordering::SeqCst);
+    }
+    turns.may.store(usize::MAX, Ordering::SeqCst);
+    b.copies().wait(LONG).unwrap();
+    assert!(b.copies().path(&w.id).is_ok());
+    assert!(b.copies().problems().is_empty());
+}
+
+/// More often than a copy is begun again after what the disk did.
+const TRIES_AND_MORE: usize = 6;
+
 #[test]
 fn a_cleared_cache_is_made_again() {
     let (_d, b, ids) = song(&[96_000], Settings::default());

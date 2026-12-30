@@ -118,6 +118,8 @@ struct Shared {
     /// Where it was when the workers last looked.
     seen: AtomicI64,
     version: AtomicU64,
+    /// Moves on when the cache starts being cleared, and when it's done.
+    clears: AtomicU64,
     /// The song's folder.
     root: PathBuf,
     cache: PathBuf,
@@ -180,6 +182,7 @@ impl Copies {
             playhead: AtomicI64::new(0),
             seen: AtomicI64::new(0),
             version: AtomicU64::new(next_version()),
+            clears: AtomicU64::new(0),
             root: root.into(),
             cache,
             settings,
@@ -299,6 +302,12 @@ impl Copies {
     /// It was just written, so it needn't be read.
     pub(crate) fn patch_written(&self, file: &str, frames: i64) {
         self.0.lock().patches.insert(file.into(), Some(frames));
+    }
+
+    /// The cache is about to be cleared, or just was: a copy whose file went
+    /// with it isn't one the disk refused.
+    pub(crate) fn clearing(&self) {
+        self.0.clears.fetch_add(1, Ordering::AcqRel);
     }
 
     /// Another rate or song state is in the engine: quick copies it stopped

@@ -586,6 +586,13 @@ impl ProjectBundle {
     /// what the song needs is made again. A file that won't go is named, once
     /// all the others have.
     pub fn clear_cache(&self) -> Result<()> {
+        self.copies().clearing();
+        let cleared = self.clear_files();
+        self.copies().clearing();
+        cleared
+    }
+
+    fn clear_files(&self) -> Result<()> {
         // Windows refuses a file somebody else is deleting at that moment, as
         // the threads making copies do with those they give up.
         const PATIENCE: Duration = Duration::from_millis(500);

@@ -272,7 +272,7 @@ impl Shared {
 
     /// Write a file beside its place, and move it there once it's whole. A
     /// full disk is given room once, from copies the song doesn't play; a
-    /// cache cleared under it is begun again.
+    /// cache cleared under it is begun again, however often that happens.
     fn write(
         &self,
         file: &Path,
@@ -282,7 +282,9 @@ impl Shared {
         // One given up a moment ago may still be writing to the same place.
         static PART: AtomicU64 = AtomicU64::new(0);
         let mut last = None;
-        for _ in 0..TRIES {
+        let mut tries = 0;
+        while tries < TRIES {
+            let clears = self.clears.load(Ordering::Acquire);
             let n = PART.fetch_add(1, Ordering::Relaxed);
             let part = file.with_extension(format!("{}-{n}.part", std::process::id()));
             let gone = Part(&part);
@@ -308,6 +310,10 @@ impl Shared {
                 ErrorKind::NotFound => true,
                 _ => false,
             };
+            let cleared = clears != self.clears.load(Ordering::Acquire);
+            if !(cleared && e.kind() == ErrorKind::NotFound) {
+                tries += 1;
+            }
             last = Some(e);
             if !again {
                 break;

@@ -6,12 +6,9 @@
 all-features = true
 
 # Known flaws that don't reach anybody, each with why. Everything else in the
-# advisory list fails the nightly. `backline-cli/tests/exceptions.rs` fails
-# when one of these is no longer needed.
+# advisory list fails the nightly.
 [advisories]
-ignore = [
-    { id = "RUSTSEC-2026-0724", reason = "zbus 5: a malformed message can cut the program off from D-Bus. Only in backline-ui, the Linux development window, through accesskit_unix; not in the app, the page or the command line. Fixed in zbus 6: take this out when accesskit_unix has it (AJ, Dec 27, 2026)" },
-]
+ignore = []
 
 [licenses]
 confidence-threshold = 0.9
