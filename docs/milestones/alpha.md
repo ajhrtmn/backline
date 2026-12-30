@@ -27,6 +27,7 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 | 8 | Which rows of `mixers.md` are in | piece 4 | **Decided** (Dec 30, 2026): 2 and 4 in 8i, 1 in 8j. 9 and 10 when the measuring of microphones begins; the rest as `mixers.md` says |
 | 9 | One of your own knobs, after a setting under it was moved by hand | before 8j | The knob stays where it is, marked as changed, and takes over again at its next turn |
 | 10 | Where 8k to 8o go | any time | **Decided** (Dec 30, 2026): right after 6, in this order: 8k, 8l, 8m, the first half of 8o, 8n |
+| 11 | The details of the one-key set (8p) | before 8p | **Decided** (Dec 30, 2026: "I just want all my needed tools accessible easily and quickly via key commands"): ours to settle. Z paste, X cut, C copy; Shift for zooming up and down; after 8n |
 
 ## Decided here
 
@@ -172,6 +173,21 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 - **Exit test:** a plugin made to crash, hang and lie, at each moment it can: the song is
   whole and playing again within one restart.
 - **Where it starts:** `CrashReporter`, `ThirdParty.cpp`, the scan in a process of its own.
+- **Done with a made-up plugin (Dec 30, 2026); with real ones it's AJ's:** `alpha-by-hand.md`, the second
+  table. On Linux; the same tests run on macOS and Windows in CI. Made to crash, to give up (abort) and to hang at each of seven moments: loading, getting its
+  settings, getting ready, playing, being asked for its settings, its window opening, being closed.
+  Also a crash on a thread of its own, Backline ended by force while it hung, and lies about its delay, its
+  tail and its sound. Each time the next start had the song whole with what was done last, and playing
+  without the plugin within half a second (budget 5 s); given back, it had its settings.
+  - *Who's to blame* is `bl_library::blame`, pure: the plugin the crashed thread was in, else the one
+    nearest the top of the stack, else (ended by force) the one the window's thread was in. Never a guess.
+  - *It costs* 0.15 us for each plugin and block (debug build), without a lock or an allocation.
+  - *Found on the way:* installed plugins had no windows at all. Tracktion asks the app for one and nobody
+    answered. Now they have.
+  - *Changed:* an edit is in an autosave five seconds later instead of two minutes (6 ms for 64 tracks).
+  - *Not covered:* a crash from a full stack on the audio thread leaves no name (after two such starts
+    the safe start is offered). A plugin that says it's more than ten seconds late is taken as ten, so
+    the song begins that much later. Everything still runs in our own process.
 
 ### 7. Really good logs, and "Report a problem"
 - **Delivers:** AJ: "Will need really good logs and such for debugging". From one file: the
@@ -288,6 +304,45 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
   and kept in time with them; then its outputs too, as a send and return for pedals (needs the
   hardware insert and its Ping, from M8).
 - **Exit test:** as in §2n. The first half stands alone; the second can wait for M8.
+
+### 8p. One-key commands, and your own keys
+- **Delivers:** AJ's set (Dec 30, 2026: "one key commands like PT"), as a keymap beside the three there are:
+
+  | Key | Does | What the Backline keymap has on it today |
+  |---|---|---|
+  | `<` `>` (comma, period; no Shift needed) | moves the playhead back and on, as in Logic | grid coarser, finer |
+  | `I` `O` | zoom in, out (along the song) | nothing |
+  | Shift+`I` `O` | taller, shorter tracks | nothing (Cmd/Ctrl+Down, Up do it) |
+  | `D` | duplicate | the same |
+  | `R` | record | the same |
+  | `S` | save | solo |
+  | `T` | split | next tool |
+  | `Z` `X` `C` | paste, cut, copy | zoom to selection, split, cycle |
+  | Space | play, pause | play, stop |
+  | Cmd/Ctrl+`K` | musical typing, open and closed (AJ, Dec 30, 2026: not plain `K`, which is a note there) | nothing |
+
+  **The rule behind it** (AJ, Dec 30, 2026: "base functions and like escalators"): the plain letter does the
+  everyday thing; Shift, Alt/Option and Cmd/Ctrl are for a variation of it, or for something with bigger
+  consequences. Bounce and bounce in place always need one, so a stray key can't set them off. A test
+  holds every keymap we ship to that; your own keys may break it, after a word about it.
+
+  AJ will have more later. What loses its key (solo, cycle, tools, grid, zoom to selection) gets another.
+- **And changing them by eye:** a keyboard drawn on screen with what each key does; press or tap a key to
+  see it, drag a command onto it or choose one from a search. A key that's taken says by what, and offers
+  to swap. One key back to normal, or all; undo; your keys are a file to take along or share.
+- **While something borrows the letters** (musical typing, or whatever else comes; AJ, Dec 30, 2026: "obvious
+  augments"), every one-key command stays in reach with one modifier added, the same for all of them:
+  `S` saves, the modifier with `S` saves while you play. Proposed: Alt/Option, since Cmd/Ctrl+`Z` is undo
+  and Shift is the variation; what's on Alt with a letter today (`D`, `F`, `K`, `L`) moves. The keyboard on
+  screen and the strip of key caps show what each key does right now. Cmd/Ctrl+`K` closes it.
+- **Where it starts:** `bl-edit/src/keys.rs` (keymaps are fixed tables today; save, musical typing and the
+  playhead's nudge have to be actions there), `App::shortcuts`, the cheat sheet (`?`).
+- **What it's measured by:** every tool AJ needs, reached quickly and easily by a key.
+- **Exit test:** an evening's work, from an empty song to a bounce, is done by keys alone: a list of every
+  tool in it with its key, none missing; every key of the set does its job in the app; any command put on any free key, by mouse,
+  by touch and as a typed command, works at once and after a restart; no command is lost without a word;
+  with musical typing open every command of the set still works with the modifier, and no note sticks;
+  a damaged or hostile keys file leaves the last good one; typing in a text field never sets one off.
 
 ### 8c. The bar at the top, your way
 - **Delivers:** `M6b-ux.md`, "Wanted: the bar at the top": its parts in your order, hidden or

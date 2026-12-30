@@ -453,6 +453,11 @@ impl Canvas {
         self.0.app_mut().set_lost_settings(list);
     }
 
+    pub fn set_plugins_off(&mut self, off: &[crate::ffi::BridgeOff], safe: bool, shows: bool) {
+        let list = off.iter().map(|o| (o.host.clone(), o.says.clone()));
+        self.0.app_mut().set_plugins_off(list, safe, shows);
+    }
+
     pub fn note_touched(&mut self, node_id: &str, slot: i32, setting: &str, value: f64) {
         self.0.app_mut().note_touched(node_id, slot, setting, value);
     }
@@ -698,6 +703,11 @@ impl Canvas {
                         keep,
                     })
                     .collect(),
+                plugin_turns: f
+                    .plugin_turns
+                    .into_iter()
+                    .map(|(host, on)| crate::ffi::BridgeTurn { host, on })
+                    .collect(),
                 low_latency: f.low_latency,
                 hear_begins: {
                     let deck = self.4.as_ref();
@@ -763,6 +773,7 @@ impl Canvas {
                     plugin_windows: Vec::new(),
                     plugin_settings: Vec::new(),
                     lost_settings: Vec::new(),
+                    plugin_turns: Vec::new(),
                     transport: Vec::new(),
                     low_latency: false,
                     hear_begins: false,

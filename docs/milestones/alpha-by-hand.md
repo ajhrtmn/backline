@@ -23,3 +23,16 @@ Before you start: an interface, headphones, one track with its input chosen, arm
 
 In none of them may Record be covered, a dialog come up in the middle of a take, or the song change
 by itself. Write what happened in the empty cells, or tell the next chat.
+
+# Plugins that misbehave, by hand (alpha piece 6)
+
+The tests do this with a made-up plugin. Real ones, with their own windows and licences, only a person can see.
+
+| # | Do | It should | Windows | Mac | Linux |
+|---|---|---|---|---|---|
+| 1 | Open the window of a plugin you own (its slot, then Open) | It comes up in front of Backline, stays there while you click in Backline, and lets other programs in front | | | |
+| 2 | Add a plugin whose licence isn't active yet | Its question is in front, and Backline says which plugin is asking | | | |
+| 3 | With a plugin's window open, end Backline by force (Task Manager, Force Quit) and start it again | The song is back. No plugin is switched off: none was hanging | | | |
+| 4 | Hold Shift while Backline starts | "This is a safe start": no plugins, the standard device and window. Close it, start it as usual: all is as it was | | | |
+| 5 | `plugin.off <name>` in the command bar, then "Try it again" on its slot | Its window closes and the sound passes through; then it's back with the settings it had | | | |
+| 6 | If you know a plugin that crashes: let it | Backline opens again without it and says so; the song is whole | | | |

@@ -17,6 +17,8 @@ of truth).
 | `MonoPlugin` | The mono switch: L and R become their average on both sides |
 | `BuiltInPlugins` | Registers Backline's own plugins with an Engine (call once after making it) |
 | `RealtimeGuard` | Debug builds trap allocation on the audio thread (`ScopedNoAlloc`) |
+| `PluginCalls` | Which thread is in which installed plugin, and doing what. Part of `bl_thirdparty`: Tracktion's own code calls it |
+| `PluginWatch` | Writes that down for the next start, says which plugins are off, and notices one that hangs |
 | `CrashReporter` | Writes a local crash report; nothing is sent anywhere |
 | `SessionState` | Where you were (song, playhead, zoom, scroll, open panels) for warm restarts |
 | `DevNotes` | "Note for Dev": a note, the recent log and a screenshot, saved as a bundle |

@@ -119,18 +119,24 @@ fn killed_now(folder: &Path) -> tempfile::TempDir {
 /// As a kill leaves it: the files as they are at some moment after the
 /// recorder, on its own thread, has written this many whole passes.
 fn killed_after(passes: usize, folder: &Path) -> tempfile::TempDir {
-    let now = || killed_now(folder);
-    let there = |copy: &Path| {
-        let left = left_behind(copy);
-        let r = left.first().map(|l| l.mend());
-        r.is_some_and(|r| r.passes.iter().filter(|p| !p.cut).count() >= passes)
-    };
+    killed_once(folder, |r| {
+        r.passes.iter().filter(|p| !p.cut).count() >= passes
+    })
+}
+
+/// The same, once what's on the disk is enough: what the recorder says is a
+/// moment ahead of what it has written.
+fn killed_once(folder: &Path, enough: impl Fn(&Recording) -> bool) -> tempfile::TempDir {
     let began = Instant::now();
-    while !there(now().path()) {
+    loop {
+        let copy = killed_now(folder);
+        let left = left_behind(copy.path());
+        if left.first().is_some_and(|l| enough(&l.mend())) {
+            return killed_now(folder);
+        }
         assert!(began.elapsed() < Duration::from_secs(20), "never written");
         std::thread::sleep(Duration::from_millis(5));
     }
-    now()
 }
 
 fn plan(folder: &Path, tracks: usize, latency: i64) -> Plan {
@@ -472,7 +478,11 @@ fn a_take_that_was_too_loud_is_marked_where_it_was_also_after_a_crash() {
     );
     assert_eq!((l.tracks[1].clipped, l.tracks[1].loudest), (0, 0.25));
     assert_eq!(l.bytes_per_second, 288_000);
-    let crash = killed_now(d.path());
+    let crash = killed_once(d.path(), |r| {
+        let all = r.files[1].flaws.iter();
+        all.filter(|f| f.what == Fault::Dropout).count() == 1
+            && r.files[0].flaws.iter().any(|f| f.what == Fault::Clipped)
+    });
     let whole = tape.finish().unwrap();
     let after = left_behind(crash.path())[0].mend();
     for r in [&whole, &after] {

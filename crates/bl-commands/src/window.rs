@@ -118,6 +118,13 @@ pub enum WindowChange {
     Cleaning(Option<bool>),
     /// The "No sound" window: what the way from the song to your ears is like.
     SoundCheck(SoundAsk),
+    /// The window with the plugins that are off on this computer.
+    PluginsOff(Option<bool>),
+    /// Give a plugin back, or switch it off, on this computer.
+    TurnPlugin {
+        plugin: String,
+        on: bool,
+    },
     /// Put the window back as it's made (false: as it was before that).
     Standard(bool),
     /// The History lane shown, hidden or flipped.
@@ -368,6 +375,13 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
             "clean.window" => Ok(WindowChange::Cleaning(
                 a.get(0).map(|w| on_off(spec, w)).transpose()?,
             )),
+            "plugins.check" => Ok(WindowChange::PluginsOff(
+                a.get(0).map(|w| on_off(spec, w)).transpose()?,
+            )),
+            "plugin.on" | "plugin.off" => Ok(WindowChange::TurnPlugin {
+                plugin: a.at(0).trim().to_owned(),
+                on: spec.name == "plugin.on",
+            }),
             "sound.check" => Ok(WindowChange::SoundCheck(
                 match a.get(0).map(str::to_ascii_lowercase).as_deref() {
                     Some("heard") => SoundAsk::Heard(true),
@@ -919,6 +933,33 @@ CommandSpec {
     usage: "clean.window [on|off]",
     summary: "Open or close the window with the sounds nothing uses, and the song's bin.",
     positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "plugins.check",
+    aliases: &[],
+    usage: "plugins.check [on|off]",
+    summary: "Open or close the list of plugins that are switched off on this computer, with why, and a way to try each again.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "plugin.off",
+    aliases: &[],
+    usage: "plugin.off <plugin>",
+    summary: "Switch an installed plugin off on this computer, in every song. The sound passes through and its settings stay in the song.",
+    positional: (1, 1),
+    flags: &[],
+    run: |_, _, _| Err(no_window()),
+},
+CommandSpec {
+    name: "plugin.on",
+    aliases: &[],
+    usage: "plugin.on <plugin>",
+    summary: "Try a plugin again that was switched off, by you or after a crash.",
+    positional: (1, 1),
     flags: &[],
     run: |_, _, _| Err(no_window()),
 },

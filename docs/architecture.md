@@ -261,6 +261,7 @@ A new store that can be made again uses `bl_project::shelf` and gets a line here
 - **Diagnostics panel** (Ctrl/Cmd+Alt+D): audio load and peak, xruns, RT violations, dropped events, UI frame time, device rate, buffer and latency, and the live event log.
 - **Logs:** `<app data>/Backline/Logs/backline.<date>.log`, kept for 14 days. `BACKLINE_LOG=debug` raises the level.
 - **Crash reports:** `<app data>/Backline/Crashes/crash-*.txt`, offered on the next launch and never sent anywhere.
+- **Plugins that misbehave:** every way Tracktion goes into an installed plugin is marked (`engine/src/PluginCalls`, put in by `cmake/TracktionFixes.cmake`), without a lock or an allocation. `PluginWatch` writes what the window's thread is in to `<app data>/Backline/Runs/run-<pid>-<n>.txt`, locked while that run lives; the crash handler adds who, then the stack. The next start reads it and leaves that plugin off (`plugins-off.json`, this computer's, never the song's). Which one is a pure rule, `bl_library::blame`; the files are `bl_library::runs`. A thread looks twice a second for a call that doesn't come back and has a second copy of the app ask (`--not-answering`), because the window that would ask is the one that's stuck.
 - **Pictures for sharing:** `scripts/showcase.sh <folder>` makes a full song and photographs the app with it, by `scripts/showcase/tour-*.txt` (`BL_TOUR`, `app/src/Tour.cpp`).
 - **`--smoke-test`:** opens the demo project headless, checks the views and diagnostics, and exits with 0 or 1.
 

@@ -4,6 +4,12 @@ A plugin changes the sound that passes through its slot, or makes one. Backline 
 
 Try: Bypass it and listen for what goes missing. That's what it's doing.
 
+## off: Plugins that are off
+
+When a plugin crashes or stops answering, Backline opens again without it, so the rest of the song goes on. The sound passes through its slot, and its settings wait in the song.
+
+Try: Press Try it again. If it goes wrong once more, look for a newer version of that plugin from whoever makes it.
+
 ## eq: Equaliser
 
 Turns parts of the sound up or down by pitch, to make room for others or bring out what matters.

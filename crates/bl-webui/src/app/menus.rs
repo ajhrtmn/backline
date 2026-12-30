@@ -45,6 +45,7 @@ pub(super) const MENUS: &[(&str, &[Item])] = &[
         None,
         Some(("Check the Song's Files…", Do::Line("mend.window"))),
         Some(("Clean Up…", Do::Line("clean.window"))),
+        Some(("Plugins That Are Off…", Do::Line("plugins.check"))),
         None,
         Some(("Settings…", Do::Key(Action::Settings))),
         Some(("Close", Do::Close)),

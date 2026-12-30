@@ -8,7 +8,7 @@ namespace bl
 {
 
 /** Pictures of what was tested, when BL_SCREENSHOT_DIR is set (CI uploads them). */
-static void saveImage (const juce::String& name, const juce::Image& img)
+void saveImage (const juce::String& name, const juce::Image& img)
 {
     auto dir = juce::SystemStats::getEnvironmentVariable ("BL_SCREENSHOT_DIR", {});
     if (dir.isEmpty() || ! img.isValid())
@@ -658,6 +658,8 @@ void SmokeTest::addCanvasSteps()
     }, [this] { return juce::Time::getMillisecondCounter() - opened > 700; });
     picture ("6e-clean-up");
     step ("clean up closed", [choose] { choose (juce::String::fromUTF8 ("Clean Up\xe2\x80\xa6")); }, {});
+
+    addPluginSteps();
 
     // Small, narrow and tall windows still lay out.
     for (auto size : { juce::Point<int> (360, 640), juce::Point<int> (900, 420) })

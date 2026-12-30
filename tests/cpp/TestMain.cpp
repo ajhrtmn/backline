@@ -28,10 +28,15 @@ void alternateTests();
 void hearingTests();
 void guardingTests();
 void troubleTests();
+void misbehavingTests();
+int misbehave (const juce::StringArray&);
 
 int main (int argc, char** argv)
 {
-    for (int i = 1; i < argc; ++i)
+    juce::StringArray child; // a copy of this that's meant to crash or hang
+    if (argc == 5 && juce::String (argv[1]) == "--misbehave")
+        child = juce::StringArray (argv + 2, 3);
+    for (int i = 1; child.isEmpty() && i < argc; ++i)
     {
         if (juce::String (argv[i]) == "--update-golden")
             updateGolden = true;
@@ -52,6 +57,8 @@ int main (int argc, char** argv)
     }
 
     juce::ScopedJuceInitialiser_GUI juceInit;
+    if (! child.isEmpty())
+        return misbehave (child);
     bl::metrics_warm_up();
 
     run ("bridge: demo project round trip", []
@@ -2159,6 +2166,7 @@ int main (int argc, char** argv)
     hearingTests();
     guardingTests();
     troubleTests();
+    misbehavingTests();
     compingTests();
     automatingTests();
     writingTests();

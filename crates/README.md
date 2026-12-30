@@ -32,6 +32,7 @@ the project folder, the asset list, file formats and metrics. The C++ app
 | [`bl-play`](bl-play) | What is played of a song: clips with their fades and loops, lanes, modulators and routes, and the steps from one song to the next. No engine in it; also for the web | `README.md`, `src/song.rs`, `src/steps.rs` |
 | [`bl-engine`](bl-engine) | Our own engine: plays what `bl-play` says into a buffer. Clips, fades, the mixer, delay compensation; no files or threads in it. In the browser, and for renders beside Tracktion's | `README.md`, `src/route.rs`, `src/mix.rs` |
 | [`bl-commands`](bl-commands) | Every user action as a named command (ADR-0004): parser, lookup by name, help, log and replay | `src/lib.rs`, then a family like `src/mixer.rs` |
+| [`bl-library`](bl-library) | What's this computer's and not a song's: the sound library and its search, recent songs, templates, and which plugins are off here and why | `src/lib.rs`, `src/blame.rs`, `src/runs.rs` |
 | [`bl-explain`](bl-explain) | The "What is this doing?" explainers: reads `content/explainers`, finds a topic, draws nothing | `src/lib.rs`, then `content/explainers/README.md` |
 | [`bl-privacy`](bl-privacy) | Stream-safe display: home as ~, and in stream-safe mode short paths and no names or emails | `src/lib.rs` |
 | [`bl-stretch`](bl-stretch) | The good time stretcher: Rubber Band behind `bl_dsp::stretcher`, along a map, hits kept on the beat | `README.md`, `src/lib.rs` |

@@ -77,6 +77,8 @@ pub struct Frame {
     /// Installed plugins whose settings didn't load, said the same way:
     /// look again, or (true) keep them as they are.
     pub lost_settings: Vec<(String, i32, bool)>,
+    /// Plugins to switch off here, or (true) to give back: "VST3:Big Pad".
+    pub plugin_turns: Vec<(String, bool)>,
     /// MIDI inputs to switch: (device 1-based, 0 = all; on).
     pub midi_requests: Vec<(u16, bool)>,
     /// Low latency mode should be on in the engine now.
@@ -250,6 +252,7 @@ impl Canvas {
             plugin_windows: self.app.take_plugin_windows(),
             plugin_settings: self.app.take_setting_asks(),
             lost_settings: self.app.take_lost_asks(),
+            plugin_turns: self.app.take_plugin_turns(),
             low_latency: self.app.low_latency_now(),
             prints: self.app.take_print_asks(),
             hearing: self.app.take_hear_asks(),

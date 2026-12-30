@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "CrashReporter.h"
+#include "PluginWatch.h"
+
+#if JUCE_WINDOWS
+ #include <csignal>
+ #include <cstdlib>
+#endif
 
 namespace bl
 {
@@ -47,7 +53,10 @@ juce::File CrashReporter::writeReport (const juce::String& reason, const juce::S
 
 static void onCrash (void*)
 {
-    CrashReporter::writeReport ("unhandled crash", juce::SystemStats::getStackBacktrace());
+    PluginWatch::crashed(); // before anything that may go wrong as well
+    const auto stack = juce::SystemStats::getStackBacktrace();
+    PluginWatch::stack (stack);
+    CrashReporter::writeReport ("unhandled crash", stack);
 }
 
 void CrashReporter::install (const juce::File& dir)
@@ -55,6 +64,16 @@ void CrashReporter::install (const juce::File& dir)
     crashDir() = dir;
     dir.createDirectory();
     juce::SystemStats::setApplicationCrashHandler (onCrash);
+   #if JUCE_WINDOWS
+    // There a program that gives up (abort) isn't a crash to the system, and
+    // may put up a window of its own first.
+    _set_abort_behavior (0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    std::signal (SIGABRT, [] (int)
+    {
+        onCrash (nullptr);
+        PluginWatch::endNow();
+    });
+   #endif
 }
 
 juce::Array<juce::File> CrashReporter::pendingReports()

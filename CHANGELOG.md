@@ -367,3 +367,9 @@
 - **A device that stops answering is started again** and the song plays on from there, instead of stopping (a Mac's sound system that restarts, a driver that's stuck).
 - The computer going to sleep ends a take cleanly and keeps it. A drive that's pulled out in the middle of one is named, and the recording is offered when the song is opened from it again.
 - **The microphone is asked for when you first arm a track** on a Mac, with why, and not at the first start. If the system doesn't let Backline hear it, that's said, with a button that opens the right settings page on a Mac and on Windows. Typed: `audio --allow`.
+- **A plugin that crashes costs you that plugin, not your song.** Backline opens again with it switched off, says when it happened, and offers it back. The sound passes through its slot, and its settings stay in the song, also through a save. Only a plugin that was really in the crash is switched off, and only on this computer.
+- **A plugin that hangs is named,** in a small window of its own: wait for it, or switch it off, which starts Backline again without it. Closing Backline by force while a plugin hangs is understood too.
+- **A safe start:** hold Shift while Backline starts (or `--safe`): no plugins, the standard sound device and window, for that time only. It's offered by itself after two starts that didn't get to a song.
+- **Installed plugins have their own windows.** Until now "open" did nothing you could see. They stay in front of Backline's window; a plugin without one shows its settings as a list. A licence or sign-in window that a plugin opens is brought to the front and named.
+- File ▸ Plugins That Are Off lists them, with why. Typed: `plugins.check`, `plugin.on <plugin>`, `plugin.off <plugin>`.
+- What you just did is in an autosave within five seconds; it was two minutes. (What you turned in a plugin's own window is still kept every two minutes.)

@@ -694,3 +694,37 @@ fn a_song_is_looked_over_mended_and_cleaned_up_without_a_wait() {
     });
     assert_eq!(said, "Found 50 sounds");
 }
+
+/// A few seconds after an edit, on the window's thread: it has to pass
+/// unnoticed.
+#[test]
+#[ignore = "performance budget: run in release"]
+fn what_was_just_done_is_autosaved_unnoticed() {
+    let d = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let mut b = ProjectBundle::create(d.path().join("A.backline"), "A", Some(1)).unwrap();
+    for t in 0..64 {
+        let p = b.project_mut();
+        let n = p
+            .add_node(None, NodeKind::AudioTrack, &format!("T{t}"))
+            .unwrap();
+        for c in 0..20 {
+            let clip = Clip {
+                asset: format!("a{c}"),
+                start: c * 96_000,
+                length: 48_000,
+                ..Default::default()
+            };
+            p.add_clip(n, &clip).unwrap();
+        }
+    }
+    let mut now = 0;
+    middle_of_nine("autosave after an edit, 64 tracks", 25.0, |i| {
+        b.project_mut()
+            .add_node(None, NodeKind::AudioTrack, &format!("N{i}"))
+            .unwrap();
+        now += 5_000;
+        let t = Instant::now();
+        b.autosave(now).unwrap();
+        t.elapsed()
+    });
+}

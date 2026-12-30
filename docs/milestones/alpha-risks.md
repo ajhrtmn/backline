@@ -58,10 +58,10 @@ Each row that's built gets a test that causes the trouble.
 | What | How it's kept from happening, and the way out | Today |
 |---|---|---|
 | Crashes while it's scanned | Scanned in a process of its own, and skipped next time | Built |
-| Crashes while the song plays | The crash reporter knows whose code it was; the next start opens the song with that one switched off, and offers it back | Reporter built. Not found: opening without it. Later: other people's plugins in processes of their own |
-| Hangs, or takes a second to answer | A watch on the window's thread says which; Wait, or switch it off | Not found |
+| Crashes while the song plays | The crash reporter knows whose code it was; the next start opens the song with that one switched off, and offers it back | Built: crash, abort and hang at seven moments, in `tests/cpp/Misbehaving.cpp`. Later: other people's plugins in processes of their own |
+| Hangs, or takes a second to answer | A watch on the window's thread says which; Wait, or switch it off | Built |
 | Isn't on this computer, or is another version | The sound passes through; its settings stay in the song untouched; the track says so | Tested: settings that are missing or damaged are never replaced by a save |
-| A licence window opens behind everything | Plugin windows come to the front; one that asks at start is named | Not found |
+| A licence window opens behind everything | Plugin windows come to the front; one that asks at start is named | Built; only by hand can it be seen with a real licence window |
 | Its delay changes, or is told wrong | Lined up again; a blend takes no harm | Tested |
 
 ## 5. The computer

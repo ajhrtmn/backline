@@ -231,13 +231,14 @@ impl App {
                 FontId::monospace(size - 2.0),
                 t.muted,
             );
-            let lost = ins.is_some() && self.lost.has(n, Some(i));
+            let lost =
+                ins.is_some_and(|x| self.lost.has(n, Some(i)) || self.offs.why(&x.kind).is_some());
             let name_at = r.left_center() + vec2(if ins.is_some() { 26.0 } else { 16.0 }, 0.0);
             match ins {
                 Some(x) => {
                     // The dot is lit while the plugin plays (BL-ENC-01: state by shape and colour).
                     let c = dot_rect(r).center();
-                    if x.bypass {
+                    if x.bypass || self.offs.why(&x.kind).is_some() {
                         g.circle_stroke(c, 3.5, Stroke::new(1.0, t.muted));
                     } else {
                         g.circle_filled(c, 3.5, t.accent);
@@ -347,7 +348,9 @@ impl App {
                 self.edit.selected_track = Some(n.id.clone());
                 self.open_insert = if open { None } else { Some((n.id.clone(), i)) };
             }
-            let hover = if self.lost.has(n, Some(i)) {
+            let hover = if let Some(why) = self.offs.why(&x.kind) {
+                format!("Insert {}: switched off. {why}", i + 1)
+            } else if self.lost.has(n, Some(i)) {
                 format!(
                     "Insert {}: {}'s settings couldn't be loaded (click to choose what to do)",
                     i + 1,
@@ -465,6 +468,7 @@ impl App {
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 self.slot_controls(ui, t, n, i, ins, out);
+                self.offs.ask(ui, t, &ins.kind, out);
                 if self.lost.has(n, Some(i)) {
                     let track = quote(&n.called);
                     let line = |what: &str| format!("insert.settings {track} {} {what}", i + 1);

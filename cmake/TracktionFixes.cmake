@@ -382,3 +382,38 @@ bl_fix_tracktion(tracktion_engine tracktion_engine_playback.cpp
     if (isSidechainSource (submixTrack)) // Backline
         node = makeNode<SendNode> (std::move (node), getSidechainBusID (submixTrack.itemID));
 ")
+
+# So that a crash or a hang has a name (engine/src/PluginCalls.h): every way
+# into an installed plugin's code says so.
+function(bl_mark_plugin was now)
+    bl_fix_tracktion(tracktion_engine tracktion_engine_plugins.cpp
+        "plugins/external/tracktion_ExternalPlugin.cpp" "${was}" "${now}")
+endfunction()
+bl_mark_plugin(
+    "namespace tracktion { inline namespace engine\n{\n\nstatic juce::String getDeprecatedPluginDescSuffix"
+    "#include \"${CMAKE_SOURCE_DIR}/engine/src/PluginCalls.h\"\n\nnamespace tracktion { inline namespace engine\n{\n\nstatic juce::String getDeprecatedPluginDescSuffix")
+bl_mark_plugin(
+    "        plugins.removeLast();\n"
+    "        const bl::InPlugin in (plugins.getLast(), bl::Doing::close);\n        plugins.removeLast();\n")
+bl_mark_plugin(
+    "    newInstance->enableAllBuses();\n"
+    "    bl::pluginIs (newInstance.get(), desc);\n    const bl::InPlugin in (this, bl::Doing::load);\n    newInstance->enableAllBuses();\n")
+bl_mark_plugin(
+    "void ExternalPlugin::startPluginInstanceCreation (const juce::PluginDescription& description)\n{\n"
+    "void ExternalPlugin::startPluginInstanceCreation (const juce::PluginDescription& description)\n{\n    bl::pluginIs (this, description);\n    const bl::InPlugin in (this, bl::Doing::load);\n")
+foreach(call
+        "flushPluginStateToValueTree()|keep"
+        "restorePluginStateFromValueTree (const juce::ValueTree& v)|settings"
+        "initialise (const PluginInitialisationInfo& info)|prepare"
+        "deinitialise()|prepare"
+        "reset()|prepare"
+        "applyToBuffer (const PluginRenderContext& fc)|play")
+    string(REPLACE "|" ";" call "${call}")
+    list(GET call 0 name)
+    list(GET call 1 doing)
+    bl_mark_plugin("void ExternalPlugin::${name}\n{\n"
+        "void ExternalPlugin::${name}\n{\n    const bl::InPlugin in (this, bl::Doing::${doing});\n")
+endforeach()
+bl_mark_plugin(
+    "std::unique_ptr<Plugin::EditorComponent> ExternalPlugin::createEditor()\n{\n"
+    "std::unique_ptr<Plugin::EditorComponent> ExternalPlugin::createEditor()\n{\n    const bl::InPlugin in (this, bl::Doing::window);\n")

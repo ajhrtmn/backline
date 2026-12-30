@@ -31,6 +31,7 @@ mod looks;
 mod lost;
 mod mending;
 mod menus;
+mod offs;
 pub mod recording;
 mod sounding;
 mod standard;
@@ -131,6 +132,7 @@ pub struct App {
     /// it, and changes asked of it, oldest first.
     pub settings_open: bool,
     mending: mending::Mending,
+    offs: offs::Offs,
     sounding: sounding::Sounding,
     /// How the window was before each standard view, to go back to.
     before_standard: Vec<String>,
@@ -454,6 +456,7 @@ impl App {
             big_song_seen: false,
             settings_open: false,
             mending: Default::default(),
+            offs: Default::default(),
             sounding: Default::default(),
             before_standard: Vec::new(),
             explaining: None,
@@ -591,6 +594,10 @@ impl App {
                 Ok(bl_commands::WindowChange::Mending(on)) => self.show_mending(song, on),
                 Ok(bl_commands::WindowChange::Cleaning(on)) => self.show_cleaning(song, on),
                 Ok(bl_commands::WindowChange::SoundCheck(ask)) => self.sound_check(ask),
+                Ok(bl_commands::WindowChange::PluginsOff(on)) => self.show_offs(on),
+                Ok(bl_commands::WindowChange::TurnPlugin { plugin, on }) => {
+                    self.turn_plugin(&plugin, on)
+                }
                 Ok(bl_commands::WindowChange::Standard(on)) => self.standard_view(on),
                 Ok(bl_commands::WindowChange::History(on)) => self.show_history(song, on),
                 Ok(bl_commands::WindowChange::HistoryAt(to)) => self.history_at(song, &to),
@@ -1507,6 +1514,7 @@ impl App {
         self.edit.cheat_sheet_window(ctx, &t);
         self.naming_window(ctx, &mut commands);
         self.mending_windows(ctx, song, now_ms);
+        self.offs_window(ctx, &mut commands);
         self.sounding_windows(ctx, song, &mut commands);
         self.recording_words(ctx, &mut commands);
         self.look_tray(ctx, middle, start, &mut commands);

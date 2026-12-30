@@ -8,6 +8,9 @@
 #include "CanvasWindow.h"
 #include "SoundDelay.h"
 #include "CrashReporter.h"
+#include "NotAnswering.h"
+#include "PluginWatch.h"
+#include "PluginWindow.h"
 #include "EditBinder.h"
 #include "Folders.h"
 #include "MidiInputs.h"
@@ -60,6 +63,8 @@ struct BacklineUI : te::UIBehaviour
     {
         log_info (toRust ("engine: " + message));
     }
+
+    std::unique_ptr<juce::Component> createPluginWindow (te::PluginWindowState& s) override { return PluginWindow::create (s); }
 };
 
 class BacklineApplication : public juce::JUCEApplication,
@@ -82,6 +87,14 @@ public:
             scanChild = true;
             return;
         }
+        // One started to ask about a plugin that hangs: the same.
+        if (const auto args = getCommandLineParameterArray(); args.size() == 3 && args[0] == NotAnswering::flag)
+        {
+            scanChild = true;
+            juce::LookAndFeel::setDefaultLookAndFeel (&lookAndFeel);
+            NotAnswering::show (args[1], args[2], [this] (int answer) { setApplicationReturnValue (answer); quit(); });
+            return;
+        }
 
         smokeTest = commandLine.contains ("--smoke-test");
 
@@ -96,8 +109,40 @@ public:
 
         if (smokeTest)
             smokeHome = juce::File::createTempFile ("smoke");
-        engine = smokeTest ? std::make_unique<te::Engine> (std::make_unique<bl::EngineSettings> ("Backline", smokeHome.getChildFile ("Settings")), std::make_unique<BacklineUI>(), std::make_unique<HeadlessBehaviour>())
-                           : std::make_unique<te::Engine> (std::make_unique<bl::EngineSettings> ("Backline"), std::make_unique<BacklineUI>(), std::make_unique<BacklineBehaviour>());
+        const auto args = getCommandLineParameterArray();
+        PluginWatch::start (smokeTest ? smokeHome.getChildFile ("Runs") : getAppDataDirectory().getChildFile ("Runs"),
+                            args[args.indexOf ("--after") + 1].getIntValue());
+        const bool asked = args.contains ("--safe") || (! smokeTest && juce::ModifierKeys::getCurrentModifiersRealtime().isShiftDown());
+        if (! asked && ! smokeTest && PluginWatch::run()->offers_safe())
+            return offerSafeStart (commandLine);
+        open (commandLine, asked);
+    }
+
+    /** The last two starts ended before there was a song. */
+    void offerSafeStart (const juce::String& commandLine)
+    {
+        juce::AlertWindow::showAsync (juce::MessageBoxOptions()
+                                          .withIconType (juce::MessageBoxIconType::NoIcon)
+                                          .withTitle ("Start safely?")
+                                          .withMessage ("Backline didn't get to a song the last two times. A safe start has no plugins on, "
+                                                        "and the standard sound device and window. Your songs and settings stay as they are.")
+                                          .withButton ("Start safely")
+                                          .withButton ("Start as usual"),
+                                      [this, commandLine] (int result) { open (commandLine, result == 1); });
+    }
+
+    void open (const juce::String& commandLine, bool safe)
+    {
+        if (safe)
+        {
+            PluginWatch::run()->go_safe();
+            log_info ("a safe start: no plugins, the standard device and window");
+        }
+        auto settings = smokeTest ? std::make_unique<bl::EngineSettings> ("Backline", smokeHome.getChildFile ("Settings"))
+                                  : std::make_unique<bl::EngineSettings> ("Backline");
+        settings->standardDevice = safe;
+        engine = smokeTest ? std::make_unique<te::Engine> (std::move (settings), std::make_unique<BacklineUI>(), std::make_unique<HeadlessBehaviour>())
+                           : std::make_unique<te::Engine> (std::move (settings), std::make_unique<BacklineUI>(), std::make_unique<BacklineBehaviour>());
         registerBuiltInPlugins (*engine);
         // Tracktion plays silence for a block when the last one took too
         // long, and loses that block of the input too. A late block is heard
@@ -151,41 +196,50 @@ public:
         }
 
         offerPendingCrashReports();
+        watchPlugins();
 
         // Warm restart: put back the last project and view, unless a project
         // folder was passed on the command line (or by the OS) or --fresh.
         auto session = SessionState::load (sessionFile());
         auto arg = commandLine.unquoted().trim();
         // What's this computer's own, whichever song opens now, or none.
-        if (canvasWindow != nullptr && session.canvasState.isNotEmpty() && ! commandLine.contains ("--fresh"))
+        if (canvasWindow != nullptr && ! safe && session.canvasState.isNotEmpty() && ! commandLine.contains ("--fresh"))
             canvasWindow->view->gui().apply_prefs_elsewhere (toRust (session.canvasState));
         if (arg.isNotEmpty() && ! arg.startsWith ("-") && juce::File::isAbsolutePath (arg))
             openProjectAt (juce::File (arg));
-        else if (! commandLine.contains ("--fresh"))
+        else if (! safe && ! commandLine.contains ("--fresh"))
             restoreSession (session);
         // With no song to come back to, the start page.
         if (canvasWindow != nullptr && ! project->is_on_disk())
             canvasWindow->view->showStart (true);
 
         lastSavedSession = captureSession();
-        sessionTimer.startTimer (2000);
+        if (! safe) // where you were stays where you were
+            sessionTimer.startTimer (2000);
         startWatchingForNewBuild();
+        // It got here, and it's still there a while later.
+        upTimer.startTimer (10000);
     }
 
     void shutdown() override
     {
         if (scanChild)
             return;
+        if (engine == nullptr) // closed at the question before the start
+            return PluginWatch::end();
+        hangs = nullptr;
         if (canvasWindow != nullptr && ! smokeTest)
             log_info (toRust (canvasWindow->view->describeStats()));
         log_info ("shutting down");
         smoke.reset();
         canvasWindow.reset(); // its GL context goes before anything else
         autosaveTimer.stopTimer();
+        soonTimer.stopTimer();
+        upTimer.stopTimer();
         sessionTimer.stopTimer();
         transportTimer.stopTimer();
         buildWatcher.stopTimer();
-        if (! smokeTest && ! restarting)
+        if (! smokeTest && ! restarting && ! isSafe())
             saveSessionIfChanged();
         versionsPanel = nullptr;
         versionsWindow = nullptr;
@@ -203,6 +257,7 @@ public:
         binder = nullptr;
         edit = nullptr;
         engine = nullptr;
+        PluginWatch::end();
         sounds.reset();
         if (smokeHome != juce::File())
             smokeHome.deleteRecursively();
@@ -368,6 +423,12 @@ private:
     std::optional<rust::Box<Sounds>> sounds;
     juce::File smokeHome;
     juce::TimedCallback autosaveTimer { [this] { autosaveNow(); } };
+    /** What was just changed is safe a few seconds later. Plugins aren't asked
+        for their settings then: that's for `autosaveTimer`. */
+    juce::TimedCallback soonTimer { [this] { soonTimer.stopTimer(); autosaveSong(); } };
+    juce::TimedCallback upTimer { [this] { upTimer.stopTimer(); if (auto* r = PluginWatch::run()) r->up(); } };
+    std::unique_ptr<HangWatcher> hangs;
+    juce::StringArray pluginWindowsTold;
     juce::TimedCallback sessionTimer { [this] { saveSessionIfChanged(); } };
     juce::TimedCallback buildWatcher { [this] { checkForNewBuild(); } };
     SoundDelay soundDelay;
@@ -422,6 +483,7 @@ private:
         canvasWindow->useMenus (this);
         previewOnCanvas();
         v.gui().use_ears (binder->getEars());
+        showPluginsOff (PluginWatch::run() != nullptr && (isSafe() || PluginWatch::run()->blamed() > 0));
         lostShown = true; // a new window knows of none
         showLostSettings();
     }
@@ -465,6 +527,76 @@ private:
         o.escapeKeyTriggersCloseButton = true;
         diagnosticsWindow.reset (o.create());
         diagnosticsWindow->setVisible (true);
+    }
+
+    //==============================================================================
+    // Plugins that misbehave (alpha piece 6)
+
+    static bool isSafe()  { return PluginWatch::run() != nullptr && PluginWatch::run()->safe(); }
+
+    /** Which plugins are off here; `news` opens their list. */
+    void showPluginsOff (bool news)
+    {
+        if (canvasWindow == nullptr || PluginWatch::run() == nullptr)
+            return;
+        const auto off = PluginWatch::run()->off();
+        canvasWindow->view->gui().set_plugins_off (rust::Slice<const BridgeOff> (off.data(), off.size()), isSafe(), news);
+        canvasWindow->view->requestFrame();
+    }
+
+    /** "Try it again", and a plugin somebody switches off. */
+    void turnPlugins (const rust::Vec<BridgeTurn>& turns)
+    {
+        auto* watch = PluginWatch::run();
+        if (turns.empty() || watch == nullptr || binder == nullptr)
+            return;
+        if (recorder != nullptr && recorder->isRecording())
+            return say ("Stop recording first, then change which plugins are on", true);
+        keepPluginStates(); // of one that goes, while it's still there
+        bool any = false;
+        for (const auto& t : turns)
+            any = watch->turn (t.host, t.on) || any;
+        showPluginsOff (false);
+        if (! any)
+            return;
+        // It may go wrong at once: what's done so far comes back if it does.
+        autosaveSong();
+        binder->lookForPluginsAgain();
+        rebind();
+    }
+
+    void watchPlugins()
+    {
+        hangs = std::make_unique<HangWatcher>();
+        hangs->ask = NotAnswering::ask;
+        hangs->asking = [this] (const juce::String& host)
+        {
+            otherWindowsToFront();
+            say (host.fromFirstOccurrenceOf (":", false, false) + " is asking you something in a window of its own");
+        };
+        hangs->leave = [this]
+        {
+            // If it's only the sound that's stuck, the song can still be saved.
+            if (hangs->stillFor() < 1000)
+            {
+                auto saved = std::make_shared<juce::WaitableEvent>();
+                juce::MessageManager::callAsync ([this, saved] { autosaveSong(); saveSessionIfChanged(); saved->signal(); });
+                saved->wait (5000);
+            }
+            const auto exe = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName();
+            static juce::ChildProcess again; // not ended with this one
+            again.start (juce::StringArray { exe, "--after", juce::String (PluginWatch::thisProcess()) }, 0);
+            PluginWatch::endNow();
+        };
+        hangs->begin();
+    }
+
+    void autosaveSong()
+    {
+        if (! project->is_on_disk())
+            return;
+        try { project->autosave (nowMs()); }
+        catch (const std::exception& e) { log_warn (toRust (juce::String ("autosave failed: ") + e.what())); }
     }
 
     /** Say something in the window, without a box to dismiss. */
@@ -673,6 +805,9 @@ private:
         stopped, idle song changes nothing, so nothing is drawn. */
     void tickTransport()
     {
+        if (hangs != nullptr)
+            if (const auto windows = PluginWindow::open(); windows != pluginWindowsTold)
+                hangs->setWindows (pluginWindowsTold = windows);
         if (transport == nullptr)
             return;
         const auto now = transport->poll (songRate);
@@ -1317,6 +1452,8 @@ private:
                 binder->getHearing().stop_hearing(); // that was of the last song
         }
         const bool alternate = project->take_switched() && ! anotherSong;
+        if (! anotherSong && ! soonTimer.isTimerRunning())
+            soonTimer.startTimer (5000);
         bindEngine (anotherSong);
         askWhenArmed();
         showRoom();
@@ -1798,6 +1935,9 @@ private:
             canvasWindow->view->requestFrame();
         }
         followLostSettings (f.lost_settings);
+        turnPlugins (f.plugin_turns);
+        if (! f.plugin_windows.empty())
+            autosaveSong(); // some plugins fall over as their window opens
         for (const auto& w : f.plugin_windows)
             if (binder != nullptr && ! binder->openPluginWindow (toJuce (w.node_id), w.slot))
                 log_info ("that plugin isn't installed on this computer, so it has no window here");
@@ -2250,6 +2390,10 @@ private:
     void offerPendingCrashReports()
     {
         auto reports = CrashReporter::pendingReports();
+        // A plugin did it: that's said in the window, with what to do.
+        if (PluginWatch::run() != nullptr && PluginWatch::run()->blamed() > 0)
+            for (auto& r : std::exchange (reports, {}))
+                CrashReporter::markSeen (r);
         if (reports.isEmpty())
             return;
 

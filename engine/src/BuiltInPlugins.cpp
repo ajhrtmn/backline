@@ -73,6 +73,19 @@ juce::File EngineSettings::getAppPrefsFolder()
     return folder;
 }
 
+std::unique_ptr<juce::XmlElement> EngineSettings::getXmlProperty (tracktion::SettingID setting)
+{
+    if (standardDevice && setting == tracktion::SettingID::audio_device_setup)
+        return {};
+    return PropertyStorage::getXmlProperty (setting);
+}
+
+void EngineSettings::setXmlProperty (tracktion::SettingID setting, const juce::XmlElement& xml)
+{
+    if (! standardDevice || setting != tracktion::SettingID::audio_device_setup)
+        PropertyStorage::setXmlProperty (setting, xml);
+}
+
 juce::var EngineSettings::getProperty (tracktion::SettingID setting, const juce::var& defaultValue)
 {
     return setting == tracktion::SettingID::retrospectiveRecord ? juce::var (0) : PropertyStorage::getProperty (setting, defaultValue);

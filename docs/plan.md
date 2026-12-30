@@ -42,7 +42,7 @@ default, and it says what it gives up in one plain sentence.
 | Stripline mix window as mixer | Dropped. Backline has its own mixer. Later: an optional plugin extension so Stripline can show its scope/track context | Brief wins (plugin boundary) |
 | Track model | **Nested scopes**: summing stack, folder stack, track; any depth; mute/solo/VCA inherited; Shift+D, B on a scope | Spec + brief agree |
 | Edit window | Pro Tools smart tool, clip gain spline, shaped fades, slip/grid/shuffle/spot, nudge, sample zoom with the spec's done-when tests | Both |
-| Keys | Three keymap presets: **Backline** (the spec's table), **Pro Tools**, **Logic**. Single-key mode can be toggled. `?` opens the cheat sheet | Both |
+| Keys | Three keymap presets: **Backline** (the spec's table), **Pro Tools**, **Logic**. Single-key mode can be toggled. `?` opens the cheat sheet. Next: AJ's one-key set, and keys changed by eye (`alpha.md`, 8p) | Both |
 | Mini device views | **Micro strips** in track headers (slim/medium/tall) plus compact insert views in the mixer, expandable to the full UI | Spec's micro strips = brief's mini device views |
 | Low latency | Spec's version: Alt+L, optional auto on arm, badge listing what changed and the latency before and after. For third-party plugins: bypass or swap any plugin above a latency threshold | Both |
 | Render-ahead | Kept as a goal. ADR in M3 on how to build it on Tracktion's graph (pre-render non-live tracks on worker threads) | Spec |

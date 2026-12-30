@@ -270,6 +270,7 @@ impl App {
                     [None, None],
                     out,
                 );
+                self.offs.ask(ui, &t, &ins.kind, out);
                 if self.lost.has(n, None) {
                     let line = |what: &str| format!("instrument.settings {path} {what}");
                     super::lost::ask(ui, &t, &ins.name, &line, out);

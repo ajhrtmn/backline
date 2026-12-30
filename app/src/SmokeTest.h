@@ -16,6 +16,9 @@ namespace bl
 
 class BacklineApplication;
 
+/** To BL_SCREENSHOT_DIR, when that's set. */
+void saveImage (const juce::String& name, const juce::Image&);
+
 struct SmokeTest : private juce::Timer
 {
     explicit SmokeTest (BacklineApplication&);
@@ -70,6 +73,8 @@ private:
     void expect (bool ok, const juce::String& what);
     void checkShell();
     void addCanvasSteps();
+    /** An installed plugin's window, and switching it off and on. */
+    void addPluginSteps();
     void runCanvasStep();
     /** Do `act`, then wait until it has been drawn and `done` is true. */
     void step (const juce::String& what, std::function<void()> act, std::function<bool()> done, bool keepDrawing = true);

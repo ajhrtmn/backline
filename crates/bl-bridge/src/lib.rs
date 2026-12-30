@@ -488,6 +488,8 @@ mod ffi {
         plugin_settings: Vec<BridgePluginWindow>,
         /// Installed plugins whose settings didn't load, and what to do.
         lost_settings: Vec<BridgeLostSettings>,
+        /// Plugins to switch off on this computer, or to give back.
+        plugin_turns: Vec<BridgeTurn>,
         /// Low latency mode should be on in the engine now.
         low_latency: bool,
         /// Give up the bounce or freeze being made, and those waiting; then
@@ -652,6 +654,41 @@ mod ffi {
         node_id: String,
         slot: i32,
         keep: bool,
+    }
+
+    /// A plugin to switch off on this computer, or to give back.
+    #[derive(Debug, Clone)]
+    struct BridgeTurn {
+        host: String,
+        on: bool,
+    }
+
+    /// A plugin that's off, as songs name it ("VST3:Big Pad"), and why.
+    #[derive(Debug, Clone)]
+    struct BridgeOff {
+        host: String,
+        says: String,
+    }
+
+    /// A call into a plugin that hasn't come back (`PluginCalls.h`).
+    #[derive(Debug, Clone)]
+    struct BridgeCall {
+        host: String,
+        doing: u32,
+        ms: u64,
+        /// On the window's thread.
+        window: bool,
+    }
+
+    /// What the watch on plugins found: one that's stuck (`host` is "" if
+    /// none is), and one that has a question of its own open (or "").
+    #[derive(Debug, Clone, Default)]
+    struct BridgeStuck {
+        host: String,
+        doing: u32,
+        title: String,
+        says: String,
+        asking: String,
     }
 
     /// Switch a MIDI input: `device` is 1-based, 0 = all of them.
@@ -961,6 +998,43 @@ mod ffi {
         /// That was all, or (`cut`) all that was asked for.
         fn over(self: &mut HearJob, cut: bool) -> Result<()>;
         fn failed(self: &HearJob, why: &str);
+
+        // What this run does with plugins, and which are off here (runs.rs).
+        type Run;
+        /// `after` is the process this one takes over from, or 0.
+        fn run_start(dir: &str, after: u32) -> Box<Run>;
+        /// There's a song you can work on.
+        fn up(self: &mut Run);
+        /// Closed the usual way.
+        fn end(self: &Run);
+        fn offers_safe(self: &Run) -> bool;
+        fn go_safe(self: &mut Run);
+        fn safe(self: &Run) -> bool;
+        fn is_off(self: &Run, host: &str) -> bool;
+        fn off(self: &Run) -> Vec<BridgeOff>;
+        /// How many were switched off because of how the last run ended.
+        fn blamed(self: &Run) -> usize;
+        fn turn(self: &mut Run, host: &str, on: bool) -> bool;
+        fn notes(self: &Run) -> Box<Notes>;
+        /// Written from any thread, also one that has just crashed.
+        type Notes;
+        fn enter(self: &Notes, host: &str, doing: u32);
+        fn out(self: &Notes);
+        fn loaded(self: &Notes, host: &str, module: &str);
+        fn crashed(self: &Notes, host: &str, doing: u32);
+        fn stack(self: &Notes, text: &str);
+        fn hung(self: &Notes, host: &str, doing: u32);
+        type HangWatch;
+        fn hang_watch() -> Box<HangWatch>;
+        fn look(
+            self: &mut HangWatch,
+            now_ms: u64,
+            still_ms: u64,
+            calls: &Vec<BridgeCall>,
+            windows: &Vec<String>,
+        ) -> BridgeStuck;
+        /// Somebody chose to wait: ask again later.
+        fn wait(self: &mut HangWatch);
 
         // Which device is used, and what's said in time (watching.rs).
         type Keeper;
@@ -1312,6 +1386,9 @@ mod ffi {
         /// The installed plugins whose settings couldn't be loaded, all of
         /// them, when that changed: ids and slots as for a window.
         fn set_lost_settings(self: &mut Canvas, node_ids: &[String], slots: &[i32]);
+        /// Plugins that are off on this computer, all of them, newest first;
+        /// `safe`: none play at all; `shows`: open the list, it's news.
+        fn set_plugins_off(self: &mut Canvas, off: &[BridgeOff], safe: bool, shows: bool);
         /// Someone moved this setting in the plugin's own window.
         fn note_touched(self: &mut Canvas, node_id: &str, slot: i32, setting: &str, value: f64);
         /// Gain reduction of a node's insert (0-based slot), dB.
@@ -1563,6 +1640,7 @@ mod ours;
 mod preview;
 mod printing;
 mod publish;
+mod runs;
 mod song;
 mod sounds;
 #[cfg(test)]
@@ -1586,6 +1664,7 @@ use matcher::{matcher_new, Matcher};
 use meters::{meter_bank_new, MeterBank};
 use preview::{preview_new, Preview};
 use printing::{PrintStop, Printing};
+use runs::{hang_watch, run_start, HangWatch, Notes, Run};
 use song::{engine_plan, engine_song_blank, engine_song_during_take, EngineSong};
 use sounds::{library_open, project_create_from, Sounds};
 use watching::{has_slept, keeper_new, recording_room, Keeper};

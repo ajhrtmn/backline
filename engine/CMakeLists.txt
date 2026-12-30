@@ -6,7 +6,8 @@
 #   Its files, the tests and the app use EnginePch.h as a precompiled
 #   header, so they don't each re-read JUCE and Tracktion.
 
-add_library(bl_thirdparty STATIC src/ThirdParty.cpp)
+# PluginCalls is what the marks put into Tracktion call (TracktionFixes.cmake).
+add_library(bl_thirdparty STATIC src/ThirdParty.cpp src/PluginCalls.h src/PluginCalls.cpp)
 
 add_library(backline_engine STATIC
     src/EnginePch.h
@@ -65,6 +66,9 @@ add_library(backline_engine STATIC
     src/RealtimeGuard.cpp
     src/Usage.h
     src/Usage.cpp
+    src/PluginWatch.h
+    src/PluginWatch.cpp
+    $<$<PLATFORM_ID:Darwin>:src/PluginWatch.mm>
     src/CrashReporter.h
     src/CrashReporter.cpp
     src/SessionState.h
@@ -124,7 +128,7 @@ target_compile_definitions(backline_engine PUBLIC
 target_link_libraries(backline_engine PUBLIC bl_thirdparty bl_bridge)
 if(APPLE)
     # Its precompiled header is C++, and this is Objective-C++.
-    set_source_files_properties(src/Microphone.mm PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    set_source_files_properties(src/Microphone.mm src/PluginWatch.mm PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
     target_link_libraries(backline_engine PUBLIC "-framework AVFoundation" "-framework AppKit")
 endif()
 # JUCE and Tracktion headers compiled once for the engine's files.

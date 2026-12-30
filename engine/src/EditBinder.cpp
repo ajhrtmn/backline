@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "EditBinder.h"
+#include "PluginWatch.h"
 #include "BuiltInPlugins.h"
 #include <algorithm>
 #include <optional>
@@ -173,7 +174,7 @@ static tracktion::Plugin::Ptr findInstalled (tracktion::Edit& edit, const rust::
     const auto format = want.containsChar (':') ? want.upToFirstOccurrenceOf (":", false, false) : juce::String();
     const auto name = want.containsChar (':') ? want.fromFirstOccurrenceOf (":", false, false) : want;
     for (const auto& d : edit.engine.getPluginManager().knownPluginList.getTypes())
-        if (d.name.equalsIgnoreCase (name) && d.isInstrument == instrument
+        if (d.name.equalsIgnoreCase (name) && d.isInstrument == instrument && ! PluginWatch::isOff (d)
             && (format.isEmpty() || d.pluginFormatName.equalsIgnoreCase (format)))
             return edit.getPluginCache().createNewPlugin (tracktion::ExternalPlugin::xmlTypeName, d);
     return {};
@@ -1058,12 +1059,17 @@ bool EditBinder::tryMissingPlugins()
     const int types = edit.engine.getPluginManager().knownPluginList.getNumTypes();
     if (std::exchange (typesSeen, types) == types)
         return false;
-    auto missing = [] (Slot& s, const BridgeInsert& i)
+    auto missing = [this] (Slot& s, const BridgeInsert& i, const juce::String& key)
     {
         if (i.host != 2)
             return false;
-        if (auto* shell = dynamic_cast<te::ExternalPlugin*> (s.plugin.get()); shell != nullptr && shell->isMissing())
+        auto* shell = dynamic_cast<te::ExternalPlugin*> (s.plugin.get());
+        const bool off = shell != nullptr && PluginWatch::isOff (shell->desc);
+        if (off && ! shell->isMissing())
+            stash (s, i, key); // for when it's given back
+        if (shell != nullptr && (off || shell->isMissing()))
         {
+            shell->hideWindowForShutdown();
             shell->removeFromParent();
             s.plugin = nullptr; // what it kept is in the song
         }
@@ -1079,9 +1085,9 @@ bool EditBinder::tryMissingPlugins()
     for (size_t i = 0; i < rows.size(); ++i)
     {
         const auto& n = song->nodes()[i];
-        bool here = n.active && ! n.instrument.empty() && missing (rows[i].instrument, n.instrument[0]);
+        bool here = n.active && ! n.instrument.empty() && missing (rows[i].instrument, n.instrument[0], rows[i].id + "/inst");
         for (size_t s = 0; s < rows[i].inserts.size(); ++s)
-            here = missing (rows[i].inserts[s], n.inserts[s]) || here;
+            here = missing (rows[i].inserts[s], n.inserts[s], rows[i].id + "/" + slotKey (n.inserts, s)) || here;
         if (! here)
             continue;
         BridgeStep step {};
@@ -1092,7 +1098,7 @@ bool EditBinder::tryMissingPlugins()
     const auto& mi = song->settings().master_inserts;
     bool here = false;
     for (size_t s = 0; s < master.inserts.size() && s < mi.size(); ++s)
-        here = missing (master.inserts[s], mi[s]) || here;
+        here = missing (master.inserts[s], mi[s], "master/" + slotKey (mi, s)) || here;
     if (here)
     {
         BridgeStep step {};

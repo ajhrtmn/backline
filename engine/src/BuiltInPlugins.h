@@ -65,6 +65,12 @@ struct EngineSettings : tracktion::PropertyStorage
         runs as the app has to leave the player's settings alone. */
     explicit EngineSettings (const juce::String& appName, const juce::File& folder = {});
 
+    /** A safe start: the computer's own sound device, and which one was used
+        before is left as it is. */
+    bool standardDevice = false;
+    std::unique_ptr<juce::XmlElement> getXmlProperty (tracktion::SettingID) override;
+    void setXmlProperty (tracktion::SettingID, const juce::XmlElement&) override;
+
     juce::File getAppPrefsFolder() override;
     juce::var getProperty (tracktion::SettingID, const juce::var& defaultValue) override;
     juce::var getPropertyItem (tracktion::SettingID, juce::StringRef item, const juce::var& defaultValue) override;

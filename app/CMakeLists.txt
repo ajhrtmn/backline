@@ -14,8 +14,11 @@ target_sources(Backline PRIVATE
     src/Folders.h
     src/SmokeTest.h
     src/SmokeTest.cpp
+    src/SmokePlugins.cpp
     src/Tour.cpp
     src/CanvasWindow.h
+    src/PluginWindow.h
+    src/NotAnswering.h
     src/SoundDelay.h
     src/SoundDelay.cpp
     src/BacklineLookAndFeel.h

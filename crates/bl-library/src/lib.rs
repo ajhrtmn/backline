@@ -10,9 +10,11 @@
 //! be deleted at any time. One background thread looks through folders and
 //! listens to files; searches use their own connection and never wait for it.
 
+pub mod blame;
 mod choices;
 mod index;
 mod recents;
+pub mod runs;
 mod templates;
 mod walk;
 mod worker;

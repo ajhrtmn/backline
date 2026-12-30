@@ -186,6 +186,15 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 - **Before a render's first sample Tracktion plays 47 blocks of nothing** (at 48 kHz), 24 standing still and 23 rolling, sleeping through each: half a second per render, whatever the song. A tone or a noise has run that long by then. And it resets a plugin once when it's set up, so its settings don't glide in from their defaults. `bl_engine::Render` does the same.
 - **Which mute silences what** in Tracktion is in `bl-play/src/ways.rs`: a muted track that keys a plugin goes on sending, a stack that plays into a muted bus too.
 
+## Plugins that misbehave
+
+- **Every call into an installed plugin is marked** (`PluginCalls`, one record per thread, no lock). A new
+  kind of call needs its mark, or a crash in it is laid at nobody's door: blame is never guessed.
+- **A crashing or hanging test runs in a process of its own:** `BacklineTests --misbehave <how> <moment>`,
+  started by `Misbehaving.cpp`, which then opens the song again as the next start would.
+- **`Runs/run-*.txt` is locked while its program lives;** that lock, not the process id, says a run ended
+  badly. "Up" is written ten seconds after there's a song: a program killed sooner counts as a failed start.
+
 ## Recording
 
 - `transport.isRecording()` is Tracktion's and true for a count-in; ours is
@@ -227,6 +236,9 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 
 ## C++ tests
 
+- **Nothing heavy beside the C++ tests** (clippy, the Rust tests): a render for Compare runs only when the
+  processor is idle (`letOthersFirst`), and after 15 s without a turn it says "something in it can't be
+  read". The same words would be wrong to a user whose computer is that busy; not mended yet.
 - **A closed song's sounds stay open for 2 to 4 s:** Tracktion's cache drops them on a thread of its
   own, and until then Windows won't move or rename their folder. Try again, don't expect it at once.
 - **A part of the C++ tests that ends without its "checks" line** died. `scripts/cpp-tests.sh` says how since Dec 27, 2026 (exit 134 is an abort, 139 a bad address). Before that, part 2 once ended silently in "the engine makes its graph again a thousand times": no crash in the kernel's log, and not again in 12 runs of it alone and one of all parts. If it comes back, the exit code is the first thing to look at.
