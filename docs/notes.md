@@ -340,6 +340,16 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 
 ## Building here
 
+- Old build products: `gw clean ~/backline` says how much could go, `--now`
+  removes it; the last build always stays (Dec 30, 2026: 86 of 200 GB went,
+  and the next test, lint and release builds compiled nothing). It leaves the
+  project alone while cargo, a test or the app runs. `gw spend` says where
+  chats' tokens went.
+- Looked at for speed on Dec 30, 2026, and already here: mold, ccache, light
+  debug info, nextest, checking only what changed. `cargo-machete` found
+  nothing `scripts/dead-code.py` hadn't.
+- Do the tests catch faults? `cargo mutants -p <crate> -f <file> -j3` plants
+  them, in a copy, and lists the ones no test saw. For rules, not the window.
 - AJ's Start menu launcher builds from this same folder: keep the tree
   compiling between edits, not only at commits. Since Dec 23, 2026 it opens
   the full app from `build-release/` (`wsl-check.sh ui`); it was the window
