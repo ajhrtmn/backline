@@ -26,7 +26,7 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 | 7 | Changing a clip's key: in the alpha, or after it | before 8g | **Decided** (Dec 29, 2026): in it, for MIDI and one voice at a time; recorded chords after the alpha |
 | 8 | Which rows of `mixers.md` are in | piece 4 | **Decided** (Dec 30, 2026): 2 and 4 in 8i, 1 in 8j. 9 and 10 when the measuring of microphones begins; the rest as `mixers.md` says |
 | 9 | One of your own knobs, after a setting under it was moved by hand | before 8j | The knob stays where it is, marked as changed, and takes over again at its next turn |
-| 10 | Where 8k to 8o go, or which wait until after the alpha | any time | 8k right after 6: it saves takes. 8l next, 8m after it, then 8o's first half, 8n last |
+| 10 | Where 8k to 8o go | any time | **Decided** (Dec 30, 2026): right after 6, in this order: 8k, 8l, 8m, the first half of 8o, 8n |
 
 ## Decided here
 
