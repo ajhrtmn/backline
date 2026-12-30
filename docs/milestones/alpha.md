@@ -24,10 +24,12 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 | 5 | Of piece 8's list, what's in and what waits | piece 8 | |
 | 6 | The formant plugin: in the alpha, or right after it | before 8e | **Decided** (Dec 29, 2026): in the alpha, piece 8f, its delay measured first |
 | 7 | Changing a clip's key: in the alpha, or after it | before 8g | **Decided** (Dec 29, 2026): in it, for MIDI and one voice at a time; recorded chords after the alpha |
+| 8 | Which rows of `mixers.md` are in | piece 4 | **Decided** (Dec 30, 2026): 2 and 4 in 8i, 1 in 8j. 9 and 10 when the measuring of microphones begins; the rest as `mixers.md` says |
+| 9 | One of your own knobs, after a setting under it was moved by hand | before 8j | The knob stays where it is, marked as changed, and takes over again at its next turn |
 
 ## Decided here
 
-- **One piece per chat,** in this order. AJ may swap any two; the guard (2) comes before
+- **One piece per chat,** in the order they stand here (8i comes before 8a, and 8j after it). AJ may swap any two; the guard (2) comes before
   anyone else plays a note.
 - **Every fix is built with the trouble it's for:** the test comes first and causes it.
 - **Plain words, four rules:** work first; one broken piece costs only itself; said with what
@@ -35,8 +37,8 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 - **Every screen made or changed** follows "Wanted" in `M6b-ux.md`: familiar to people from any
   DAW, changed by hand on the thing itself, big enough for a finger.
 - **Must be in it** (AJ, Dec 29, 2026: "All the aforementioned should be in alpha"): themes and
-  look files (1), the listening level (2), and all of 8a to 8h. None of
-  them is put off.
+  look files (1), the listening level (2), and all of 8a to 8h; since Dec 30, 2026 also 8i
+  and 8j. None of them is put off.
 - **Not in the alpha:** our own engine, the web, sharing, stand-ins for plugins, video,
   changing the key of recorded chords.
 
@@ -177,12 +179,41 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
   missing plugins, groups, the demo song, a first-run tour that ends with a sound made.
 - **Exit test:** the walks again, with nobody stuck.
 
+### 8i. Hear it as others will, and crushed underneath
+- **Delivers:** `mixers.md`, rows 2 and 4.
+  - *As others will:* mono, a small speaker and one ear, a button and a key each, behind the mix
+    in the same place as LISTEN (2). It belongs to this computer, not to the song, and says so
+    while it's on. `master.mono` changes the song and stays for who wants that; the button
+    people reach for is this one.
+  - *Crushed underneath:* a parallel compressor among the ready-made returns
+    (`bl-commands/src/strips.rs`), sent to from any track or several, in one step to undo.
+- **Exit test:** an export and every meter, bit for bit the same with each of the three on; no
+  click going in or out; mono is the sum, to the sample. The parallel return lines up with what
+  it's under: with its compressor doing nothing the two add up to the same sound, louder, and
+  nothing is hollowed out.
+- **Budget:** nothing asked for on the audio thread; under 0.1% of a core, and none when off.
+
 ### 8a. Several at once, and right-click
 - **Delivers:** `M6b-ux.md`, "Wanted: several at once": tracks and clips selected together,
   a stack made from them, colours for tracks, Cmd/Ctrl+D for tracks, and menus with everything
   your hand looks for. It stands alone, any time after 1.
 - **Exit test:** each thing in both menus, on one and on fifty, is one step to undo and also
   a command; a song from before opens with the colours it had.
+
+### 8j. Your own strips
+- **Delivers:** `mixers.md`, row 1: up to eight big knobs with names of your own, each moving one
+  or several settings of any plugins on the track, each with its own range and direction. Made
+  by hand, saved with a saved strip, put on any track. After 8a, so that a turn moves the same
+  knob on every selected track.
+- **The first step of plan §2w, not a second system:** the same file and rules as its quick
+  controls, which are one plugin's. Its editor, the desk and the views stay in M7.
+- **First, an ADR** (§2w asks for it): how a setting is known again in another version or format of
+  its plugin. And question 9 above.
+- **Exit test:** "Bite" and "Boom" over three plugins, one of them installed, made without
+  reading a list of settings; the same on another track, in another song and after a restart;
+  each turn one step to undo, also on fifty tracks; a knob recorded as automation plays back what
+  was heard. A plugin that's missing or has changed marks its part of a knob, and the rest works.
+- **Budget:** a turn that moves eight settings on fifty tracks stays under 4 ms a frame.
 
 ### 8b. Recording at a glance, and a tuner
 - **Delivers:** `M6b-ux.md`, "Wanted: a tuner": count-in, rolls, looped takes and punches set

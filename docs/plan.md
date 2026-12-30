@@ -1574,6 +1574,8 @@ easy ways to open the full plugin interface", for third-party plugins too, and
 "some sort of parametric EQ skin for plugins like Pro-Q". This is what the
 micro strips of §1 and M3 become (they were never built). First piece of M7.
 
+- **Knobs over several plugins come first,** in the alpha (piece 8j, "Your own strips"): the
+  same file and rules as here, made by hand. This section is what grows from it.
 - **Quick controls.** Every insert shows up to eight knobs or switches in the
   inspector, the mixer's strip and tall track headers. Right-click a control to
   change what it moves, "learn" it by moving something in the plugin's own

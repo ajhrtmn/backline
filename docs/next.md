@@ -21,6 +21,6 @@ section docs/notes.md Recording
 
 **Watch out for:** a warning in the middle of a take must never stop it or cover Record. Silence at the start of a take is normal: only say so when nothing at all comes in. Nothing runs beside the app check: it records in real time.
 
-**Ask AJ:** which rows of `docs/milestones/mixers.md` (what great mixers would miss) to build, and when. How "Why can't I hear this?", No Sound and Standard View feel. How the mending window, Clean Up, LISTEN, the themes, headers and Arrange feel. Did the Windows app take the typing delay away, and does its window resize? From January 3: is the song still on their iPhone ("Song", "Here before")? Into ADR-0019. Has the microphone guide (Stripline, `docs/mic-modelling`) been sent?
+**Ask AJ:** How "Why can't I hear this?", No Sound and Standard View feel. How the mending window, Clean Up, LISTEN, the themes, headers and Arrange feel. Did the Windows app take the typing delay away, and does its window resize? From January 3: is the song still on their iPhone ("Song", "Here before")? Into ADR-0019. Has the microphone guide (Stripline, `docs/mic-modelling`) been sent?
 
 **Done when:** piece 5's exit test in `alpha.md`. The report says which troubles were caused on purpose, on which systems, and has the list AJ goes through by hand.
