@@ -6,21 +6,27 @@
 //! - [`wav`]: a WAV that can be read at any moment while it's written.
 //! - [`journal`]: what a recording's files are, kept beside them, so one cut
 //!   short by a crash can be offered at the next start.
+//! - [`device`]: which audio device to use, as they come and go. Pure.
+//! - [`watch`]: what to say while it records. Pure.
 //! - `held`: which recordings somebody has in hand; those are no leftovers.
 //! - [`mixdown`]: the whole song's mix, to a file (File > Export as WAV).
 
+pub mod device;
 mod held;
 pub mod journal;
+mod listener;
 pub mod mixdown;
 pub mod passes;
 pub mod tape;
+pub mod watch;
 pub mod wav;
 
+pub use bl_assets::flaws::{Fault, Flaw};
 pub use held::Held;
 pub use journal::{left_behind, Left};
 pub use mixdown::{Mixdown, Mixed};
 pub use passes::{Pass, Piece, Punch, Window};
-pub use tape::{For, Heard, Hears, Plan, Tape};
+pub use tape::{For, Heard, Hears, Live, LiveTrack, Plan, Tape};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -57,6 +63,8 @@ pub struct Taken {
     pub frames: u64,
     /// Its content's hash, worked out on the recorder's thread.
     pub hash: String,
+    /// Where it isn't what was played, in its own frames.
+    pub flaws: Vec<Flaw>,
 }
 
 impl Recording {

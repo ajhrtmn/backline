@@ -315,6 +315,8 @@ pub struct AudioChange {
     pub buffer: Option<u32>,
     /// Play the test tone on the outputs.
     pub tone: bool,
+    /// Open the system's page where Backline is allowed the microphone.
+    pub allow: bool,
 }
 
 impl AudioChange {
@@ -594,6 +596,7 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                     rate: number("rate", 8_000, 768_000)?,
                     buffer: number("buffer", 16, 8_192)?,
                     tone: a.has("tone"),
+                    allow: a.has("allow"),
                 }))
             }
             "budget" => Ok(WindowChange::Budget(match a.get(0).map(str::trim) {
@@ -1456,10 +1459,10 @@ CommandSpec {
 CommandSpec {
     name: "audio",
     aliases: &["audio.setup", "device"],
-    usage: "audio [--driver <type>] [--output <device>] [--input <device>] [--rate <Hz>] [--buffer <samples>] [--tone]",
-    summary: "Choose the audio interface, sample rate and buffer size, or play the test tone; with nothing, open the audio settings.",
+    usage: "audio [--driver <type>] [--output <device>] [--input <device>] [--rate <Hz>] [--buffer <samples>] [--tone] [--allow]",
+    summary: "Choose the audio interface, sample rate and buffer size, play the test tone, or open the system's page that allows the microphone; with nothing, open the audio settings.",
     positional: (0, 0),
-    flags: &[("driver", true), ("output", true), ("input", true), ("rate", true), ("buffer", true), ("tone", false)],
+    flags: &[("driver", true), ("output", true), ("input", true), ("rate", true), ("buffer", true), ("tone", false), ("allow", false)],
     run: |_, _, _| {
         Err(CommandError::Failed(
             "the audio device is set up in a Backline window".into(),

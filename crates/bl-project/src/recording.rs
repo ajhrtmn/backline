@@ -10,9 +10,9 @@ use crate::{ProjectBundle, ProjectError, Result};
 use bl_assets::{safe_file_name, PROJECT_DIR};
 use bl_model::{Clip, NewTake, NodeId, NodeKind, Recordings, TakePart, TempoMap};
 use bl_record::passes::to_play;
-use bl_record::{For, Hears, Left, Pass, Plan, Recording, Taken};
+use bl_record::{Fault, For, Hears, Left, Pass, Plan, Recording, Taken};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// Where recordings are while they're made, in `Project`.
@@ -32,6 +32,10 @@ pub struct Brought {
     pub left_out: usize,
     /// Seconds that are silent because the disk was too slow.
     pub silent: f64,
+    /// In how many places it was too loud, and where something may be
+    /// missing, in what became takes.
+    pub clipped: usize,
+    pub dropouts: usize,
     /// What went wrong while recording, if something did.
     pub problem: Option<String>,
     /// The Alternate it went into, if that isn't the one that's open.
@@ -94,6 +98,22 @@ impl Brought {
             out.push_str(&format!(
                 ". The disk was too slow: {:.2} seconds of it are silent",
                 self.silent.max(0.01)
+            ));
+        }
+        let places = |n: usize| match n {
+            1 => "one place".to_string(),
+            n => format!("{n} places"),
+        };
+        if self.clipped > 0 {
+            out.push_str(&format!(
+                ". It was too loud in {}, marked on the take",
+                places(self.clipped)
+            ));
+        }
+        if self.dropouts > 0 {
+            out.push_str(&format!(
+                ". The sound dropped out in {}, marked on the take",
+                places(self.dropouts)
             ));
         }
         if let Some(p) = &self.problem {
@@ -272,9 +292,18 @@ impl ProjectBundle {
             return Ok(out);
         };
 
-        let files: Vec<(&Path, &str, &str)> = (rec.files.iter())
-            .map(|f| (f.path.as_path(), f.name.as_str(), f.hash.as_str()))
+        let files: Vec<_> = (rec.files.iter())
+            .map(|f| bl_assets::Recorded {
+                path: &f.path,
+                name: &f.name,
+                hash: &f.hash,
+                flaws: bl_assets::flaws::Flaws {
+                    rate: rec.rate,
+                    places: f.flaws.clone(),
+                },
+            })
             .collect();
+        (out.clipped, out.dropouts) = flawed(&rec.files, &passes);
         let assets = self.folder_mut().adopt_recorded(&files)?;
 
         let project = self.project_mut();
@@ -323,6 +352,23 @@ impl ProjectBundle {
         out.left_out = left_out;
         Ok(out)
     }
+}
+
+/// How many places in the takes were too loud, and how many may miss
+/// something. What was heard before a punch is nobody's take. A dropout is the
+/// same one on every track.
+fn flawed(files: &[Taken], passes: &[Pass]) -> (usize, usize) {
+    let of = |f: &Taken, what: Fault| {
+        let heard = |x: &&bl_record::Flaw| {
+            let pieces = passes.iter().flat_map(|p| &p.pieces);
+            let mut all = pieces.map(|p| (p.offset, p.offset.saturating_add(p.length)));
+            x.what == what && all.any(|(a, b)| x.is_in(a, b))
+        };
+        f.flaws.iter().filter(heard).count()
+    };
+    let clipped = files.iter().map(|f| of(f, Fault::Clipped)).sum();
+    let dropouts = files.iter().map(|f| of(f, Fault::Dropout)).max();
+    (clipped, dropouts.unwrap_or(0))
 }
 
 /// The track a file was recorded for, if the song still has it.

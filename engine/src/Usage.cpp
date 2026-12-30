@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Usage.h"
+#include "Microphone.h"
 
 #if JUCE_MAC
  #include <mach/mach.h>
@@ -19,11 +20,8 @@ namespace bl
 {
 
 //==============================================================================
-void LoadReader::countDropouts()
+int DropoutCount::more (juce::AudioDeviceManager& dm)
 {
-    // The driver knows best. One that doesn't count says -1: then a block
-    // that took longer than it lasts is one, as JUCE counts them.
-    auto& dm = devices.deviceManager;
     auto* device = dm.getCurrentAudioDevice();
     const int driver = device != nullptr ? device->getXRunCount() : -1;
     const bool now = driver >= 0;
@@ -32,9 +30,10 @@ void LoadReader::countDropouts()
     if (now != byDriver || count < counted)
         counted = 0;
     byDriver = now;
-    dropouts += (juce::uint64) (count - counted);
-    counted = count;
+    return count - std::exchange (counted, count);
 }
+
+void LoadReader::countDropouts()  { dropouts += (juce::uint64) late.more (devices.deviceManager); }
 
 std::optional<LoadReader::Reading> LoadReader::read (bool playing, double nowMs)
 {
@@ -169,6 +168,61 @@ void MemoryWatch::run()
             newest = now;
         }
         wait (wanted ? 1000 : -1);
+    }
+}
+
+//==============================================================================
+void AroundWatch::watch (const juce::File& folder, bool recording)
+{
+    {
+        const juce::ScopedLock sl (lock);
+        if (where == folder && often == recording)
+            return;
+        if (where != folder)
+            newest.reset();
+        where = folder;
+        often = recording;
+    }
+    if (folder != juce::File() && ! isThreadRunning())
+        startThread (juce::Thread::Priority::low);
+    notify();
+}
+
+std::optional<AroundWatch::Reading> AroundWatch::take()
+{
+    const juce::ScopedLock sl (lock);
+    return std::exchange (newest, std::nullopt);
+}
+
+AroundWatch::Reading AroundWatch::read (const juce::File& folder)
+{
+    Reading r;
+    // Asked for one that's gone, JUCE answers for the drive it was on.
+    if (folder.isDirectory())
+        r.free = juce::jmax ((juce::int64) 0, folder.getBytesFreeOnVolume());
+    r.refused = mayHear() == MayHear::refused;
+    return r;
+}
+
+void AroundWatch::run()
+{
+    while (! threadShouldExit())
+    {
+        juce::File folder;
+        {
+            const juce::ScopedLock sl (lock);
+            folder = where;
+        }
+        int pause = -1;
+        if (folder != juce::File())
+        {
+            const auto now = read (folder);
+            const juce::ScopedLock sl (lock);
+            if (where == folder)
+                newest = now;
+            pause = often ? 2000 : 20000;
+        }
+        wait (pause);
     }
 }
 

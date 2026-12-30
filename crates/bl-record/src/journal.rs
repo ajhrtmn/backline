@@ -3,8 +3,9 @@
 //! whole line. Reading one trusts nothing in it.
 
 use crate::passes::{passes, Mark, Punch};
-use crate::{held, wav, Held, Recording, Taken};
+use crate::{held, listener, wav, Held, Recording, Taken};
 use bl_assets::bwf::{write_bext, BextInfo};
+use bl_assets::flaws::{self, Flaw};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::io::{self, BufRead, BufReader, Write};
@@ -51,6 +52,8 @@ pub(crate) enum Line {
     Mark(Mark),
     /// Frames that were lost.
     Lost(u64),
+    /// Something missing, in frames heard.
+    Flaw(Flaw),
     /// All punches so far.
     Punches(Vec<Punch>),
 }
@@ -63,9 +66,31 @@ pub(crate) struct Story {
     pub marks: Vec<Mark>,
     pub punches: Vec<Punch>,
     pub lost: u64,
+    /// Where something is missing, in frames heard.
+    pub flaws: Vec<Flaw>,
 }
 
 impl Story {
+    pub fn missing(&mut self, f: Flaw, rate: u32) {
+        flaws::add(&mut self.flaws, f, i64::from(rate / 20));
+    }
+
+    /// These, and what's missing, in the frames of a file that has so many.
+    pub fn flaws(&self, heard: &[Flaw], frames: u64) -> Vec<Flaw> {
+        let first = self.first.unwrap_or(0);
+        let end = i64::try_from(frames).unwrap_or(i64::MAX);
+        let place = |f: &Flaw| {
+            let from = f.from.saturating_sub(first).max(0);
+            let to = f.end().saturating_sub(first).min(end);
+            Flaw {
+                what: f.what,
+                from,
+                frames: to.saturating_sub(from),
+            }
+        };
+        flaws::sane(self.flaws.iter().chain(heard).map(place).collect())
+    }
+
     /// The takes, in frames of the files. `end`: frames heard until Stop.
     pub fn passes(&self, latency: i64, end: i64) -> Vec<crate::Pass> {
         let first = self.first.unwrap_or(0);
@@ -166,6 +191,7 @@ fn read(path: &Path) -> Option<Left> {
             Some(Line::First(f)) => story.first = Some(f),
             Some(Line::Mark(m)) => story.marks.push(m),
             Some(Line::Lost(n)) => story.lost = story.lost.saturating_add(n),
+            Some(Line::Flaw(f)) => story.missing(f, head.rate),
             Some(Line::Punches(p)) => story.punches = p,
             // The last line can be cut short; nothing after it is known.
             Some(Line::Recording(_)) | None => break,
@@ -208,15 +234,22 @@ impl Left {
             };
             let done = wav::mend(&path, h.rate, channels).and_then(|frames| {
                 stamp(&path, &f.name, h, &self.story)?;
-                Ok((frames, hash(&path)?))
+                // Already in the file's own frames.
+                let first = self.story.first.unwrap_or(0);
+                let mut loud = listener::scan(&path, h.rate, channels)?.flaws;
+                for l in &mut loud {
+                    l.from = l.from.saturating_add(first);
+                }
+                Ok((frames, hash(&path)?, self.story.flaws(&loud, frames)))
             });
             match done {
-                Ok((frames, hash)) => files.push(Taken {
+                Ok((frames, hash, flaws)) => files.push(Taken {
                     node: f.node.clone(),
                     name: f.name.clone(),
                     path,
                     frames,
                     hash,
+                    flaws,
                 }),
                 Err(e) => problem = Some(format!("\"{}\" couldn't be read: {e}", f.name)),
             }

@@ -1,6 +1,7 @@
 //! What the page draws: the song flattened into rows, with ids as strings
 //! (a CRDT peer id is 64 bits; JavaScript numbers hold 53).
 
+use bl_assets::flaws::Flaws;
 use bl_model::Project;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -8,6 +9,9 @@ use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SongView {
+    /// Recordings that were too loud somewhere or miss something, by asset.
+    #[serde(skip)]
+    pub flaws: std::collections::HashMap<String, Flaws>,
     pub title: String,
     /// Where the tempo and meter change; `tempo_bpm` and `meter` are what
     /// the song starts in. Shared with the model.
@@ -586,6 +590,9 @@ impl SongView {
             open: a.id == *open,
         };
         self.alternates = b.alternates().iter().map(one).collect();
+        let all = b.folder().manifest().assets.values();
+        let flawed = all.filter(|a| !a.flaws.is_empty());
+        self.flaws = flawed.map(|a| (a.id.clone(), a.flaws.clone())).collect();
         self
     }
 
@@ -737,6 +744,7 @@ impl SongView {
             nodes.push(view.with_lanes(&n.lanes));
         }
         SongView {
+            flaws: Default::default(),
             title: bl_privacy::redact(&snap.title),
             tempo_bpm: snap.tempo.start_bpm(),
             tempo: snap.tempo.clone(),

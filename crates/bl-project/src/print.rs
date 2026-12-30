@@ -270,7 +270,15 @@ impl ProjectBundle {
         }
         let made = p.done.iter().zip(&names);
         let files: Vec<_> = made
-            .filter_map(|(w, name)| w.as_ref().map(|w| (&*w.file.0, &**name, &*w.hash)))
+            .filter_map(|(w, name)| {
+                let w = w.as_ref()?;
+                Some(bl_assets::Recorded {
+                    path: &w.file.0,
+                    name,
+                    hash: &w.hash,
+                    flaws: Default::default(),
+                })
+            })
             .collect();
         let mut assets = self.folder_mut().adopt_recorded(&files)?.into_iter();
         let printed: Vec<Option<Printed>> = p

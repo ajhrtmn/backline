@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "Transport.h"
 
+#if JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+#else
+ #include <ctime>
+#endif
+
 namespace te = tracktion;
 
 namespace bl
@@ -13,10 +22,32 @@ static constexpr double stalledMs = 3000.0;
 /** The engine's devices and its stopping are this close together when one
     caused the other. */
 static constexpr double relatedMs = 300.0;
+/** A device we started again stops the engine a moment later, and no news of
+    a change comes with it. */
+static constexpr double settlesMs = 2000.0;
 /** Set going again this often without the playhead moving, it won't help. */
 static constexpr int mostResumes = 5;
 /** Tracktion's own default, in seconds. */
 static constexpr int usualMidiScan = 4;
+/** `DeviceKeeper` sees to it. */
+static constexpr auto usedAgain = " It's used again as soon as it's back, or pick another in Settings.";
+
+/** JUCE's own clocks stand still while a Mac or Linux sleeps, and the time of
+    day jumps when somebody sets it. */
+static double clockWithSleep()
+{
+   #if JUCE_WINDOWS
+    return (double) GetTickCount64();
+   #else
+    timespec t {};
+    #if JUCE_LINUX
+     clock_gettime (CLOCK_BOOTTIME, &t);
+    #else
+     clock_gettime (CLOCK_MONOTONIC, &t);
+    #endif
+    return (double) t.tv_sec * 1000.0 + (double) t.tv_nsec / 1.0e6;
+   #endif
+}
 
 struct Transport::DeviceWatch : juce::AudioIODeviceCallback, std::enable_shared_from_this<DeviceWatch>
 {
@@ -51,6 +82,7 @@ struct Transport::DeviceWatch : juce::AudioIODeviceCallback, std::enable_shared_
 
 Transport::Transport (te::Edit& e, Recorder& r) : edit (e), recorder (r), cycle (r.getCycle())
 {
+    clock = clockWithSleep;
     auto& dm = edit.engine.getDeviceManager();
     dm.addChangeListener (this);
     // Backline closed in the middle of a take: the setting is still held.
@@ -97,11 +129,37 @@ void Transport::interrupted()
 {
     if (! recorder.isRecording())
         return;
-    const bool gone = ! hasDevice();
+    const bool gone = ! hasDevice(), asleep = slept();
     stop();
     if (onLost)
-        onLost (juce::String (gone ? "The audio device went away" : "The audio device restarted")
-                + ", so recording stopped. What was recorded is kept." + (gone ? " Pick a device in Settings." : ""));
+        onLost (juce::String (asleep ? "The computer went to sleep" : gone ? "The audio device went away" : "The audio device restarted")
+                + ", so recording stopped. What was recorded is kept." + (gone ? usedAgain : ""));
+}
+
+/** Since the last poll: time went by, and next to none of it was heard. */
+bool Transport::slept() const
+{
+    // By the device's own blocks: round a cycle the playhead can be anywhere.
+    const auto heard = edit.engine.getDeviceManager().getCurrentStreamTime() - lastStream;
+    return lastClock > 0 && has_slept (clock() - lastClock, heard * 1000.0);
+}
+
+/** A device that doesn't answer often does when it's opened again: a Mac's
+    sound server that restarted, a driver that got stuck. */
+bool Transport::restartDevice()
+{
+    if (std::exchange (restarted, true))
+        return false;
+    if (onStalled)
+        onStalled();
+    auto& devices = edit.engine.getDeviceManager().deviceManager;
+    if (devices.getCurrentAudioDevice() == nullptr)
+        return false;
+    log_warn ("the audio device stopped answering: starting it again");
+    devices.closeAudioDevice();
+    devices.restartLastAudioDevice();
+    restartedAt = juce::Time::getMillisecondCounterHiRes();
+    return hasDevice();
 }
 
 /** The engine isn't playing though it should be. True while that's being put
@@ -115,12 +173,12 @@ bool Transport::carryOn (double now)
         wanted = false;
         if (onLost)
             onLost (juce::String (gone ? "The audio device went away" : "The audio device keeps restarting")
-                    + ", so playback stopped. Pick a device in Settings.");
+                    + ", so playback stopped." + (gone ? usedAgain : " Pick another in Settings."));
         return false;
     }
     if (stoppedAt == 0)
         stoppedAt = now;
-    if (std::abs (stoppedAt - devicesChangedAt) > relatedMs)
+    if (std::abs (stoppedAt - devicesChangedAt) > relatedMs && stoppedAt - restartedAt > settlesMs)
     {
         // The news of a change can come a moment after the stop.
         if (now - stoppedAt <= relatedMs)
@@ -169,6 +227,7 @@ juce::String Transport::play (const Project& project, const rust::Vec<rust::Stri
     lastSeconds = edit.getTransport().getPosition().inSeconds();
     wanted = true;
     resumes = 0;
+    restarted = false;
     stoppedAt = 0;
     recorder.listen (project, onto);
     goFrom (edit.getTransport().getPosition());
@@ -318,19 +377,31 @@ Transport::State Transport::poll (double songRate)
         // A window that was busy itself (a slow rebuild) proves nothing
         // about the device: only count time while polling was regular.
         if (seconds != lastSeconds)
+        {
             resumes = 0;
+            restarted = false;
+        }
         if (seconds != lastSeconds || now - lastPoll > 500.0)
             movedAt = now;
-        const bool gone = ! hasDevice();
-        if (gone || now - movedAt > stalledMs)
+        const bool gone = ! hasDevice(), asleep = slept(), stuck = ! gone && ! asleep && now - movedAt > stalledMs;
+        if (stuck && ! s.recording && restartDevice())
+        {
+            // From where it stood still.
+            movedAt = now;
+            seconds = lastSeconds;
+            goFrom (te::TimePosition::fromSeconds (seconds));
+        }
+        else if (gone || asleep || stuck)
         {
             const bool was = s.recording;
             stop();
             s.playing = s.recording = false;
+            // For the next take.
+            const bool works = stuck && was && restartDevice();
             if (onLost)
-                onLost (juce::String (gone ? "The audio device went away" : "The audio device stopped answering")
+                onLost (juce::String (asleep ? "The computer went to sleep" : gone ? "The audio device went away" : "The audio device stopped answering")
                         + (was ? ", so recording stopped. What was recorded is kept." : ", so playback stopped.")
-                        + " Pick a device in Settings.");
+                        + (asleep ? "" : gone ? usedAgain : works ? " It was started again." : " Unplug it and plug it in again, or pick another in Settings."));
         }
     }
     if (s.playing && stopAt && seconds >= *stopAt)
@@ -346,6 +417,8 @@ Transport::State Transport::poll (double songRate)
     }
     s.byHand = recorder.isPunchedIn();
     lastPoll = now;
+    lastClock = clock();
+    lastStream = edit.engine.getDeviceManager().getCurrentStreamTime();
     lastSeconds = seconds;
     // Before the start (a count-in) shows as the start.
     s.position = (int64_t) std::llround (juce::jmax (0.0, seconds) * juce::jmax (0.0, songRate));

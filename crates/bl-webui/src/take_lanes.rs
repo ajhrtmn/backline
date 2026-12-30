@@ -303,6 +303,8 @@ fn lane_body(
             tl: &tl,
             left: lane.left(),
             colour: own,
+            flaws: view.flaws.get(&c.asset),
+            warning: t.clip,
         };
         st.waves.draw(&p, c, &c.asset, &view.tempo, &spot);
         // What of it plays on the track stays bright, between two bars; the

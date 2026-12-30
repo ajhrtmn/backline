@@ -1,26 +1,25 @@
-# Next: the desktop alpha, piece 5 (told before it's too late)
+# Next: the desktop alpha, piece 6 (plugins that misbehave)
 
-**What it's for:** the alpha is a whole DAW that other people can install and make a song with. The worst thing it could do is lose a take somebody can't sing again. After this piece Backline says so while there's still time: how many minutes of recording are left on the disk, that nothing is coming in, that a take clipped or has a gap; and when an interface is unplugged or the computer sleeps, what was recorded is kept and it goes on from there. After it come plugins that misbehave.
+**What it's for:** the alpha is a whole DAW that other people can install and make a song with. Testers bring their own plugins, and some of those crash, hang or hide a window. After this piece a bad plugin costs you that plugin, not your evening: the song opens with it switched off and offers it back, one that hangs is named, and holding Shift starts Backline without any. After it come good logs and "Report a problem".
 
 **Model and effort:** Opus 5.6, high.
 
-**First:** the nightly. It now has a hunt of its own (random hands in the window, leaks, code nothing uses), and its issue says what fell and how to play it again. Mend that first.
+**First:** CI and the nightly for the last push. The new device tests (`Troubles.cpp`) have only run on Linux; `Microphone.mm` and the Windows half of `Microphone.cpp` have never been compiled here. A red there comes first.
 
-**State:** pieces 1 to 4 are done. "Why can't I hear this?" and "No sound?" have their rules in `bl-play/src/silence.rs` and `bl-commands/src/why.rs`. After a crash, an unfinished recording is kept, asked about again, or deleted.
+**State:** pieces 1 to 5 are done with made-up devices. By hand, piece 5 is AJ's: `docs/milestones/alpha-by-hand.md`. Pieces 8k to 8o (keep what I just played, hearing yourself sooner, a headphone mix, a light song, two interfaces) wait for AJ to place them (question 10).
 
 **Read**
 ```gw
 section docs/milestones/alpha.md Decided here
-section docs/milestones/alpha.md 5. Told
-section docs/milestones/alpha-risks.md 2. Recording goes wrong
-section docs/milestones/alpha-risks.md 5. The computer
-section docs/notes.md Recording
+section docs/milestones/alpha.md 6. Plugins
+section docs/milestones/alpha-risks.md 4. Plugins
+section docs/milestones/alpha-risks.md 7. When it happens
 ```
 
-**Where:** `engine/src/Recorder.cpp`, `bl-record` (journal, tape), `app/sounding.rs` for a window that says and mends. What's said, and when, is a pure rule over what the device and the disk report; the shell only reports. "No sound?" can show the same rows.
+**Where:** `engine/src/CrashReporter`, the scan in a process of its own (`BacklineApplication.h`), `tests/cpp/Installed.h` for a plugin that's installed in a test. Which plugin to leave off after which crash is a pure rule; the shell only reports. `app/sounding.rs` is a window that says and mends.
 
-**Watch out for:** a warning in the middle of a take must never stop it or cover Record. Silence at the start of a take is normal: only say so when nothing at all comes in. Nothing runs beside the app check: it records in real time.
+**Watch out for:** a plugin left off keeps its settings, also through a save (`KeptStates`). A crash in a take: the take comes back too. A test that crashes on purpose needs a process of its own. Nothing runs beside the app check: it records in real time.
 
-**Ask AJ:** How "Why can't I hear this?", No Sound and Standard View feel. How the mending window, Clean Up, LISTEN, the themes, headers and Arrange feel. Did the Windows app take the typing delay away, and does its window resize? From January 3: is the song still on their iPhone ("Song", "Here before")? Into ADR-0019. Has the microphone guide (Stripline, `docs/mic-modelling`) been sent?
+**Ask AJ:** Where 8k to 8o go. How the by-hand list went. How "Why can't I hear this?", No Sound, Standard View, the mending window, Clean Up, LISTEN, the themes, headers and Arrange feel. Did the Windows app take the typing delay away, and does its window resize? From January 3: is the song still on their iPhone ("Song", "Here before")? Into ADR-0019. Has the microphone guide (Stripline, `docs/mic-modelling`) been sent?
 
-**Done when:** piece 5's exit test in `alpha.md`. The report says which troubles were caused on purpose, on which systems, and has the list AJ goes through by hand.
+**Done when:** piece 6's exit test in `alpha.md`. The report says at which moments a plugin was made to crash, hang and lie, on which systems, and how long until the song played again.

@@ -12,6 +12,8 @@
 #include "Folders.h"
 #include "MidiInputs.h"
 #include "DeviceEnd.h"
+#include "DeviceKeeper.h"
+#include "Microphone.h"
 #include "Recorder.h"
 #include "RealtimeGuard.h"
 #include "SessionState.h"
@@ -38,6 +40,9 @@ static constexpr int autosaveIntervalMs = 2 * 60 * 1000;
     while being scanned can't take Backline down (it's skipped instead). */
 struct BacklineBehaviour : EngineBehaviour
 {
+    /** A Mac asks for the microphone as soon as an input opens. Backline has
+        it asked when somebody first arms a track, with why. */
+    bool shouldOpenAudioInputByDefault() override { return mayHear() != MayHear::notAsked; }
     bool canScanPluginsOutOfProcess() override { return true; }
 };
 
@@ -127,6 +132,11 @@ public:
         transport = std::make_unique<Transport> (*edit, *recorder);
         loadReader = std::make_unique<LoadReader> (engine->getDeviceManager());
         transport->onLost = [this] (const juce::String& why) { tell ("Stopped", why); };
+        if (! smokeTest)
+        {
+            deviceKeeper = std::make_unique<DeviceKeeper> (engine->getDeviceManager().deviceManager);
+            transport->onStalled = [this] { deviceKeeper->doubt(); };
+        }
 
         openCanvasWindow();
         transportTimer.startTimerHz (60);
@@ -187,6 +197,7 @@ public:
         recorder = nullptr; // stops listening to the transport before the edit goes
         midiInputs = nullptr; // stops listening to the engine's devices
         engine->getDeviceManager().deviceManager.removeChangeListener (&deviceWatch);
+        deviceKeeper = nullptr;
         loadReader = nullptr;
         memoryWatch.watch (false);
         binder = nullptr;
@@ -372,6 +383,13 @@ private:
     std::unique_ptr<SmokeTest> smoke;
     std::unique_ptr<LoadReader> loadReader;
     MemoryWatch memoryWatch;
+    std::unique_ptr<DeviceKeeper> deviceKeeper;
+    bool devicesChanged = false;
+    AroundWatch aroundWatch;
+    AroundWatch::Reading around;
+    double wordsAt = 0, watchedAt = 0;
+    bool wordsShown = false;
+    bool asking = false; // for the microphone, and the answer isn't in yet
     double metersFedAt = 0;
     bool metersActive = false;
     // The Settings window's audio page (§2s): what was last sent; check
@@ -659,6 +677,8 @@ private:
             return;
         const auto now = transport->poll (songRate);
         followUsage (now.playing);
+        followDevice();
+        followRecording (now.recording);
         if (recovering && (*recovering)->is_done())
         {
             auto r = std::move (*recovering);
@@ -704,11 +724,126 @@ private:
         }
     }
 
+    /** An interface that went is used again when it's back; with nothing
+        changed or missed, a flag read. */
+    void followDevice()
+    {
+        if (deviceKeeper == nullptr)
+            return;
+        const auto word = deviceKeeper->look (transport->isBusy(), juce::Time::getMillisecondCounterHiRes(), std::exchange (devicesChanged, false));
+        if (word.isEmpty())
+            return;
+        log_info (toRust (word));
+        say (word);
+    }
+
+    /** What's said while somebody records, ten times a second, and drawn only
+        when it's something else; and how much fits, for the Record button. */
+    void followRecording (bool recording)
+    {
+        if (canvasWindow == nullptr)
+            return;
+        auto& view = *canvasWindow->view;
+        const auto now = juce::Time::getMillisecondCounterHiRes();
+        if (now - watchedAt >= 500.0)
+        {
+            watchedAt = now;
+            aroundWatch.watch (project->is_on_disk() ? juce::File (toJuce (project->root_path())) : juce::File(), recording);
+        }
+        if (const auto r = aroundWatch.take(); r && ! (*r == around))
+        {
+            around = *r;
+            showRoom();
+        }
+        if (recording ? now - wordsAt < 100.0 : ! wordsShown)
+            return;
+        wordsAt = now;
+        const auto words = recorder->words (around);
+        wordsShown = ! words.empty();
+        if (view.gui().set_recording_words (words))
+            view.requestFrame();
+    }
+
+    /** For the armed tracks' inputs, or for one. */
+    void showRoom()
+    {
+        if (canvasWindow == nullptr)
+            return;
+        uint32_t channels = 0;
+        try
+        {
+            for (const auto& h : project->inputs_of (onto().nodes))
+                channels += h.channels;
+        }
+        catch (const std::exception&) {} // no input yet: Record says so
+        const auto hz = engine->getDeviceManager().getSampleRate();
+        canvasWindow->view->gui().set_recording_room (recording_room (around.free, (uint32_t) juce::jlimit (8000.0, 768000.0, hz), juce::jmax (1u, channels)));
+    }
+
+    /** A track was armed for sound: the first time, a Mac asks. */
+    void askWhenArmed()
+    {
+        if (asking || smokeTest || mayHear() != MayHear::notAsked)
+            return;
+        const auto all = project->nodes();
+        if (std::any_of (all.begin(), all.end(), [] (const auto& n) { return n.armed && n.kind == "audio_track"; }))
+            (void) askForMicrophone();
+    }
+
+    /** Before the first take on a Mac: the system asks, once, and Backline
+        says why just before. True while there's no answer yet. */
+    bool askForMicrophone()
+    {
+        if (smokeTest || mayHear() != MayHear::notAsked)
+            return false;
+        if (std::exchange (asking, true))
+            return true;
+        say ("To record what you sing and play, Backline needs the microphone. It stays on this computer.");
+        askToHear ([alive = juce::WeakReference<BacklineApplication> (this)] (bool yes)
+        {
+            juce::MessageManager::callAsync ([alive, yes]
+            {
+                if (alive != nullptr)
+                    alive->microphoneAnswered (yes);
+            });
+        });
+        return true;
+    }
+
+    void microphoneAnswered (bool yes)
+    {
+        asking = false;
+        if (! yes)
+            return say ("Backline can't hear the microphone. Type audio --allow, or press Record, to change that.", true);
+        openInputs();
+        say ("The microphone is on.");
+    }
+
+    /** It started without inputs: the usual one, beside the output in use. */
+    void openInputs()
+    {
+        auto& dm = engine->getDeviceManager().deviceManager;
+        auto setup = dm.getAudioDeviceSetup();
+        auto* type = dm.getCurrentDeviceTypeObject();
+        if (type == nullptr || transport->isBusy())
+            return;
+        if (setup.inputDeviceName.isEmpty())
+            setup.inputDeviceName = type->getDeviceNames (true)[type->getDefaultDeviceIndex (true)];
+        setup.useDefaultInputChannels = false;
+        setup.inputChannels.setRange (0, 256, true);
+        if (const auto why = dm.setAudioDeviceSetup (setup, true); why.isNotEmpty())
+            say ("The microphone didn't open: " + why, true);
+        if (deviceKeeper != nullptr)
+            deviceKeeper->chosen();
+        audioDirty = true;
+    }
+
     /** Another device, by whoever's hand: how loud it may be, and whether
         its microphone would howl, can't wait for the next look. */
     void deviceChanged()
     {
         audioDirty = true;
+        devicesChanged = true;
         if (canvasWindow == nullptr)
             return;
         feedAudioSetup (canvasWindow->view->gui());
@@ -839,6 +974,8 @@ private:
     {
         juce::String why;
         const auto to = onto (on, recent, &why);
+        if (why.isEmpty() && ! recorder->isRecording() && askForMicrophone())
+            return {}; // it's said; they press Record again
         if (why.isEmpty())
             why = transport->record (*project, to.nodes);
         if (why.isEmpty() && recorder->isRecording())
@@ -1181,6 +1318,8 @@ private:
         }
         const bool alternate = project->take_switched() && ! anotherSong;
         bindEngine (anotherSong);
+        askWhenArmed();
+        showRoom();
         showSong();
         if (alternate)
             followAlternate();
@@ -1532,6 +1671,7 @@ private:
         if (asks.empty())
             return;
         auto& dm = engine->getDeviceManager().deviceManager;
+        bool chose = false;
         audioError.clear();
         for (const auto& a : asks)
         {
@@ -1543,6 +1683,13 @@ private:
                 binder->getEars().play_tone(); // the listening level is for it too
                 continue;
             }
+            if (what == "allow")
+            {
+                if (! askForMicrophone() && ! openMicrophoneSettings())
+                    say ("This system has no such setting: Backline may hear every input.");
+                continue;
+            }
+            chose = true;
             if (what == "driver")
             {
                 dm.setCurrentAudioDeviceType (value, true);
@@ -1570,6 +1717,8 @@ private:
                 log_warn (toRust ("audio settings: " + err));
             }
         }
+        if (chose && deviceKeeper != nullptr)
+            deviceKeeper->chosen();
         audioDirty = true;
     }
 

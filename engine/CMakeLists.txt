@@ -19,6 +19,10 @@ add_library(backline_engine STATIC
     src/GuardPlugin.cpp
     src/DeviceEnd.h
     src/DeviceEnd.cpp
+    src/DeviceKeeper.h
+    src/DeviceKeeper.cpp
+    src/Microphone.h
+    $<IF:$<PLATFORM_ID:Darwin>,src/Microphone.mm,src/Microphone.cpp>
     src/GainPlugin.h
     src/GainPlugin.cpp
     src/SeamPlugin.h
@@ -118,6 +122,11 @@ target_compile_definitions(backline_engine PUBLIC
     BL_VERSION="${PROJECT_VERSION}")
 
 target_link_libraries(backline_engine PUBLIC bl_thirdparty bl_bridge)
+if(APPLE)
+    # Its precompiled header is C++, and this is Objective-C++.
+    set_source_files_properties(src/Microphone.mm PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+    target_link_libraries(backline_engine PUBLIC "-framework AVFoundation" "-framework AppKit")
+endif()
 # JUCE and Tracktion headers compiled once for the engine's files.
 target_precompile_headers(backline_engine PRIVATE src/EnginePch.h)
 

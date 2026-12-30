@@ -26,6 +26,7 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 | 7 | Changing a clip's key: in the alpha, or after it | before 8g | **Decided** (Dec 29, 2026): in it, for MIDI and one voice at a time; recorded chords after the alpha |
 | 8 | Which rows of `mixers.md` are in | piece 4 | **Decided** (Dec 30, 2026): 2 and 4 in 8i, 1 in 8j. 9 and 10 when the measuring of microphones begins; the rest as `mixers.md` says |
 | 9 | One of your own knobs, after a setting under it was moved by hand | before 8j | The knob stays where it is, marked as changed, and takes over again at its next turn |
+| 10 | Where 8k to 8o go, or which wait until after the alpha | any time | 8k right after 6: it saves takes. 8l next, 8m after it, then 8o's first half, 8n last |
 
 ## Decided here
 
@@ -149,6 +150,19 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 - **Exit test:** each caused on purpose, with a made-up device in CI and by hand on the three
   systems, from a list AJ can go through.
 - **Where it starts:** `tests/cpp/Taking.cpp`, `tests/cpp/Device.cpp`.
+- **Done with a made-up interface (Dec 30, 2026); by hand is AJ's:** `alpha-by-hand.md`, twelve rows on
+  each of three systems. Caused on purpose, on every system CI builds for: unplugged in a take and
+  under a playing song, with and without word from the system; back again; taken over; another
+  rate, twice; stuck; asleep; nothing coming in; too loud; a dropout; a drive pulled out. After each
+  the take is kept, the next one works, and you hear yourself as before.
+  - *What's said* is `bl_record::watch`, *which device* is `bl_record::device`; both pure. The shell
+    looks at the device when something changed or is missed, and at the disk every two seconds
+    while recording, every twenty otherwise, on a thread of its own.
+  - *It costs* 0.02 us a tick when all is well, and 1.4 us ten times a second for the words.
+  - *Changed on the way:* a device that stops answering is started again and the song goes on;
+    before, it stopped. A silence of three seconds remains until it's noticed.
+  - *Only by hand:* the Mac's question for the microphone, both settings pages, real sleep, real
+    drivers. *Not built:* a take that goes on to another disk when its drive is pulled.
 
 ### 6. Plugins that misbehave
 - **Delivers:** after a crash the song opens with the plugin that did it switched off, and
@@ -177,6 +191,12 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
   Ableton, Reaper and GarageBand, and as a beginner; a list with what each gap costs, ordered
   with AJ; then the first of it. Likely on it: MP3 and FLAC, your own keys, finding
   missing plugins, groups, the demo song, a first-run tour that ends with a sound made.
+- **And what we don't know we don't know** (AJ, Dec 30, 2026): one more walk, as somebody who mixes
+  and masters for a living in Pro Tools or LUNA with outboard gear. What they rely on, what each
+  thing is for in plain words, and whether it's built, planned or missing, in a table AJ can read
+  (`docs/studio.md`). By a word search only, so far: hardware inserts, reamping, Dante, stems,
+  comping, clip gain and Atmos are in the plan (§2n, §2ab); moving a recorded drummer's hits
+  onto the beat isn't found. Nothing on it is built here but what a tester would miss.
 - **Exit test:** the walks again, with nobody stuck.
 
 ### 8i. Hear it as others will, and crushed underneath
@@ -220,6 +240,54 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
   up and seen in one place, punches you can open up, and a tuner one tap away.
 - **Exit test:** the takes and punches of M6 piece 5, to the sample, with every mix of count-in,
   rolls, cycle and punch; the tuner within 1 cent on recorded strings and voices, 27 Hz to 2 kHz.
+
+### 8k. Keep what I just played, for sound too
+- **From AJ** (Dec 30, 2026): lost recordings are mostly human error, "like not recording a take
+  when I should have".
+- **Delivers:** while a track is armed, what comes in is kept for the last few minutes, whether or
+  not Record was pressed. One button and one command, the same as for MIDI (`capture`), make a
+  take of it, in its place in the song if the song was playing. How far back is a setting, with
+  what it costs shown; it's in memory only, never on the disk until it's asked for, and gone
+  when the track is disarmed. Armed but not recording while the song plays is said, once.
+- **Exit test:** five minutes played with Record never pressed come back to the sample, on every
+  armed track; nothing is left on the disk or in memory when it isn't wanted.
+- **Budget:** nothing asked for on the audio thread; two inputs for five minutes stay under 60 MB
+  (16-bit would be half: decide by what it does to a quiet take).
+
+### 8l. Hear yourself sooner, also on an older computer
+- **From AJ** (Dec 30, 2026): "latency issues on older machines".
+- **Delivers:** how late you hear yourself, in milliseconds, beside the armed track, measured where
+  it can be. Low latency mode (Alt+L, built) also goes past delaying plugins on the other tracks
+  and the master (plan, M7, brought forward). A small buffer for the armed track with a large one
+  for everything that only plays, if measuring says the engine can; otherwise "Make room" freezes
+  what's heavy for the length of the take and gives it back after. Backline looks for the smallest
+  buffer that holds on this computer, and says what's in the way.
+- **Exit test:** a song that stutters at 64 samples on the slow test computer records at 64 with
+  no gap for ten minutes; what's exported afterwards is the same, bit for bit.
+
+### 8m. A headphone mix of its own
+- **From AJ** (Dec 30, 2026). The simple half of M8's headphone mixes (plan, "Headphone mixes").
+- **Delivers:** one mix for whoever sings, to outputs of its own: more me, less band, its own click
+  and reverb; begun as a copy of the main mix. Several, and talkback, stay in M8.
+- **Exit test:** no move in one mix changes the other or an export, bit for bit; it's no later
+  than the main one.
+
+### 8n. A song that stays light
+- **From AJ** (Dec 30, 2026): "session bloat". Clean Up (3) frees one song's unused sounds.
+- **Delivers:** several songs cleaned up at once (plan §2, "Clean up"); every file and Version by
+  size, so the big ones are seen; and what else makes a song heavy, in one list with a tap each:
+  tracks with nothing on them, plugins that are off or do nothing, long takes used for a few bars.
+  Nothing goes by itself.
+- **Exit test:** a song a year old by seed, 300 tracks and 5,000 files: the list in under a
+  second, and the song sounds the same, bit for bit, after all of it is done.
+
+### 8o. Two interfaces at once
+- **From AJ** (Dec 30, 2026): an Apollo Solo for most things and a HeadRush beside it, "I cant be the
+  only one who'd want it". Plan §2n, "Several interfaces at once".
+- **Delivers:** a second interface's inputs in the same list, recorded along with the first one's
+  and kept in time with them; then its outputs too, as a send and return for pedals (needs the
+  hardware insert and its Ping, from M8).
+- **Exit test:** as in §2n. The first half stands alone; the second can wait for M8.
 
 ### 8c. The bar at the top, your way
 - **Delivers:** `M6b-ux.md`, "Wanted: the bar at the top": its parts in your order, hidden or

@@ -408,6 +408,22 @@ impl Canvas {
         self.0.app_mut().usage.set_memory(used, total, is_short)
     }
 
+    #[allow(clippy::ptr_arg)] // the bridge hands over a vector
+    pub fn set_recording_words(&mut self, words: &Vec<crate::ffi::BridgeWord>) -> bool {
+        let one = |w: &crate::ffi::BridgeWord| bl_canvas::RecordingWord {
+            says: w.says.clone(),
+            tells: w.tells.clone(),
+            label: w.label.clone(),
+            line: w.line.clone(),
+        };
+        let words = words.iter().map(one).collect();
+        self.0.app_mut().set_recording_words(words)
+    }
+
+    pub fn set_recording_room(&mut self, room: &str) {
+        self.0.app_mut().set_recording_room(room.into());
+    }
+
     pub fn usage_hidden(&self) -> bool {
         self.0.app().usage.hidden()
     }

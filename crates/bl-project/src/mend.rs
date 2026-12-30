@@ -472,6 +472,7 @@ pub(crate) fn list_again(
                     path: path.clone(),
                     kind,
                     bytes,
+                    flaws: Default::default(),
                 });
             }
             _ => continue,
@@ -517,6 +518,7 @@ fn add_unlisted(root: &Path, list: &mut Manifest) -> usize {
                 path,
                 kind,
                 bytes,
+                flaws: Default::default(),
             };
             list.assets.insert(id, asset);
         }
@@ -645,6 +647,7 @@ fn find(
                 path: String::new(),
                 kind: AssetKind::Audio,
                 bytes: file.metadata()?.len(),
+                flaws: Default::default(),
             },
         };
         let dir = format!("{}/", a.kind.dir());

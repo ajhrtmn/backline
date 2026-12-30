@@ -435,10 +435,10 @@ impl App {
                 "transport.follow",
             ),
         ] {
-            let hint = if key.is_empty() {
-                name.to_owned()
-            } else {
-                format!("{name} ({key})")
+            let hint = match key {
+                "" => name.to_owned(),
+                "R" => self.record_hint(),
+                _ => format!("{name} ({key})"),
             };
             if icon_button(ui, t, icon, on, name)
                 .on_hover_text(hint)

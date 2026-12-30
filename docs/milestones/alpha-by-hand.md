@@ -1,0 +1,25 @@
+# Recording troubles, by hand (alpha piece 5)
+
+Each of these is caused in the tests with a made-up interface (`tests/cpp/Troubles.cpp`). Real
+drivers have their own ideas, so go through it once on Windows, on a Mac and on Linux. About
+fifteen minutes each. Use a new song and a track you don't mind losing.
+
+Before you start: an interface, headphones, one track with its input chosen, armed, monitor on.
+
+| # | Do | It should | Windows | Mac | Linux |
+|---|---|---|---|---|---|
+| 1 | Rest on Record without pressing it | Say how much recording still fits on the disk | | | |
+| 2 | *Mac, first start only:* arm a track | Backline says why, then the Mac asks. After Allow, "The microphone is on" and the meter moves | – | | – |
+| 3 | Switch Backline's microphone off in the system's settings, then record | After two seconds: "this computer doesn't let Backline hear the microphone", with a button that opens the right page. Switch it on again afterwards | | | – |
+| 4 | Turn the gain all the way down, record 5 seconds | After two seconds: "Nothing is coming in". Turn it up: the words go | | | |
+| 5 | Shout into it, or turn the gain up until it's too loud | "Too loud on ..."; afterwards the take has a mark along its top there | | | |
+| 6 | Unplug the interface in the middle of a take | Recording stops, the take is kept, it says which device you're on now | | | |
+| 7 | Plug it in again | "... is back and in use" within a few seconds, nothing pressed. Record: you hear yourself as before | | | |
+| 8 | Unplug it while the song plays, and plug it in again | The song plays on through the computer's own output, and goes back to the interface when you press Stop | | | |
+| 9 | Change the sample rate in another program (Audio MIDI Setup on a Mac; the driver's own panel on Windows) while Backline stands still | It's set back once, and said. Do it again within a minute: Backline follows, and says so | | | |
+| 10 | Close the lid, or put the computer to sleep, in the middle of a take; wake it | "The computer went to sleep", the take up to there is kept, the next one works | | | |
+| 11 | The song on a USB drive: pull it out in the middle of a take, plug it in, open the song again | "The song's drive went away"; on opening, the recording is offered and is all there up to the pull | | | |
+| 12 | *Mac:* `sudo killall coreaudiod` in Terminal while the song plays | A short silence, then it plays on from there | – | | – |
+
+In none of them may Record be covered, a dialog come up in the middle of a take, or the song change
+by itself. Write what happened in the empty cells, or tell the next chat.

@@ -12,9 +12,11 @@
 //! part is silence of the same length: what comes after still lines up.
 
 use crate::journal::{self, Entry, Head, Journal, Line, Story};
+use crate::listener::Listener;
 use crate::passes::{Did, Mark, Punch, Window};
 use crate::wav::{put_24, GrowingWav, Store};
 use crate::{Recording, Taken};
+use bl_assets::flaws::{Fault, Flaw};
 use std::cell::UnsafeCell;
 use std::fs::File;
 use std::io;
@@ -90,6 +92,34 @@ pub struct Heard {
     pub cycle: Option<(i64, i64)>,
 }
 
+/// How a recording is doing, for [`crate::watch`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Live {
+    pub rate: u32,
+    /// Frames that have reached the recorder's thread.
+    pub heard: i64,
+    pub bytes_per_second: u64,
+    pub tracks: Vec<LiveTrack>,
+    /// Frames the disk was too slow for.
+    pub lost: u64,
+    /// How often the computer or the device was late.
+    pub dropouts: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct LiveTrack {
+    pub name: String,
+    /// Its loudest sample since the recorder began to listen.
+    pub loudest: f32,
+    /// In how many places it was too loud.
+    pub clipped: u32,
+}
+
+/// What so many channels take on the disk, in 24 bits.
+pub(crate) fn bytes_a_second(rate: u32, channels: u64) -> u64 {
+    u64::from(rate).saturating_mul(channels).saturating_mul(3)
+}
+
 /// The audio thread's own.
 struct Ear {
     sound: rtrb::Producer<f32>,
@@ -125,6 +155,10 @@ struct Shared {
     stop: AtomicBool,
     lost: AtomicU64,
     story: Mutex<Story>,
+    /// The recorder's thread brings it up to date.
+    live: Mutex<Live>,
+    /// Dropouts it hasn't noted yet: the frame when each was noticed.
+    dropped: Mutex<Vec<i64>>,
     problem: Mutex<Option<String>>,
 }
 
@@ -208,6 +242,7 @@ impl Tape {
                 parts.push(Part {
                     hears: t.hears,
                     bytes: Vec::new(),
+                    listener: Listener::new(t.hears.channels, rate),
                 });
             }
         }
@@ -232,6 +267,9 @@ impl Tape {
             why(e)
         })?;
 
+        let wide = (plan.tracks.iter())
+            .map(|t| u64::from(t.hears.channels))
+            .sum();
         let (sound, from_ear) = ring(rate as usize * SECONDS * channels as usize);
         let (marks, noted) = rtrb::RingBuffer::new(MARKS);
         let shared = Arc::new(Shared {
@@ -253,6 +291,18 @@ impl Tape {
             stop: AtomicBool::new(false),
             lost: AtomicU64::new(0),
             story: Mutex::new(Story::default()),
+            live: Mutex::new(Live {
+                rate,
+                bytes_per_second: bytes_a_second(rate, wide),
+                tracks: (plan.tracks.iter())
+                    .map(|t| LiveTrack {
+                        name: named_for(&t.name).to_owned(),
+                        ..LiveTrack::default()
+                    })
+                    .collect(),
+                ..Live::default()
+            }),
+            dropped: Mutex::new(Vec::new()),
             problem: Mutex::new(None),
         });
         let writer = Writer {
@@ -354,6 +404,21 @@ impl Tape {
     /// Samples lost so far because the disk was too slow.
     pub fn lost(&self) -> u64 {
         self.shared.lost.load(Ordering::Relaxed)
+    }
+
+    /// How it's doing. The names are shared by all the calls, so a few times
+    /// a second is no work.
+    pub fn live(&self) -> Live {
+        lock(&self.shared.live).clone()
+    }
+
+    /// The computer or the device was late a moment ago: something may be
+    /// missing there.
+    pub fn dropout(&self) {
+        let mut all = lock(&self.shared.dropped);
+        if all.len() < MARKS {
+            all.push(self.shared.heard.load(Ordering::Acquire));
+        }
     }
 
     /// The recording ends here. What was played but isn't heard yet still
@@ -512,6 +577,18 @@ pub(crate) fn full(e: &io::Error) -> bool {
     )
 }
 
+/// A drive that was pulled out, as each system says it.
+fn gone(e: &io::Error) -> bool {
+    let codes: &[i32] = match cfg!(windows) {
+        // Not ready, no such device (two of them), the media changed, not
+        // connected, removed.
+        true => &[21, 55, 433, 1110, 1167, 1617],
+        // EIO, ENXIO, ENODEV.
+        false => &[5, 6, 19],
+    };
+    e.raw_os_error().is_some_and(|c| codes.contains(&c))
+}
+
 /// A name for this recording's files that nothing there has yet. They sort
 /// in the order they were made.
 fn free_stem(folder: &Path) -> String {
@@ -541,15 +618,18 @@ struct Track {
 struct Part {
     hears: Hears,
     bytes: Vec<u8>,
+    listener: Listener,
 }
 
 impl Part {
-    /// Its channels of whole frames of `of` channels each.
-    fn pick(&mut self, sound: &[f32], of: usize) {
+    /// Its channels of whole frames of `of` channels each, the first heard
+    /// at `at`.
+    fn pick(&mut self, sound: &[f32], of: usize, at: i64) {
         let (first, n) = (
             usize::from(self.hears.first),
             usize::from(self.hears.channels),
         );
+        self.listener.hear(sound, of, first, at);
         if n == of {
             return put_24(sound, &mut self.bytes);
         }
@@ -621,6 +701,7 @@ impl Writer {
         let settled = self.shared.settled.load(Ordering::Acquire);
         let ready = self.sound.slots() / channels;
         let mut lines = Vec::new();
+        let mut gaps = self.dropouts();
         {
             let mut story = lock(&self.shared.story);
             while let Ok(n) = self.noted.pop() {
@@ -633,8 +714,17 @@ impl Writer {
                         self.waiting.push((frame, frames));
                         story.lost += frames;
                         lines.push(Line::Lost(frames));
+                        gaps.push(Flaw {
+                            what: Fault::Gap,
+                            from: frame,
+                            frames: i64::try_from(frames).unwrap_or(i64::MAX),
+                        });
                     }
                 }
+            }
+            for g in gaps.drain(..) {
+                story.missing(g, self.head.rate);
+                lines.push(Line::Flaw(g));
             }
             let open = story.punches.last().is_some_and(|p| p.to.is_none());
             let told = story.punches.len() * 2 - usize::from(open);
@@ -670,18 +760,50 @@ impl Writer {
             // The ring holds whole frames, so neither slice ends inside one.
             for p in &mut self.parts {
                 p.bytes.clear();
-                p.pick(a, channels);
-                p.pick(b, channels);
+                p.pick(a, channels, self.taken);
+                p.pick(b, channels, self.taken + (a.len() / channels) as i64);
             }
             chunk.commit_all();
             self.write(n as i64, &mut lines);
             ready -= n;
         }
+        self.tell();
         if !lines.is_empty() {
             // A full disk is found out by the files; without its journal a
             // recording still ends as it should, unless Backline crashes too.
             if let Err(e) = self.journal.say(&lines) {
                 tracing::warn!("the recording's journal: {e}");
+            }
+        }
+    }
+
+    /// Where the sound dropped out since the last look. It's noticed a tenth
+    /// of a second late at most.
+    fn dropouts(&mut self) -> Vec<Flaw> {
+        let new = std::mem::take(&mut *lock(&self.shared.dropped));
+        if new.is_empty() {
+            return Vec::new();
+        }
+        let late = i64::from(self.head.rate / 10).max(1);
+        let mut live = lock(&self.shared.live);
+        live.dropouts = live.dropouts.saturating_add(new.len() as u32);
+        let place = |at: i64| Flaw {
+            what: Fault::Dropout,
+            from: (at - late).max(0),
+            frames: late,
+        };
+        new.into_iter().map(place).collect()
+    }
+
+    /// How it's doing, for whoever asks.
+    fn tell(&self) {
+        let mut live = lock(&self.shared.live);
+        live.heard = self.shared.heard.load(Ordering::Acquire);
+        live.lost = self.shared.lost.load(Ordering::Relaxed);
+        for (t, f) in live.tracks.iter_mut().zip(&self.files) {
+            if let Some(p) = self.parts.get(f.part) {
+                t.loudest = p.listener.loudest;
+                t.clipped = p.listener.clipped;
             }
         }
     }
@@ -749,6 +871,8 @@ impl Writer {
             .into_iter()
             .zip(&self.head.files)
         {
+            let loud = (self.parts.get(f.part)).map_or(&[][..], |p| &p.listener.flaws);
+            let flaws = story.flaws(loud, f.wav.frames());
             let f = f.wav;
             let path = self.folder.join(&e.file);
             let n = f.frames();
@@ -767,6 +891,7 @@ impl Writer {
                         path,
                         frames: n,
                         hash,
+                        flaws,
                     });
                 }
                 Err(e) => say_problem(&self.shared, &e),
@@ -789,6 +914,12 @@ impl Writer {
     }
 }
 
+/// The track of "Lead Vox take 03".
+fn named_for(take: &str) -> &str {
+    let track = take.rsplit_once(" take ").map(|t| t.0);
+    track.unwrap_or(take)
+}
+
 /// The first thing that goes wrong is said; what's written stays.
 fn say_problem(shared: &Shared, e: &io::Error) {
     let mut problem = lock(&shared.problem);
@@ -796,6 +927,8 @@ fn say_problem(shared: &Shared, e: &io::Error) {
         tracing::error!("recording: {e}");
         *problem = Some(if full(e) {
             "The disk is full".to_string()
+        } else if gone(e) {
+            "The song's drive went away. Plug it in again and open the song".to_string()
         } else {
             format!("The disk stopped taking the recording ({e})")
         });

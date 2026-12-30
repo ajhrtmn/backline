@@ -12,6 +12,11 @@ which part of each goes where.
 - `wav.rs`: a WAV that is right at any moment it's cut off, and turns into
   RF64 past 4 GiB.
 - `journal.rs`: what a crash leaves behind, and `Left`, which puts it right.
+- `listener.rs`: finds what's too loud while it's written, or in a file a crash left.
+- `watch.rs`: pure. What to say while somebody records (nothing coming in, the disk nearly full,
+  too loud, a gap), and whether the computer slept.
+- `device.rs`: pure. Which device to use when the chosen one goes, comes back, is taken or
+  is set to another rate (`Keeper`).
 - `held.rs`: which recordings somebody has in hand (being made, put right or taken into the song). Those are no leftovers, and nobody else may delete them.
 
 Punches and stops are kept in *frames heard*, not song positions, so a key

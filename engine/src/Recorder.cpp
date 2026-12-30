@@ -445,7 +445,13 @@ juce::String Recorder::poll()
         }
         handOver (i);
     }
-    return ear != nullptr && isRecording() ? toJuce ((*ear->capture)->problem()) : juce::String();
+    // Counted all the time, so that what was late before isn't this take's.
+    const auto dropped = late.more (edit.engine.getDeviceManager().deviceManager);
+    if (ear == nullptr || ! isRecording())
+        return {};
+    if (dropped > 0)
+        (*ear->capture)->dropout();
+    return toJuce ((*ear->capture)->problem());
 }
 
 void Recorder::handOver (size_t i)
@@ -473,6 +479,19 @@ void Recorder::flush (int inputMs)
     // it takes: left here, a take would miss its song, or get into the next.
     while (! ending.empty())
         handOver (0);
+}
+
+rust::Vec<BridgeWord> Recorder::words (const AroundWatch::Reading& around) const
+{
+    if (ear == nullptr || ! isRecording())
+        return {};
+    auto& devices = edit.engine.getDeviceManager().deviceManager;
+    BridgeAround a;
+    a.free = around.free;
+    // ASIO goes past the system, and past what it allows.
+    a.refused = around.refused && devices.getCurrentAudioDeviceType() != "ASIO";
+    a.device = devices.getAudioDeviceSetup().inputDeviceName.toStdString();
+    return (*ear->capture)->words (a);
 }
 
 std::vector<juce::String> Recorder::getRecordingNodes() const

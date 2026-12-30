@@ -773,6 +773,7 @@ dependencies = [
 name = "bl-web"
 version = "0.0.1"
 dependencies = [
+ "bl-assets",
  "bl-commands",
  "bl-dsp",
  "bl-edit",

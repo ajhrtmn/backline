@@ -3,6 +3,7 @@
 #pragma once
 
 #include "EditBinder.h"
+#include "Usage.h"
 
 namespace bl
 {
@@ -59,6 +60,10 @@ public:
         a recording that ends there needs this much more. */
     tracktion::TimeDuration getLateness() const;
 
+    /** What to say about the recording now, the most urgent first; nothing
+        while there's none. Ten times a second is often enough. */
+    rust::Vec<BridgeWord> words (const AroundWatch::Reading&) const;
+
     /** The song's nodes being recorded (empty: none). The engine must not
         lose their tracks until it has ended. */
     std::vector<juce::String> getRecordingNodes() const;
@@ -91,6 +96,7 @@ private:
     EditBinder& binder;
     State state = State::idle;
     bool hushed = false;
+    DropoutCount late;
     std::unique_ptr<Ear> ear;                 // the one that's listening
     void handOver (size_t ended);
     std::vector<std::unique_ptr<Ear>> ending; // stopped, and not all on the disk yet

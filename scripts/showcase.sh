@@ -22,7 +22,7 @@ target/debug/backline script "$song" "$work/song.txt" | tail -1
 shoot() {
     local tour=$1 own="$work/$(basename "$1" .txt)" status=0
     mkdir -p "$own/home"
-    cp -r "$song" "$work/loops" "$work/input.wav" "$own/"
+    cp -r "$song" "$work/loops" "$work/input.wav" "$work/loud.wav" "$own/"
     sed "s#@#$own#g" "$tour" >"$own/tour.txt"
     # Drawn without a graphics card: two threads, to leave the audio its own.
     LP_NUM_THREADS=2 HOME="$own/home" BL_TOUR="$own/tour.txt" BL_SCREENSHOT_DIR="$out" timeout 180 \

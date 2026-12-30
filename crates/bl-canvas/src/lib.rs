@@ -21,6 +21,7 @@ pub use input::{Input, Mods};
 pub use painter::{Painted, Painter};
 
 use bl_web::Song;
+pub use bl_webui::app::recording::Word as RecordingWord;
 pub use bl_webui::app::{AudioSetup, LookFile, PrintAsk, Printing, SongRequest};
 pub use bl_webui::app::{HearAsk, HearStatus, Missing};
 pub use bl_webui::browser::{

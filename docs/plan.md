@@ -1035,6 +1035,71 @@ Outboard gear should be as easy to use as a plugin.
 - **Tracking with effects printed (M3).** For interfaces with their own DSP console, each track's input can be marked **printed** (what you hear is what goes to disk) or **monitor-only** (effects you hear but don't record). The inspector shows which, by word and symbol, so it's always clear what's being recorded. Backline's own input effects (stock plugins on the input, before the recorder) work the same way, with low-latency monitoring.
 - **Gear presets and the hardware page (M3).** One page lists your interface's ins and outs with names you give them ("Tube pre 1", "Plate in"), your outboard gear and its patch points, and remembers it across projects.
 - **External instruments (M4).** A MIDI track that plays a hardware synth and records its audio return, with latency compensation, like an external-instrument plugin.
+- **Several interfaces at once (Dec 30, 2026, AJ: "like my headrush and apollo at the same time?"; M8, may come sooner).**
+  Today one input device is open at a time. Two interfaces each run on a clock of their own, a few
+  samples a second apart, so takes from both drift away from each other.
+  1. *First, tried and written down:* a Mac's Aggregate Device with drift correction, ASIO4ALL-like
+     drivers and PipeWire, and going by cable (the second one's outputs into the first), which has
+     no clock trouble at all. Backline says which of these a person's two devices allow.
+  2. *Built in:* a second input device beside the first, its sound stretched by a hair to the
+     first one's clock as it goes (measured all the time, by the frames each has given), its inputs
+     in the same list under its own name. Everything is heard through the first one, which is the
+     clock.
+  3. *The second one as a send and return* (AJ, Dec 30, 2026: an Apollo Solo has no outputs to
+     spare, and the HeadRush is wanted for "additional pedals and effects i have that are
+     outboard"): its outputs too, stretched to the clock the same way, for a hardware insert or a
+     reamp. Ping measures the way out and back across both, and the return lines up by itself.
+  Exit test: a click recorded through both for an hour is within a sample or two at both ends;
+  either one unplugged ends only its own takes; a guitar sent out through the second and back
+  lands within a sample or two of the original. Any mix of interfaces, and none needs MIDI: only the sound
+  each gives is measured. By hand: AJ's HeadRush Core and Apollo Solo, and a small pair such as a
+  Scarlett and a Volt.
+- **Gear that's steered from the song (Dec 30, 2026, AJ: "controlling the headrush from the DAW? (I know
+  there is a web app, but its clunky)"; with the hardware insert, M8).** Built into the insert, not a
+  plugin: a panel for a modeler or pedalboard, so that the song remembers which rig goes with which
+  track, changes it as it plays, and moves a mapped knob as automation. It's a gear preset with
+  a list of its program changes and controllers, made by hand or by Learn, so it does for any
+  gear with MIDI; the HeadRush is the first. *To find out first, on AJ's HeadRush
+  Core:* what it takes over MIDI, how many channels it sends and receives over USB, and
+  whether its maker documents how the web app talks to it. Only then full editing.
+- **Capture your own gear (Dec 30, 2026, AJ: "letting people capture their own IRs and gear in various
+  easy ways so they can use them in the plugins that let them, with our own hosts for those things
+  as well. On top of NAM"; after Ping and reamping, whose way out and back it uses; ADR first).**
+  1. *Two loaders of ours,* as built-in effects: one for impulse responses (cabs, rooms, plates,
+     springs; WAV and AIFF, any rate and length, with trim, blend and a delay taken off), one
+     for NAM captures.
+  2. *An impulse response in a minute:* choose what's captured (cab, room, pedal, reverb), Backline
+     sets the level, plays a sweep, takes the room's noise and the round trip off, and you hear
+     it at once on your track. **Easy ways without special gear:** a phone or any small speaker
+     for the sweep, a clap or a balloon for a room, or "make it from two recordings", the dry and
+     the wet one, for gear that isn't here any more.
+  3. *A capture of an amp or pedal:* the test sound goes out to it and back, checked for level,
+     noise and lateness before anything is worked out from it. Making a NAM file is training,
+     which takes minutes to hours: looked at first is NAM's own trainer (its licence and size),
+     run here on this computer, never online. It's a model of one's own gear and makes no music.
+  4. *Yours, as ordinary files* (`.wav`, `.nam`) with a name, notes and a picture, in your own
+     library, to open in any plugin that reads them. Sharing is up to the person, and says that
+     it's their own gear.
+
+  It's the same sweep and the same judge as "Capture a microphone" (`mixers.md`, row 9): one part.
+  Exit test: a filter and a room that are known come back from their capture within 0.5 dB, 40 Hz to
+  16 kHz, also with noise and a clock that drifts; a bad recording is refused, with why.
+- **A pedalboard to look at and turn (Dec 30, 2026, AJ: 'would be nice to have visual "stripline" like
+  interfaces here as well'; HeadRush, Positive Grid, Neural DSP, Kemper and Logic's own boards are
+  the bar for sound and feel, never for looks or names).** Stripline's spec has it already: pedals,
+  amp, cab and mic on a board, dragged into order, opened up and changed, NAM and IR files loaded
+  like built-in ones. It's a plugin with a licence of its own, so none of it can be compiled in here.
+  - *In Backline whatever is installed:* any track's inserts shown as a board, in the order the sound
+    goes, dragged about, with our drive, the two loaders above and their knobs as gear in our own
+    drawing; it's a view of the same inserts, so nothing new is stored but its looks.
+  - *Pictures of what it does come first* (AJ: "Dont need 'real looking' exacrtly, so long as there
+    are visual ways to showcase what it is actually representing"): the way the sound goes, how
+    hard a drive pushes, where the microphone stands on the cab, how long a room rings. Looking
+    like real gear is optional.
+  - *One library:* what's captured in Backline is found by Stripline, and the other way round, as
+    ordinary files in one folder.
+  - *For AJ to decide before it's built:* whether Backline has amps and pedals of its own, or stays
+    with the loaders and leaves those to Stripline. We'd do the second.
 - **Audio over a network (Dec 27, 2026, AJ: "network audio device support?").** Studios, stages, churches and broadcasters carry sound over network cable: **Dante** (Audinate's own, the most common), and the open standards **AES67**, RAVENNA and AVB.
   1. *Through its driver (M8, a day's testing, nothing to build in):* Dante Virtual Soundcard and Dante interfaces show up as ordinary ASIO and Core Audio devices, so they should work today; nobody has tried. Try one: many channels with their names, its extra latency measured by Ping, a device that goes away while recording, two sample rates that disagree. Write down how to set it up. AVB on a Mac is Core Audio too.
   2. *Built in (after M9, ADR first):* AES67 streams as inputs and outputs in the lists, found by themselves, with no extra driver to buy. Looked at on Dec 27, 2026: RAVENNAKIT, a C++ kit for macOS, Windows and Linux under the AGPLv3, which is the licence the desktop app has already; and a Linux daemon under the GPLv3. Dante gear can speak AES67 where its maker allows it and it's switched on. The hard part is the shared clock (PTP) against a sound card's own.
@@ -1474,6 +1539,14 @@ Working name **House Band** (an original name; AJ to confirm).
   default, any installed instrument instead; the band's parts are clips,
   so they comp, quantize and edit like anything else, and "regenerate"
   only replaces clips the band wrote and nobody has touched.
+- **Pads and electronic drums, set up by hitting them (AJ, Dec 30, 2026: "mpc like gui for setting up
+  drum pad controllers or midi drums easily"; with The Riser and M8's Learn wizard).** Sixteen pads
+  on screen as on an MPC, in banks. Pick a pad (or "Snare"), hit yours, done: the next one is
+  waiting. It learns the note, how hard you hit (a curve from a few soft and hard hits), hi-hat
+  pedal, rims, chokes and double triggers, and keeps it for that device, for every kit and song.
+  The same map serves our kits, the step sequencer and installed drum plugins (EZdrummer,
+  Addictive Drums), whose own note layouts are chosen by name. By finger too.
+  *Exit test:* a made-up kit with a layout nobody planned for is playable after one hit a piece.
 - **The drummer comes first and goes deepest (AJ, Dec 22, 2026).** AJ loves
   Logic's Drummer and the big drum instruments (EZdrummer, Superior
   Drummer) and wants our own version. To design in M7, nothing here is
@@ -1491,6 +1564,11 @@ Working name **House Band** (an original name; AJ to confirm).
     overhead and room mics. The stock kit is synthesized today, so this needs
     recorded drums we have the rights to, or good support for kits people
     already own. Ties in with The Riser.
+    **All of it is ours (AJ, Dec 30, 2026: "I want our own drum shit built in"):** the drummer, the
+    pads, the kits and their sounds come with Backline and stand on their own; installed drum
+    plugins are an extra for who has them, never what a feature needs. So M7 isn't done until
+    several good kits are built in: recorded or made for us, or under a licence that lets
+    people do what they like with what they make.
     **Sounds come later (AJ, Dec 22, 2026):** the drummer is built and tested
     on the stock Drums as a temporary kit, and doesn't wait for recordings.
   - *Smart by mixing and matching, not AI (AJ, Dec 22, 2026).* Patterns are
@@ -1734,7 +1812,7 @@ pulled forward on its own.
 | | Reverse a clip | Nothing |
 | | Strip silence: threshold, shortest gap, room before and after | Nothing |
 | | Ripple edit: delete or insert time and close the gap, on some tracks or all | Shuffle mode, one track at a time |
-| | Find hits, slice at them, quantize audio; warp markers and tempo detection | "After M6" in M6's table, no piece of its own |
+| | Find hits, slice at them, quantize audio; warp markers and tempo detection | A piece of its own since Dec 30, 2026: "Hits and pitch", below |
 | | Half-speed and varispeed recording | Nothing |
 | **Mixing** | VCA tracks that move their members, and edit and mix groups | A VCA track can be added and does nothing |
 | | Solo safe | §2a names it |
@@ -1846,6 +1924,62 @@ shows every setting it made.
   -120 dB; the limiter never lets a true peak past its ceiling, on hostile sound too;
   the same song and target always give the same suggestions. **Budget:** the whole chain
   in real time under a tenth of one core on the reference PC.
+
+### Hits and pitch: one listener, four uses (Dec 30, 2026, AJ; M7b, pitch correction after v1)
+
+"vocalign replacement? Audio to midi?", "Transient detection for that and pitch corection, and
+sample replacement". All four ask the same two questions of a recording: when does something
+start, and which note is it. So one listener is built first (`bl-dsp`, pure: sound in, hits and
+pitches out, kept beside the sound's waveform and found once), by rules and measuring, no model.
+
+1. **Hits.** Found, shown on the clip, moved or added by hand. With them: slicing at them, moving
+   them onto the beat by as much as you like, a drum kit's tracks all moved together so that the
+   microphones stay in step, and the tempo found.
+2. **Line up with** (what VocAlign is for): doubles and harmonies follow a lead, in time first, in
+   pitch later. Pick the lead, pick the others, how tight; the stretcher's map (ADR-0012) does
+   the moving, so nothing is written over and any word can be put back by hand.
+3. **Sample replacement:** hits on a track play a sample or an instrument beside or in place of
+   what was recorded, following how hard each was hit; bleed is left out by level and by hand.
+   What comes of it is MIDI, so it's edited like any other.
+4. **Sound to MIDI:** one voice or instrument at a time, with loudness and bends. Chords are much
+   harder: said so, and not promised.
+
+Pitch correction is the same pitches with something done to them: AutoPitch and Contour, after v1,
+and Melodyne through ARA2 in M8 for who has it.
+
+- **Exit test:** on recordings marked by hand (drums, voices, bass, guitar, with bleed and room):
+  hits within 5 ms, at least 95 of 100 found and no more than 5 made up; notes right 95 times in
+  100 on a single voice; a double lined up within 15 ms of its lead. A drum kit's tracks stay
+  lined up to the sample.
+- **Budget:** a four-minute track listened to in 2 s on one core, never on the audio thread.
+
+### An audio editor's dream (Dec 30, 2026, AJ: "I want this to be an audio editors dream"; M7b)
+
+For who edits all day: fifty drum takes, a podcast, a stack of vocals. What counts is keys not
+pressed, and never being afraid to cut. Here already: the smart tool, clip gain, shaped fades,
+the edit modes, nudge, take lanes. Planned: "Hits and pitch", "Repair", strip silence, ripple
+edits, batch crossfades. Searching the plan for the rest on Dec 30 found nothing on these:
+
+1. **From hit to hit.** One key goes to the next hit or edge, another back, with Shift it selects;
+   cut, fade and slip from there without the mouse. It uses the one listener ("Hits and pitch").
+2. **Edit groups.** Drum microphones or a stack of doubles cut, slip, fade and comp as one, exactly
+   together; one key leaves the group for a moment.
+3. **A cut you can hear.** Play up to it, over it, from it, or round it in a loop while the edges
+   move. The cut's two sides are drawn over each other, to line the waves up by eye.
+4. **Glue** clips into one, with the pieces kept inside to take apart again.
+5. **A sync point** in a clip (the downbeat, a door's slam) that snaps to the grid, not its start.
+6. **Zoom for one look:** a key to the selection, sample-close, and back where you were.
+7. **Do it to all of these:** a fade, gain, repair or name on every selected clip at once, and "the
+   same again" on the next one. Steps used often become one command of your own, with a key.
+8. **Tidy the edit:** finds gaps, clicks at cuts without a fade, doubled clips and breaths cut in
+   half, and goes from one to the next. It shows; the person decides.
+
+Everything is a command, never touches the recording, and works by finger.
+- **Exit test:** a set job (a drum take of 32 bars cut on the hits and tightened, a vocal comped from
+  five takes) is done from the keys alone, counted, in fewer presses than the same job by the
+  steps in Pro Tools' own guide. No click at any cut; the group's tracks stay together to the sample.
+- **Budget:** a cut on 24 grouped tracks in a song of 10,000 clips is on screen the next frame.
+- **To ask somebody who edits for a living** before it's built: what they do a hundred times a day.
 
 ### Repair: take out what shouldn't be there (Dec 27, 2026, AJ; after M8, own ADR)
 

@@ -622,7 +622,7 @@ void SmokeTest::addCanvasSteps()
     }, {});
 
     // Sounds that went missing are found again, and the engine plays them.
-    step ("a song without its sounds", [this]
+    step ("a closed song's sounds can be moved", [this]
     {
         lost = songFolder.getSiblingFile (songFolder.getFileNameWithoutExtension() + "-lost");
         // One at the song's rate: it plays from its own file, where the others
@@ -635,7 +635,9 @@ void SmokeTest::addCanvasSteps()
         app.rebind();
         clipsBefore = app.binder->getNumBoundClips();
         app.adopt (project_demo());
-        expect (songFolder.getChildFile ("Audio Files").moveFileTo (lost), "the sounds couldn't be moved");
+    }, [this] { return songFolder.getChildFile ("Audio Files").moveFileTo (lost); }); // Windows: once nobody has them open
+    step ("it's opened without them", [this]
+    {
         app.openProjectAt (songFolder);
         const auto left = app.binder->getNumBoundClips();
         expect (left < clipsBefore, "a clip plays that has no file: " + juce::String ((int) left) + " of " + juce::String ((int) clipsBefore));

@@ -56,6 +56,10 @@ public:
 
     /** Playback or recording stopped by itself: why, in words. */
     std::function<void (const juce::String&)> onLost;
+    /** The device doesn't answer any more; it's about to be started again. */
+    std::function<void()> onStalled;
+    /** Milliseconds, the computer's sleep among them; a test has its own. */
+    std::function<double()> clock;
 
     bool isBusy() const;
 
@@ -78,6 +82,11 @@ private:
         how often it has been set going again since it last ran properly. */
     double stoppedAt = 0, devicesChangedAt = -1.0e9;
     int resumes = 0;
+    /** The device was started again, and the playhead hasn't moved since. */
+    bool restarted = false;
+    double restartedAt = -1.0e9;
+    /** By `clock`, and what the device had played, at the last poll. */
+    double lastClock = 0, lastStream = 0;
 
     /** Hears the audio device stop or restart, only while recording: an
         extra callback costs the audio thread a little. */
@@ -86,6 +95,8 @@ private:
     int midiScanSeconds = 0;
 
     bool hasDevice() const;
+    bool restartDevice();
+    bool slept() const;
     void goFrom (tracktion::TimePosition);
     void endRecording();
     bool carryOn (double now);

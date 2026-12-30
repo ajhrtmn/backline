@@ -136,6 +136,12 @@ to CI.
   freeze that refuses quick copies. That last file plays in real time and
   makes real copies, so it takes about a minute.
 
+- **Recording troubles (alpha piece 5):** `tests/cpp/Troubles.cpp` causes each one on purpose with
+  made-up interfaces (`MadeUp.h`): unplugged in a take and under a playing song, with and without
+  word from the system, plugged in again, taken by another program, set to another rate, stuck,
+  asleep, silent, too loud, late. After each the next take works and you hear yourself. Below it
+  the rules, pure: `bl-record` `watch.rs` and `device.rs` (random devices coming and going), a
+  drive pulled out (`tape/tests.rs`). By hand: `docs/milestones/alpha-by-hand.md`.
 - **Recording, cycle and punch (M6 piece 5):** `tests/cpp/Taking.cpp` feeds
   the engine's output back into its input, 356 samples late, from a file in
   which every sample says where it belongs; so each take is checked sample

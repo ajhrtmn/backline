@@ -27,7 +27,7 @@ Each row that's built gets a test that causes the trouble.
 | Deleted by mistake, found out days later | Undo, then Versions; files go to the song's own bin first and are kept 30 days | Undo, Versions, and the bin: `the_bin_is_kept_a_month_whatever_the_clock_says_when_it_went_in` |
 | Quit without saving; save fails | It asks, and keeps the song if the save fails | Tested: the song stays in memory when the last save fails |
 | The song is open twice, or on two computers through a cloud folder | The second is refused, or opens as a copy. Files a cloud service split into "conflicted copy" are found and put together, side by side | Tested: `a_project_cannot_be_open_twice`, and conflicted copies are put together or kept beside (`mend/tests.rs`). Not found: a word beforehand on what such a folder does to a recording |
-| A drive is pulled out (USB) while the song is open | Said at once; recording goes on to the computer's own disk, and is moved when the drive is back | Tested that saving fails loudly. Not found: the other disk |
+| A drive is pulled out (USB) while the song is open | Said at once; recording goes on to the computer's own disk, and is moved when the drive is back | Tested: a take on a drive that's pulled out stops, says so, and comes back whole when the drive does. Not built: going on to the other disk |
 | An update breaks something | Songs from every earlier version open (a test per version); the song before its first save in a new version is kept; going back a version is possible | Old songs: a rule, tested. Not found: the copy, and going back |
 | A song from a newer Backline | Opens with what's known, keeps what isn't untouched, says so | To check |
 
@@ -35,14 +35,15 @@ Each row that's built gets a test that causes the trouble.
 
 | What | How it's kept from happening, and the way out | Today |
 |---|---|---|
-| Armed the wrong track, or none; the input is silent | The meter shows before you record; "nothing is coming in" after two seconds of silence, with the likely reason | Refusals in words are tested. Not found: silence |
-| Played, but wasn't recording | Capture: the last minute is there to take | For MIDI. For sound: consider, with the memory it takes shown |
-| Too loud: it clips | The meter holds the mark; a take that clipped carries it; where the device allows it, 32-bit float so nothing is lost | Meters hold clips. Not found: the mark on the take |
-| The interface is unplugged, or another program takes it | What there was is kept, the song stands still and says so; plugged in again it's found and goes on as it was | Tested: `the input device stopping in the middle keeps what there was`. Coming back: to check on real devices |
+| Armed the wrong track, or none; the input is silent | The meter shows before you record; "nothing is coming in" after two seconds of silence, with the likely reason | Tested: `nothing coming in is said after two seconds` (`Troubles.cpp`) |
+| Played, but wasn't recording | Capture: the last minute is there to take | For MIDI. For sound: piece 8k |
+| Too loud: it clips | The meter holds the mark; a take that clipped carries it; where the device allows it, 32-bit float so nothing is lost | Tested: it's said while you record, and marked on the take (`Troubles.cpp`, `waves.rs`) |
+| The interface is unplugged, or another program takes it | What there was is kept, the song stands still and says so; plugged in again it's found and goes on as it was | Tested with a made-up interface: unplugged, with and without word from the system, taken over, back again (`Troubles.cpp`). Real ones: `alpha-by-hand.md` |
 | A Bluetooth headset, or the laptop's own microphone picks up the speakers | Named as what makes it late, or as a howl waiting to happen, before the first take | Delay is shown and named; a howl is kept from starting, with a word on headphones |
 | Takes land late or early | Placed by the device's own delay; a loop-back test measures it | Tested without a device; real interfaces need people |
-| Dropouts while recording | The take's file is written apart from the sound; a gap is marked where it is, not hidden | A dropout is counted and marked. Not found: marked on the take |
-| No permission for the microphone (Mac, Windows) | Asked for when you first arm, with why; if it was refused, the right settings page opens | To check on Macs; it has happened to us |
+| Dropouts while recording | The take's file is written apart from the sound; a gap is marked where it is, not hidden | Tested: said at once and marked on the take |
+| Two interfaces at once drift apart: each has its own clock | Said when two are chosen; the second is stretched to the first as it goes, or it's advised against | Not found |
+| No permission for the microphone (Mac, Windows) | Asked for when you first arm, with why; if it was refused, the right settings page opens | Built: asked when a track is first armed, and the settings page opens. The words are tested; asking itself only by hand |
 
 ## 3. Your ears and speakers
 
@@ -69,8 +70,8 @@ Each row that's built gets a test that causes the trouble.
 |---|---|---|
 | The song is too big for it | Processor and memory are shown, with who takes the most; freeze is offered on that track, one tap, before it stutters | Shown; freeze is there. Offering it: M7's "what's using the processor", bring the simple half forward |
 | Memory runs out | Budgets for what's kept; waves and undo give way first; saved before it's tight | Budgets are tested. Not found: what happens at the very end |
-| Sleep, a closed lid, a changed display | Playing stops cleanly, a take is ended and kept; all is there on waking | To check, on all three systems |
-| Another sample rate, by us or by another program | The song keeps its own; the device is asked back, or converted to, and it's said | Built for our own change. Another program's: to check |
+| Sleep, a closed lid, a changed display | Playing stops cleanly, a take is ended and kept; all is there on waking | Tested with a made-up clock: the take ends and is kept. Real sleep: `alpha-by-hand.md` |
+| Another sample rate, by us or by another program | The song keeps its own; the device is asked back, or converted to, and it's said | Tested: set back once, followed the second time, and never under a playing song |
 | No sound at all | One place that walks through it: device, output, master, mutes, with a test tone, and fixes what it finds | Not found. A tester's most likely first message |
 | The graphics driver fails | Drawn by the processor instead | Built |
 | Virus scanners and Windows' or Apple's gatekeepers | Signed installers; the first run is tried on fresh computers | Signing is planned, not set up |

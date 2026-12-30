@@ -2,7 +2,10 @@
 //! input to a [`Capture`]; what it recorded comes into the song with
 //! `Project::add_capture`. The work is `bl_record`'s and `bl_project`'s.
 
-use crate::ffi::{BridgeHears, BridgeListening, BridgeOnto, BridgeRecordPlan, EnginePlace};
+use crate::ffi::{
+    BridgeAround, BridgeHears, BridgeListening, BridgeOnto, BridgeRecordPlan, BridgeWord,
+    EnginePlace,
+};
 use bl_model::Input;
 use bl_project::recording::Listening;
 use bl_record::{Heard, Hears, Left, Recording, Tape, Window};
@@ -96,6 +99,17 @@ impl Capture {
     /// Why it can't go on, or "".
     pub fn problem(&self) -> String {
         self.tape().and_then(Tape::problem).unwrap_or_default()
+    }
+
+    pub fn words(&self, around: &BridgeAround) -> Vec<BridgeWord> {
+        let tape = self.tape();
+        tape.map_or(Vec::new(), |t| crate::watching::words(&t.live(), around))
+    }
+
+    pub fn dropout(&self) {
+        if let Some(t) = self.tape() {
+            t.dropout();
+        }
     }
 
     pub fn stop(&self) {

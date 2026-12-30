@@ -6,7 +6,7 @@ juce_add_gui_app(Backline
     NEEDS_CURL FALSE
     NEEDS_WEB_BROWSER FALSE
     MICROPHONE_PERMISSION_ENABLED TRUE
-    MICROPHONE_PERMISSION_TEXT "Backline records audio from your inputs.")
+    MICROPHONE_PERMISSION_TEXT "Backline records what you sing and play. It stays on this computer.")
 
 target_sources(Backline PRIVATE
     src/Main.cpp

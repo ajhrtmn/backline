@@ -35,7 +35,7 @@ pub struct AudioSetup {
 }
 
 /// One change for the shell to make: what ("driver", "input", "output",
-/// "rate", "buffer", "tone") and the value.
+/// "rate", "buffer", "tone", "allow") and the value.
 pub type AudioRequest = (String, String);
 
 const MAX_NAMES: usize = 256;
@@ -246,6 +246,10 @@ impl App {
             if c.tone {
                 said.push("the test tone".into());
                 asks.push(("tone".into(), String::new()));
+            }
+            if c.allow {
+                said.push("the system's microphone settings".into());
+                asks.push(("allow".into(), String::new()));
             }
             Ok(())
         })();

@@ -31,6 +31,7 @@ mod looks;
 mod lost;
 mod mending;
 mod menus;
+pub mod recording;
 mod sounding;
 mod standard;
 pub use menus::MenuItem;
@@ -190,6 +191,7 @@ pub struct App {
     pane_over: Option<bool>,
     /// Playing and recording, and where the playhead is.
     pub transport: Transport,
+    recording: recording::Recording,
     /// Tracks selected lately, newest first: Record on a stack looks here.
     recent_tracks: Vec<String>,
     /// Which panes are open (every pane folds away; kept between sessions).
@@ -443,6 +445,7 @@ impl App {
             roll_open: false,
             low_latency: false,
             low_latency_auto: false,
+            recording: Default::default(),
             recent_tracks: Vec::new(),
             budget: crate::budget::measure(256, f64::from(song.view().sample_rate)),
             budget_set: false,
@@ -1505,6 +1508,7 @@ impl App {
         self.naming_window(ctx, &mut commands);
         self.mending_windows(ctx, song, now_ms);
         self.sounding_windows(ctx, song, &mut commands);
+        self.recording_words(ctx, &mut commands);
         self.look_tray(ctx, middle, start, &mut commands);
         self.shown_look(ctx, &mut commands);
         if self.tab == View::Tracks && !start {

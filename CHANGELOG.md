@@ -360,3 +360,10 @@
 - Fixed: after a crash in the middle of recording, Backline asked about the unfinished recording at every start and there was no way to say no. "Delete it..." does that, after asking once more.
 - Fixed: once a computer had seen some thousands of tracks, a new track's own height was no longer kept.
 - Fixed: `recording.discard`, typed while recording, deleted the take being recorded, and `recording.recover` could do so to one that had just begun. A recording somebody has in hand is no longer taken for a leftover.
+- **Told while you record, before it's too late:** nothing is coming in (after two seconds), it's too loud, the sound dropped out, or the disk has less than ten minutes left. It's written at the window's foot, never stops a take and never covers Record.
+- **A take that was too loud or misses something says so,** and is marked where: a bar along its top, or an outlined gap. Also a take put right after a crash.
+- Resting on Record shows how much recording fits on the disk.
+- **An interface that's unplugged is used again when it's back,** by itself, once the song stands still, and you hear yourself as before. If another program has it, it's tried a few times and said. If another program changes its rate, it's set back once; the second time Backline follows.
+- **A device that stops answering is started again** and the song plays on from there, instead of stopping (a Mac's sound system that restarts, a driver that's stuck).
+- The computer going to sleep ends a take cleanly and keeps it. A drive that's pulled out in the middle of one is named, and the recording is offered when the song is opened from it again.
+- **The microphone is asked for when you first arm a track** on a Mac, with why, and not at the first start. If the system doesn't let Backline hear it, that's said, with a button that opens the right settings page on a Mac and on Windows. Typed: `audio --allow`.

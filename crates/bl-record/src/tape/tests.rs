@@ -329,6 +329,68 @@ fn a_disk_that_fills_keeps_what_fitted_and_says_so() {
     assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 0);
 }
 
+/// A drive that's pulled out after so many bytes.
+struct Pulled(Filling);
+
+impl std::io::Write for Pulled {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        let out = if cfg!(windows) { 1167 } else { 5 };
+        let n = self.0.write(b);
+        n.map_err(|_| std::io::Error::from_raw_os_error(out))
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.flush()
+    }
+}
+impl std::io::Seek for Pulled {
+    fn seek(&mut self, s: std::io::SeekFrom) -> std::io::Result<u64> {
+        self.0.seek(s)
+    }
+}
+impl Store for Pulled {
+    fn cut(&mut self, len: u64) -> std::io::Result<()> {
+        self.0.cut(len)
+    }
+    fn settle(&mut self) -> std::io::Result<()> {
+        self.0.settle()
+    }
+}
+
+#[test]
+fn a_drive_pulled_out_is_named_and_whats_on_it_comes_back_with_it() {
+    let d = tempfile::tempdir().unwrap();
+    let room = Arc::new(AtomicU64::new(200_000));
+    let open = |p: &Path| {
+        let file = File::create(p)?;
+        let room = room.clone();
+        Ok(Box::new(Pulled(Filling { file, room })) as Box<dyn Store>)
+    };
+    let mut e = Engine::new(0);
+    e.playing = true;
+    let tape = Tape::start_on(plan(d.path(), 1, 0), &open).unwrap();
+    tape.record(Window {
+        from: 0,
+        to: i64::MAX,
+    });
+    let started = Instant::now();
+    while tape.problem().is_none() {
+        e.block(&tape, 256);
+        std::thread::sleep(Duration::from_micros(200));
+        assert!(started.elapsed().as_secs() < 20);
+    }
+    let said = tape.problem().unwrap();
+    assert!(said.starts_with("The song's drive went away"), "{said}");
+    // It couldn't come into the song; the drive is plugged in again.
+    drop(e.finish(tape, 256));
+    let left = crate::left_behind(d.path());
+    assert_eq!(left.len(), 1);
+    let r = left[0].mend();
+    assert!(r.files[0].frames > 40_000, "{}", r.files[0].frames);
+    for (i, s) in read(&r.files[0].path).iter().enumerate() {
+        assert_eq!(*s, song(i as i64));
+    }
+}
+
 #[test]
 fn a_disk_too_slow_leaves_silence_of_the_same_length() {
     let d = tempfile::tempdir().unwrap();
@@ -353,6 +415,98 @@ fn a_disk_too_slow_leaves_silence_of_the_same_length() {
     let wrong = (0..sound.len()).find(|&i| !silent(i) && sound[i] != song(i as i64));
     assert_eq!(wrong, None, "what comes after a hole still lines up");
     assert_eq!(r.passes.len(), 1);
+    // Every hole is marked, and the marks are where the holes are.
+    let gaps = &r.files[0].flaws;
+    assert!(!gaps.is_empty() && gaps.iter().all(|g| g.what == Fault::Gap));
+    let marked = |i: usize| gaps.iter().any(|g| g.is_in(i as i64, i as i64 + 1));
+    let unmarked = (0..sound.len()).find(|&i| silent(i) && !marked(i));
+    assert_eq!(unmarked, None);
+}
+
+/// Blocks of one level, straight into the tape while the song plays.
+fn feed(tape: &Tape, at: &mut i64, blocks: usize, level: &[f32]) {
+    for _ in 0..blocks {
+        let sound: Vec<Vec<f32>> = level.iter().map(|l| vec![*l; 480]).collect();
+        let all: Vec<*const f32> = sound.iter().map(|c| c.as_ptr()).collect();
+        let was = Heard {
+            clock: *at,
+            pos: *at,
+            beats: *at as f64 / 24_000.0,
+            cycle: None,
+        };
+        unsafe { tape.rt_block(all.as_ptr(), all.len(), 480, was) };
+        *at += 480;
+    }
+}
+
+fn soon(what: &str, f: impl Fn() -> bool) {
+    let began = Instant::now();
+    while !f() {
+        assert!(began.elapsed() < Duration::from_secs(20), "never: {what}");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn a_take_that_was_too_loud_is_marked_where_it_was_also_after_a_crash() {
+    let d = tempfile::tempdir().unwrap();
+    let mut p = plan(d.path(), 2, 0);
+    p.channels = 2;
+    p.tracks[1].hears = hears(1, 1);
+    let tape = Tape::start(p).unwrap();
+    tape.record(Window::ALL);
+    let mut at = 0;
+    feed(&tape, &mut at, 100, &[0.25, 0.25]); // a second
+    feed(&tape, &mut at, 1, &[1.5, 0.25]);
+    feed(&tape, &mut at, 100, &[0.25, 0.25]);
+    tape.dropout();
+    feed(&tape, &mut at, 100, &[0.25, 0.25]);
+    soon("all heard", || {
+        let l = tape.live();
+        l.heard == at && l.dropouts == 1 && l.tracks[0].clipped == 1
+    });
+    let l = tape.live();
+    assert_eq!(
+        (l.tracks[0].name.as_str(), l.tracks[0].loudest),
+        ("Gtr 1", 1.5)
+    );
+    assert_eq!((l.tracks[1].clipped, l.tracks[1].loudest), (0, 0.25));
+    assert_eq!(l.bytes_per_second, 288_000);
+    let crash = killed_now(d.path());
+    let whole = tape.finish().unwrap();
+    let after = left_behind(crash.path())[0].mend();
+    for r in [&whole, &after] {
+        let loud = |k: usize| {
+            let all = r.files[k].flaws.iter();
+            all.filter(|f| f.what == Fault::Clipped)
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        let [one] = loud(0)[..] else {
+            panic!("{:?}", loud(0))
+        };
+        assert_eq!((one.from, one.frames), (48_000, 480));
+        assert!(loud(1).is_empty());
+        let out = r.files[1].flaws.iter().find(|f| f.what == Fault::Dropout);
+        let out = out.expect("the dropout is on every track");
+        assert!(out.is_in(96_000, 96_480), "{out:?}");
+    }
+}
+
+#[test]
+fn an_input_that_is_dead_shows_as_nothing_and_a_quiet_one_doesnt() {
+    let d = tempfile::tempdir().unwrap();
+    let mut p = plan(d.path(), 2, 0);
+    p.channels = 2;
+    p.tracks[1].hears = hears(1, 1);
+    let tape = Tape::start(p).unwrap();
+    tape.record(Window::ALL);
+    let mut at = 0;
+    feed(&tape, &mut at, 201, &[0.0, 0.001]);
+    soon("all heard", || tape.live().heard == at);
+    let said = crate::watch::words(&tape.live(), &crate::watch::Around::default());
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].says, "Nothing is coming in on \"Gtr 1\"");
 }
 
 #[test]

@@ -3,7 +3,7 @@
 made here from nothing, the commands that build it, and a few loops for the
 sound library. Plain Python, no packages.
 
-  make.py <folder>   writes <folder>/sounds, /loops, /input.wav, song.txt
+  make.py <folder>   writes <folder>/sounds, /loops, /input.wav, /loud.wav, song.txt
 """
 import array, math, os, random, sys, wave
 from multiprocessing import Pool
@@ -296,6 +296,10 @@ def main():
         # guitar's last argument is its side; the rest take theirs in order.
         fixed = [(w, k, (*a, 0 if "Left" in w else 1) if k == "guitar" else a, s) for w, k, a, s in jobs]
         pool.map(make, fixed, chunksize=1)
+    # Turned up until it clips, for what Backline says then.
+    with wave.open(os.path.join(OUT, "loud.wav"), "wb") as w:
+        w.setparams((1, 2, RATE, 0, "NONE", ""))
+        w.writeframes(array.array("h", (int(32767 * max(-1, min(1, 2 * math.sin(i * 0.02) * (i // 24000 % 2)))) for i in range(RATE * 10))).tobytes())
     with open(os.path.join(OUT, "song.txt"), "w") as f:
         f.write("\n".join(song) + "\n")
 

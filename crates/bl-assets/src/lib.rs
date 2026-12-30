@@ -8,6 +8,7 @@
 
 pub mod bwf;
 pub mod decode;
+pub mod flaws;
 pub mod kept;
 pub mod loops;
 pub mod states;
@@ -71,6 +72,19 @@ pub struct Asset {
     pub path: String,
     pub kind: AssetKind,
     pub bytes: u64,
+    /// Where a recording isn't what was played.
+    #[serde(default, skip_serializing_if = "flaws::Flaws::is_empty")]
+    pub flaws: flaws::Flaws,
+}
+
+/// A file that was just recorded, to be taken into the song.
+#[derive(Debug, Clone)]
+pub struct Recorded<'a> {
+    pub path: &'a Path,
+    pub name: &'a str,
+    /// Its content's hash; worked out here if it isn't one.
+    pub hash: &'a str,
+    pub flaws: flaws::Flaws,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -140,9 +154,10 @@ impl ProjectFolder {
             if fs::metadata(&mpath)?.len() > MAX_MANIFEST_BYTES {
                 return Err(AssetError::BadManifest("asset list is too large".into()));
             }
-            let m: Manifest = serde_json::from_slice(&fs::read(&mpath)?)?;
-            for (key, a) in &m.assets {
+            let mut m: Manifest = serde_json::from_slice(&fs::read(&mpath)?)?;
+            for (key, a) in &mut m.assets {
                 check_entry(key, a)?;
+                a.flaws.made_safe();
             }
             m
         } else {
@@ -184,8 +199,9 @@ impl ProjectFolder {
         };
         let all = assets.len();
         for (key, a) in assets {
-            if let Ok(a) = serde_json::from_value::<Asset>(a) {
+            if let Ok(mut a) = serde_json::from_value::<Asset>(a) {
                 if check_entry(&key, &a).is_ok() {
+                    a.flaws.made_safe();
                     list.assets.insert(key, a);
                 }
             }
@@ -241,18 +257,25 @@ impl ProjectFolder {
 
     /// [`Self::adopt`] several recordings at once, whose content's hashes are
     /// known: nothing is read, and the manifest is written once. In the
-    /// order given: `(file, name, hash)`.
-    pub fn adopt_recorded(&mut self, files: &[(&Path, &str, &str)]) -> Result<Vec<Asset>> {
+    /// order given.
+    pub fn adopt_recorded(&mut self, files: &[Recorded]) -> Result<Vec<Asset>> {
         let mut out = Vec::with_capacity(files.len());
         let mut moved = Ok(());
-        for (src, name, hash) in files {
+        for f in files {
+            let (src, hash) = (f.path, f.hash);
             let known = hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit());
             let hash = match known {
-                true => (*hash).to_string(),
+                true => hash.to_string(),
                 false => hash_file(src)?,
             };
-            match self.place(src, AssetKind::Audio, name, true, hash) {
-                Ok(a) => out.push(a),
+            match self.place(src, AssetKind::Audio, f.name, true, hash) {
+                Ok(mut a) => {
+                    if !f.flaws.is_empty() {
+                        a.flaws = f.flaws.clone();
+                        self.manifest.assets.insert(a.id.clone(), a.clone());
+                    }
+                    out.push(a);
+                }
                 Err(e) => {
                     moved = Err(e);
                     break;
@@ -315,6 +338,7 @@ impl ProjectFolder {
             hash,
             path: rel.to_string_lossy().replace('\\', "/"),
             kind,
+            flaws: Default::default(),
         };
         self.manifest.assets.insert(asset.id.clone(), asset.clone());
         Ok(asset)

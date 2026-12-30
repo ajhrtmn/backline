@@ -558,6 +558,54 @@ mod ffi {
         recording: bool,
     }
 
+    /// What there is around a recording (`Capture::words`).
+    #[derive(Debug, Clone, Default)]
+    struct BridgeAround {
+        /// Bytes free where it goes; -1 if nobody knows.
+        free: i64,
+        /// The system doesn't let Backline hear the microphone.
+        refused: bool,
+        /// The input device's name.
+        device: String,
+    }
+
+    /// Something to say while recording: what, what to do about it, and a
+    /// button with its command, or "".
+    #[derive(Debug, Clone, Default, PartialEq)]
+    struct BridgeWord {
+        says: String,
+        tells: String,
+        label: String,
+        line: String,
+    }
+
+    /// An audio device, as its driver names it; all "" for none.
+    #[derive(Debug, Clone, Default)]
+    struct BridgeDevice {
+        driver: String,
+        input: String,
+        output: String,
+        rate: u32,
+    }
+
+    /// What there is when a [`Keeper`] looks: the open one, and the devices
+    /// of the chosen one's driver.
+    #[derive(Debug, Clone, Default)]
+    struct BridgeSeen {
+        open: BridgeDevice,
+        inputs: Vec<String>,
+        outputs: Vec<String>,
+        /// The song plays or records: nothing is changed under it.
+        busy: bool,
+    }
+
+    /// What to do: open the chosen device again, and what to say, or "".
+    #[derive(Debug, Clone, Default)]
+    struct BridgeAct {
+        opens: bool,
+        says: String,
+    }
+
     /// The audio device as the shell sees it, for the Settings window.
     #[derive(Debug, Clone, Default)]
     struct BridgeAudioSetup {
@@ -914,6 +962,19 @@ mod ffi {
         fn over(self: &mut HearJob, cut: bool) -> Result<()>;
         fn failed(self: &HearJob, why: &str);
 
+        // Which device is used, and what's said in time (watching.rs).
+        type Keeper;
+        fn keeper_new() -> Box<Keeper>;
+        /// Somebody chose this one, or it's what was in use at the start.
+        fn choose(self: &mut Keeper, device: &BridgeDevice);
+        /// Whether to look again soon, though nothing says it changed.
+        fn waits(self: &Keeper) -> bool;
+        fn look(self: &mut Keeper, now_ms: i64, seen: &BridgeSeen) -> BridgeAct;
+        /// "Room for 3 h 20 min of recording", or "" if nobody knows.
+        fn recording_room(free: i64, rate: u32, channels: u32) -> String;
+        /// Whether the computer slept while so much time went by.
+        fn has_slept(wall_ms: f64, heard_ms: f64) -> bool;
+
         // Recording (ADR-0013; capture.rs).
         type Capture;
         /// What pressing Record does with the playhead here; `block` is the
@@ -951,6 +1012,10 @@ mod ffi {
         fn punch_out(self: &Capture);
         /// Why it can't go on, or "".
         fn problem(self: &Capture) -> String;
+        /// What to say about it now, the most urgent first.
+        fn words(self: &Capture, around: &BridgeAround) -> Vec<BridgeWord>;
+        /// The device or the computer was late a moment ago.
+        fn dropout(self: &Capture);
         fn stop(self: &Capture);
         /// Everything is on the disk.
         fn is_done(self: &Capture) -> bool;
@@ -1167,6 +1232,11 @@ mod ffi {
         fn set_usage_memory(self: &mut Canvas, used: u64, total: u64, is_short: bool) -> bool;
         /// The bars are switched off (View menu): nothing need be read.
         fn usage_hidden(self: &Canvas) -> bool;
+        /// What's said over the song while it records. True when a frame is
+        /// worth drawing.
+        fn set_recording_words(self: &mut Canvas, words: &Vec<BridgeWord>) -> bool;
+        /// How much fits on the disk, for the Record button.
+        fn set_recording_room(self: &mut Canvas, room: &str);
         /// The audio device, for the Settings window (§2s).
         fn set_audio_setup(self: &mut Canvas, setup: &BridgeAudioSetup);
         /// Another song is open: if something's wrong with its files, a
@@ -1497,6 +1567,7 @@ mod song;
 mod sounds;
 #[cfg(test)]
 mod stuck_notes;
+mod watching;
 
 use bl_play::catalogue_settings;
 use bl_project::copies::Want;
@@ -1517,6 +1588,7 @@ use preview::{preview_new, Preview};
 use printing::{PrintStop, Printing};
 use song::{engine_plan, engine_song_blank, engine_song_during_take, EngineSong};
 use sounds::{library_open, project_create_from, Sounds};
+use watching::{has_slept, keeper_new, recording_room, Keeper};
 
 /// Errors crossing the bridge become C++ exceptions (`rust::Error`) carrying this text.
 type BridgeResult<T> = Result<T, Box<dyn std::error::Error>>;

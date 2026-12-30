@@ -1,0 +1,28 @@
+# What's said while recording: nothing is coming in, then it's too loud, and the take that was.
+scale 2
+window 1600 1000
+open @/Northern Lights.backline
+wait 1000
+click 300 795
+say arm "Lead Vox" on
+say transport.goto 13.1
+prefs zoom=1500
+prefs origin=1300000
+prefs scroll=1300
+say transport.record
+prefs command=false
+wait 4500
+picture 40-nothing-in
+hear @/loud.wav
+wait 3000
+picture 41-too-loud
+window 700 640
+wait 500
+picture 42-too-loud-narrow
+window 1600 1000
+prefs command=true
+say transport.stop
+wait 1500
+prefs command=false
+wait 500
+picture 43-marked

@@ -244,6 +244,7 @@ fn a_hundred_takes_are_placed_at_once() {
                 node: f.node,
                 name: f.name,
                 frames: 100 * 384_000,
+                flaws: Default::default(),
             }
         });
         let pass = |k: i64| Pass {
@@ -666,7 +667,9 @@ fn a_song_is_looked_over_mended_and_cleaned_up_without_a_wait() {
     b.expect_clean(spares);
     let gone = timed("100 sounds to the bin", 250, || b.clean_up(1).unwrap());
     assert_eq!(gone.len(), 100);
-    timed("and back", 50, || b.unmend(false).unwrap());
+    // The same renames and disk syncs as going there, so the same budget: on
+    // CI's Mac the disk alone once took 200 ms.
+    timed("and back", 250, || b.unmend(false).unwrap());
 
     // 50 of them are in a folder with 5,000 other files.
     let away = d.path().join("away");

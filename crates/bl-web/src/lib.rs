@@ -20,6 +20,7 @@ pub use view::{
     NodeView, ParamView, SendView, SongView, VersionView, MASTER,
 };
 
+pub use bl_assets::flaws::{Fault, Flaw, Flaws};
 use bl_commands::compare::{self, Side};
 use bl_commands::{library::SoundLibrary, start::RecentSong, CommandLog, Context};
 use bl_edit::writing::WriteMode;

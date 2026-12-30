@@ -11,6 +11,7 @@
 use bl_edit::overview::{Ask, Made, Overview, PAIR, PIECE};
 use bl_edit::{Peaks, Timeline};
 use bl_model::{Clip, Patches, TempoMap};
+use bl_web::{Fault, Flaws};
 use egui::epaint::{Mesh, Vertex, WHITE_UV};
 use egui::{pos2, Color32, Pos2, Rect, Shape, Stroke};
 use std::collections::HashMap;
@@ -139,6 +140,10 @@ pub(crate) struct Spot<'a> {
     /// The lanes' left edge.
     pub left: f32,
     pub colour: Color32,
+    /// Where the recording was too loud or misses something, and the colour
+    /// that says so.
+    pub flaws: Option<&'a Flaws>,
+    pub warning: Color32,
 }
 
 impl Waves {
@@ -422,6 +427,7 @@ impl Look<'_> {
             }
         }
         self.marks(&frames, from, &mut out);
+        self.flaws(&frames, from, &mut out);
         out
     }
 
@@ -437,19 +443,71 @@ impl Look<'_> {
             return;
         }
         let r = self.spot.r;
+        let here = |a, b| self.c.patches.heard_in(a, b).next().is_some();
+        self.where_heard(frames, from, 3.0, here, |a, b| {
+            let foot = Rect::from_min_max(pos2(a, r.bottom() - 3.0), pos2(b, r.bottom()));
+            out.push(Shape::rect_filled(foot, 0.0, self.spot.colour));
+        });
+    }
+
+    /// Too loud: a solid bar along the top. Something missing: a box from top
+    /// to bottom, so the two differ also without their colour (BL-ENC-01).
+    fn flaws(&self, frames: &[f64], from: f32, out: &mut Vec<Shape>) {
+        let Some(all) = self.spot.flaws.filter(|f| !f.is_empty()) else {
+            return;
+        };
+        // The frames here are counted at the song's rate.
+        let by = f64::from(self.map.rate()) / f64::from(all.rate.max(1));
+        let places = |loud: bool| -> Vec<(i64, i64)> {
+            let these = all
+                .places
+                .iter()
+                .filter(|f| (f.what == Fault::Clipped) == loud);
+            let at = |x: i64| (x as f64 * by) as i64;
+            these.map(|f| (at(f.from), at(f.end()) + 1)).collect()
+        };
+        let (r, colour) = (self.spot.r, self.spot.warning);
+        for loud in [true, false] {
+            let places = places(loud);
+            let here = |a, b| places.iter().any(|p| p.0 < b && p.1 > a);
+            self.where_heard(frames, from, 5.0, here, |a, b| {
+                let foot = if loud { r.top() + 5.0 } else { r.bottom() };
+                let mark = Rect::from_min_max(pos2(a, r.top()), pos2(b, foot));
+                out.push(match loud {
+                    true => Shape::rect_filled(mark, 0.0, colour),
+                    false => Shape::rect_stroke(
+                        mark,
+                        0.0,
+                        Stroke::new(1.0, colour),
+                        egui::StrokeKind::Inside,
+                    ),
+                });
+            });
+        }
+    }
+
+    /// Every stretch of the screen in which one of these frames is heard, at
+    /// least `least` wide.
+    fn where_heard(
+        &self,
+        frames: &[f64],
+        from: f32,
+        least: f32,
+        here: impl Fn(i64, i64) -> bool,
+        mut draw: impl FnMut(f32, f32),
+    ) {
+        let r = self.spot.r;
         let x = |i: usize| (from + i as f32 * self.pixel).clamp(r.left(), r.right());
         let mut began = None;
         for i in 0..frames.len() {
             let here = frames.get(i + 1).is_some_and(|b| {
                 let (a, b) = (frames[i].floor() as i64, b.ceil() as i64);
-                self.c.patches.heard_in(a, b.max(a + 1)).next().is_some()
+                here(a, b.max(a + 1))
             });
             match (began, here) {
                 (None, true) => began = Some(i),
                 (Some(k), false) => {
-                    let (a, b) = (x(k), x(i).max(x(k) + 3.0).min(r.right()));
-                    let foot = Rect::from_min_max(pos2(a, r.bottom() - 3.0), pos2(b, r.bottom()));
-                    out.push(Shape::rect_filled(foot, 0.0, self.spot.colour));
+                    draw(x(k), x(i).max(x(k) + least).min(r.right()));
                     began = None;
                 }
                 _ => {}
@@ -714,12 +772,75 @@ mod tests {
                 tl,
                 left: 0.0,
                 colour: Color32::WHITE,
+                flaws: None,
+                warning: Color32::RED,
             };
             w.draw(&painter, c, "a", &map, &spot);
         });
         let shapes = std::mem::take(&mut out.shapes);
         out.textures_delta.clear();
         shapes.into_iter().map(|s| s.shape).collect()
+    }
+
+    #[test]
+    fn a_shout_and_a_hole_are_marked_where_they_are_and_told_apart_by_shape() {
+        let flaw = |what, from| bl_web::Flaw {
+            what,
+            from,
+            frames: 10,
+        };
+        // Counted at half the song's rate, so twice as far in.
+        let all = Flaws {
+            rate: 24_000,
+            places: vec![flaw(Fault::Clipped, 4_800), flaw(Fault::Gap, 12_000)],
+        };
+        let look = Look {
+            c: &Clip {
+                length: 48_000,
+                ..Clip::default()
+            },
+            map: &TempoMap::steady(120.0, bl_model::Meter::default(), 48_000),
+            spot: &Spot {
+                r: LANE,
+                shown: LANE,
+                tl: &Timeline::default(),
+                left: 0.0,
+                colour: Color32::WHITE,
+                flaws: Some(&all),
+                warning: Color32::RED,
+            },
+            pixel: 1.0,
+        };
+        // A hundred frames a column, 480 columns.
+        let frames: Vec<f64> = (0..=480).map(|k| f64::from(k) * 100.0).collect();
+        let mut out = Vec::new();
+        look.flaws(&frames, 0.0, &mut out);
+        let rects: Vec<_> = out
+            .iter()
+            .map(|s| match s {
+                Shape::Rect(r) => (r.rect, r.fill == Color32::RED),
+                _ => panic!("{s:?}"),
+            })
+            .collect();
+        assert_eq!(rects.len(), 2);
+        assert!(rects[0].0.contains(pos2(97.0, LANE.top() + 1.0)) && rects[0].1);
+        assert!(rects[1].0.contains(pos2(241.0, LANE.center().y)) && !rects[1].1);
+        assert!(rects.iter().all(|r| r.0.width() >= 3.0), "{rects:?}");
+        // Two hundred of them across a screen are quick to place.
+        let many = Flaws {
+            rate: 48_000,
+            places: (0..200).map(|k| flaw(Fault::Clipped, k * 240)).collect(),
+        };
+        let look = Look {
+            spot: &Spot {
+                flaws: Some(&many),
+                ..*look.spot
+            },
+            ..look
+        };
+        out.clear();
+        look.flaws(&frames, 0.0, &mut out);
+        assert!((1..=200).contains(&out.len()));
     }
 
     /// The top and bottom drawn at a place, over every shape there.

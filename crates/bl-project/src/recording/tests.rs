@@ -2,6 +2,7 @@
 
 use super::*;
 use bl_record::Piece;
+use std::path::Path;
 
 fn bundle(d: &Path) -> (ProjectBundle, NodeId) {
     let mut b = ProjectBundle::create(d.join("Song.backline"), "Song", Some(1)).unwrap();
@@ -25,6 +26,7 @@ fn recorded(b: &ProjectBundle, tracks: &[NodeId], rate: u32, passes: Vec<Pass>) 
             node: f.node,
             name: f.name,
             frames: 1,
+            flaws: Default::default(),
         }
     });
     let journal = folder.join("x.recording");
@@ -223,4 +225,30 @@ fn a_note_from_before_alternates_is_the_songs_time() {
     let old = serde_json::to_string(&map).unwrap();
     assert_eq!(read_note(&old), (Some(map), None));
     assert_eq!(read_note("{\"alternate\":3}"), (None, None));
+}
+
+#[test]
+fn what_was_too_loud_is_said_and_kept_with_the_recording_but_not_what_nobody_took() {
+    let d = tempfile::tempdir().unwrap();
+    let (mut b, t) = bundle(d.path());
+    let mut rec = recorded(&b, &[t], 44_100, vec![pass(1, 0, 10_000, 50_000, false)]);
+    let flaw = |what, from| bl_record::Flaw {
+        what,
+        from,
+        frames: 100,
+    };
+    rec.files[0].flaws = vec![
+        flaw(Fault::Clipped, 500), // before the punch
+        flaw(Fault::Clipped, 20_000),
+        flaw(Fault::Dropout, 30_000),
+    ];
+    let said = b.add_recording(rec).unwrap().says();
+    assert!(said.contains("too loud in one place"), "{said}");
+    assert!(said.contains("dropped out in one place"), "{said}");
+    let root = b.root().to_owned();
+    b.save().unwrap();
+    b.close().unwrap();
+    let (b, _) = ProjectBundle::open(root, Some(2)).unwrap();
+    let a = b.folder().manifest().assets.values().next().unwrap();
+    assert_eq!((a.flaws.rate, a.flaws.places.len()), (44_100, 3));
 }

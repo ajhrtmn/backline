@@ -1177,6 +1177,8 @@ pub fn lanes(
                 } else {
                     colour
                 },
+                flaws: view.flaws.get(&c.asset),
+                warning: t.clip,
             };
             hit.wave = st.waves.draw(&painter, &m, &c.asset, &view.tempo, &spot);
             let crossed = hit
