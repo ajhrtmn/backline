@@ -60,6 +60,11 @@ impl Capture {
         self.forget_before(at - KEEP_SECONDS);
     }
 
+    /// When the last key went down or up.
+    pub fn last(&self) -> f64 {
+        self.events.back().map_or(f64::NEG_INFINITY, |e| e.at)
+    }
+
     /// Whether anything was played in the last minute.
     pub fn is_empty(&self) -> bool {
         !self.events.iter().any(|e| e.velocity > 0)

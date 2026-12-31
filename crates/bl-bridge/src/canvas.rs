@@ -41,6 +41,8 @@ pub struct Canvas(
     Option<Box<crate::Hearing>>,
     /// What the listening level is for, once the shell has handed it over.
     Option<Box<crate::Ears>>,
+    /// The recording being drawn.
+    bl_record::Drawing,
 );
 /// The painter, and how much of the window it painted last.
 pub struct CanvasPainter(bl_canvas::Painter, f32);
@@ -259,7 +261,7 @@ fn save_look(app: &mut bl_canvas::App, path: &str, text: &str, replace: bool) {
 pub fn canvas_new(project: &Project) -> Box<Canvas> {
     let mut c = bl_canvas::Canvas::new(project);
     c.app_mut().saved.desktop = true;
-    Box::new(Canvas(c, None, 0, 0, None, None))
+    Box::new(Canvas(c, None, 0, 0, None, None, Default::default()))
 }
 
 /// The bridge's plain event as a canvas input.
@@ -496,6 +498,44 @@ impl Canvas {
                 recording,
                 by_hand,
             }));
+    }
+
+    pub fn set_recorded(&mut self, from: i64, to: i64, counting_in: bool) {
+        let to = if to < 0 { i64::MAX } else { to };
+        self.0.app_mut().set_recorded((from, to), counting_in);
+    }
+
+    pub fn will_record_notes(&mut self, onto: Vec<String>) {
+        self.0.app_mut().will_record_notes(onto);
+    }
+
+    pub fn is_recording_notes(&self) -> bool {
+        self.0.app().is_recording_notes()
+    }
+
+    pub fn heard_key(&mut self, node: &str, pitch: u8, velocity: u8, ago: f64) {
+        self.0.heard_key(node, (pitch, velocity), ago);
+    }
+
+    pub fn set_kept(&mut self, seconds: f64, bytes: u64) {
+        self.0.app_mut().set_kept(seconds, bytes);
+    }
+
+    pub fn kept_minutes(&self) -> u32 {
+        self.0.app().kept_minutes()
+    }
+
+    pub fn show_capture(&mut self, c: &crate::Capture) {
+        if c.draw(&mut self.6) {
+            let app = self.0.app_mut();
+            let rate = app.view.tempo.rate();
+            super::capture::drawn(&self.6, rate, app.taking_sounds());
+        }
+    }
+
+    pub fn hide_capture(&mut self) {
+        self.6 = Default::default();
+        self.0.app_mut().taking_sounds().clear();
     }
 
     pub fn menu_items(&self, mac: bool) -> Vec<crate::ffi::BridgeMenuItem> {
@@ -739,6 +779,7 @@ impl Canvas {
                             Stop => (Ask::Stop, 0, Default::default()),
                             Record(aim) => (Ask::Record, 0, aim),
                             Goto(at) => (Ask::Goto, at, Default::default()),
+                            Capture(at) => (Ask::Capture, at, Default::default()),
                         };
                         crate::ffi::BridgeTransportRequest {
                             what,

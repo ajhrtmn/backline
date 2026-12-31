@@ -6,9 +6,10 @@ use crate::ffi::{
     BridgeAround, BridgeHears, BridgeListening, BridgeOnto, BridgeRecordPlan, BridgeWord,
     EnginePlace,
 };
+use bl_canvas::taking::{Piece, Sound};
 use bl_model::Input;
 use bl_project::recording::Listening;
-use bl_record::{Heard, Hears, Left, Recording, Tape, Window};
+use bl_record::{Heard, Hears, Left, Plan, Recording, Tape, Window};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
@@ -32,6 +33,17 @@ pub(super) enum Under {
 enum What {
     Tape(Tape),
     Mending(JoinHandle<Vec<Recording>>),
+    /// What was kept in memory, on its way to the disk.
+    Giving(JoinHandle<Option<Recording>>),
+}
+
+pub(super) fn heard(was: &EnginePlace) -> Heard {
+    Heard {
+        clock: was.clock,
+        pos: was.position,
+        beats: was.beats,
+        cycle: (was.cycle_to > was.cycle_from).then_some((was.cycle_from, was.cycle_to)),
+    }
 }
 
 /// `to` is -1 for no end, as everywhere on the bridge.
@@ -40,11 +52,39 @@ fn window(from: i64, to: i64) -> Window {
     Window { from, to }
 }
 
+/// What the window draws of a recording: its places in the song's rate. Only
+/// what's new of each shape is copied.
+pub(super) fn drawn(d: &bl_record::Drawing, rate: u32, out: &mut Vec<Sound>) {
+    let ratio = f64::from(rate) / f64::from(d.rate.max(1));
+    let grain = d.grain.max(1) as f64;
+    out.resize_with(d.tracks.len(), Sound::default);
+    for ((node, shape), s) in d.tracks.iter().zip(out) {
+        if s.node != *node || s.shape.len() > shape.len() {
+            *s = Sound {
+                node: node.clone(),
+                ..Sound::default()
+            };
+        }
+        // The last one may not have been whole.
+        s.shape.pop();
+        s.shape
+            .extend_from_slice(shape.get(s.shape.len()..).unwrap_or(&[]));
+        let pieces = d.passes.iter().flatten().filter(|p| p.length > 0);
+        s.pieces.clear();
+        s.pieces.extend(pieces.map(|p| Piece {
+            from: p.pos as f64 * ratio,
+            to: (p.pos + p.length) as f64 * ratio,
+            first: p.offset as f64 / grain,
+            grain: grain * ratio,
+        }));
+    }
+}
+
 impl Capture {
     fn tape(&self) -> Option<&Tape> {
         match &self.what {
             What::Tape(t) => Some(t),
-            What::Mending(_) => None,
+            What::Mending(_) | What::Giving(_) => None,
         }
     }
 
@@ -58,13 +98,31 @@ impl Capture {
         })
     }
 
+    pub(super) fn giving(
+        work: JoinHandle<Option<Recording>>,
+        nodes: Vec<String>,
+        under: Arc<Under>,
+    ) -> Capture {
+        Capture {
+            what: What::Giving(work),
+            nodes,
+            _under: under,
+        }
+    }
+
     pub(super) fn finish(self) -> Result<Vec<Recording>, String> {
         let broke = "the recorder stopped by itself; its files are in Project/Recording";
         match self.what {
             What::Tape(t) => t.finish().map(|r| vec![r]),
             What::Mending(w) => w.join().ok(),
+            What::Giving(w) => w.join().ok().flatten().map(|r| vec![r]),
         }
         .ok_or_else(|| broke.into())
+    }
+
+    /// Bring a drawing of it up to date; false when there's nothing to draw.
+    pub(super) fn draw(&self, d: &mut bl_record::Drawing) -> bool {
+        self.tape().map(|t| t.draw(d)).is_some()
     }
 
     /// The tracks it's recording.
@@ -122,6 +180,7 @@ impl Capture {
         match &self.what {
             What::Tape(t) => t.is_done(),
             What::Mending(w) => w.is_finished(),
+            What::Giving(w) => w.is_finished(),
         }
     }
 
@@ -138,18 +197,12 @@ impl Capture {
         was: EnginePlace,
     ) {
         let Some(t) = self.tape() else { return };
-        let was = Heard {
-            clock: was.clock,
-            pos: was.position,
-            beats: was.beats,
-            cycle: (was.cycle_to > was.cycle_from).then_some((was.cycle_from, was.cycle_to)),
-        };
         // SAFETY: the caller's promise is the same.
-        unsafe { t.rt_block(input, channels as usize, frames as usize, was) }
+        unsafe { t.rt_block(input, channels as usize, frames as usize, heard(&was)) }
     }
 }
 
-type Said<T> = Result<T, Box<dyn std::error::Error>>;
+pub(super) type Said<T> = Result<T, Box<dyn std::error::Error>>;
 
 impl super::Project {
     pub(super) fn plan_recording(&self, playhead: i64, block: i64) -> Said<BridgeRecordPlan> {
@@ -174,10 +227,12 @@ impl super::Project {
     pub(super) fn record_onto(&self, on: &str, recent: &[String]) -> Said<BridgeOnto> {
         let on = (!on.is_empty()).then(|| self.find(on)).transpose()?;
         let recent: Vec<_> = recent.iter().filter_map(|n| self.find(n).ok()).collect();
-        let (nodes, said) = bl_commands::record_onto(&self.model().snapshot(), on, &recent)?;
+        let onto = bl_commands::record_onto(&self.model().snapshot(), on, &recent)?;
+        let ids = |v: &[bl_model::NodeId]| v.iter().map(ToString::to_string).collect();
         Ok(BridgeOnto {
-            nodes: nodes.iter().map(ToString::to_string).collect(),
-            said,
+            nodes: ids(&onto.audio),
+            notes: ids(&onto.notes),
+            said: onto.said,
         })
     }
 
@@ -212,11 +267,7 @@ impl super::Project {
         ids.into_iter().map(of).collect()
     }
 
-    pub(super) fn start_capture(
-        &self,
-        tracks: &[String],
-        how: BridgeListening,
-    ) -> Said<Box<Capture>> {
+    pub(super) fn plan_tape(&self, tracks: &[String], how: BridgeListening) -> Said<Plan> {
         let ids: Result<Vec<_>, _> = tracks.iter().map(|t| self.find(t)).collect();
         let plan = self.bundle()?.plan_recording(
             &ids?,
@@ -235,6 +286,15 @@ impl super::Project {
                 time: how.time,
             },
         )?;
+        Ok(plan)
+    }
+
+    pub(super) fn start_capture(
+        &self,
+        tracks: &[String],
+        how: BridgeListening,
+    ) -> Said<Box<Capture>> {
+        let plan = self.plan_tape(tracks, how)?;
         Ok(Box::new(Capture {
             what: What::Tape(Tape::start(plan)?),
             nodes: tracks.to_vec(),
@@ -242,7 +302,7 @@ impl super::Project {
         }))
     }
 
-    fn under(&self, what: Under) -> Arc<Under> {
+    pub(super) fn under(&self, what: Under) -> Arc<Under> {
         let it = Arc::new(what);
         *self.recording.borrow_mut() = Arc::downgrade(&it);
         it

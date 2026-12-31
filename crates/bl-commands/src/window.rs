@@ -142,6 +142,9 @@ pub enum WindowChange {
     },
     /// Turn the last minute played into a MIDI clip at the edit cursor.
     Capture,
+    /// How many minutes of armed inputs are kept in memory: 0 is none,
+    /// `None` asks.
+    CaptureKeep(Option<u32>),
     /// The piano roll window on (for the selected MIDI clip), off or toggled.
     PianoRoll(Option<bool>),
     /// The ruler's tempo and meter row shown, hidden or flipped.
@@ -354,6 +357,17 @@ pub fn window_command(line: &str) -> Option<Result<WindowChange>> {
                 Some(w) => Some(on_off(spec, w)?),
             })),
             "capture" => Ok(WindowChange::Capture),
+            "capture.keep" => Ok(WindowChange::CaptureKeep(match a.get(0) {
+                None => None,
+                Some(w) if w.eq_ignore_ascii_case("off") => Some(0),
+                Some(_) => {
+                    let minutes = a.number(0, "how far back")?;
+                    if !(1.0..=f64::from(MOST_KEPT)).contains(&minutes) {
+                        return Err(a.wrong(format!("1 to {MOST_KEPT} minutes, or off")));
+                    }
+                    Some(minutes.round() as u32)
+                }
+            })),
             "midi.inputs" => Ok(WindowChange::MidiInputs),
             "midi.input" => Ok(WindowChange::MidiInput {
                 device: match a.at(0).trim() {
@@ -824,6 +838,9 @@ fn small(spec: &CommandSpec, w: Option<&str>, lo: i64, hi: i64, what: &str) -> R
             usage: spec.usage.into(),
         })
 }
+
+/// The furthest back `capture.keep` goes, in minutes.
+pub const MOST_KEPT: u32 = 60;
 
 fn on_off(spec: &CommandSpec, w: &str) -> Result<bool> {
     match w.to_ascii_lowercase().as_str() {
@@ -1368,10 +1385,23 @@ CommandSpec {
     },
 },
 CommandSpec {
+    name: "capture.keep",
+    aliases: &[],
+    usage: "capture.keep [off | <minutes, 1 to 60>]",
+    summary: "How far back Backline remembers what you play into armed tracks without recording. It's held in memory, never on the disk, and gone when the track is disarmed.",
+    positional: (0, 1),
+    flags: &[],
+    run: |_, _, _| {
+        Err(CommandError::Failed(
+            "only a Backline window hears what's played".into(),
+        ))
+    },
+},
+CommandSpec {
     name: "capture",
     aliases: &["keep"],
     usage: "capture",
-    summary: "Keep what you just played: the last minute of notes on the selected instrument track becomes a MIDI clip at the edit cursor.",
+    summary: "Keep what you just played though you didn't record: notes on the selected instrument track, and sound on every armed track. What you played along with the song goes back to where you played it, the rest to the edit cursor. Again: the one before.",
     positional: (0, 0),
     flags: &[],
     run: |_, _, _| {

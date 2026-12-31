@@ -33,6 +33,7 @@ mod ranges;
 pub mod roll;
 mod scissors;
 pub mod take_lanes;
+pub mod taking;
 pub use bl_dsp::taper;
 mod section_row;
 pub mod sight;

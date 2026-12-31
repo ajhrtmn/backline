@@ -452,6 +452,9 @@ private:
     bool wordsShown = false;
     bool asking = false; // for the microphone, and the answer isn't in yet
     double metersFedAt = 0;
+    bool takingShown = false; // the canvas draws a recording
+    double rememberedAt = 0;  // when `followPlaying` last looked
+    bool toldOfCapture = false;
     bool metersActive = false;
     // The Settings window's audio page (§2s): what was last sent; check
     // again soon; the last change's error.
@@ -814,6 +817,8 @@ private:
         followUsage (now.playing);
         followDevice();
         followRecording (now.recording);
+        followPlaying (now);
+        followKeys (now);
         if (recovering && (*recovering)->is_done())
         {
             auto r = std::move (*recovering);
@@ -839,8 +844,63 @@ private:
         if (changed && ! now.recording)
         {
             recorder->releaseInputs();
+            rememberedAt = 0; // and what's played from here on
             if (std::exchange (rebindWanted, false))
                 rebind();
+        }
+    }
+
+    /** What's played on a MIDI keyboard sounds by itself (`routeMidi`); the
+        window writes it down, for a recording and for Capture. */
+    void followKeys (const Transport::State& now)
+    {
+        if (midiInputs == nullptr || canvasWindow == nullptr)
+            return;
+        const auto keys = midiInputs->takeKeys();
+        if (keys.empty() || listeningNode.isEmpty())
+            return;
+        auto& gui = canvasWindow->view->gui();
+        tellTransport (gui, now);
+        // They play to what they hear, which left the engine a while ago.
+        auto* device = engine->getDeviceManager().deviceManager.getCurrentAudioDevice();
+        const auto late = device == nullptr || ! now.playing ? 0.0
+                              : 1000.0 * (device->getOutputLatencyInSamples() + device->getCurrentBufferSizeSamples()) / juce::jmax (1.0, device->getCurrentSampleRate());
+        const auto at = juce::Time::getMillisecondCounterHiRes();
+        for (const auto& k : keys)
+            gui.heard_key (listeningNode.toStdString(), k.pitch, k.velocity, (at - k.at + late) / 1000.0);
+        canvasWindow->view->requestFrame();
+    }
+
+    /** Where the song is, and what's recorded. */
+    void tellTransport (Canvas& c, const Transport::State& t)
+    {
+        c.set_transport (t.position, t.playing, t.recording, t.byHand);
+        if (t.recording && ! c.is_recording_notes() && recorder != nullptr)
+        {
+            rust::Vec<rust::String> onto;
+            for (const auto& n : recorder->getNoteNodes())
+                onto.push_back (rust::String (n.toStdString()));
+            c.will_record_notes (std::move (onto));
+        }
+        c.set_recorded (t.recordFrom, t.recordTo, t.countingIn);
+    }
+
+    /** What's played into armed tracks is remembered, recorded or not
+        (`capture`); once, somebody who plays along unrecorded is told so. */
+    void followPlaying (const Transport::State& now)
+    {
+        const auto at = juce::Time::getMillisecondCounterHiRes();
+        if (recorder == nullptr || canvasWindow == nullptr || at - rememberedAt < 1000.0)
+            return;
+        rememberedAt = at;
+        auto& gui = canvasWindow->view->gui();
+        recorder->remember (*project, (int) gui.kept_minutes());
+        const auto [seconds, bytes] = recorder->getKept();
+        gui.set_kept (seconds, bytes);
+        if (! toldOfCapture && now.playing && ! now.recording && recorder->hasPlayedAlong())
+        {
+            toldOfCapture = true;
+            say ("You're playing, and it isn't being recorded. Capture keeps what you just played.");
         }
     }
 
@@ -1109,10 +1169,10 @@ private:
     {
         juce::String why;
         const auto to = onto (on, recent, &why);
-        if (why.isEmpty() && ! recorder->isRecording() && askForMicrophone())
+        if (why.isEmpty() && ! to.nodes.empty() && ! recorder->isRecording() && askForMicrophone())
             return {}; // it's said; they press Record again
         if (why.isEmpty())
-            why = transport->record (*project, to.nodes);
+            why = transport->record (*project, to.nodes, to.notes);
         if (why.isEmpty() && recorder->isRecording())
         {
             const auto on = project->monitored (to.nodes);
@@ -1136,6 +1196,7 @@ private:
                 case TransportAsk::Play:   why = transport->play (*project, onto (r.on, r.recent).nodes); break;
                 case TransportAsk::Stop:   transport->stop(); break;
                 case TransportAsk::Goto:   why = transport->moveTo (r.position, songRate); break;
+                case TransportAsk::Capture: why = recorder->captureKept (*project, r.position); break;
                 case TransportAsk::Record:
                     // A track armed or added in this same frame.
                     if (f.song_changed)
@@ -1363,7 +1424,7 @@ private:
 
     bool feedCanvas (Canvas& c)
     {
-        c.set_transport (transportState.position, transportState.playing, transportState.recording, transportState.byHand);
+        tellTransport (c, transportState);
         // Meters keep their own pace (about 30 Hz) while the playhead runs
         // at the screen's.
         const auto now = juce::Time::getMillisecondCounterHiRes();
@@ -1371,6 +1432,13 @@ private:
         {
             metersFedAt = now;
             metersActive = feedCanvasMeters (c);
+            // A take is drawn from here until it's in the song.
+            const auto* taking = recorder != nullptr ? recorder->getShown() : nullptr;
+            if (taking != nullptr)
+                c.show_capture (*taking);
+            else if (takingShown)
+                c.hide_capture();
+            takingShown = taking != nullptr;
         }
         return metersActive;
     }

@@ -195,12 +195,15 @@ pub fn mend(path: &Path, rate: u32, channels: u16) -> io::Result<u64> {
 /// and what's too loud for the file is as loud as it goes.
 pub fn put_24(samples: &[f32], out: &mut Vec<u8>) {
     for &s in samples {
-        let s = if s.is_finite() { s } else { 0.0 };
-        let v = (s as f64 * 8_388_608.0)
-            .round()
-            .clamp(-8_388_608.0, 8_388_607.0) as i32;
-        out.extend_from_slice(&v.to_le_bytes()[..3]);
+        out.extend_from_slice(&to_24(s).to_le_bytes()[..3]);
     }
+}
+
+pub(crate) fn to_24(s: f32) -> i32 {
+    let s = if s.is_finite() { s } else { 0.0 };
+    (f64::from(s) * 8_388_608.0)
+        .round()
+        .clamp(-8_388_608.0, 8_388_607.0) as i32
 }
 
 #[cfg(test)]

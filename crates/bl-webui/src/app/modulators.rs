@@ -406,6 +406,8 @@ mod tests {
         ] {
             run(&mut app, &mut song, &line);
         }
+        // The track just added is the selected one.
+        app.edit.selected_track = Some(n.id.clone());
         app.open_insert = Some((n.id.clone(), 1));
         let ctx = egui::Context::default();
         let mut seen = 0;

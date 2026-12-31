@@ -434,7 +434,28 @@ void SmokeTest::addCanvasSteps()
         return ! app.recorder->isRecording() && playing() && app.binder->getNumBoundClips() == 5;
     });
     step ("Space stops it", key (KP (KP::spaceKey, {}, ' ')), [playing] { return ! playing(); });
+    // Still armed, with nothing on its input.
+    step ("what's played into an armed track is remembered", {}, [this] { return app.recorder->getKept().first > 0.0; });
+    type ("capture");
+    step ("and there's nothing to keep of a silent input", {}, [said] { return said ("Nothing more was played"); });
     type ("arm Kick off");
+
+    // Notes: R on an instrument track, then the computer's keys, then Space.
+    type ("track.add instrument Typed");
+    type ("transport.goto 40.1");
+    step ("R records notes, with no input armed", key (KP ('r', {}, 'r')), [this, position]
+    {
+        return app.recorder->isRecording() && position() > 78 * 48000 + 12000; // past the pre-roll
+    });
+    step ("a key plays", key (KP ('a', {}, 'a')), {});
+    picture ("5-typing-a-take");
+    step ("Space stops, and what was typed is a clip", key (KP (KP::spaceKey, {}, ' ')), [this, playing]
+    {
+        return ! app.recorder->isRecording() && ! playing() && app.binder->getNumBoundClips() == 6;
+    });
+    type ("undo");
+    type ("undo");
+    step ("and undo takes it away", {}, [this] { return app.binder->getNumBoundClips() == 5 && app.binder->getNumBoundTracks() == 5; });
 
     type ("select.range 2.1 4.1 --tracks all", false); // Escape would drop it again
     picture ("5-time-selection");

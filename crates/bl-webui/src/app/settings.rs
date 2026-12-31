@@ -326,6 +326,7 @@ impl App {
                 if let Some(why) = a.delay_words() {
                     ui.label(RichText::new(why).color(t.muted));
                 }
+                self.keeping_setting(ui, &t, out);
                 if ui.button("Test tone").on_hover_text("A short tone on the outputs").clicked() {
                     out.push("audio --tone".into());
                 }

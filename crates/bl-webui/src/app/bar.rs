@@ -347,6 +347,11 @@ impl App {
     }
 
     fn live_status(&mut self, ui: &mut egui::Ui, t: &Theme, out: &mut Vec<String>) {
+        self.typing_button(ui, t, out);
+        self.capture_button(ui, out);
+    }
+
+    fn typing_button(&mut self, ui: &mut egui::Ui, t: &Theme, out: &mut Vec<String>) {
         let Some(s) = self.live.status() else {
             // Offered where there's something to play.
             if self.plays_notes()
@@ -364,15 +369,6 @@ impl App {
             .clicked()
         {
             out.push("keys.musical off".into());
-        }
-        if ui
-            .small_button("Capture")
-            .on_hover_text(
-                "Keep the last minute you played as a MIDI clip at the edit cursor (capture)",
-            )
-            .clicked()
-        {
-            out.push("capture".into());
         }
     }
 

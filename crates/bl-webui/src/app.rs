@@ -26,6 +26,7 @@ mod files;
 pub(crate) mod hands;
 mod inputs;
 mod inserts;
+mod keeping;
 mod listening;
 mod looks;
 mod lost;
@@ -67,11 +68,10 @@ pub struct App {
     pub tab: View,
     theme: Theme,
     line: String,
+    keeping: keeping::Keeping,
     history: Vec<String>,
     /// Commands chosen from the menus, run on the next frame.
     menu_lines: Vec<String>,
-    /// The track they add, to be shown once it's there.
-    new_track: Option<String>,
     /// Audio files let go over the window, for the next frame.
     dropped: Vec<files::Drop>,
     /// Put the keyboard in the command bar on the next frame.
@@ -426,7 +426,7 @@ impl App {
             line: String::new(),
             history: Vec::new(),
             menu_lines: Vec::new(),
-            new_track: None,
+            keeping: Default::default(),
             dropped: Vec::new(),
             focus_line: false,
             answer: None,
@@ -756,11 +756,13 @@ impl App {
                     };
                     (format!("previews follow {what}"), false)
                 }
-                Ok(bl_commands::WindowChange::Capture) => {
-                    match self.live.capture_line(&self.view.tempo, self.edit.cursor) {
-                        Ok(line) => return self.run(song, &line, now_ms),
-                        Err(e) => (e, true),
-                    }
+                Ok(bl_commands::WindowChange::Capture) => match self.capture() {
+                    Ok(Some(line)) => return self.run(song, &line, now_ms),
+                    Ok(None) => ("keeping what you played".into(), false),
+                    Err(e) => (e, true),
+                },
+                Ok(bl_commands::WindowChange::CaptureKeep(minutes)) => {
+                    (self.keep_minutes(minutes), false)
                 }
                 Ok(bl_commands::WindowChange::Transport(ask)) => {
                     let (said, refused) = match self.aim(&ask) {
@@ -826,11 +828,11 @@ impl App {
             });
             return;
         }
-        let copies = bl_commands::tokenize(line)
+        let adds = bl_commands::tokenize(line)
             .ok()
             .and_then(|w| bl_commands::find_command(w.first()?))
-            .is_some_and(|c| c.name == "track.duplicate");
-        let had: std::collections::HashSet<String> = match copies {
+            .is_some_and(|c| matches!(c.name, "track.duplicate" | "track.add"));
+        let had: std::collections::HashSet<String> = match adds {
             true => self.view.nodes.iter().map(|n| n.id.clone()).collect(),
             false => Default::default(),
         };
@@ -847,8 +849,8 @@ impl App {
             Ok(msg) => {
                 self.answer = Some((msg, false));
                 self.see(song);
-                if copies {
-                    // The copy is selected, so doing it again copies that.
+                if adds {
+                    // The new one is selected; duplicating again copies the copy.
                     let new = self.view.nodes.iter().find(|n| !had.contains(&n.id));
                     if let Some(id) = new.map(|n| n.id.clone()) {
                         self.edit.selected_track = Some(id.clone());
@@ -963,6 +965,58 @@ impl App {
     /// `None` where there is no engine.
     pub fn set_transport(&mut self, state: Option<transport::State>) {
         self.transport.set(state);
+    }
+
+    /// After [`Self::set_transport`]: the stretch being recorded, and whether
+    /// it's still being counted in. Notes played now are written down.
+    pub fn set_recorded(&mut self, window: (i64, i64), counting_in: bool) {
+        let s = self.transport.state().filter(|s| s.recording);
+        let at = s.map(|s| if counting_in { i64::MIN } else { s.position });
+        self.live
+            .records(at.map(|at| (window, at)), &self.view.tempo);
+        let drawn = &mut self.edit.taking;
+        let Some(take) = self.live.taking() else {
+            drawn.notes.clear();
+            drawn.onto.clear();
+            return;
+        };
+        drawn.span = take.span();
+        if drawn.onto != take.onto() {
+            drawn.onto = take.onto().to_vec();
+        }
+        let count = |n: &[bl_edit::note_take::Played]| {
+            (n.len(), n.iter().filter(|n| n.to.is_none()).count())
+        };
+        if count(take.notes()) != count(&drawn.notes) {
+            drawn.notes = take.notes().to_vec();
+        }
+    }
+
+    /// The tracks whose notes are to be recorded, before the first
+    /// [`Self::set_recorded`] of a recording.
+    pub fn will_record_notes(&mut self, onto: Vec<String>) {
+        let selected = self.edit.selected_track.as_deref();
+        // The keys that come up mustn't hide what they play.
+        self.edit.show_track = selected
+            .filter(|s| onto.iter().any(|o| o == s))
+            .map(str::to_owned);
+        self.live.will_record(onto, selected);
+    }
+
+    /// A MIDI keyboard's key on the track that hears it: see
+    /// [`crate::live::Live::heard`].
+    pub fn heard_key(&mut self, node: &str, key: (u8, u8), now: f64, ago: f64) {
+        self.live.heard(node, key, now, ago);
+    }
+
+    /// Whether played notes are being recorded.
+    pub fn is_recording_notes(&self) -> bool {
+        self.live.taking().is_some()
+    }
+
+    /// The sound that's being recorded, to be drawn as it comes.
+    pub fn taking_sounds(&mut self) -> &mut Vec<crate::taking::Sound> {
+        &mut self.edit.taking.sounds
     }
 
     /// What the page asks of the engine, for the shell after each frame.
@@ -1152,8 +1206,8 @@ impl App {
             e.section_row.shown
         ) + &format!("keep_fitting={}\nactions={}\n", e.keep_fitting, self.shown.on)
             + &format!(
-                "low_latency_auto={}\nfollow={}\n",
-                self.low_latency_auto, self.transport.follow
+                "low_latency_auto={}\nfollow={}\nkeep_minutes={}\n",
+                self.low_latency_auto, self.transport.follow, self.keeping.minutes
             )
             + &format!(
                 "big_song_seen={}\nusage={}\n",
@@ -1275,6 +1329,11 @@ impl App {
                 ("usage", Some(b)) => self.usage.hidden = !b,
                 ("preview_key", Some(b)) => self.browser.follow.key = b,
                 ("preview_tempo", Some(b)) => self.browser.follow.tempo = b,
+                ("keep_minutes", _) => {
+                    let m = v.trim().parse().ok();
+                    let m = m.filter(|m| *m <= bl_commands::MOST_KEPT);
+                    self.keeping.minutes = m.unwrap_or(self.keeping.minutes);
+                }
                 ("preview_level", _) => {
                     if let Ok(db) = v.trim().parse::<f64>() {
                         self.browser.set_level(db);
@@ -1548,13 +1607,6 @@ impl App {
 
         for c in self.follow_hands(ctx, song, commands, now_ms) {
             self.run(song, &c, now_ms);
-        }
-        // A new one is chosen, and scrolled to.
-        if let Some(name) = self.new_track.take_if(|_| self.menu_lines.is_empty()) {
-            if let Some(n) = self.view.nodes.iter().rfind(|n| n.name == name) {
-                self.edit.selected_track = Some(n.id.clone());
-                self.edit.show_track = Some(n.id.clone());
-            }
         }
         // A track moved by key is scrolled to once it's where it goes.
         if let Some(id) = self.edit.show_track.take() {

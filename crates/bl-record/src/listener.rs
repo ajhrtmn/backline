@@ -12,6 +12,16 @@ const TOP: f32 = 0.9999;
 /// As many samples in a row there are no longer a peak that just fits.
 const FLAT: u32 = 3;
 
+/// So many to a second are drawn while recording.
+pub(crate) const GRAINS: u32 = 100;
+/// A day of them: past it nothing more is drawn.
+const MOST_GRAINS: usize = 24 * 3_600 * GRAINS as usize;
+
+/// Frames to one of a shape's values.
+pub(crate) fn grain(rate: u32) -> usize {
+    (rate / GRAINS).max(1) as usize
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Listener {
     /// The loudest sample so far.
@@ -24,6 +34,11 @@ pub(crate) struct Listener {
     flat: Vec<u32>,
     /// Closer than this it's the same place.
     near: i64,
+    /// The loudest of each [`GRAINS`]th of a second, for drawing it as it's
+    /// recorded. What was lost is silent.
+    pub shape: Vec<f32>,
+    /// Frames to one of them.
+    grain: usize,
 }
 
 impl Listener {
@@ -31,6 +46,7 @@ impl Listener {
         Listener {
             flat: vec![0; usize::from(channels)],
             near: i64::from(rate / 20),
+            grain: grain(rate),
             ..Listener::default()
         }
     }
@@ -39,6 +55,7 @@ impl Listener {
     /// `at` is the first one's place.
     pub fn hear(&mut self, sound: &[f32], of: usize, first: usize, at: i64) {
         let n = self.flat.len();
+        self.draw(sound, of, first, at);
         for (i, frame) in sound.chunks_exact(of.max(1)).enumerate() {
             let ours = frame.get(first..first + n).unwrap_or(&[]);
             let mut over = 0;
@@ -61,6 +78,31 @@ impl Listener {
             if over > 0 {
                 self.too_loud(at + i as i64 + 1 - i64::from(over), i64::from(over));
             }
+        }
+    }
+
+    fn draw(&mut self, sound: &[f32], of: usize, first: usize, at: i64) {
+        let (grain, n) = (self.grain.max(1), self.flat.len());
+        let mut at = usize::try_from(at).unwrap_or(0);
+        let mut rest = sound;
+        while !rest.is_empty() {
+            let (frames, k) = (grain - at % grain, at / grain);
+            let (now, then) = rest.split_at((frames * of.max(1)).min(rest.len()));
+            if k >= MOST_GRAINS {
+                return;
+            }
+            if self.shape.len() <= k {
+                self.shape.resize(k + 1, 0.0);
+            }
+            let ours = now
+                .chunks_exact(of.max(1))
+                .flat_map(|f| f.get(first..first + n).unwrap_or(&[]));
+            let loudest = ours.fold(0.0f32, |m, s| m.max(s.abs()));
+            if let Some(v) = self.shape.get_mut(k) {
+                *v = v.max(loudest);
+            }
+            at += frames;
+            rest = then;
         }
     }
 

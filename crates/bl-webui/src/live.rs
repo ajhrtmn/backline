@@ -9,6 +9,7 @@
 
 use bl_edit::capture::Capture;
 use bl_edit::musical::{MusicalTyping, Played};
+use bl_edit::note_take::NoteTake;
 use bl_edit::step::{StepInput, LENGTHS};
 use bl_model::TICKS_PER_QUARTER;
 use bl_web::SongView;
@@ -57,6 +58,12 @@ pub struct Live {
     lines: Vec<String>,
     /// The last minute played on `node`, for `capture`.
     capture: Capture,
+    /// The recording under way, if the song is being recorded.
+    take: Option<NoteTake>,
+    /// The tracks it is for, until it starts.
+    onto: Vec<String>,
+    /// Musical typing came on with the recording, and goes off with it.
+    lent: bool,
     /// This frame's time, in seconds.
     now: f64,
     /// The key on screen a finger or the mouse holds down.
@@ -64,6 +71,16 @@ pub struct Live {
     /// Chord pads, while they're open, and the chords they play now.
     pads: Option<Pads>,
     scale: Option<bl_model::ScaleLock>,
+}
+
+/// What makes a clip of notes that were played.
+fn capture_command(node: &str, at: i64, notes: &[bl_edit::capture::Captured]) -> String {
+    let spec: Vec<String> = notes
+        .iter()
+        .map(|n| format!("{}:{}:{}:{}", n.pitch, n.start, n.length, n.velocity))
+        .collect();
+    let node = crate::app::quote(node);
+    format!("clip.capture {node} {at} {}", spec.join(","))
 }
 
 impl Live {
@@ -74,6 +91,7 @@ impl Live {
     /// Turn musical typing on, off or over (`None`); the window's answer.
     pub fn set(&mut self, on: Option<bool>) -> String {
         let on = on.unwrap_or(!self.on());
+        self.lent = false;
         if on {
             self.typing.get_or_insert_with(MusicalTyping::default);
             "Musical typing on: A to ; play, W to P are the black keys, Z/X octave, C/V velocity"
@@ -321,17 +339,54 @@ impl Live {
         if notes.is_empty() {
             return Err("Nothing played on this track in the last minute".into());
         }
-        let spec: Vec<String> = notes
-            .iter()
-            .map(|n| format!("{}:{}:{}:{}", n.pitch, n.start, n.length, n.velocity))
-            .collect();
         self.capture.clear();
-        Ok(format!(
-            "clip.capture {} {} {}",
-            crate::app::quote(&node),
-            position.max(0),
-            spec.join(",")
-        ))
+        Ok(capture_command(&node, position.max(0), &notes))
+    }
+
+    /// The song records this stretch, and the playhead is there; `None`
+    /// when it isn't recording (any more): then what was played becomes a
+    /// clip on each track it was played on.
+    pub fn records(&mut self, now: Option<((i64, i64), i64)>, map: &bl_model::TempoMap) {
+        match now {
+            Some((window, at)) => {
+                let onto = &mut self.onto;
+                self.take
+                    .get_or_insert_with(|| {
+                        NoteTake::new(std::mem::take(onto), window, map.rate(), at)
+                    })
+                    .moved(at);
+            }
+            None => {
+                if std::mem::take(&mut self.lent) {
+                    self.set(Some(false));
+                }
+                let done = self.take.take().map(|t| t.finish(map));
+                for w in done.into_iter().flatten() {
+                    self.lines.push(capture_command(&w.node, w.start, &w.notes));
+                }
+            }
+        }
+    }
+
+    /// The tracks whose notes the next recording takes, said as it starts.
+    /// With one of them selected, the computer's keys play it: Record, then play.
+    pub fn will_record(&mut self, onto: Vec<String>, selected: Option<&str>) {
+        let mine = selected.is_some_and(|s| onto.iter().any(|o| o == s));
+        if mine && !self.on() && self.pads.is_none() {
+            self.set(Some(true));
+            self.lent = true;
+        }
+        self.onto = onto;
+    }
+
+    /// The notes being recorded, for drawing them.
+    pub fn taking(&self) -> Option<&NoteTake> {
+        self.take.as_ref()
+    }
+
+    /// Whether there are notes Capture could keep.
+    pub fn has_played(&self) -> bool {
+        !self.capture.is_empty()
     }
 
     /// Commands for the window to run, oldest first.
@@ -379,12 +434,12 @@ impl Live {
 
     /// Read this frame's keys. `selected` is the selected track's id.
     pub fn frame(&mut self, ctx: &egui::Context, view: &SongView, selected: Option<&str>) {
+        self.now = ctx.input(|i| i.time);
         if !self.on() && self.pads.is_none() {
             return;
         }
         self.lock = view.scale_lock;
         self.scale = Some(scale_of(view));
-        self.now = ctx.input(|i| i.time);
         let target = selected
             .filter(|id| {
                 view.nodes
@@ -512,6 +567,30 @@ impl Live {
         }
     }
 
+    /// A key of a MIDI keyboard went down, or up with velocity 0, so many
+    /// seconds ago. The engine plays it already; here it's written down, for
+    /// a recording and for Capture. `node` is the track that hears it, `now`
+    /// the window's clock.
+    pub fn heard(&mut self, node: &str, (pitch, velocity): (u8, u8), now: f64, ago: f64) {
+        if self.node.as_deref() != Some(node) {
+            self.let_go();
+            self.capture.clear();
+            self.node = Some(node.to_owned());
+        }
+        let ago = if ago.is_finite() {
+            ago.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        self.now = self.now.max(now);
+        // Never before the last one: a key that isn't let go of would sound on.
+        let at = (now - ago).max(self.capture.last());
+        self.capture.note(at, pitch, velocity);
+        if let Some(t) = &mut self.take {
+            t.note_before(node, pitch, velocity, ago);
+        }
+    }
+
     /// Queue `p` for the shell; returns the pitch sent (scale lock applied).
     fn send(&mut self, p: Played) -> u8 {
         if self.sent.len() < 128 {
@@ -536,6 +615,9 @@ impl Live {
             return;
         };
         self.capture.note(self.now, pitch, p.velocity);
+        if let Some(t) = &mut self.take {
+            t.note(&node, pitch, velocity);
+        }
         if self.out.len() >= MAX_PENDING {
             // Full: no new notes, and a release only if that pitch isn't
             // already released, so the queue stays bounded.

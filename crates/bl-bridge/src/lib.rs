@@ -233,7 +233,10 @@ mod ffi {
     /// The tracks a recording goes onto, and how to say it.
     #[derive(Debug, Clone)]
     struct BridgeOnto {
+        /// Those that record their audio input.
         nodes: Vec<String>,
+        /// Instrument tracks: the window writes down what's played on them.
+        notes: Vec<String>,
         said: String,
     }
 
@@ -423,6 +426,9 @@ mod ffi {
         Record,
         /// Move the playhead to `position` (song samples).
         Goto,
+        /// Keep the sound that was just played; it goes to `position` if the
+        /// song stood still.
+        Capture,
     }
 
     #[derive(Debug, Clone)]
@@ -1049,6 +1055,42 @@ mod ffi {
         /// Whether the computer slept while so much time went by.
         fn has_slept(wall_ms: f64, heard_ms: f64) -> bool;
 
+        // What was just played, though nobody recorded it (kept.rs).
+        type KeptSound;
+        /// Listens to so many inputs of the device; keeps none until `keep`.
+        fn keep_sound(rate: u32, channels: u32) -> Result<Box<KeptSound>>;
+        /// From now on: the inputs that are armed (from 0; what others had is
+        /// gone), the delay as in `BridgeListening`, and the most to hold.
+        fn keep(self: &mut KeptSound, armed: &[u32], latency: i64, seconds: u32, most: u64);
+        /// It heard nothing for a while, up to now.
+        fn cut(self: &KeptSound);
+        fn seconds(self: &KeptSound) -> f64;
+        fn bytes(self: &KeptSound) -> u64;
+        /// Whether something was played along with the song that nobody recorded.
+        fn has_played_along(self: &KeptSound, armed: &[u32]) -> bool;
+        /// Audio thread: a pointer for each of the device's inputs, null
+        /// where nothing is armed; and where the engine was before the block.
+        unsafe fn rt_keep(
+            self: &KeptSound,
+            input: *const *const f32,
+            channels: u32,
+            frames: u32,
+            was: EnginePlace,
+        );
+        /// The audio tracks that are armed and have an input.
+        fn armed_for_sound(self: &Project) -> Vec<String>;
+        /// The last thing played into these that isn't in the song yet, on
+        /// its way there: bring it in once it `is_done`. `at`: where to, if
+        /// the song stood still, in the device's samples. `how.hears` are the
+        /// device's inputs. An error says that there's nothing.
+        fn capture_kept(
+            self: &Project,
+            k: &KeptSound,
+            tracks: &Vec<String>,
+            at: i64,
+            how: BridgeListening,
+        ) -> Result<Box<Capture>>;
+
         // Recording (ADR-0013; capture.rs).
         type Capture;
         /// What pressing Record does with the playhead here; `block` is the
@@ -1334,6 +1376,24 @@ mod ffi {
             recording: bool,
             by_hand: bool,
         );
+        /// After it: the stretch being recorded (`to` is -1 for no end),
+        /// and whether it's still being counted in.
+        fn set_recorded(self: &mut Canvas, from: i64, to: i64, counting_in: bool);
+        /// Before a recording's first `set_recorded`: the tracks whose notes
+        /// it takes; and whether it's taking notes.
+        fn will_record_notes(self: &mut Canvas, onto: Vec<String>);
+        fn is_recording_notes(self: &Canvas) -> bool;
+        /// After `set_recorded`: a key of a MIDI keyboard went down, or up
+        /// (velocity 0), so many seconds ago, on the track that hears it. It
+        /// sounds already; the window writes it down.
+        fn heard_key(self: &mut Canvas, node: &str, pitch: u8, velocity: u8, ago: f64);
+        /// Draw this recording as far as it is; and stop drawing it.
+        fn show_capture(self: &mut Canvas, c: &Capture);
+        /// How much sound of the armed tracks is held (`KeptSound`), and how
+        /// many minutes there should be, 0 for none.
+        fn set_kept(self: &mut Canvas, seconds: f64, bytes: u64);
+        fn kept_minutes(self: &Canvas) -> u32;
+        fn hide_capture(self: &mut Canvas);
         /// The canvas's menus, in order, and choosing one by its place in
         /// that list (true when it was Close).
         fn menu_items(self: &Canvas, mac: bool) -> Vec<BridgeMenuItem>;
@@ -1623,6 +1683,7 @@ mod ffi {
 mod canvas;
 mod capture;
 mod clock;
+mod kept;
 
 mod apart;
 mod dsp;
@@ -1659,6 +1720,7 @@ use guard::{ears_new, would_howl, Ears, StripGuard};
 use hands::{hand_stamper_new, HandStamper};
 use hearing::{hearing_new, loudness_of, HearJob, Hearing};
 use instrument::{instrument_new, midi_fx_new, Instr};
+use kept::{keep_sound, KeptSound};
 use lanes::{fader_new, gains_new, setting_lanes_new, Fader, Gains, SettingLanes};
 use matcher::{matcher_new, Matcher};
 use meters::{meter_bank_new, MeterBank};

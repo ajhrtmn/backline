@@ -30,6 +30,7 @@ pub use bl_webui::browser::{
 };
 pub use bl_webui::look;
 pub use bl_webui::meter::Reading as MeterReading;
+pub use bl_webui::taking;
 pub use bl_webui::transport::{Aim, Request as TransportRequest, State as TransportState};
 pub use bl_webui::App;
 use egui::{CursorIcon, Pos2, Rect, Vec2, ViewportId};
@@ -128,6 +129,12 @@ impl Canvas {
 
     pub fn app(&self) -> &App {
         &self.app
+    }
+
+    /// A key of a MIDI keyboard (velocity 0: let go), so many seconds ago.
+    pub fn heard_key(&mut self, node: &str, key: (u8, u8), ago: f64) {
+        let now = self.started.elapsed().as_secs_f64();
+        self.app.heard_key(node, key, now, ago);
     }
 
     pub fn app_mut(&mut self) -> &mut App {

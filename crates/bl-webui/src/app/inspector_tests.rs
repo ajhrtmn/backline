@@ -191,7 +191,8 @@ fn a_hand_lets_go_when_its_control_leaves_the_screen() {
     // Pushed out of sight by what comes above it.
     let mut h = down(420.0, 1);
     for aux in ["A", "B", "C", "D"] {
-        h.app.run(&mut h.song, &format!("track.add aux {aux}"), 0);
+        // By somebody else: a track of your own would be selected.
+        h.song.run(&format!("track.add aux {aux}"), 0).unwrap();
         let line = format!("send.add \"Kick In\" {aux}");
         h.app.run(&mut h.song, &line, 0);
     }

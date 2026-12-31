@@ -972,6 +972,18 @@ int main (int argc, char** argv)
         for (auto* in : e->getAllInputDevices())
             if (dynamic_cast<te::PhysicalMidiInputDevice*> (&in->getInputDevice()))
                 CHECK (in->getTargets().isEmpty());
+        // What's played is there to be written down, once, with when.
+        const auto before = juce::Time::getMillisecondCounterHiRes();
+        inputs.hear (juce::MidiMessage::noteOn (3, 60, (juce::uint8) 100).withTimeStamp (before / 1000.0));
+        inputs.hear (juce::MidiMessage::controllerEvent (1, 1, 5));
+        inputs.hear (juce::MidiMessage::noteOn (3, 60, (juce::uint8) 0)); // let go, and never stamped
+        const auto keys = inputs.takeKeys();
+        CHECK (keys.size() == 2 && inputs.takeKeys().empty());
+        if (keys.size() == 2)
+        {
+            CHECK (keys[0].pitch == 60 && keys[0].velocity == 100 && std::abs (keys[0].at - before) < 0.01);
+            CHECK (keys[1].velocity == 0 && keys[1].at >= before);
+        }
         std::cout << "  MIDI inputs on this machine: " << inputs.list().size() << "\n";
     });
 

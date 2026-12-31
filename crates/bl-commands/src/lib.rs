@@ -75,12 +75,12 @@ pub use registry::{all_commands, find_command, help_text, CommandSpec};
 pub use strips::stock_strips;
 pub use syntax::{brief, quote, tokenize};
 pub use taking::{
-    plan_recording, playable_cycle, punch_window, record_onto, ruler_range, RecordPlan,
+    plan_recording, playable_cycle, punch_window, record_onto, ruler_range, Onto, RecordPlan,
 };
 pub use time::{format_position, song_place};
 pub use window::{
     window_command, AudioChange, HeadersAsk, HistoryTo, ListenAsk, ListeningLevel, LookAsk,
-    SoundAsk, TransportAsk, WindowChange, LISTENING_BUTTONS,
+    SoundAsk, TransportAsk, WindowChange, LISTENING_BUTTONS, MOST_KEPT,
 };
 
 /// A new song as Backline starts one: the master preset on the master

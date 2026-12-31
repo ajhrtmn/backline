@@ -31,16 +31,21 @@ public:
         bool playing = false, recording = false;
         /** Punched in while playing: Record ends that, and the song plays on. */
         bool byHand = false;
-        bool operator== (const State& o) const { return position == o.position && playing == o.playing && recording == o.recording && byHand == o.byHand; }
+        /** The stretch being recorded, in song samples; `recordTo` is -1 for no end. */
+        int64_t recordFrom = 0, recordTo = -1;
+        /** Before it: counting in. */
+        bool countingIn = false;
+        bool operator== (const State& o) const { return position == o.position && playing == o.playing && recording == o.recording && byHand == o.byHand && recordFrom == o.recordFrom && recordTo == o.recordTo && countingIn == o.countingIn; }
         bool operator!= (const State& o) const { return ! operator== (o); }
     };
 
     /** Each returns an empty string when done, else why not.
         `play` listens on what Record would record now, for a punch by hand;
         `record` starts there, or while playing punches in, and out again.
-        `onto` is which tracks (`Project::record_onto`). */
+        `onto` is which tracks (`Project::record_onto`), `notes` those whose
+        notes the window writes down. */
     juce::String play (const Project&, const rust::Vec<rust::String>& onto = {});
-    juce::String record (const Project&, const rust::Vec<rust::String>& onto);
+    juce::String record (const Project&, const rust::Vec<rust::String>& onto, const rust::Vec<rust::String>& notes = {});
     /** Move the playhead: before the start is the start, and past the
         longest song there can be is its end. */
     juce::String moveTo (int64_t sample, double songRate);
@@ -72,6 +77,8 @@ private:
 
     /** Where a recording punches out, and where it stops, by itself (seconds
         into the song; never: none). */
+    /** From where to where the recording goes, in song samples. */
+    std::pair<int64_t, int64_t> recorded { 0, -1 };
     std::optional<double> recordTo, stopAt;
     /** Where a count-in leads: stopped before that, the playhead is there. */
     std::optional<double> countedTo;

@@ -3,16 +3,27 @@ use crate::wav::tests::Filling;
 use crate::{left_behind, passes};
 use std::sync::atomic::AtomicU64;
 
-const INPUTS: u16 = 6;
+pub(crate) const INPUTS: u16 = 6;
+
+/// Whoever takes blocks of input.
+pub(crate) trait Takes {
+    fn block(&self, input: &[*const f32], frames: usize, was: Heard);
+}
+
+impl Takes for Tape {
+    fn block(&self, input: &[*const f32], frames: usize, was: Heard) {
+        unsafe { self.rt_block(input.as_ptr(), input.len(), frames, was) }
+    }
+}
 
 /// An engine that plays a song whose every sample is different, and hears
 /// itself back `latency` samples later.
-struct Engine {
-    clock: i64,
-    pos: i64,
-    playing: bool,
-    beats: f64,
-    cycle: Option<(i64, i64)>,
+pub(crate) struct Engine {
+    pub clock: i64,
+    pub pos: i64,
+    pub playing: bool,
+    pub beats: f64,
+    pub cycle: Option<(i64, i64)>,
     /// What it played, by its own clock.
     played: Vec<f32>,
     latency: usize,
@@ -20,13 +31,13 @@ struct Engine {
 }
 
 /// The song at `pos`: a number a 24-bit file holds exactly.
-fn song(pos: i64) -> f32 {
+pub(crate) fn song(pos: i64) -> f32 {
     ((pos * 7_919 + 13).rem_euclid(1 << 23)) as f32 / 8_388_608.0 - 0.5
 }
 
 /// The same sound on another input: moved up a little, so each input has its
 /// own, and silence stays silent. Exact in a file, up to 16 inputs.
-fn on(input: u16, s: f32) -> f32 {
+pub(crate) fn on(input: u16, s: f32) -> f32 {
     match s {
         0.0 => 0.0,
         s => s + f32::from(input) / 64.0,
@@ -34,7 +45,7 @@ fn on(input: u16, s: f32) -> f32 {
 }
 
 impl Engine {
-    fn new(latency: usize) -> Engine {
+    pub fn new(latency: usize) -> Engine {
         Engine {
             clock: 0,
             pos: 0,
@@ -48,7 +59,7 @@ impl Engine {
     }
 
     /// Play a block, and hear what was played `latency` ago.
-    fn block(&mut self, tape: &Tape, n: usize) {
+    pub fn block(&mut self, to: &impl Takes, n: usize) {
         let before = self.played.len();
         for _ in 0..n {
             if !self.playing {
@@ -75,7 +86,7 @@ impl Engine {
             .map(|c| input.iter().map(|s| on(c, *s)).collect())
             .collect();
         let all: Vec<*const f32> = all.iter().map(|c| c.as_ptr()).collect();
-        unsafe { tape.rt_block(all.as_ptr(), all.len(), n, self.was) };
+        to.block(&all, n, self.was);
         self.clock += n as i64;
         if self.playing {
             self.beats += n as f64 / 24_000.0;
@@ -139,7 +150,7 @@ fn killed_once(folder: &Path, enough: impl Fn(&Recording) -> bool) -> tempfile::
     }
 }
 
-fn plan(folder: &Path, tracks: usize, latency: i64) -> Plan {
+pub(crate) fn plan(folder: &Path, tracks: usize, latency: i64) -> Plan {
     Plan {
         folder: folder.into(),
         rate: 48_000,
@@ -159,7 +170,7 @@ fn plan(folder: &Path, tracks: usize, latency: i64) -> Plan {
     }
 }
 
-fn read(p: &Path) -> Vec<f32> {
+pub(crate) fn read(p: &Path) -> Vec<f32> {
     let r = hound::WavReader::open(p).unwrap();
     r.into_samples::<i32>()
         .map(|s| s.unwrap() as f32 / 8_388_608.0)
@@ -172,7 +183,7 @@ fn assert_lines_up(r: &Recording) {
 }
 
 /// The same, with each file from its own inputs.
-fn assert_heard(r: &Recording, by: &[Hears]) {
+pub(crate) fn assert_heard(r: &Recording, by: &[Hears]) {
     assert_eq!(r.files.len(), by.len());
     for (f, h) in r.files.iter().zip(by) {
         let (sound, wide) = (read(&f.path), usize::from(h.channels));
@@ -792,4 +803,52 @@ fn a_journal_full_of_nonsense_is_survived() {
     std::fs::write(&r.journal, sly).unwrap();
     assert!(left_behind(d.path()).is_empty());
     assert_eq!(passes::to_play(&[]), None);
+}
+
+#[test]
+fn a_recording_can_be_drawn_while_it_is_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let plan = Plan {
+        folder: dir.path().to_owned(),
+        rate: 48_000,
+        channels: INPUTS,
+        tracks: vec![For {
+            node: "vox".into(),
+            name: "Vox take 01".into(),
+            hears: Hears::default(),
+        }],
+        latency: 300,
+        input_latency: 0,
+        date: String::new(),
+        time: String::new(),
+        note: String::new(),
+    };
+    let tape = Tape::start(plan).unwrap();
+    tape.record(Window::ALL);
+    let mut e = Engine::new(300);
+    (e.playing, e.pos, e.cycle) = (true, 96_000, Some((96_000, 144_000)));
+    let mut d = Drawing::default();
+    // Once round, and half of the next.
+    for _ in 0..3 {
+        e.run(&tape, 24_000, 256);
+        let until = Instant::now() + Duration::from_secs(5);
+        while tape.live().heard < e.clock && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        tape.draw(&mut d);
+    }
+    assert_eq!((d.grain, d.passes.len(), &*d.tracks[0].0), (480, 2, "vox"));
+    let (before, now) = (d.passes[0][0], d.passes[1][0]);
+    assert_eq!((before.pos, before.length), (96_000, 48_000));
+    assert!(
+        now.pos == 96_000 && (23_000..=24_300).contains(&now.length),
+        "{now:?}"
+    );
+    let shape = &d.tracks[0].1;
+    let sung = shape.get(2..100).unwrap();
+    assert!(sung.iter().all(|v| *v > 0.2), "{sung:?}");
+    let mut whole = Drawing::default();
+    tape.draw(&mut whole);
+    assert_eq!(whole.tracks, d.tracks, "bit by bit is the same as at once");
+    e.finish(tape, 256);
 }

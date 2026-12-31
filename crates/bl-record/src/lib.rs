@@ -12,10 +12,13 @@
 //! - [`mixdown`]: the whole song's mix, to a file (File > Export as WAV).
 
 pub mod device;
+mod ear;
 mod held;
 pub mod journal;
+pub mod kept;
 mod listener;
 pub mod mixdown;
+mod pack;
 pub mod passes;
 pub mod tape;
 pub mod watch;
@@ -24,9 +27,10 @@ pub mod wav;
 pub use bl_assets::flaws::{Fault, Flaw};
 pub use held::Held;
 pub use journal::{left_behind, Left};
+pub use kept::{Holding, Keeping, Kept, Stretch};
 pub use mixdown::{Mixdown, Mixed};
 pub use passes::{Pass, Piece, Punch, Window};
-pub use tape::{For, Heard, Hears, Live, LiveTrack, Plan, Tape};
+pub use tape::{Drawing, For, Heard, Hears, Live, LiveTrack, Plan, Tape};
 
 use std::path::PathBuf;
 use std::sync::Arc;

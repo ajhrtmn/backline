@@ -214,6 +214,8 @@ pub struct EditState {
     pub cut_all: bool,
     /// The engine's playhead, if there is an engine.
     playhead: Option<crate::transport::State>,
+    /// What's being recorded now.
+    pub taking: crate::taking::Taking,
     /// The edit cursor (song samples): where split and trim-to-cursor act.
     pub cursor: i64,
     pub cheat_sheet: bool,
@@ -284,6 +286,7 @@ impl Default for EditState {
             cutting: false,
             cut_all: false,
             playhead: None,
+            taking: Default::default(),
             cursor: 0,
             cheat_sheet: false,
             note: None,
@@ -1714,6 +1717,12 @@ pub(crate) fn marks(
     let x_of = |s: i64| area.left() + tl.x_of(s as f64) as f32;
     let below_ruler = Rect::from_min_max(pos2(area.left(), area.top() + st.ruler), area.max);
     let painter = ui.painter_at(below_ruler);
+    for (i, lane) in rows {
+        if let Some(n) = view.nodes.get(*i) {
+            let who = (&*n.id, t.track_colour(*i));
+            st.taking.draw(&painter, t, &tl, who, *lane);
+        }
+    }
     draw_range(&painter, t, view, st, rows, below_ruler, &x_of);
 
     // The edit cursor.

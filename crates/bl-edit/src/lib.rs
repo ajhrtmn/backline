@@ -30,6 +30,7 @@ pub mod keys;
 pub mod lanes;
 pub mod modes;
 pub mod musical;
+pub mod note_take;
 pub mod overview;
 pub mod pads;
 pub mod peaks;

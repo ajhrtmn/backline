@@ -4,7 +4,7 @@
 use super::tests::{click, frame, key, tap_narrow, words_at};
 use super::*;
 use bl_web::Session;
-use egui::{pos2, vec2, Vec2};
+use egui::{pos2, vec2, Key, Vec2};
 
 const WIDE: Vec2 = vec2(1900.0, 900.0);
 
@@ -147,4 +147,183 @@ fn octave_and_velocity_have_buttons() {
         words_at(&mut app, &mut song, &ctx, WIDE, vec![e]);
     }
     assert_eq!(app.live.status().unwrap(), "♪ C3 · 120");
+}
+
+#[test]
+fn record_then_the_computers_keys_make_a_clip_and_typing_goes_off_again() {
+    let (mut song, mut app, ctx) = song_of("instrument");
+    let node = app.view.nodes[0].id.clone();
+    let at = |app: &mut App, song: &mut Session, position: Option<i64>, k: Option<Key>| {
+        app.set_transport(position.map(|position| crate::transport::State {
+            position,
+            playing: true,
+            recording: true,
+            ..Default::default()
+        }));
+        app.set_recorded((0, i64::MAX), false);
+        let all = words_at(app, song, &ctx, WIDE, k.map(key).into_iter().collect());
+        all.iter().any(|w| w.0 == "REC")
+    };
+    at(&mut app, &mut song, None, None);
+    app.will_record_notes(vec![node.clone()]);
+    at(&mut app, &mut song, Some(0), None);
+    assert!(app.is_recording_notes() && app.live.on());
+    assert!(
+        at(&mut app, &mut song, Some(96_000), None),
+        "a clip before a note"
+    );
+    at(&mut app, &mut song, Some(96_000), Some(Key::A));
+    at(&mut app, &mut song, Some(144_000), Some(Key::D));
+    assert!(at(&mut app, &mut song, Some(192_000), None));
+    // Stop: the clip is in the song, and the keys are the window's again.
+    for _ in 0..3 {
+        assert!(!at(&mut app, &mut song, None, None));
+    }
+    assert!(!app.live.on() && !app.is_recording_notes());
+    let clips = &app.view.nodes[0].clips;
+    assert_eq!(clips.len(), 1, "{:?}", app.answer);
+    assert_eq!(app.edit.taking.notes.len(), 0);
+    // One step to undo.
+    song.run("undo", 0).unwrap();
+}
+
+#[test]
+fn typing_that_was_on_stays_on_and_another_track_is_not_recorded() {
+    let (mut song, mut app, ctx) = song_of("instrument");
+    app.live.set(Some(true));
+    app.will_record_notes(vec!["another".into()]);
+    for (recording, k) in [(true, None), (true, Some(Key::A)), (false, None)] {
+        app.set_transport(Some(crate::transport::State {
+            position: 9_600,
+            playing: recording,
+            recording,
+            ..Default::default()
+        }));
+        app.set_recorded((0, i64::MAX), false);
+        words_at(
+            &mut app,
+            &mut song,
+            &ctx,
+            WIDE,
+            k.map(key).into_iter().collect(),
+        );
+    }
+    assert!(app.live.on());
+    assert!(app.view.nodes[0].clips.is_empty());
+}
+
+#[test]
+fn the_instrument_is_changed_from_its_slot() {
+    let (mut song, mut app, ctx) = song_of("instrument");
+    song.run("instrument.set Mine synth", 0).unwrap();
+    app = {
+        let picked = app.edit.selected_track.clone();
+        let mut a = App::new(&song);
+        a.edit.selected_track = picked;
+        a
+    };
+    let now = app.view.nodes[0]
+        .instrument
+        .as_ref()
+        .map(|i| i.name.clone());
+    tap(
+        &mut app,
+        &mut song,
+        &ctx,
+        &format!("Change {} \u{25BE}", now.unwrap()),
+    );
+    let other = bl_dsp::INSTRUMENTS
+        .iter()
+        .find(|i| i.kind != "synth")
+        .unwrap();
+    tap(&mut app, &mut song, &ctx, other.name);
+    for _ in 0..2 {
+        words_at(&mut app, &mut song, &ctx, WIDE, vec![]);
+    }
+    let now = app.view.nodes[0]
+        .instrument
+        .as_ref()
+        .map(|i| i.kind.clone());
+    assert_eq!(now.as_deref(), Some(other.kind), "{:?}", app.answer);
+}
+
+#[test]
+fn capture_asks_for_the_sound_of_armed_tracks_and_says_what_it_costs() {
+    use crate::transport::Request;
+    let (mut song, mut app, ctx) = song_of("audio");
+    app.run(&mut song, "capture", 0);
+    let said = app.answer.clone().unwrap();
+    assert!(said.1 && said.0.contains("Arm an audio track"), "{said:?}");
+    app.run(&mut song, "track.input Mine 1", 0);
+    app.run(&mut song, "arm Mine", 0);
+    app.edit.cursor = 48_000;
+    app.take_transport_requests();
+    app.set_kept(125.0, 21_400_000);
+    // The button is there with something armed, not only while typing.
+    tap(&mut app, &mut song, &ctx, "Capture");
+    assert_eq!(app.take_transport_requests(), [Request::Capture(48_000)]);
+    // How far back is a setting, and it says what it takes.
+    app.run(&mut song, "capture.keep 10", 0);
+    let said = app.answer.clone().unwrap();
+    assert!(
+        said.0.contains("10 minutes") && said.0.contains("51 MB"),
+        "{said:?}"
+    );
+    assert_eq!(app.kept_minutes(), 10);
+    let mut another = App::new(&song);
+    another.apply_prefs(&app.prefs());
+    assert_eq!(another.kept_minutes(), 10);
+    for bad in ["capture.keep 0", "capture.keep 61", "capture.keep lots"] {
+        app.run(&mut song, bad, 0);
+        assert!(app.answer.as_ref().unwrap().1, "{bad}");
+        assert_eq!(app.kept_minutes(), 10);
+    }
+    app.run(&mut song, "capture.keep off", 0);
+    assert_eq!(seen(&mut app, &mut song, &ctx, "Capture"), None);
+    app.run(&mut song, "capture", 0);
+    assert!(app.answer.as_ref().unwrap().1);
+    assert!(app.take_transport_requests().is_empty());
+}
+
+#[test]
+fn a_midi_keyboard_is_recorded_and_captured_without_typing_on() {
+    let (mut song, mut app, ctx) = song_of("instrument");
+    let node = app.view.nodes[0].id.clone();
+    let at = |app: &mut App, position: i64, recording: bool| {
+        app.set_transport(Some(crate::transport::State {
+            position,
+            playing: recording,
+            recording,
+            ..Default::default()
+        }));
+        app.set_recorded((0, i64::MAX), false);
+    };
+    app.will_record_notes(vec![node.clone()]);
+    at(&mut app, 0, true);
+    at(&mut app, 25_200, true);
+    app.heard_key(&node, (64, 90), 0.0, 0.025);
+    at(&mut app, 49_200, true);
+    // Its clock may be a little off; a key that's let go of is let go of.
+    app.heard_key(&node, (64, 0), 0.0, 0.025);
+    at(&mut app, 60_000, false);
+    for _ in 0..3 {
+        words_at(&mut app, &mut song, &ctx, WIDE, vec![]);
+    }
+    let clip = &app.view.nodes[0].clips[0];
+    let notes: Vec<_> = (clip.notes.iter())
+        .map(|n| (n.pitch, n.start, n.length))
+        .collect();
+    let beat = bl_model::TICKS_PER_QUARTER;
+    assert_eq!(notes, [(64, beat, beat)]);
+    // The song standing still: Capture has it, and only until it's kept.
+    // (By the window's own clock, which runs on as frames are drawn.)
+    let clock = |ctx: &egui::Context| ctx.input(|i| i.time);
+    app.heard_key(&node, (60, 90), clock(&ctx), 0.0);
+    for _ in 0..10 {
+        words_at(&mut app, &mut song, &ctx, WIDE, vec![]);
+    }
+    app.heard_key(&node, (60, 0), clock(&ctx), 0.0);
+    tap(&mut app, &mut song, &ctx, "Capture");
+    words_at(&mut app, &mut song, &ctx, WIDE, vec![]);
+    assert_eq!(app.view.nodes[0].clips.len(), 2, "{:?}", app.answer);
 }

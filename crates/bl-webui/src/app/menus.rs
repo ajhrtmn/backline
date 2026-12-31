@@ -416,7 +416,6 @@ impl App {
                     .unwrap_or_else(|| word.into());
                 self.menu_lines
                     .push(format!("track.add {kind} {}", quote(&name)));
-                self.new_track = Some(name);
             }
             Do::Section => {
                 let range = self.edit.range.as_ref();

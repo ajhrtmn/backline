@@ -38,6 +38,9 @@ pub enum Request {
     /// Record; while playing, punch in or out.
     Record(Aim),
     Goto(i64),
+    /// Keep the sound that was just played into armed tracks; the song
+    /// stood still: put it here.
+    Capture(i64),
 }
 
 /// Requests kept for one frame; a flood past this is dropped.
@@ -100,6 +103,12 @@ impl Transport {
 
     /// Do what a transport command asks. Returns what to say, and whether
     /// it was refused.
+    pub(crate) fn capture(&mut self, at: i64) {
+        if self.requests.len() < MOST {
+            self.requests.push(Request::Capture(at));
+        }
+    }
+
     pub(crate) fn ask(&mut self, ask: TransportAsk, grid: &Grid, aim: Aim) -> (String, bool) {
         if let TransportAsk::Follow(on) = ask {
             self.follow = on.unwrap_or(!self.follow);

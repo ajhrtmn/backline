@@ -234,7 +234,7 @@ juce::String Transport::play (const Project& project, const rust::Vec<rust::Stri
     return {};
 }
 
-juce::String Transport::record (const Project& project, const rust::Vec<rust::String>& onto)
+juce::String Transport::record (const Project& project, const rust::Vec<rust::String>& onto, const rust::Vec<rust::String>& notes)
 {
     if (recorder.isRecording())
     {
@@ -243,7 +243,7 @@ juce::String Transport::record (const Project& project, const rust::Vec<rust::St
         return {};
     }
     // What the song is missing first: it's quicker to put right.
-    if (auto why = recorder.whyNot (project, onto); why.isNotEmpty())
+    if (auto why = onto.empty() ? juce::String() : recorder.whyNot (project, onto); why.isNotEmpty())
         return why;
     if (! hasDevice())
         return "There's no audio device to record from. Pick one in Settings.";
@@ -251,7 +251,9 @@ juce::String Transport::record (const Project& project, const rust::Vec<rust::St
     if (edit.getTransport().isPlaying())
     {
         // Now, before anything else.
-        auto why = recorder.punchIn (project, onto);
+        auto why = recorder.punchIn (project, onto, notes);
+        const auto window = project.punch_window();
+        recorded = { window[0], window[1] };
         if (why.isEmpty())
             guardTake();
         return why;
@@ -267,7 +269,8 @@ juce::String Transport::record (const Project& project, const rust::Vec<rust::St
     catch (const std::exception& e) { return juce::String::fromUTF8 (e.what()); }
     // Before it starts: adding the watch takes the device's lock.
     guardTake();
-    auto why = recorder.start (project, onto, plan);
+    recorded = { plan.from, plan.to };
+    auto why = recorder.start (project, onto, plan, notes);
     if (why.isNotEmpty())
     {
         releaseTake();
@@ -422,6 +425,11 @@ Transport::State Transport::poll (double songRate)
     lastSeconds = seconds;
     // Before the start (a count-in) shows as the start.
     s.position = (int64_t) std::llround (juce::jmax (0.0, seconds) * juce::jmax (0.0, songRate));
+    if (s.recording)
+    {
+        std::tie (s.recordFrom, s.recordTo) = recorded;
+        s.countingIn = seconds * songRate < (double) s.recordFrom;
+    }
     return s;
 }
 

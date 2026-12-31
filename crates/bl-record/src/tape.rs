@@ -11,24 +11,25 @@
 //! If the disk can't keep up for longer than the ring holds, the missing
 //! part is silence of the same length: what comes after still lines up.
 
+pub use crate::ear::Heard;
+use crate::ear::{Hearing, Noted, MARKS};
 use crate::journal::{self, Entry, Head, Journal, Line, Story};
 use crate::listener::Listener;
-use crate::passes::{Did, Mark, Punch, Window};
+use crate::passes::{Did, Mark, Piece, Punch, Window};
 use crate::wav::{put_24, GrowingWav, Store};
 use crate::{Recording, Taken};
 use bl_assets::flaws::{Fault, Flaw};
-use std::cell::UnsafeCell;
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// How long the disk may take without anything being lost.
 const SECONDS: usize = 10;
-const MARKS: usize = 4_096;
 const MOST_CHANNELS: u16 = 64;
 /// How often the thread looks, and how often headers are brought up to date.
 const LOOK: Duration = Duration::from_millis(10);
@@ -79,19 +80,6 @@ pub struct Plan {
     pub note: String,
 }
 
-/// Where the engine was when it had played the block before this one.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Heard {
-    /// Its own count of samples, playing or not.
-    pub clock: i64,
-    /// The song's position, in samples.
-    pub pos: i64,
-    /// Beats played: goes up only while the song plays.
-    pub beats: f64,
-    /// The cycle, if it's on: where it goes back to, and from where.
-    pub cycle: Option<(i64, i64)>,
-}
-
 /// How a recording is doing, for [`crate::watch`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Live {
@@ -115,58 +103,41 @@ pub struct LiveTrack {
     pub clipped: u32,
 }
 
+/// A recording as it can be drawn while it's made. Whoever draws it keeps
+/// one and has it brought up to date: only what's new is copied.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Drawing {
+    pub rate: u32,
+    /// Frames to one value of a track's shape.
+    pub grain: usize,
+    /// The time round before this one, and this one: `offset` counts in
+    /// frames of the shape, places are in the song.
+    pub passes: Vec<Vec<Piece>>,
+    /// Each track's node, and its loudest in each grain.
+    pub tracks: Vec<(String, Vec<f32>)>,
+}
+
 /// What so many channels take on the disk, in 24 bits.
 pub(crate) fn bytes_a_second(rate: u32, channels: u64) -> u64 {
     u64::from(rate).saturating_mul(channels).saturating_mul(3)
 }
 
-/// The audio thread's own.
-struct Ear {
-    sound: rtrb::Producer<f32>,
-    marks: rtrb::Producer<Noted>,
-    /// Frames heard, silent ones for lost ones included.
-    frames: i64,
-    /// The last block: its first frame, and its length.
-    open: Option<(i64, i64)>,
-    was: Heard,
-    moving: bool,
-    /// Frames lost and not yet noted.
-    lost: u64,
-    /// A mark didn't fit: say where the song is as soon as one does.
-    unsaid: bool,
-}
-
-#[derive(Debug, Clone, Copy)]
-enum Noted {
-    Mark(Mark),
-    Lost { frame: i64, frames: u64 },
-}
-
 struct Shared {
-    /// Audio thread only, one caller at a time (`busy`).
-    ear: UnsafeCell<Ear>,
-    busy: AtomicBool,
-    channels: usize,
-    /// Frames handed over, and how many of them the marks cover.
-    heard: AtomicI64,
-    settled: AtomicI64,
+    hearing: Hearing,
     /// Where the recording ends, once that's known.
     end: AtomicI64,
     stop: AtomicBool,
-    lost: AtomicU64,
     story: Mutex<Story>,
     /// The recorder's thread brings it up to date.
     live: Mutex<Live>,
+    /// The shape of each part, and which part each track is.
+    shapes: Mutex<Vec<Vec<f32>>>,
+    nodes: Vec<(String, usize)>,
+    latency: i64,
     /// Dropouts it hasn't noted yet: the frame when each was noticed.
     dropped: Mutex<Vec<i64>>,
     problem: Mutex<Option<String>>,
 }
-
-// SAFETY: the `UnsafeCell` is touched only in `rt_block`, by one caller at a
-// time (`busy`); the rest is atomic, or behind locks the audio thread never
-// takes.
-unsafe impl Sync for Shared {}
-unsafe impl Send for Shared {}
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -270,26 +241,11 @@ impl Tape {
         let wide = (plan.tracks.iter())
             .map(|t| u64::from(t.hears.channels))
             .sum();
-        let (sound, from_ear) = ring(rate as usize * SECONDS * channels as usize);
-        let (marks, noted) = rtrb::RingBuffer::new(MARKS);
+        let (hearing, from_ear) = Hearing::new(channels, rate as usize * SECONDS);
         let shared = Arc::new(Shared {
-            ear: UnsafeCell::new(Ear {
-                sound,
-                marks,
-                frames: 0,
-                open: None,
-                was: Heard::default(),
-                moving: false,
-                lost: 0,
-                unsaid: false,
-            }),
-            busy: AtomicBool::new(false),
-            channels: channels as usize,
-            heard: AtomicI64::new(0),
-            settled: AtomicI64::new(0),
+            hearing,
             end: AtomicI64::new(i64::MAX),
             stop: AtomicBool::new(false),
-            lost: AtomicU64::new(0),
             story: Mutex::new(Story::default()),
             live: Mutex::new(Live {
                 rate,
@@ -302,13 +258,18 @@ impl Tape {
                     .collect(),
                 ..Live::default()
             }),
+            shapes: Mutex::new(vec![Vec::new(); parts.len()]),
+            nodes: (plan.tracks.iter().zip(&files))
+                .map(|(t, f)| (t.node.clone(), f.part))
+                .collect(),
+            latency: plan.latency,
             dropped: Mutex::new(Vec::new()),
             problem: Mutex::new(None),
         });
         let writer = Writer {
             shared: shared.clone(),
-            sound: from_ear,
-            noted,
+            sound: from_ear.sound,
+            noted: from_ear.noted,
             folder: plan.folder,
             files,
             parts,
@@ -341,24 +302,30 @@ impl Tape {
         frames: usize,
         was: Heard,
     ) {
-        let s = &*self.shared;
-        if s.busy.swap(true, Ordering::Acquire) {
-            return;
+        // SAFETY: the caller's promise is the same.
+        unsafe { self.shared.hearing.rt_block(input, channels, frames, was) }
+    }
+
+    /// From memory instead of an input (see [`Hearing::pour`]); waits for
+    /// the disk. False when it can't go on.
+    pub(crate) fn pour(&self, noted: &mut VecDeque<Noted>, mut sound: &[f32]) -> bool {
+        let channels = self.shared.hearing.channels;
+        while !sound.is_empty() {
+            if self.is_done() || self.problem().is_some() {
+                return false;
+            }
+            let n = self.shared.hearing.pour(noted, sound);
+            sound = sound.get(n * channels..).unwrap_or(&[]);
+            if n == 0 {
+                std::thread::sleep(LOOK);
+            }
         }
-        // SAFETY: `busy` lets one caller in at a time.
-        let ear = unsafe { &mut *s.ear.get() };
-        ear.follow(was);
-        s.settled.store(ear.frames, Ordering::Release);
-        // SAFETY: as promised by the caller.
-        unsafe { ear.take(input, channels, frames, s.channels) };
-        s.lost.fetch_add(ear.note_lost(), Ordering::Relaxed);
-        s.heard.store(ear.frames, Ordering::Release);
-        s.busy.store(false, Ordering::Release);
+        true
     }
 
     /// The frame of what the player plays to what they hear now.
     fn now(&self) -> i64 {
-        self.shared.heard.load(Ordering::Acquire) + self.input_latency
+        self.shared.hearing.heard.load(Ordering::Acquire) + self.input_latency
     }
 
     /// Record from the first frame on, within `window`.
@@ -403,7 +370,7 @@ impl Tape {
 
     /// Samples lost so far because the disk was too slow.
     pub fn lost(&self) -> u64 {
-        self.shared.lost.load(Ordering::Relaxed)
+        self.shared.hearing.lost.load(Ordering::Relaxed)
     }
 
     /// How it's doing. The names are shared by all the calls, so a few times
@@ -412,12 +379,46 @@ impl Tape {
         lock(&self.shared.live).clone()
     }
 
+    /// Bring this drawing of it up to date.
+    pub fn draw(&self, d: &mut Drawing) {
+        let s = &self.shared;
+        let rate = lock(&s.live).rate;
+        if d.rate != rate || d.tracks.len() != s.nodes.len() {
+            let tracks = s.nodes.iter().map(|n| (n.0.clone(), Vec::new()));
+            *d = Drawing {
+                rate,
+                grain: crate::listener::grain(rate),
+                passes: Vec::new(),
+                tracks: tracks.collect(),
+            };
+        }
+        let mut frames = 0;
+        {
+            let shapes = lock(&s.shapes);
+            for ((_, have), (_, part)) in d.tracks.iter_mut().zip(&s.nodes) {
+                let Some(shape) = shapes.get(*part) else {
+                    continue;
+                };
+                // The last one may not have been whole.
+                have.pop();
+                have.extend_from_slice(shape.get(have.len()..).unwrap_or(&[]));
+                frames = frames.max(have.len() * d.grain);
+            }
+        }
+        let end = i64::try_from(frames).unwrap_or(i64::MAX);
+        let end = end.min(s.hearing.heard.load(Ordering::Acquire));
+        let story = lock(&s.story);
+        let mut all = crate::passes::passes(&story.marks, s.latency, end, &story.punches);
+        let last = all.split_off(all.len().saturating_sub(2));
+        d.passes = last.into_iter().map(|p| p.pieces).collect();
+    }
+
     /// The computer or the device was late a moment ago: something may be
     /// missing there.
     pub fn dropout(&self) {
         let mut all = lock(&self.shared.dropped);
         if all.len() < MARKS {
-            all.push(self.shared.heard.load(Ordering::Acquire));
+            all.push(self.shared.hearing.heard.load(Ordering::Acquire));
         }
     }
 
@@ -450,123 +451,6 @@ impl Drop for Tape {
         // journal stay, as after a crash.
         self.stop();
     }
-}
-
-impl Ear {
-    /// The block before this one has been played: did the song go on?
-    fn follow(&mut self, now: Heard) {
-        let was = std::mem::replace(&mut self.was, now);
-        let Some((frame, n)) = self.open.take() else {
-            return;
-        };
-        let ran = now.clock.wrapping_sub(was.clock) == n && now.beats != was.beats;
-        if !ran {
-            if self.moving || self.unsaid {
-                self.moving = !self.say(frame, was.pos, Did::Stop);
-            }
-            return;
-        }
-        let went = now.pos.wrapping_sub(was.pos);
-        if went == n {
-            if !self.moving || self.unsaid {
-                self.moving = self.say(frame, was.pos, Did::Go) || self.moving;
-            }
-            return;
-        }
-        if let Some((a, b)) = now.cycle {
-            let first = b.wrapping_sub(was.pos);
-            if (0..n).contains(&first) && now.pos.wrapping_sub(a) == n - first {
-                if first > 0 && (!self.moving || self.unsaid) {
-                    self.say(frame, was.pos, Did::Go);
-                }
-                self.say(frame + first, a, Did::Wrap);
-                self.moving = true;
-                return;
-            }
-        }
-        self.say(frame, now.pos.wrapping_sub(n), Did::Go);
-        self.moving = true;
-    }
-
-    fn say(&mut self, frame: i64, pos: i64, did: Did) -> bool {
-        let ok = self
-            .marks
-            .push(Noted::Mark(Mark { frame, pos, did }))
-            .is_ok();
-        self.unsaid = !ok;
-        ok
-    }
-
-    fn note_lost(&mut self) -> u64 {
-        if self.lost > 0 {
-            let l = Noted::Lost {
-                frame: self.frames - self.lost as i64,
-                frames: self.lost,
-            };
-            // With no room for the note either, it's kept for the next block:
-            // nothing more is taken until it's said.
-            if self.marks.push(l).is_ok() {
-                return std::mem::take(&mut self.lost);
-            }
-        }
-        0
-    }
-
-    unsafe fn take(&mut self, input: *const *const f32, have: usize, n: usize, want: usize) {
-        self.open = Some((self.frames, n as i64));
-        self.frames += n as i64;
-        // Sound after a hole that isn't noted yet would land in the hole.
-        let room = match self.lost {
-            0 => self.sound.write_chunk_uninit(n * want).ok(),
-            _ => None,
-        };
-        let Some(mut chunk) = room else {
-            self.lost += n as u64;
-            return;
-        };
-        let (one, two) = chunk.as_mut_slices();
-        let split = one.len();
-        for c in 0..want {
-            // SAFETY: `input` holds `have` pointers.
-            let from = if c < have && !input.is_null() {
-                unsafe { *input.add(c) }
-            } else {
-                std::ptr::null()
-            };
-            for i in 0..n {
-                // SAFETY: each pointer is null or to `n` samples.
-                let v = if from.is_null() {
-                    0.0
-                } else {
-                    unsafe { *from.add(i) }
-                };
-                let k = i * want + c;
-                let slot = if k < split {
-                    one.get_mut(k)
-                } else {
-                    two.get_mut(k - split)
-                };
-                if let Some(slot) = slot {
-                    slot.write(v);
-                }
-            }
-        }
-        // SAFETY: every slot was written: `n * want` of them.
-        unsafe { chunk.commit_all() };
-    }
-}
-
-/// A ring whose memory has been touched, so the audio thread never waits for
-/// the system to find it a page.
-fn ring(size: usize) -> (rtrb::Producer<f32>, rtrb::Consumer<f32>) {
-    let (mut p, mut c) = rtrb::RingBuffer::new(size.max(1));
-    if let Ok(chunk) = p.write_chunk_uninit(size) {
-        chunk.fill_from_iter(std::iter::repeat_n(0.0, size));
-    }
-    if let Ok(chunk) = c.read_chunk(size) {
-        chunk.commit_all();
-    }
-    (p, c)
 }
 
 pub(crate) fn full(e: &io::Error) -> bool {
@@ -686,7 +570,8 @@ impl Writer {
     fn settled(&self) -> i64 {
         let s = &self.shared;
         let late = self.head.latency.min(0);
-        self.taken.min(s.settled.load(Ordering::Acquire) - late)
+        self.taken
+            .min(s.hearing.settled.load(Ordering::Acquire) - late)
     }
 
     fn given_up(&self) -> bool {
@@ -697,8 +582,8 @@ impl Writer {
     fn empty(&mut self) {
         // The sound first, then the notes: a note is made before the sound
         // after it, so what's counted here has all its notes there.
-        let channels = self.shared.channels;
-        let settled = self.shared.settled.load(Ordering::Acquire);
+        let channels = self.shared.hearing.channels;
+        let settled = self.shared.hearing.settled.load(Ordering::Acquire);
         let ready = self.sound.slots() / channels;
         let mut lines = Vec::new();
         let mut gaps = self.dropouts();
@@ -710,6 +595,7 @@ impl Writer {
                         story.marks.push(m);
                         lines.push(Line::Mark(m));
                     }
+                    Noted::Missing(f) => gaps.push(f),
                     Noted::Lost { frame, frames } => {
                         self.waiting.push((frame, frames));
                         story.lost += frames;
@@ -798,8 +684,12 @@ impl Writer {
     /// How it's doing, for whoever asks.
     fn tell(&self) {
         let mut live = lock(&self.shared.live);
-        live.heard = self.shared.heard.load(Ordering::Acquire);
-        live.lost = self.shared.lost.load(Ordering::Relaxed);
+        live.heard = self.shared.hearing.heard.load(Ordering::Acquire);
+        live.lost = self.shared.hearing.lost.load(Ordering::Relaxed);
+        for (to, p) in lock(&self.shared.shapes).iter_mut().zip(&self.parts) {
+            to.pop();
+            to.extend_from_slice(p.listener.shape.get(to.len()..).unwrap_or(&[]));
+        }
         for (t, f) in live.tracks.iter_mut().zip(&self.files) {
             if let Some(p) = self.parts.get(f.part) {
                 t.loudest = p.listener.loudest;
@@ -949,4 +839,4 @@ fn first_kept(marks: &[Mark], latency: i64, from: i64, to: i64) -> Option<i64> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

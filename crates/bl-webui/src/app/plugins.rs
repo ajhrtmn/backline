@@ -60,6 +60,9 @@ pub(super) fn shell_id(n: &NodeView) -> String {
     }
 }
 
+/// As tall as a finger needs (BL-TCH-02).
+const MENU_ROW: f32 = 32.0;
+
 /// What a click on a plugin does.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Role {
@@ -270,6 +273,14 @@ impl App {
                     [None, None],
                     out,
                 );
+                self.instrument_menu(
+                    ui,
+                    &t,
+                    &format!("Change {}", ins.name),
+                    &path,
+                    Some(&ins.kind),
+                    out,
+                );
                 self.offs.ask(ui, &t, &ins.kind, out);
                 if self.lost.has(n, None) {
                     let line = |what: &str| format!("instrument.settings {path} {what}");
@@ -289,9 +300,7 @@ impl App {
                         .size(t.size(1))
                         .color(t.muted),
                 );
-                if ui.button("Stock synth").clicked() {
-                    out.push(format!("instrument.set {path} synth"));
-                }
+                self.instrument_menu(ui, &t, "Choose an instrument", &path, None, out);
             }
         });
         let midi = bl_model::Input::Midi.to_string();
@@ -312,6 +321,43 @@ impl App {
 }
 
 impl App {
+    /// Every instrument there is, ours first; the one that plays is marked.
+    fn instrument_menu(
+        &self,
+        ui: &mut egui::Ui,
+        t: &crate::theme::Theme,
+        says: &str,
+        path: &str,
+        now: Option<&str>,
+        out: &mut Vec<String>,
+    ) {
+        let theirs = self.installed_plugins.iter().filter(|p| p.instrument);
+        let all = (bl_dsp::INSTRUMENTS.iter())
+            .map(|s| (s.kind, s.name, s.summary))
+            .chain(theirs.map(|p| (&*p.kind, &*p.name, &*p.format)));
+        let label = RichText::new(format!("{says} \u{25BE}")).size(t.size(1));
+        ui.menu_button(label, |ui| {
+            ui.spacing_mut().interact_size.y = MENU_ROW;
+            egui::ScrollArea::vertical()
+                .max_height(420.0)
+                .show(ui, |ui| {
+                    for (kind, name, summary) in all {
+                        let on = now == Some(kind);
+                        if ui
+                            .selectable_label(on, name)
+                            .on_hover_text(summary)
+                            .clicked()
+                        {
+                            if !on {
+                                out.push(format!("instrument.set {path} {}", quote(kind)));
+                            }
+                            ui.close();
+                        }
+                    }
+                });
+        });
+    }
+
     /// `insert.open` / `instrument.open`: an installed plugin's own window
     /// (the shell opens it), or Backline's settings in the inspector.
     pub(super) fn open_plugin(&mut self, track: &str, slot: Option<u16>) -> Result<String, String> {

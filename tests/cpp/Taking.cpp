@@ -1299,6 +1299,86 @@ static void monitored()
     });
 }
 
+static void neverRecorded()
+{
+    run ("what was played with Record never pressed comes back to the sample, on every armed track", []
+    {
+        // Counted here, not stopped at (another test may have asked for that):
+        // the engine asks for memory as the tracks are armed, before we listen.
+        bl::rt::setAssertOnViolation (false);
+        Loop s ({ .tracks = 2, .guarded = true });
+        s.pauseUs = 2500; // its thread is as fast as for a real device
+        auto& rec = *s.rec;
+        const auto captured = [&]
+        {
+            s.said.clear();
+            const auto why = rec.captureKept (*s.song, 4 * (int64_t) rate);
+            CHECK (why.isEmpty());
+            return why.isEmpty() && s.until ([&] { return ! s.said.empty(); });
+        };
+        rec.remember (*s.song, 5);
+        CHECK (s.heardFor (0.2));
+        std::cout << "  " << s.allocated << " asked for while arming\n";
+        s.allocated = 0;
+        for (const int from : { 1, 10 })
+        {
+            CHECK (s.transport->moveTo (from * (int64_t) rate, rate).isEmpty());
+            CHECK (s.play().isEmpty());
+            CHECK (s.heardFor (2.5));
+            rec.remember (*s.song, 5); // as the app does, every second
+            CHECK (s.heardFor (1.0));
+            s.transport->stop();
+            s.rest();
+            rec.remember (*s.song, 5);
+            CHECK (s.heardFor (0.5));
+        }
+        CHECK (s.allocated == 0);
+        CHECK (s.takes ("Vox1").empty());
+        CHECK (rec.hasPlayedAlong());
+        std::cout << "  " << rec.getKept().first << " s in " << rec.getKept().second / 1000 << " kB\n";
+        // The last first, and then the one before.
+        size_t had = 0;
+        for (const int from : { 10, 1 })
+        {
+            CHECK (captured());
+            for (const auto& x : s.said)
+                std::cout << "  " << x << "\n";
+            for (const auto* track : { "Vox1", "Vox2" })
+            {
+                const auto takes = s.takes (track);
+                CHECK (takes.size() == had + 1);
+                for (const auto& p : takes.empty() ? std::vector<Part>() : takes.back().parts)
+                {
+                    CHECK (std::abs (p.start - from * (int64_t) rate) < 4800 && p.length > 28 * (int64_t) rate / 10);
+                    // The stop fades out, and that's what was played there too.
+                    auto whole = p;
+                    whole.length -= 4800;
+                    CHECK (Loop::wrong (Loop::read (p.file), whole, nullptr, { p.start, from * (int64_t) rate }) == 0);
+                }
+            }
+            ++had;
+        }
+        CHECK (rec.captureKept (*s.song, 0).isNotEmpty());
+        // Recorded: it's on the disk, and isn't given twice.
+        CHECK (s.transport->moveTo (20 * (int64_t) rate, rate).isEmpty());
+        CHECK (s.record().isEmpty());
+        CHECK (s.heardFor (1.0));
+        s.stop();
+        rec.remember (*s.song, 5);
+        CHECK (s.heardFor (0.3));
+        CHECK (rec.captureKept (*s.song, 0).isNotEmpty());
+        // Disarmed, or not wanted: nothing is held, and nothing on the inputs.
+        rec.remember (*s.song, 0);
+        CHECK (rec.getKept().second == 0);
+        rec.remember (*s.song, 5);
+        s.run ("arm Vox1 off");
+        s.run ("arm Vox2 off");
+        s.bring();
+        rec.remember (*s.song, 5);
+        CHECK (rec.getKept().second == 0 && rec.captureKept (*s.song, 0).isNotEmpty());
+    });
+}
+
 void takingTests()
 {
     theFirstBlock();
@@ -1309,5 +1389,6 @@ void takingTests()
     theSeam();
     theFarSeam();
     punched();
+    neverRecorded();
     hostile();
 }

@@ -6,13 +6,56 @@ namespace te = tracktion;
 namespace bl
 {
 
+/** On one device, for as long as either of them is there. */
+struct MidiInputs::Listening : te::PhysicalMidiInputDevice::Listener
+{
+    Listening (MidiInputs& o, std::shared_ptr<te::PhysicalMidiInputDevice> d) : owner (o), device (std::move (d)) { device->addListener (this); }
+    ~Listening() override { device->removeListener (this); }
+    void handleIncomingMidiMessage (const juce::MidiMessage& m) override { owner.hear (m); }
+
+    MidiInputs& owner;
+    const std::shared_ptr<te::PhysicalMidiInputDevice> device;
+};
+
 MidiInputs::MidiInputs (te::Engine& e) : engine (e)
 {
     engine.getDeviceManager().addChangeListener (this);
+    listen();
+}
+
+void MidiInputs::listen()
+{
+    std::vector<std::shared_ptr<te::PhysicalMidiInputDevice>> there;
+    for (auto& d : physical())
+        there.push_back (std::dynamic_pointer_cast<te::PhysicalMidiInputDevice> (d));
+    std::erase_if (listening, [&] (const auto& l) { return std::find (there.begin(), there.end(), l->device) == there.end(); });
+    for (auto& d : there)
+        if (std::none_of (listening.begin(), listening.end(), [&] (const auto& l) { return l->device == d; }))
+            listening.push_back (std::make_unique<Listening> (*this, d));
+}
+
+void MidiInputs::hear (const juce::MidiMessage& m)
+{
+    if (! m.isNoteOnOrOff())
+        return;
+    // Stamped as it came in; one that isn't, or by another clock, is now.
+    const auto now = juce::Time::getMillisecondCounterHiRes();
+    const auto stamp = m.getTimeStamp() * 1000.0;
+    const auto at = stamp > now - 1000.0 && stamp <= now ? stamp : now;
+    const juce::ScopedLock sl (lock);
+    if (keys.size() < 4096)
+        keys.push_back ({ (uint8_t) m.getNoteNumber(), (uint8_t) (m.isNoteOn() ? m.getVelocity() : 0), at });
+}
+
+std::vector<MidiInputs::Key> MidiInputs::takeKeys()
+{
+    const juce::ScopedLock sl (lock);
+    return std::exchange (keys, {});
 }
 
 MidiInputs::~MidiInputs()
 {
+    listening.clear();
     engine.getDeviceManager().removeChangeListener (this);
 }
 

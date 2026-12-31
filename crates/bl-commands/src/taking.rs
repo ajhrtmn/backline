@@ -335,75 +335,95 @@ pub fn punch_window(s: &ProjectSnapshot) -> (i64, Option<i64>) {
     punch.map_or((0, None), |(a, b)| (a, Some(b)))
 }
 
-/// Which tracks pressing Record records, and how to say it. On a stack: the
-/// armed ones inside it, or the one last selected there. Otherwise every
-/// armed track. `on` is a track or stack asked for; `recent` are the nodes
+/// What pressing Record records, and how to say it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Onto {
+    /// Tracks that record their audio input.
+    pub audio: Vec<NodeId>,
+    /// Instrument tracks: the notes played on them.
+    pub notes: Vec<NodeId>,
+    pub said: String,
+}
+
+/// Which tracks pressing Record records. On a stack: the armed ones inside
+/// it, or the one last selected there. Otherwise every armed track, or with
+/// none armed the instrument that's selected: what you play is what you
+/// record. `on` is a track or stack asked for; `recent` are the nodes
 /// selected lately, newest first.
 pub fn record_onto(
     s: &ProjectSnapshot,
     on: Option<NodeId>,
     recent: &[NodeId],
-) -> std::result::Result<(Vec<NodeId>, String), String> {
+) -> std::result::Result<Onto, String> {
     let all = s.walk();
-    let scope: Vec<&NodeSnapshot> = match on {
-        None => all.iter().map(|(_, n)| *n).collect(),
+    let takes =
+        |n: &NodeSnapshot| matches!(n.kind, NodeKind::AudioTrack | NodeKind::InstrumentTrack);
+    let of = |them: &[&NodeSnapshot], said: String| {
+        let kind = |k| them.iter().filter(move |n| n.kind == k).map(|n| n.id);
+        Onto {
+            audio: kind(NodeKind::AudioTrack).collect(),
+            notes: kind(NodeKind::InstrumentTrack).collect(),
+            said,
+        }
+    };
+    let mut scope: Vec<&NodeSnapshot> = Vec::new();
+    let mut within = String::new();
+    let mut stack = None;
+    match on {
+        None => scope.extend(all.iter().map(|(_, n)| *n)),
         Some(id) => {
             let n = all.iter().find(|(_, n)| n.id == id);
             let n = n.ok_or("That track is gone.")?.1;
-            if n.kind == NodeKind::AudioTrack {
-                return Ok((vec![id], format!("recording \"{}\"", n.name)));
+            if takes(n) {
+                return Ok(of(&[n], format!("recording \"{}\"", n.name)));
             }
             if !n.kind.is_scope() {
                 return Err(format!(
-                    "\"{}\" isn't an audio track, so it can't record audio.",
+                    "\"{}\" isn't an audio or instrument track, so it can't be recorded.",
                     n.name
                 ));
             }
-            let mut inside = Vec::new();
-            tracks_in(n, &mut inside);
-            inside
+            within = format!(" in \"{}\"", n.name);
+            tracks_in(n, &mut scope);
+            stack = Some(n);
         }
-    };
-    let audio = |n: &&&NodeSnapshot| n.kind == NodeKind::AudioTrack;
-    let armed: Vec<&&NodeSnapshot> = scope.iter().filter(audio).filter(|n| n.armed).collect();
-    let stack = on.and_then(|id| all.iter().find(|(_, n)| n.id == id));
-    let within = stack.map_or(String::new(), |(_, n)| format!(" in \"{}\"", n.name));
+    }
+    scope.retain(|n| takes(n));
+    let armed: Vec<&NodeSnapshot> = scope.iter().copied().filter(|n| n.armed).collect();
     match (&*armed, stack) {
-        ([one], _) => Ok((vec![one.id], format!("recording \"{}\"{within}", one.name))),
-        ([], None) => Err("Arm a track first (type: arm \"Lead Vox\").".into()),
-        ([], Some((_, n))) => {
-            let last = recent.iter().find_map(|id| {
-                let mut audio = scope.iter().filter(audio);
-                audio.find(|n| n.id == *id)
-            });
-            let mut audio = scope.iter().filter(audio);
+        ([one], _) => Ok(of(&armed, format!("recording \"{}\"{within}", one.name))),
+        ([], None) => {
+            let selected = recent
+                .first()
+                .and_then(|id| scope.iter().find(|n| n.id == *id));
+            match selected.filter(|n| n.kind == NodeKind::InstrumentTrack) {
+                Some(n) => Ok(of(&[n], format!("recording what you play on \"{}\"", n.name))),
+                None => Err("Arm a track first (type: arm \"Lead Vox\"), or select an instrument track to record what you play.".into()),
+            }
+        }
+        ([], Some(n)) => {
+            let last = recent
+                .iter()
+                .find_map(|id| scope.iter().find(|n| n.id == *id));
             // With only one track in it there's nothing to choose.
-            let only = match (audio.next(), audio.next()) {
-                (Some(a), None) => Some(a),
+            let one = match (last, &*scope) {
+                (Some(l), _) => l,
+                (None, [only]) => only,
+                (None, []) => return Err(format!("There's no track in \"{}\" to record.", n.name)),
                 (None, _) => {
                     return Err(format!(
-                        "There's no audio track in \"{}\" to record.",
+                        "Nothing in \"{}\" is armed. Arm a track in it, or select one first.",
                         n.name
                     ))
                 }
-                _ => None,
             };
-            let one = last.or(only).ok_or_else(|| {
-                format!(
-                    "Nothing in \"{}\" is armed. Arm a track in it, or select one first.",
-                    n.name
-                )
-            })?;
             let why = "nothing in it is armed, so the one last selected";
-            Ok((
-                vec![one.id],
+            Ok(of(
+                &[one],
                 format!("recording \"{}\"{within}: {why}", one.name),
             ))
         }
-        (many, _) => Ok((
-            many.iter().map(|n| n.id).collect(),
-            format!("recording {} tracks{within}", many.len()),
-        )),
+        (many, _) => Ok(of(many, format!("recording {} tracks{within}", many.len()))),
     }
 }
 
@@ -448,23 +468,47 @@ mod tests {
         assert!(onto(&p, Some(drums), &[vox, tops])
             .unwrap_err()
             .contains("Nothing in \"Drums\""));
-        let (ids, said) = onto(&p, Some(drums), &[drums, vox, hat, kick]).unwrap();
-        assert_eq!(ids, [hat]);
+        let Onto { audio, said, .. } = onto(&p, Some(drums), &[drums, vox, hat, kick]).unwrap();
+        assert_eq!(audio, [hat]);
         assert!(
             said.contains("\"Hat\" in \"Drums\"") && said.contains("last selected"),
             "{said}"
         );
         // The only track in it.
-        assert_eq!(onto(&p, Some(tops), &[]).unwrap().0, [hat]);
+        assert_eq!(onto(&p, Some(tops), &[]).unwrap().audio, [hat]);
         p.set_armed(vox, true).unwrap();
         p.set_armed(kick, true).unwrap();
-        assert_eq!(onto(&p, Some(drums), &[hat]).unwrap().0, [kick]);
-        assert_eq!(onto(&p, None, &[]).unwrap().0, [vox, kick]);
-        assert_eq!(onto(&p, Some(hat), &[]).unwrap().0, [hat]);
+        assert_eq!(onto(&p, Some(drums), &[hat]).unwrap().audio, [kick]);
+        assert_eq!(onto(&p, None, &[]).unwrap().audio, [vox, kick]);
+        assert_eq!(onto(&p, Some(hat), &[]).unwrap().audio, [hat]);
         let empty = p.add_node(None, NodeKind::SummingStack, "Empty").unwrap();
         assert!(onto(&p, Some(empty), &[])
             .unwrap_err()
-            .contains("no audio track"));
+            .contains("no track in"));
+    }
+
+    #[test]
+    fn an_instrument_records_what_is_played_when_it_is_armed_or_only_selected() {
+        let (mut p, [vox, ..]) = song();
+        let keys = p.add_node(None, NodeKind::InstrumentTrack, "Keys").unwrap();
+        let onto = |p: &Project, on, recent: &[NodeId]| record_onto(&p.snapshot(), on, recent);
+        let got = onto(&p, None, &[keys, vox]).unwrap();
+        assert_eq!((&*got.audio, &*got.notes), (&[][..], &[keys][..]));
+        assert!(
+            got.said.contains("what you play on \"Keys\""),
+            "{}",
+            got.said
+        );
+        assert!(
+            onto(&p, None, &[vox, keys]).is_err(),
+            "only while it's the one selected"
+        );
+        assert_eq!(onto(&p, Some(keys), &[]).unwrap().notes, [keys]);
+        p.set_armed(vox, true).unwrap();
+        assert!(onto(&p, None, &[keys]).unwrap().notes.is_empty());
+        p.set_armed(keys, true).unwrap();
+        let both = onto(&p, None, &[]).unwrap();
+        assert_eq!((&*both.audio, &*both.notes), (&[vox][..], &[keys][..]));
     }
 
     /// 4/4 at 120: a bar is 96,000 samples.
