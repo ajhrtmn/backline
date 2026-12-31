@@ -1,6 +1,22 @@
 # Backline — merged plan (brief + existing DAW spec)
 
-Dec 19, 2026 · draft for AJ's approval
+Dec 19, 2026, and added to since. What's being built now: `docs/milestones/alpha.md`; the next piece: `docs/next.md`.
+
+## Where to look
+
+Section numbers stay as they are (code and other documents point at them), so this is by subject.
+
+| Subject | Sections |
+|---|---|
+| Order of work, and the bar | "The order from here" (before §3), §4 milestones |
+| Principles | §0 safety and privacy, §1 what comes from where, §2a design goals, §2e, §2i |
+| History and working together | §2 Versions and sharing |
+| Recording, editing, mixing | §2l to §2q, §2v, §2y |
+| Instruments, players, plugins | §2k, §2u, §2w, §2x, §2ac |
+| Learning, finding, settings | §2b, §2d, §2g, §2r, §2s, §2t |
+| Other places it runs | §2f, §2j, §2z |
+| Video, whole projects, surround | §2h, §2aa, §2ab |
+| Tools and layout | §2c, §3 |
 
 This plan folds together two sources:
 
@@ -2526,7 +2542,7 @@ backline/
 
 ## 4. Milestones (brief's M0–M9; spec items and tests folded in)
 
-**The order from Dec 29, 2026 (AJ).** "I also want to like get to an "alpha" for this whole
+**The order from Dec 29, 2026 (AJ), added to on Dec 31 ("The order from here", above).** "I also want to like get to an "alpha" for this whole
 thing that is a full functioning DAW that can be tested by other people easily on desktop,
 then we can do the custom engine and web and collab and beyond..." So:
 
@@ -2596,9 +2612,10 @@ After v1: **surround and Atmos (§2ab)**; **Video (§2h)**: picture tracks in th
 
 **M1 status, Dec 19, 2026.** Done: transport, record/play with arming and takes, metronome, count-in, save/load, undo, autosave and recovery, Versions, the command layer and CLI, out-of-process VST3/AU scan, ASIO on Windows (Steinberg SDK, GPLv3 option). Left: CLAP hosting (not in JUCE 8 / Tracktion 3.2; revisit when either adds it, or host it through a CLAP-to-JUCE wrapper), and the exit tests that need a real audio device (one hour at 64 samples, a recorded take placed correctly in another DAW).
 
-## 5. Things AJ should know
+## 5. Waiting on AJ, or on hardware
 
-- **Stripline's repo still says Backline waits for Stripline v1** (its CLAUDE.md and `docs/daw-spec.md`). Once this plan is approved, those need a short note saying Backline moved to its own GPLv3 repo. I won't edit them without your OK.
-- **Two projects at once.** Stripline M0 is still in progress on `m0-scaffold`. Backline M0 can run in parallel because nothing depends on Stripline until M3's strip slot.
-- **CI** needs a GitHub repo. I'll set up the workflow, but it only runs once you push to a remote you create.
-- **Local Windows build** uses the VS 2022 Build Tools already installed (MSVC 14.44 with its bundled CMake and Ninja). Mac and Linux builds are checked in CI only.
+- The licence for Logic's loops, and fonts for Chinese and Arabic names.
+- By hand with real devices: an hour at 64 samples, a recorded take placed right in another DAW,
+  real ASIO and MIDI devices, the mouse wheel (M4 UX fix 9), a spare output for hardware inserts
+  and sends (§2n).
+- CLAP hosting waits on JUCE and Tracktion, or a wrapper.

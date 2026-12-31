@@ -174,8 +174,8 @@ alike. AI helps write this software; none of it is in the music.
 
 ## Code signing policy
 
-Backline's Windows releases are to be signed through SignPath. Until a release
-says otherwise, builds are **not signed**. Once they are: free code signing provided
+Builds are **not signed**, so Windows and macOS warn about them, and there's no
+plan to sign them unless it becomes necessary. If they are: free code signing provided
 by [SignPath.io](https://about.signpath.io/), certificate by
 [SignPath Foundation](https://signpath.org/).
 

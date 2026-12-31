@@ -392,6 +392,11 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
 
 ## Pictures of the app
 
+- A tour leaves the pointer where it last was, and a tooltip comes up in the picture: `point` it
+  somewhere empty before `picture` (tour-11, Dec 31, 2026).
+- Taking the look book's pictures printed `loro_internal::state: Missing in parent's children` many
+  times. Not looked into: see whether a song is losing part of its tree.
+
 - `scripts/showcase.sh <folder> [tour file]` takes pictures of the real app
   with a full song. Look at your work with it, in a narrow window too
   (`tour-7.txt` and `tour-8.txt` do both).

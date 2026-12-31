@@ -22,6 +22,13 @@ of truth).
 | `CrashReporter` | Writes a local crash report; nothing is sent anywhere |
 | `SessionState` | Where you were (song, playhead, zoom, scroll, open panels) for warm restarts |
 | `DevNotes` | "Note for Dev": a note, the recent log and a screenshot, saved as a bundle |
+| `Transport`, `Cycle` | Play, stop, record and the playhead; going round a stretch |
+| `Recorder` | Hands the input to `bl-record` |
+| `Inputs`, `MidiInputs`, `Microphone` | What the device's inputs are called, the MIDI devices, and whether the system lets us hear |
+| `DeviceKeeper`, `DeviceEnd`, `GuardPlugin` | Keeps to the chosen device; the guard, listening level and test tone at the end; a strip's guard on a send |
+| `InstrumentPlugin`, `GainPlugin`, `SeamPlugin` | Stock instruments; faders, pan and mute; smoothing where the sound jumps |
+| `KeptStates`, `ThirdParty` | Installed plugins' settings in the song's folder, and hosting them |
+| `Usage` | Load, dropouts and memory |
 | `BacklineEngine.h` | One include for the app |
 
 Agent rules: [`CLAUDE.md`](CLAUDE.md). Tests: `../tests/cpp`.

@@ -10,6 +10,10 @@ document holds and turns gestures into edits through the bridge.
 | `CanvasWindow.h` | The app's window: the canvas under the system's title bar and menus |
 | `SmokeTest.h/.cpp` | `--smoke-test`: drives the app through its window, with an audio device that has no hardware |
 | `CanvasComponent` | The canvas in that window: `bl-webui` drawn with OpenGL, its keys, pointer and dropped files |
+| `PluginWindow.h`, `NotAnswering.h` | An installed plugin's window; the question when one hangs |
+| `SoundDelay` | How late the sound is heard |
+| `SmokePlugins.cpp`, `Tour.cpp` | The smoke test's plugin part; driving the app from a file for pictures |
+| `Folders.h` | Where Backline keeps its own files |
 | `VersionsPanel` | File > Versions: save one with a name, list and restore |
 | `DiagnosticsPanel` | Help > Diagnostics: audio load, dropouts, RT violations, frame time, device, recent log |
 | `BacklineLookAndFeel` | Colours and fonts from `bl/Tokens.h` (generated from `design/tokens.json`) |

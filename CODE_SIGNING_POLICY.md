@@ -1,7 +1,7 @@
 # Code signing policy
 
-**Today, no build of Backline is signed.** This is the policy that will hold
-once they are. Free code signing provided by
+**Today, no build of Backline is signed,** and none is planned unless it becomes
+necessary. This is the policy that would hold. Free code signing provided by
 [SignPath.io](https://about.signpath.io/), certificate by
 [SignPath Foundation](https://signpath.org/).
 

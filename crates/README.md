@@ -33,6 +33,9 @@ the project folder, the asset list, file formats and metrics. The C++ app
 | [`bl-engine`](bl-engine) | Our own engine: plays what `bl-play` says into a buffer. Clips, fades, the mixer, delay compensation; no files or threads in it. In the browser, and for renders beside Tracktion's | `README.md`, `src/route.rs`, `src/mix.rs` |
 | [`bl-commands`](bl-commands) | Every user action as a named command (ADR-0004): parser, lookup by name, help, log and replay | `src/lib.rs`, then a family like `src/mixer.rs` |
 | [`bl-library`](bl-library) | What's this computer's and not a song's: the sound library and its search, recent songs, templates, and which plugins are off here and why | `src/lib.rs`, `src/blame.rs`, `src/runs.rs` |
+| [`bl-dsp`](bl-dsp) | Backline's own plugins and instruments, safe on the audio thread | `src/lib.rs` |
+| [`bl-loops`](bl-loops) | What a loop is (tempo, key, beats) and how it fits a song | `src/lib.rs` |
+| [`bl-templates`](bl-templates) | Strips, patches and song templates in one readable format | `src/lib.rs` |
 | [`bl-explain`](bl-explain) | The "What is this doing?" explainers: reads `content/explainers`, finds a topic, draws nothing | `src/lib.rs`, then `content/explainers/README.md` |
 | [`bl-privacy`](bl-privacy) | Stream-safe display: home as ~, and in stream-safe mode short paths and no names or emails | `src/lib.rs` |
 | [`bl-stretch`](bl-stretch) | The good time stretcher: Rubber Band behind `bl_dsp::stretcher`, along a map, hits kept on the beat | `README.md`, `src/lib.rs` |

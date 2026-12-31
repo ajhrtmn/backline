@@ -17,8 +17,8 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 
 | # | Question | When | What we'd do |
 |---|---|---|---|
-| 1 | Which themes, from pictures | piece 1 | **Decided** (Dec 29, 2026): all eight, Orchid first, controls in the track's colour off until it's switched on |
-| 2 | Signing: a Mac opens an app from the internet without a fight only if it's signed and notarised, which takes an Apple developer account that costs money every year. Windows: SignPath signs open source for free, once the project is approved (`release.yml` waits for it) | at 9 | **Decided** (Dec 29, 2026): both wait until piece 9. SignPath's approval takes time, so asking is the first thing that piece does |
+| 1 | Which themes, from pictures | piece 1 | **Decided** (Dec 29, 2026): all eight, Orchid first, controls in the track's colour off until it's switched on. The track's colour is to be on by default since Dec 31 (8s) |
+| 2 | Signing: a Mac opens an app from the internet without a fight only if it's signed and notarised, which takes an Apple developer account that costs money every year. Windows: SignPath signs open source for free, once the project is approved (`release.yml` waits for it) | at 9 | **Decided** (Dec 31, 2026): no signing unless it has to be (see \"Decided here\") |
 | 3 | Where testers send reports and talk | before 7 is done | An address of its own, no account needed to write |
 | 4 | Who the five are | before 11 | People who make music, not programmers; one who has never used a DAW |
 | 5 | Of piece 8's list, what's in and what waits | piece 8 | |
@@ -49,6 +49,12 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
   changing the key of recorded chords.
 
 ## Build order
+
+**Where it stands** (Dec 31, 2026). In the order they're built:
+
+| Done | Next, in order | After those | Noted, not yet placed |
+|---|---|---|---|
+| 1 to 6, 8k | 8l, 8m, first half of 8o, 8n, 8p, 8q, 8r | 7, 8, 8i, 8a, 8j, 8b to 8h, rest of 8o, 9, 10, 11 | 8s (touches 8a, 8c, 8p and decision 1) |
 
 ### 1. Colours and themes
 - **Delivers:** `M6b-ux.md`, "Wanted: colours, themes": themes picked from pictures, controls

@@ -12,10 +12,12 @@ say section.add "Verse 2" 21 29
 say section.add "Chorus 2" 29 37
 say section.add Outro 37 41
 prefs command=false
+point 90 780
 wait 1000
 picture 24-sections
 prefs command=true
 say section.move "Chorus 1" --before Intro
 prefs command=false
+point 90 780
 wait 1000
 picture 25-chorus-first
