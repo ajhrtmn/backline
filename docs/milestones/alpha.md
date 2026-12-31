@@ -31,6 +31,10 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 
 ## Decided here
 
+- **No signing unless it has to be** (AJ, Dec 31, 2026; this replaces what decision 2 leaves for piece 9).
+  The people are likely ones AJ works with, mostly on the web. Desktop isn't written off; native is wanted
+  most on iPhone and iPad. Piece 9 ships unsigned, with the warning's clicks shown in pictures (a Mac build
+  still gets the free ad-hoc signature).
 - **One piece per chat,** in the order they stand here (8i comes before 8a, and 8j after it). AJ may swap any two; the guard (2) comes before
   anyone else plays a note.
 - **Every fix is built with the trouble it's for:** the test comes first and causes it.
