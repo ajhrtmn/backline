@@ -425,6 +425,15 @@ AJ's words, sorted. Each needs its test first.
 - To start from: an inventory of everything on screen (keep in view, one tap away, in a menu, gone), then
   pictures for AJ before any code. Touches 8a and 8c.
 
+**More from AJ, later the same day: sub-colours, and one look at everything about time and versions**
+- Automation and take lanes can take sub-colours of their own, as part of keeping things organised.
+- History, arrangement, Versions and all that goes with them need a deep UX pass, and real GUIs to start
+  using and testing. It may not all fit in the alpha, but it's to be thought about on the way there, toward
+  one set of GUI ideals and building blocks shared by all of it.
+- To start from: walk what's there (the History lane, Compare, Bring over, sections, takes, the Versions
+  list), say what each lacks, and draw them as one family before building more. What goes in the alpha is
+  AJ's call, from those pictures.
+
 ### 8c. The bar at the top, your way
 - **Delivers:** `M6b-ux.md`, "Wanted: the bar at the top": its parts in your order, hidden or
   shown, by hand; kept in the look's file. After 2 and 8b, whose parts go on it.
