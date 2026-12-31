@@ -8,6 +8,8 @@
 
 **State:** 8k is done, and notes are recorded and takes drawn as they're made. No real MIDI keyboard has been tried. New from AJ: 8q (where the song starts and ends), 8r (plugins told apart, loaded when needed), and the pattern maker (plan §2ac). Order: 8l, 8m, half of 8o, 8n, 8p, 8q, 8r.
 
+**New from AJ (Dec 31), noted as 8s in `alpha.md`:** window jumping and resizing, deleting takes and tracks, nudge keys, meter reset, live waveforms, a calmer theme, tidying tools. Ask where it goes before 8l if AJ hasn't said.
+
 **Read**
 ```gw
 section docs/milestones/alpha.md Decided here

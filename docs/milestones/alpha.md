@@ -375,6 +375,34 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
   in half the time and memory it takes today with half its tracks frozen, and every plugin's settings are
   the same byte for byte after opening, saving and thawing.
 
+### 8s. From AJ's hands on it (Dec 31, 2026; not yet placed in the order)
+AJ's words, sorted. Each needs its test first.
+
+**Broken**
+- The window starts jumping and creeping up and to the left as the mouse moves in and out of it and things are
+  clicked.
+- The window resizes only from the corners "sometimes": not dependably from the left, the bottom or other edges.
+  (Both: ask which computer. The edges of our own are only used under WSLg, `bin/backline-ui.rs`, `mod frame`.)
+
+**Missing**
+- Delete takes. There is no command for it (`bl-commands/src/comping.rs` has list, promote, rename, colour).
+- Delete tracks: "in general". `track.delete` and the menu's "Delete Track" are there, so AJ doesn't find it
+  or it doesn't work for them: right-click the header, the Delete key, several at once (with 8a). Reproduce first.
+- Select several tracks and size them vertically together (with 8a).
+- Click a meter to reset what it holds (peak, clip), as in Logic and Pro Tools.
+- "Still no" playhead nudge on `,` and `.` (the `<` `>` keys, no Shift). Planned in 8p; AJ expected it already,
+  so it shouldn't wait for the rest of 8p.
+- Clip gain, fades and the like redraw the waveform while dragging, as Pro Tools does.
+
+**Look**
+- The main fuchsia/purple is "a little aggressive". "I'd like to use the current level as a highlight" (read as:
+  today's strength only for highlights), tone it down elsewhere, and make the default theme more professional.
+- Controls take the track's colour by default. This reverses "off until it's switched on" (decision 1).
+
+**Keeping a big song tidy**
+- Tools to sort and group automation lanes and takes, group stacks and the like, across the editor, timeline,
+  mixer and tracks, "to reduce visual clutter and cognitive load". Design with pictures first.
+
 ### 8c. The bar at the top, your way
 - **Delivers:** `M6b-ux.md`, "Wanted: the bar at the top": its parts in your order, hidden or
   shown, by hand; kept in the look's file. After 2 and 8b, whose parts go on it.
