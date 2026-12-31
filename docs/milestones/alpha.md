@@ -403,6 +403,18 @@ AJ's words, sorted. Each needs its test first.
 - Tools to sort and group automation lanes and takes, group stacks and the like, across the editor, timeline,
   mixer and tracks, "to reduce visual clutter and cognitive load". Design with pictures first.
 
+**More from AJ, same day: cleaning up the whole window**
+- Deleting tracks, takes and the like is easy to find, and choosing several is intuitive. At the very least
+  Delete is in the right-click menu (and on a long press, for touch: nothing is right-click only).
+- More visual cleanup and organising. The important things are one click or tap away.
+- System and debug information is gathered into one grouped pop-over, or something like it.
+- Borrow from the best design systems in any field, not only music and media: whatever presents it better for
+  people today on desktop, phone and the responsive web.
+- Menus are fine if uncluttered. Balance them against one- or two-tap controls.
+- Mind the screen space and the cognitive load, for newcomers and pros alike.
+- To start from: an inventory of everything on screen (keep in view, one tap away, in a menu, gone), then
+  pictures for AJ before any code. Touches 8a and 8c.
+
 ### 8c. The bar at the top, your way
 - **Delivers:** `M6b-ux.md`, "Wanted: the bar at the top": its parts in your order, hidden or
   shown, by hand; kept in the look's file. After 2 and 8b, whose parts go on it.
