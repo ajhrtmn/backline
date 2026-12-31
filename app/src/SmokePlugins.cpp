@@ -88,10 +88,16 @@ void SmokeTest::addPluginSteps()
     type ("insert.add Padded \"ext:Smoke:Smoke Pad\"");
     step ("it's in the song", {}, [this] { return app.binder->getNumKeptPlugins() == 1; });
     type ("insert.open Padded 1");
-    step ("its window is up, in front", {}, [this]
+    step ("its window is up", {}, [this]
     {
         auto* w = padsWindow();
-        return w != nullptr && w->isVisible() && w->isAlwaysOnTop() && w->getWidth() >= 320 && PluginWindow::open() == juce::StringArray { "Smoke:Smoke Pad" };
+        return w != nullptr && w->isVisible() && w->getWidth() >= 320 && PluginWindow::open() == juce::StringArray { "Smoke:Smoke Pad" };
+    });
+    // Over Backline, not over other programs: a Mac on CI has another in front.
+    step ("it's in front of Backline", {}, [this]
+    {
+        auto* w = padsWindow();
+        return w != nullptr && (w->isAlwaysOnTop() || ! juce::Process::isForegroundProcess());
     });
     step ("a picture of it", [] { if (auto* w = padsWindow()) saveImage ("plugin-window", w->createComponentSnapshot (w->getLocalBounds())); }, {});
     type ("plugin.off \"Smoke Pad\"");

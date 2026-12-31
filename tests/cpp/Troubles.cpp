@@ -269,7 +269,16 @@ static void devicesThatGo()
         dynamic_cast<MadeUpInterface*> (s.devices().getCurrentAudioDevice())->follow (44100.0);
         s.type->told();
         const auto at = s.heard();
-        CHECK (s.until ([&] { return s.heard() > at + 0.5; }));
+        const auto from = nowMs();
+        double stoppedAfter = -1;
+        CHECK (s.until ([&]
+        {
+            if (stoppedAfter < 0 && ! s.transport->isBusy())
+                stoppedAfter = nowMs() - from;
+            return s.heard() > at + 0.5;
+        }));
+        if (stoppedAfter >= 0)
+            std::cerr << "  stopped " << stoppedAfter << " ms after the change, at " << s.heard() << " s; it was at " << at << " s\n";
         CHECK (s.lost.isEmpty() && s.said.isEmpty() && s.transport->isBusy());
         s.transport->stop();
         CHECK (s.until ([&] { return s.devices().getCurrentAudioDevice()->getCurrentSampleRate() == rate; }));

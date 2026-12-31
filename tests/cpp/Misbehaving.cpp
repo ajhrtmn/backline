@@ -181,9 +181,15 @@ double restart (Home& h, const juce::String& what, const char* during)
             std::cerr << "    " << what << ": " << said << "\n";
         CHECK (fine);
     };
+    // Read before it's learnt from and removed: a failure shows it.
+    juce::String wrote;
+    for (const auto& f : h.dir.getChildFile ("Runs").findChildFiles (juce::File::findFiles, false, "run-*.txt"))
+        wrote << f.loadFileAsString().trim() << "\n";
     const auto began = nowMs();
     bl::PluginWatch::start (h.dir.getChildFile ("Runs"));
     auto* run = bl::PluginWatch::run();
+    if (run->blamed() != 1)
+        std::cerr << "    " << what << ", the last run wrote:\n" << wrote << "\n";
     ok (run->blamed() == 1 && run->is_off (bl::toRust (plugin)), "the plugin isn't left off");
     ok (run->off().size() == 1 && bl::toJuce (run->off()[0].says).contains (during), "it doesn't say when");
     if (run->off().size() == 1 && ! bl::toJuce (run->off()[0].says).contains (during))

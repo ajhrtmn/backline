@@ -11,6 +11,7 @@ rust-version = "1.85"
 publish = false
 
 [workspace.dependencies]
+rtsan-standalone = "0.3.0"
 loro = "1.21"
 blake3 = "1.8"
 serde = { version = "1", features = ["derive", "rc"] }

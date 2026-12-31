@@ -248,8 +248,9 @@ fn tangle(n: &mut NodeSnapshot, ids: &[bl_model::NodeId], a: &mut Any) {
 
 #[test]
 fn a_song_that_leads_round_in_circles_is_cut_somewhere_and_plays() {
-    let mut sounding = 0;
+    let (mut songs_played, mut sounding) = (0, 0);
     for (seed, mut a) in songs(60) {
+        songs_played += 1;
         let (p, _) = some_song(&mut a, 16);
         let mut s = p.snapshot();
         let ids: Vec<_> = s.walk().iter().map(|(_, n)| n.id).collect();
@@ -262,7 +263,7 @@ fn a_song_that_leads_round_in_circles_is_cut_somewhere_and_plays() {
             sounding += usize::from(peak(&out) > 1e-3);
         }
     }
-    assert!(sounding > 12, "{sounding}");
+    assert!(sounding > songs_played / 5, "{sounding}");
 }
 
 #[test]

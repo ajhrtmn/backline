@@ -91,6 +91,45 @@ fn a_point_of_yours_stays_even_if_it_says_nothing() {
     assert_eq!(now.len(), 3, "and nothing's put in where nothing changes");
 }
 
+#[test]
+fn a_stair_cut_twice_between_two_steps_comes_back_whole() {
+    let point = |at: i64, value: f64| LanePoint {
+        at,
+        ..LanePoint::new(0, value)
+    };
+    let stairs = LanePoint {
+        shape: LineShape::Stairs,
+        steps: 2,
+        ..point(943_915_008, 0.0)
+    };
+    let lane = named(vec![
+        stairs,
+        point(1_195_376_640, -1.5),
+        point(1_195_376_640, 0.0),
+    ]);
+    let first = put(
+        &lane,
+        FADER,
+        &[(0.0, 13.0), (16.0, 20.0), (13.0, 16.0), (20.0, END)],
+    );
+    let second = put(
+        &first,
+        FADER,
+        &[(0.0, 13.0), (14.0, 20.0), (13.0, 14.0), (20.0, END)],
+    );
+    let once = put(
+        &second,
+        FADER,
+        &[(0.0, 13.0), (19.0, 20.0), (13.0, 19.0), (20.0, END)],
+    );
+    let back = put(
+        &once,
+        FADER,
+        &[(0.0, 13.0), (17.0, 20.0), (13.0, 17.0), (20.0, END)],
+    );
+    assert_eq!(back, lane);
+}
+
 fn lane() -> impl Strategy<Value = Vec<LanePoint>> {
     let one = (0i64..64, 0u8..20, 0usize..6, 0u8..3, 0i64..40);
     prop::collection::vec(one, 1..10).prop_map(|mut all| {

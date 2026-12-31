@@ -184,7 +184,8 @@ fn heal(points: &mut Vec<LanePoint>, travel: Travel, map: &TempoMap) {
                 continue;
             }
             let Some(n) = next else {
-                if !(same(l.value, p.value) && p.part.is_none()) {
+                // Where a part of a curve ends has to stay: it may be cut again.
+                if !(same(l.value, p.value) && l.part.or(p.part).is_none()) {
                     out.push(p.clone());
                 }
                 continue;
@@ -201,7 +202,7 @@ fn heal(points: &mut Vec<LanePoint>, travel: Travel, map: &TempoMap) {
                 };
                 let whole = match then {
                     Some(t) if level(t) => true,
-                    _ if held(n) => then.is_none() && same(l.value, n.value),
+                    _ if held(n) => then.is_none() && l.part.is_none() && same(l.value, n.value),
                     None => false,
                     Some(t) if bent(l) => {
                         let ([_, a], [b, _]) = (u(l), u(n));

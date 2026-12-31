@@ -181,6 +181,15 @@ jobs:
         if: always()
         run: scripts/leaks.sh cpp
 
+  sanitizers:
+    name: Sanitizers (threads, memory, audio thread)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install nightly --profile minimal --component rust-src
+      - run: scripts/sanitize.sh
+
   advisories:
     name: Dependency advisories
     runs-on: ubuntu-24.04
@@ -192,7 +201,7 @@ jobs:
 
   report:
     name: Open an issue on failure
-    needs: [fuzz, hunt, engine-fuzz, advisories]
+    needs: [fuzz, hunt, engine-fuzz, sanitizers, advisories]
     # Out of time counts as "cancelled", and is a failure too.
     if: (failure() || cancelled()) && github.event_name == 'schedule'
     runs-on: ubuntu-24.04
@@ -211,7 +220,7 @@ jobs:
                 curl -sSL -H "Authorization: Bearer $GH_TOKEN" \
                   "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/jobs/$id/logs" |
                   sed 's/\x1b\[[0-9;]*m//g' | cut -c30- |
-                  grep -aE -A2 "panicked at|^replay:|^  FAIL|^\[ FAIL|EXCEPTION|bytes:|: nowhere|: only tests|^error" |
+                  grep -aE -A2 "panicked at|^replay:|^  FAIL|^\[ FAIL|EXCEPTION|bytes:|: found something|: nowhere|: only tests|^error" |
                   grep -avE "^--$|RUST_BACKTRACE" | cut -c1-300 | head -40
                 echo '```'
               done

@@ -14,6 +14,8 @@ before it's done. This page says how to run each layer and what it covers.
 | Deep fuzz | `PROPTEST_CASES=20000 cargo test --release --workspace --no-fail-fast` | nightly, three OSes (Windows in two jobs: `bl-project`, and everything else) |
 | The hunt: hands that run, press, click and drag anything in the window | `BL_SEED=1 BL_HANDS=100 cargo test -p bl-webui --lib hand_finds`; it prints how to play a fall again, and `BL_TELL=1` says each step | 12 hands every push, 3,000 new ones nightly |
 | Memory never given back | `scripts/leaks.sh` (`rust`: bytes counted in the window; `cpp`: every C++ test under the compiler's leak finder) | nightly, Linux |
+| Two threads at the same memory, memory that isn't ours, waiting on the audio thread | `scripts/sanitize.sh` (or one of `realtime`, `thread`, `address`), over the recorder, the meters and the engine; needs the nightly toolchain | nightly, Linux |
+| Why CI is red, in one screen | `scripts/ci-red.sh` | — |
 | Code nothing uses | `scripts/dead-code.py` (a second); what's meant to be there goes in `scripts/dead-code.allow`, with why | nightly |
 | Lint and format | `cargo fmt --all --check` and `cargo clippy --workspace --all-targets -- -D warnings` | every push |
 | Licenses, bans, sources | `cargo deny check licenses bans sources` | every push |

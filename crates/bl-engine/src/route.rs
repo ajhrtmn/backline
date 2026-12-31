@@ -421,13 +421,15 @@ mod tests {
 
     #[test]
     fn shares_hold_every_strip_once_and_none_needs_another_of_its_round() {
-        let mut lines = vec!["send.set Kick Verb -3", "send.set Drums Verb -3"];
-        for t in ["Kick", "Snare", "Vox", "Drums", "Verb"] {
-            lines.push(Box::leak(
-                format!("insert.add {t} compressor").into_boxed_str(),
-            ));
-        }
-        let (r, _) = route(&lines);
+        let (r, _) = route(&[
+            "send.set Kick Verb -3",
+            "send.set Drums Verb -3",
+            "insert.add Kick compressor",
+            "insert.add Snare compressor",
+            "insert.add Vox compressor",
+            "insert.add Drums compressor",
+            "insert.add Verb compressor",
+        ]);
         assert_eq!(r.shares(1), [[r.order.clone()]]);
         let rounds = r.shares(8);
         assert_eq!(

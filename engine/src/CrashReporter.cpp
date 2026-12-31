@@ -2,9 +2,17 @@
 #include "CrashReporter.h"
 #include "PluginWatch.h"
 
+#include <csignal>
 #if JUCE_WINDOWS
- #include <csignal>
  #include <cstdlib>
+#else
+ #include <dlfcn.h>
+ #include <unistd.h>
+ #if JUCE_MAC
+  #include <sys/ucontext.h>
+ #else
+  #include <ucontext.h>
+ #endif
 #endif
 
 namespace bl
@@ -51,19 +59,63 @@ juce::File CrashReporter::writeReport (const juce::String& reason, const juce::S
     return file;
 }
 
-static void onCrash (void*)
+static void report (const juce::String& where)
 {
     PluginWatch::crashed(); // before anything that may go wrong as well
-    const auto stack = juce::SystemStats::getStackBacktrace();
+    const auto stack = where + juce::SystemStats::getStackBacktrace();
     PluginWatch::stack (stack);
     CrashReporter::writeReport ("unhandled crash", stack);
 }
+
+static void onCrash (void*)  { report ({}); }
+
+#if ! JUCE_WINDOWS
+/** Whose code it was in, as a line of the stack. A Mac's own list goes from
+    the handler to whoever called the function that crashed, and leaves that
+    function out: a plugin whose thread has only the one would go unnamed. */
+static juce::String crashedIn (const void* context)
+{
+    const auto* c = static_cast<const ucontext_t*> (context);
+    if (c == nullptr)
+        return {};
+    const void* at = nullptr;
+   #if JUCE_MAC && defined (__arm64__)
+    at = reinterpret_cast<const void*> (__darwin_arm_thread_state64_get_pc (c->uc_mcontext->__ss));
+   #elif JUCE_MAC && defined (__x86_64__)
+    at = reinterpret_cast<const void*> (c->uc_mcontext->__ss.__rip);
+   #elif JUCE_LINUX && defined (__x86_64__)
+    at = reinterpret_cast<const void*> (c->uc_mcontext.gregs[REG_RIP]);
+   #elif JUCE_LINUX && defined (__aarch64__)
+    at = reinterpret_cast<const void*> (c->uc_mcontext.pc);
+   #endif
+    Dl_info in {};
+    if (at == nullptr || dladdr (at, &in) == 0 || in.dli_fname == nullptr)
+        return {};
+    return "crashed in " + juce::String::fromUTF8 (in.dli_fname) + " "
+           + juce::String::fromUTF8 (in.dli_sname != nullptr ? in.dli_sname : "?") + "\n";
+}
+
+static void onSignal (int, siginfo_t*, void* context)
+{
+    report (crashedIn (context));
+    ::kill (::getpid(), SIGKILL); // as JUCE's own does
+}
+#endif
 
 void CrashReporter::install (const juce::File& dir)
 {
     crashDir() = dir;
     dir.createDirectory();
     juce::SystemStats::setApplicationCrashHandler (onCrash);
+   #if ! JUCE_WINDOWS
+    // Ours is told where it was.
+    struct sigaction act {};
+    act.sa_sigaction = onSignal;
+    act.sa_flags = SA_SIGINFO;
+    sigemptyset (&act.sa_mask);
+    for (const int s : { SIGFPE, SIGILL, SIGSEGV, SIGBUS, SIGABRT, SIGSYS })
+        sigaction (s, &act, nullptr);
+   #endif
    #if JUCE_WINDOWS
     // There a program that gives up (abort) isn't a crash to the system, and
     // may put up a window of its own first.
