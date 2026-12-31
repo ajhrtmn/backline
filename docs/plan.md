@@ -2426,6 +2426,63 @@ channel comes out of that channel only, in every view, freeze and export; the st
 fold is within 0.1 dB of the standard's sums; and a stereo song looks, sounds and costs
 exactly what it did.
 
+## 2ac. The pattern maker, new instruments and your own MIDI effects (Dec 31, 2026, AJ; with the players in M7)
+
+"A step sequencer/smart arp type pattern blender", "parametric pattern finder, kinda like
+bandlab, but better, suggestions based on theory I don't know", "get really inventive with midi
+instruments", "could people not create their own midi effect plugins". All of it is rules,
+patterns written by hand and seeded chance: the same settings and seed give the same notes, and
+everything it makes is ordinary notes you can edit. Look in `bl-theory`, the four MIDI effects
+and open pattern sources (licences checked) before building.
+
+- **Finder.** Pick a mood or a key, or let it read them from the song's chords and notes. It
+  shows patterns that fit, each played in the song as you point at it. A few plain knobs: busier,
+  darker, more swing, higher, looser. One line says why it works ("the third note of each chord,
+  so it sounds settled"), with the theory's own word beside it for whoever wants to learn.
+- **A lot of them, and nearly all worth using** (AJ, Dec 31). The number comes from mixing: a
+  few hundred rhythms, shapes and phrasings written by hand, each marked with what it goes
+  with, and only marked pairs are mixed. Then a sieve, before anything is shown: out goes what
+  clashes with the chords, can't be played on that instrument, or is too close to one already
+  shown. The best fits come first; keep, skip, or "more like this". How many pass the sieve and
+  how different they are is measured by a script; whether they're good is AJ's ears: forty picked
+  by seed, and a family where fewer than eight in ten are "I'd use that" is mended or dropped.
+- **Blender.** A pattern is lanes that loop at their own lengths: which step plays, pitch as a
+  place in the chord or scale, interval jumps, length, ties, accent, chance, repeats. An arp is
+  the same thing fed by held keys. Two patterns sit at the ends of one knob, and between them
+  the blend is made lane by lane, so rhythm can come from one and pitch from the other.
+- **Lock.** To the chord track, to a key and mode, to both (chord on strong beats, key between),
+  or to nothing. A note outside goes to the nearest allowed one, up, down, or isn't played: said
+  once in `bl-theory`, shared by the piano roll, the finder, the players and pitch correction.
+- **Instruments.** Pitched: plucked and struck strings, blown pipes, bells and metal from
+  modes, a drone that follows the chords, one sound sung through another. Percussive and
+  sampled: a kit whose hits are made instead of sampled, any recording cut into playable
+  slices, one recording as a keyboard by its own pitch, grains held on a pad. Each is small,
+  opens on something good and has at most eight knobs in front.
+- **Your own MIDI effects.** Snap rules in a row (transpose, chance, repeat, chord, lock,
+  delay, split by key or loudness, echo that falls), turn up to four of their knobs into the
+  effect's own, name it, and it's in the menu. Saved as a small text file to share. It's data,
+  never code: a file from a stranger can only ask for rules we have, with limits on how many
+  notes come out.
+- **Done when:** somebody who knows no theory has a bass line and a beat that fit their song in
+  a minute; a thousand seeds never leave the lock; every pattern, blend and home-made effect
+  passes the stuck-note fuzz and allocates nothing on the audio thread.
+
+### Telling plugins apart (same day; the look, before the alpha is out)
+Instrument, effect, MIDI effect, and among effects what it does (tone, loudness, space, colour,
+movement, pitch, measuring): one icon and one colour each, from `design/tokens.json`, the same
+in the insert slots, the menus, the browser and the search. Never by colour alone. An
+installed plugin gets its kind from what it says of itself, and you can change it.
+
+### Loading only what's needed (same day; measured first, after 8k)
+Plugins cost graphics because each window is a small game: its own GPU context, painted 60 times
+a second whether or not anything moved, often still when hidden. What a host can do: make a
+plugin's window when it's opened and let go of it when closed (after a while, so a second look is
+quick); never more than a few open by itself; on a frozen or switched-off track don't load the
+plugin until somebody opens or thaws it, with its saved settings kept byte for byte; load the
+tracks near the playhead first and let the song be looked at meanwhile. **First** a heavy song
+with real plugins, with time to open, memory, and GPU and processor use while idle and playing,
+so each step shows what it gave. Never at the cost of a plugin's settings.
+
 ## 3. Repo layout (git repo `backline`; on AJ's PC at `~/backline` in WSL Ubuntu)
 
 ```

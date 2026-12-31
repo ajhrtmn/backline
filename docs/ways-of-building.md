@@ -48,6 +48,27 @@ A feature isn't done until it passes all of these. AJ asked for this on every pi
 - **Let tools do the repetitive work** (AJ, Dec 20, 2026). When the same shape of code is written a second time, make a tool for it instead of writing it by hand again: a scaffolder in `scripts/` (a new command, a view or panel file pair, a crate) that writes the stubs, header comments, test sentences and CMake entries, or a generator from one source of truth (as `tokens.json` → `Tokens.h`). Keep them small and dumb: stubs with TODOs, not clever output. Split a large file before working in it, so later tasks read less. Hand-write only the real logic: DSP, UX, new features, debugging.
 - **All development happens in Ubuntu (WSL).** On AJ's PC the one checkout is `~/backline` in WSL Ubuntu (from Windows: `\\wsl.localhost\Ubuntu\home\ajhrtmn\backline`). Edit it there, and build, test, commit and push from there; `scripts/wsl-check.sh` (`fast`, `full`, `web`, `app`, `watch`, `ui`, `test <cargo test args>`, and `changed [BASE]`, which checks only the crates, web and app a change touches) runs the checks; prefer `changed` while working and `fast`/`app` before a commit. Pushes use Windows' Git Credential Manager, so no separate GitHub sign-in. `C:\Sites\Backline-DAW` is an old copy: don't edit or build it. Smart App Control blocks unsigned build outputs on Windows (test programs, `juceaide`, the app), and we never change security settings to get around it. C++ builds use one job per 2 GB of WSL memory (3 at WSL's default; `BL_JOBS` overrides). ccache and mold are used when installed (`cmake/FastBuild.cmake`); tests run under cargo-nextest when installed.
 
+## The tools of the trade (AJ, Dec 31, 2026)
+"What would people building this kind of thing use without AI that we aren't?" A machine that finds the
+mistake is worth more than reading for it, by anybody. The rule: **a kind of mistake that got past us
+twice gets a tool, a test or a check, not a reminder.**
+
+| What it finds | With | When it's used |
+|---|---|---|
+| Waiting on the audio thread | our guard in every debug build; RealtimeSanitizer: `#[cfg_attr(feature = "rtsan", rtsan_standalone::nonblocking)]` on every new `rt_*` function of a crate `sanitize.sh` runs | writing one; nightly |
+| Two threads at one memory; memory that isn't ours | `scripts/sanitize.sh thread address`. New `unsafe`, or a new thread, goes in a crate it runs over | before that code is pushed; nightly |
+| Input nobody thought of | property tests, song fuzz, the hunt (`docs/testing.md`) | every parser, every gesture |
+| Tests that wouldn't notice | `cargo mutants -p <crate> --file <file>` | a new rule in a core crate |
+| Memory kept, code nobody uses | `scripts/leaks.sh`, `scripts/dead-code.py` | nightly |
+| Why CI is red | `scripts/ci-red.sh` | first, in every chat |
+| What only a real Mac shows | `scripts/check-mac.sh`: one line on AJ's Intel Mac, one page back | when they're at it; before a release |
+
+**Not yet, and where they come in:** Tracy (a picture of every frame and audio block over time; BSD, and our
+`tracing` spans can feed it) with 8l and 8r of the alpha, which start by measuring; minidumps from a crash
+(a file any debugger opens, with every thread's stack) with piece 9, when there are release builds and
+symbols to keep. **Not for us:** pluginval tests plugins, so it's Stripline's; here a plugin that
+misbehaves is `tests/cpp/Misbehaving.cpp`'s.
+
 ## Structure notes (cleanups to do, in order)
 - `crates/bl-bridge/src/lib.rs` (2,600 lines): move the bridge tests to `tests.rs` and group functions by area (`project`, `media`, `versions`, `metrics`) once the command layer replaces per-action functions.
 - `crates/bl-model/src/lib.rs`: move snapshot reading (`snapshot_of`, `node_snapshot`, `clip_from_value`) to `snapshot.rs`. (`limits` already moved to `limits.rs`.)

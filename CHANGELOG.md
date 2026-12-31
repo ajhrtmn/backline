@@ -373,3 +373,10 @@
 - **Installed plugins have their own windows.** Until now "open" did nothing you could see. They stay in front of Backline's window; a plugin without one shows its settings as a list. A licence or sign-in window that a plugin opens is brought to the front and named.
 - File ▸ Plugins That Are Off lists them, with why. Typed: `plugins.check`, `plugin.on <plugin>`, `plugin.off <plugin>`.
 - What you just did is in an autosave within five seconds; it was two minutes. (What you turned in a plugin's own window is still kept every two minutes.)
+- **Capture keeps sound too.** While a track is armed, the last five minutes of what comes in are remembered, whether or not you pressed Record. Capture makes a take of what you just played, on every armed track, to the sample: in its place if the song was playing, else at the cursor. Again gives the one before. It's in memory only (about 5 MB a minute for each mono input) and gone when the track is disarmed. How far back, 1 to 60 minutes or off, is in Settings with what it costs. Typed: `capture`, `capture.keep 10`.
+- Playing along to the song with a track armed and Record off is said, once.
+- **Notes are recorded.** Select an instrument track and press Record: the typing keys come up for the take, and what you type, tap on the pads or play on a MIDI keyboard becomes a clip where you played it. No arming needed.
+- What a MIDI keyboard plays can be captured afterwards too, without typing on.
+- **A recording is drawn while it's made:** the clip grows with its waveform or its notes, on the track it's for.
+- **An instrument is changed from its slot** ("Change Synth ▾"): the built-in ones and every installed one.
+- A track made with `track.add` is selected and scrolled to.

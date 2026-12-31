@@ -36,3 +36,16 @@ The tests do this with a made-up plugin. Real ones, with their own windows and l
 | 4 | Hold Shift while Backline starts | "This is a safe start": no plugins, the standard device and window. Close it, start it as usual: all is as it was | | | |
 | 5 | `plugin.off <name>` in the command bar, then "Try it again" on its slot | Its window closes and the sound passes through; then it's back with the settings it had | | | |
 | 6 | If you know a plugin that crashes: let it | Backline opens again without it and says so; the song is whole | | | |
+
+# Recording notes, and Capture, by hand (alpha 8k)
+
+About five minutes. A new song, one instrument track, one audio track with a microphone or a guitar.
+
+| # | Do | It should | Windows | Mac | Linux |
+|---|---|---|---|---|---|
+| 1 | Select the instrument track, press Record, play the letters A to K, press Space | The keys come up, the notes are drawn as you play, and a clip with them is left where you played | | | |
+| 2 | The same with a MIDI keyboard | The same, and in time with the click: tell the next chat if it's early or late | | | |
+| 3 | Arm the audio track, record a few seconds | The waveform grows behind the playhead | | | |
+| 4 | Armed, Record off: press Play and play along, stop, press Capture | It's said once that it isn't being recorded; Capture puts the take where you played it | | | |
+| 5 | Armed, the song standing still: play something, press Capture | The take is at the cursor, without the silence around it | | | |
+| 6 | Settings, how far back: 10 minutes, then off | The cost is shown. Off, nothing is kept | | | |

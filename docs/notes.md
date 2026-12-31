@@ -215,6 +215,13 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   never goes back; that's `DeviceKeeper`. On Linux nothing is announced: a device that's gone only
   stops answering.
 - **JUCE's clocks stand still while a Mac or Linux sleeps;** `Transport::clock` doesn't.
+- **What's kept for Capture** (`Kept`, `Memory` in `Recorder.cpp`) and what's recorded come off the input the
+  same way (`Inlet`). The engine can play one more block at the old place before it gets to where it starts:
+  a jump in the first 0.1 s of a stretch is ignored (`settled`), or one take becomes two.
+- **A MIDI keyboard sounds through Tracktion** (`MidiInputs::route`) and is written down by the window
+  (`MidiInputs::takeKeys` → `Live::heard`), less the output's delay. No machine here has one: tried with
+  made-up messages only.
+- **Typing is lent for a take:** `Live::will_record` turns it on if it was off, and off again after.
 
 ## Export, freeze and bounce
 
@@ -278,6 +285,7 @@ subject. Better still, make it a test or a check. Delete what's no longer true.
   finished file away.
 - A song in a folder only takes clips of files it has: `Stage::inFolder` puts the tone and the silence in it, and lines go on saying `tone` and `quiet`.
 - **The smoke test keeps its own settings** (`EngineSettings`' folder), as it does its library. Until Dec 28, 2026 it saved its device without hardware as the player's; `EngineSettings` takes that out again.
+- A test that counts allocations sets `setAssertOnViolation (false)` itself: another test in its part may have left it on, and then the engine arming a track ends the run (exit 133).
 
 ## Waiting and timing in tests
 

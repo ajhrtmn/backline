@@ -26,7 +26,7 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 | 7 | Changing a clip's key: in the alpha, or after it | before 8g | **Decided** (Dec 29, 2026): in it, for MIDI and one voice at a time; recorded chords after the alpha |
 | 8 | Which rows of `mixers.md` are in | piece 4 | **Decided** (Dec 30, 2026): 2 and 4 in 8i, 1 in 8j. 9 and 10 when the measuring of microphones begins; the rest as `mixers.md` says |
 | 9 | One of your own knobs, after a setting under it was moved by hand | before 8j | The knob stays where it is, marked as changed, and takes over again at its next turn |
-| 10 | Where 8k to 8o go | any time | **Decided** (Dec 30, 2026): right after 6, in this order: 8k, 8l, 8m, the first half of 8o, 8n |
+| 10 | Where 8k to 8o go | any time | **Decided** (Dec 30, 2026): right after 6, in this order: 8k, 8l, 8m, the first half of 8o, 8n. Then 8p, 8q, 8r (Dec 31) |
 | 11 | The details of the one-key set (8p) | before 8p | **Decided** (Dec 30, 2026: "I just want all my needed tools accessible easily and quickly via key commands"): ours to settle. Z paste, X cut, C copy; Shift for zooming up and down; after 8n |
 
 ## Decided here
@@ -257,7 +257,7 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
 - **Exit test:** the takes and punches of M6 piece 5, to the sample, with every mix of count-in,
   rolls, cycle and punch; the tuner within 1 cent on recorded strings and voices, 27 Hz to 2 kHz.
 
-### 8k. Keep what I just played, for sound too
+### 8k. Keep what I just played, for sound too (done, Dec 31, 2026)
 - **From AJ** (Dec 30, 2026): lost recordings are mostly human error, "like not recording a take
   when I should have".
 - **Delivers:** while a track is armed, what comes in is kept for the last few minutes, whether or
@@ -269,6 +269,12 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
   armed track; nothing is left on the disk or in memory when it isn't wanted.
 - **Budget:** nothing asked for on the audio thread; two inputs for five minutes stay under 60 MB
   (16-bit would be half: decide by what it does to a quiet take).
+- **As built:** all 24 bits, packed without loss (`bl-record/src/pack.rs`): 50.7 MB for a guitar and a voice,
+  86 at the very most, and never over an eighth of the computer's memory: then it goes less far back. Five
+  minutes unless you choose otherwise (`capture.keep`, Settings). A stretch played with the song goes back
+  to its place; one played with the song standing still goes to the edit cursor, trimmed of its quiet.
+  Capture again gives the one before. Came with it, from AJ the same day: notes typed or played on
+  screen are recorded, takes are drawn as they're made, and an instrument is changed from its slot.
 
 ### 8l. Hear yourself sooner, also on an older computer
 - **From AJ** (Dec 30, 2026): "latency issues on older machines".
@@ -343,6 +349,31 @@ What can go wrong, and what there is against it: `alpha-risks.md`, whose rows na
   by touch and as a typed command, works at once and after a restart; no command is lost without a word;
   with musical typing open every command of the set still works with the modifier, and no note sticks;
   a damaged or hostile keys file leaves the last good one; typing in a text field never sets one off.
+
+### 8q. Where the song starts and ends
+- **From AJ** (Dec 31, 2026): "move the start of the song back and the end, like Logic, which defines the
+  usable and hearable space".
+- **Delivers:** a start and an end marker on the ruler, dragged by mouse or finger, on the grid, or set by
+  command (`song.start`, `song.end`). The start goes back before bar 1 (bars 0, -1 …) for a pickup or an
+  intro, and nothing already there moves: bar 1 stays bar 1. Play from the start, Return, playing on
+  past the end, bounces, stems and shared files keep to what's between them; a long tail rings out if
+  you want it. What's outside stays in the song, dimmed and not heard. The end follows the last clip
+  until somebody moves it.
+  They also bound the view (AJ, same day): zooming out and scrolling stop at the markers with a little
+  room on either side, so "fit the song" means the song; a marker dragged outward makes more room.
+- **Mind:** places in the song are counted from 0 everywhere and are never negative, in the model, the
+  engine and in files. Either 0 becomes the marker's place and bar 1 an offset, or places may be negative;
+  an ADR first, with old songs, the tempo map, video and takes in it.
+- **Exit test:** a song given four bars in front sounds the same from bar 1 on, bit for bit; a bounce holds
+  exactly what's between the markers; undo; an older Backline says why it can't open it instead of
+  playing it wrong; two people moving a marker at once end up with one.
+
+### 8r. Telling plugins apart, and loading only what's needed
+- **From AJ** (Dec 31, 2026). Both are written down in the plan, §2ac. The icons and colours are small and
+  come with whatever touches the menus next. Loading starts by measuring a heavy song with real plugins.
+- **Exit test:** every plugin in every list has its kind, by icon and word; a song with 100 plugins opens
+  in half the time and memory it takes today with half its tracks frozen, and every plugin's settings are
+  the same byte for byte after opening, saving and thawing.
 
 ### 8c. The bar at the top, your way
 - **Delivers:** `M6b-ux.md`, "Wanted: the bar at the top": its parts in your order, hidden or

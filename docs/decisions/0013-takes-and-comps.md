@@ -41,6 +41,12 @@ with the transport, wants a cycle of two seconds or more, and allocates on
 the audio thread. It still counts in and clicks. A pass that Stop cuts short
 is a take, but the last whole one plays.
 
+*Added Dec 31, 2026 (alpha 8k):* what's played into an armed track is also
+kept in memory while nothing records (`bl_record::Kept`), and `capture` makes
+the same kind of recording of it: one file, one take, shifted for the
+device's delay in the same way. A loop or a jump in what's kept ends a
+stretch; a take is never put together from two.
+
 ## Consequences
 
 - Almost no new engine work: the engine plays the playlist and never sees
