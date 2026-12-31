@@ -829,13 +829,18 @@ fn a_recording_can_be_drawn_while_it_is_made() {
     (e.playing, e.pos, e.cycle) = (true, 96_000, Some((96_000, 144_000)));
     let mut d = Drawing::default();
     // Once round, and half of the next.
-    for _ in 0..3 {
+    for halves in 1..=3 {
         e.run(&tape, 24_000, 256);
+        // Its shape is there a moment after it's heard.
         let until = Instant::now() + Duration::from_secs(5);
-        while tape.live().heard < e.clock && Instant::now() < until {
+        loop {
+            tape.draw(&mut d);
+            let drawn: i64 = d.passes.iter().flatten().map(|p| p.length).sum();
+            if drawn >= halves * 24_000 - 1_000 || Instant::now() > until {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(2));
         }
-        tape.draw(&mut d);
     }
     assert_eq!((d.grain, d.passes.len(), &*d.tracks[0].0), (480, 2, "vox"));
     let (before, now) = (d.passes[0][0], d.passes[1][0]);
