@@ -2483,6 +2483,18 @@ tracks near the playhead first and let the song be looked at meanwhile. **First*
 with real plugins, with time to open, memory, and GPU and processor use while idle and playing,
 so each step shows what it gave. Never at the cost of a plugin's settings.
 
+### The order from here, and the bar (Dec 31, 2026, AJ)
+
+1. **Desktop first**, until usability and features are about as wanted.
+2. **Then the web**, scaled up as far as it goes.
+3. **Then strangle the licence-bound pieces** (strangler fig): our own Rust replaces them one at a time
+   behind the same interface, faster and held to our building and testing rules, with as little C++ left
+   as can be. Native iPad and iPhone come after what stands in the App Store's way is gone.
+
+**The bar:** the most reliable and robust DAW there is: the fewest memory problems, the best use of the
+processors, and latency and buffering that hold up under load. Each needs a number and a test, measured
+against the DAWs people use, before anyone says it.
+
 ## 3. Repo layout (git repo `backline`; on AJ's PC at `~/backline` in WSL Ubuntu)
 
 ```
